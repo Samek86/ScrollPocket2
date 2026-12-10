@@ -44,7 +44,8 @@ use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{draw_tabs, draw_update};
 use crate::update::{self, Finished, Status};
 use crate::window::tray::{Tray, TrayCommand};
-use crate::window::hotkeys::{Hotkeys, JOBS, Job, Refused};
+use crate::window::hotkeys::{Hotkey, Hotkeys, JOBS, Job, Refused};
+use crate::window::mousehook::{MouseHook, WheelDir};
 use crate::window::{foreground, overlay};
 
 const TIMER_COLLAPSE: usize = 1;
@@ -144,6 +145,8 @@ pub struct App {
     brightness_primed: bool,
     caps_registered: bool,
     hotkeys: Hotkeys,
+    /// 上端ホイールで開閉する低レベルマウスフック。
+    wheel_hook: Option<MouseHook>,
     refused: Refused,
     preview: Option<Preview>,
     picker: Option<Picker>,
@@ -239,6 +242,7 @@ impl App {
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
         let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
         config::watch::spawn(config::data_dir(), tx.clone());
+        let wheel_hook = MouseHook::start("top-wheel", tx.clone()).inspect_err(|e| log::debug(e)).ok();
         let mut app = App {
             cfg: ConfigHolder { current: cfg },
             config_text: read_config_text(),
@@ -275,6 +279,7 @@ impl App {
             brightness_primed: false,
             caps_registered: false,
             hotkeys: Hotkeys::default(),
+            wheel_hook,
             refused: Refused::default(),
             preview: None,
             picker: None,
@@ -369,10 +374,16 @@ impl App {
             let has = |id| self.panels.iter().any(|p| p.id() == id);
             let key = match job {
                 Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
+                Job::ToggleIsland => Hotkey::parse("ctrl+alt+s").unwrap_or_default(),
                 _ => Default::default(),
             };
             if !self.hotkeys.set(hwnd, job, key) {
-                refused.push(key);
+                if job == Job::ToggleIsland {
+                    // 設定項目がないので、取られていたらログだけにする。
+                    log::debug("Ctrl+Alt+S is taken by another app");
+                } else {
+                    refused.push(key);
+                }
             }
         }
         for key in self.refused.note(&refused) {
@@ -566,6 +577,25 @@ impl App {
         rest_size(self.presence, live, self.cfg.current.island.idle)
     }
 
+    /// `show_pill = false` で、いま平常時（閉じた状態）なら true。
+    fn pill_hidden(&self) -> bool {
+        !self.cfg.current.island.show_pill
+            && matches!(self.size, SizeClass::Collapsed | SizeClass::Idle | SizeClass::Slim)
+    }
+
+    /// ピル非表示の設定を合成 visual に反映する。ウィンドウ自体は残し、
+    /// ホイールフックとホットキー、マルチモニター追従は生かす。
+    fn sync_visual_visibility(&mut self) {
+        let hidden = self.pill_hidden();
+        if hidden {
+            self.hits.clear();
+        }
+        let show = !self.paused && self.presence != Presence::Hidden && !hidden;
+        if let Err(e) = self.visual.set_visible(show) {
+            log::debug(&format!("island visibility failed: {e}"));
+        }
+    }
+
     /// Whether a live activity started or ended while closed, for another size.
     fn rest_changed(&self) -> bool {
         let closed = self.size != SizeClass::Expanded && !self.size.is_popup();
@@ -612,6 +642,7 @@ impl App {
         self.size = size;
         self.target_rect = target;
         self.update_volume_keys();
+        self.sync_visual_visibility();
         Ok(())
     }
 
@@ -643,6 +674,11 @@ impl App {
 
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
+        if self.pill_hidden() {
+            self.hits.clear();
+            self.update_tick();
+            return;
+        }
         let theme = self.cfg.current.active_theme().clone();
         let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
         // Draw inside the body: a hanging notch's shoulders take the outer columns.
@@ -717,7 +753,7 @@ impl App {
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
             }
-            if self.size == SizeClass::Idle {
+            if self.size == SizeClass::Idle && !self.pill_hidden() {
                 let counting = self.panels.iter().any(|p| p.countdown().is_some());
                 SetTimer(Some(self.hwnd()), TIMER_IDLE, if counting { COUNTDOWN_MS } else { delay_now() }, None);
             } else {
@@ -729,7 +765,10 @@ impl App {
     /// Equaliser bars on the closed pill while something plays.
     fn update_bars(&mut self) {
         let live = self.panels.iter().find_map(|p| p.live());
-        let show = self.size == SizeClass::Collapsed && !self.paused && self.presence != Presence::Hidden;
+        let show = self.size == SizeClass::Collapsed
+            && !self.paused
+            && self.presence != Presence::Hidden
+            && self.cfg.current.island.show_pill;
         let place = match (show, live) {
             (true, Some(l)) => {
                 let (w, h) = island_size_dip(&self.cfg.current.island, SizeClass::Collapsed);
@@ -768,6 +807,28 @@ impl App {
         }
     }
 
+
+    /// 上端ホイール。開いていなければ下で開き、開いていれば上で閉じる。
+    /// presence で隠れている間とポーズ中は開かない。
+    fn on_top_edge_wheel(&mut self, dir: WheelDir) {
+        if self.paused || self.presence == Presence::Hidden {
+            return;
+        }
+        match dir {
+            WheelDir::Down if self.size != SizeClass::Expanded => self.expand(),
+            WheelDir::Up if self.size == SizeClass::Expanded => self.collapse(),
+            _ => {}
+        }
+    }
+
+    /// Ctrl+Alt+S。ピルを隠していても開ける。
+    fn toggle_island(&mut self) {
+        if self.size == SizeClass::Expanded {
+            self.collapse();
+        } else {
+            self.expand();
+        }
+    }
     fn expand(&mut self) {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
@@ -880,6 +941,7 @@ impl App {
         }
         match e {
             AppEvent::ConfigChanged => self.reload_config(),
+            AppEvent::TopEdgeWheel(dir) => self.on_top_edge_wheel(dir),
             AppEvent::Run(cmd) => self.run_tray(cmd),
             AppEvent::CloseIsland => self.collapse(),
             AppEvent::Tool(n) => {
@@ -953,11 +1015,17 @@ impl App {
             return;
         }
         self.config_text = text;
+        let old_show_pill = self.cfg.current.island.show_pill;
         if let Err(e) = self.cfg.reload(&self.config_text) {
             self.on_event(AppEvent::ConfigError(e));
             return;
         }
+        let show_pill_changed = old_show_pill != self.cfg.current.island.show_pill;
         self.apply_config();
+        if show_pill_changed {
+            // ピルの表示切替では、ライブのバーも出し入れする。
+            self.update_bars();
+        }
         self.apply_autostart();
     }
 
@@ -1016,7 +1084,7 @@ impl App {
     fn apply_visibility(&mut self) {
         let show = !self.paused && self.presence != Presence::Hidden;
         self.update_volume_keys();
-        let _ = self.visual.set_visible(show);
+        self.sync_visual_visibility();
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
@@ -1108,7 +1176,8 @@ impl App {
         if self.dragging.is_some() || self.pressed_in || self.picker.is_some() {
             return;
         }
-        let inside = self.hot_zone().contains(pt.x, pt.y);
+        let pill_hidden = self.pill_hidden();
+        let inside = !pill_hidden && self.hot_zone().contains(pt.x, pt.y);
         let now = unsafe { GetTickCount64() };
         let delay = self.cfg.current.island.hover_delay_ms;
         if self.size == SizeClass::Expanded {
@@ -1121,9 +1190,13 @@ impl App {
             }
             return;
         }
-        if self.dwell.update(inside, now, delay) {
+        if !pill_hidden && self.dwell.update(inside, now, delay) {
             self.expand();
             return;
+        }
+        if pill_hidden {
+            // 隠れている間は滞留状態を残さない。
+            let _ = self.dwell.update(false, now, delay);
         }
         if !self.waiting.is_empty() {
             self.show_waiting();
@@ -1236,6 +1309,10 @@ impl App {
     }
 
     fn cursor_inside(&self) -> bool {
+        // ピルを隠している間は、見えない場所へポインターが来ても開かない。
+        if self.pill_hidden() {
+            return false;
+        }
         let mut pt = POINT::default();
         unsafe { GetCursorPos(&mut pt).is_ok() && self.hot_zone().contains(pt.x, pt.y) }
     }
@@ -1361,6 +1438,7 @@ impl App {
             WM_HOTKEY => {
                 match Job::from_id(wparam.0) {
                     Some(Job::Screenshot) => self.take_shot(false),
+                    Some(Job::ToggleIsland) => self.toggle_island(),
                     _ => {}
                 }
                 Some(LRESULT(0))

@@ -133,6 +133,8 @@ pub struct IslandCfg {
     /// How long the pointer must rest on the closed island before it opens.
     pub hover_delay_ms: u32,
     pub hide_in_fullscreen: bool,
+    /// 上端のピルを表示する。false でも上端ホイールと Ctrl+Alt+S で開ける。
+    pub show_pill: bool,
     pub dodge: Dodge,
     pub idle: Idle,
     pub slim_w: f32,
@@ -153,6 +155,7 @@ impl Default for IslandCfg {
             collapse_delay_ms: 350,
             hover_delay_ms: 250,
             hide_in_fullscreen: true,
+            show_pill: true,
             dodge: Dodge::Slim,
             idle: Idle::Clock,
             slim_w: 120.0,
@@ -571,6 +574,12 @@ mod tests {
         assert_eq!((i.slim_w, i.slim_h), (120.0, 6.0));
         assert_eq!(parse("[island]
 dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
+    }
+
+    #[test]
+    fn the_pill_is_shown_by_default_and_can_be_hidden() {
+        assert!(parse("").unwrap().island.show_pill);
+        assert!(!parse("[island]\nshow_pill = false").unwrap().island.show_pill);
     }
 
     #[test]

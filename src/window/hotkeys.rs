@@ -14,9 +14,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Job {
     Screenshot = 1,
+    /// ピルの表示に関係なく、ポケットを開閉する。
+    ToggleIsland = 2,
 }
 
-pub const JOBS: [Job; 1] = [Job::Screenshot];
+pub const JOBS: [Job; 2] = [Job::Screenshot, Job::ToggleIsland];
 
 impl Job {
     pub fn from_id(id: usize) -> Option<Job> {
