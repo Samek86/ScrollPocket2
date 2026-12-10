@@ -64,7 +64,7 @@ pub fn ui_thread() -> Result<DispatcherQueueController> {
 }
 
 fn run() -> Result<()> {
-    // `pixelperch.exe --settings` opens the Settings window.
+    // `scrollpocket2.exe --settings` opens the Settings window.
     let args: Vec<String> = std::env::args().collect();
     // Installing, updating, removing.
     let exe = std::env::current_exe().unwrap_or_default();
@@ -73,7 +73,7 @@ fn run() -> Result<()> {
     }
     let settings = args.iter().any(|a| a == "--settings");
     unsafe {
-        let mutex = CreateMutexW(None, true, w!("Local\\PixelPerch.Personal.SingleInstance"))?;
+        let mutex = CreateMutexW(None, true, w!("Local\\ScrollPocket2.Personal.SingleInstance"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(existing) = FindWindowW(window::overlay::CLASS_NAME, None) {
                 let _ = PostMessageW(Some(existing), events::WM_APP_SHOW, WPARAM(settings as usize), LPARAM(0));
