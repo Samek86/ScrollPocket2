@@ -1,7 +1,7 @@
 //! What the Settings window shows: pages of rows, each bound to one config
 //! key. Pure data plus the small maths the window needs.
 
-use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
+use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, Shape, SortBy, with_panel};
 use crate::layout::OPEN_WIDTH_MIN;
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
@@ -17,7 +17,7 @@ pub enum Control {
     Toggle { table: &'static str, key: &'static str, get: fn(&Config) -> bool },
     Choice { table: &'static str, key: &'static str, options: &'static [(&'static str, &'static str)], get: fn(&Config) -> &'static str },
     Slider { table: &'static str, key: &'static str, min: f32, max: f32, step: f32, unit: &'static str, get: fn(&Config) -> f32 },
-    /// One tab on or off (the top-level `panels` list).
+    /// 1枚のタブの表示切り替えと並べ替え（トップレベルの `tabs`）。
     Panel(&'static str),
     /// Theme cards with colour swatches (top-level `theme`).
     Themes,
@@ -56,7 +56,30 @@ fn slider(table: &'static str, key: &'static str, min: f32, max: f32, step: f32,
     Control::Slider { table, key, min, max, step, unit, get }
 }
 
+/// 設定の `tabs` を先頭に、非表示タブを既定順で後に並べた行。
+fn tab_rows(cfg: &Config) -> Vec<Row> {
+    let mut names: Vec<&'static str> = crate::panels::tab_order(&cfg.tabs)
+        .into_iter()
+        .map(|id| id.config_name())
+        .collect();
+    for id in crate::panels::ALL {
+        let name = id.config_name();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+        .into_iter()
+        .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title_ja(), "", Control::Panel(id.config_name()))))
+        .collect()
+}
+
 pub fn pages() -> Vec<Page> {
+    pages_for(&Config::default())
+}
+
+/// `cfg` のタブ構成を反映した設定ページ。
+pub fn pages_for(cfg: &Config) -> Vec<Page> {
     vec![
         Page {
             title: "General",
@@ -153,9 +176,8 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: "Tabs",
             glyph: '\u{E8A9}',
-            rows: PANELS
-                .iter()
-                .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title(), "", Control::Panel(name))))
+            rows: tab_rows(cfg)
+                .into_iter()
                 .chain([
                     row(
                         "Screenshot key",
@@ -223,10 +245,24 @@ pub fn pages() -> Vec<Page> {
     ]
 }
 
-/// The `panels` list after switching `name` on or off; switched-on tabs go
-/// back to their usual place relative to the others.
+/// `tabs` のリストで `name` をオン／オフする。オンに戻すときは
+/// 既定順での前後のタブを目印に、以前の場所へ入れる。
 pub fn toggle_panel(current: &[String], name: &str, on: bool) -> Vec<String> {
     if on { with_panel(current, name) } else { current.iter().filter(|p| p.as_str() != name).cloned().collect() }
+}
+
+/// `tabs` の並びで `name` を `delta` だけ上下へ動かす。端では変えない。
+pub fn move_tab(current: &[String], name: &str, delta: isize) -> Vec<String> {
+    let mut out = current.to_vec();
+    let Some(from) = out.iter().position(|tab| tab == name) else {
+        return out;
+    };
+    let to = from as isize + delta;
+    if to < 0 || to >= out.len() as isize {
+        return out;
+    }
+    out.swap(from, to as usize);
+    out
 }
 
 /// The slider value under `frac` (0..=1 along the track), snapped to `step`.
@@ -249,6 +285,7 @@ pub fn is_glass(b: Backdrop) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::PANELS;
     use crate::settings::edit::{set_value, toml_string};
 
     #[test]
@@ -282,6 +319,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tabs_page_uses_configured_order_then_hidden_tabs() {
+        let mut c = Config::default();
+        c.tabs = ["clipboard", "calendar"].map(String::from).to_vec();
+        let pages = pages_for(&c);
+        let tabs = pages.iter().find(|p| p.title == "Tabs").unwrap();
+        let names: Vec<&str> = tabs
+            .rows
+            .iter()
+            .take(PANELS.len())
+            .map(|r| match &r.control {
+                Control::Panel(name) => *name,
+                _ => panic!("tab row expected"),
+            })
+            .collect();
+        assert_eq!(names, ["clipboard", "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "notifications", "controls"]);
+        assert_eq!(tabs.rows[0].label, "クリップボード");
+    }
+
+    #[test]
+    fn tabs_move_up_and_down_without_leaving_the_list() {
+        let cur = ["calendar", "notes", "clipboard"].map(String::from);
+        assert_eq!(move_tab(&cur, "notes", -1), ["notes", "calendar", "clipboard"]);
+        assert_eq!(move_tab(&cur, "notes", 1), ["calendar", "clipboard", "notes"]);
+        assert_eq!(move_tab(&cur, "calendar", -1), cur);
+        assert_eq!(move_tab(&cur, "clipboard", 1), cur);
+        assert_eq!(move_tab(&cur, "bogus", 1), cur);
     }
 
     #[test]

@@ -530,7 +530,7 @@ pub mod shot {
 
     /// One of several of the same tab, for scripts/film.py.
     pub fn tab_as(name: &str, id: PanelId, f: impl FnOnce(&mut Painter, RectF, &mut Vec<HitRegion>)) {
-        let order = crate::panels::panel_order(&crate::config::Config::default().panels);
+        let order = crate::panels::tab_order(&crate::config::Config::default().tabs);
         let island = crate::config::IslandCfg::default();
         let shoulders = 2.0 * crate::layout::shoulder_dip(&island, crate::layout::SizeClass::Expanded);
         let w = std::env::var("NP_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(island.expanded_w) - shoulders;

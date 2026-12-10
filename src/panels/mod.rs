@@ -23,6 +23,39 @@ pub enum PanelId {
     Controls,
 }
 
+/// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
+pub const ALL: [PanelId; 9] = [
+    PanelId::Calendar,
+    PanelId::Notes,
+    PanelId::Widgets,
+    PanelId::Tools,
+    PanelId::Shelf,
+    PanelId::TaskMgr,
+    PanelId::Clipboard,
+    PanelId::Notifications,
+    PanelId::Controls,
+];
+
+/// 現在のタブを、設定順の次（または前）へ進める。非表示のタブは飛ばす。
+pub fn step_tab(order: &[PanelId], current: PanelId, forward: bool) -> Option<PanelId> {
+    if order.is_empty() {
+        return None;
+    }
+    let at = order.iter().position(|id| *id == current);
+    let next = match (at, forward) {
+        (Some(i), true) => (i + 1) % order.len(),
+        (Some(i), false) => (i + order.len() - 1) % order.len(),
+        (None, true) => 0,
+        (None, false) => order.len() - 1,
+    };
+    Some(order[next])
+}
+
+/// 設定後の先頭タブ。
+pub fn first_tab(order: &[PanelId]) -> Option<PanelId> {
+    order.first().copied()
+}
+
 impl PanelId {
     pub fn config_name(self) -> &'static str {
         match self {
@@ -67,6 +100,21 @@ impl PanelId {
         }
     }
 
+    /// 設定画面に出す日本語名。
+    pub fn title_ja(self) -> &'static str {
+        match self {
+            PanelId::Calendar => "カレンダー",
+            PanelId::Notes => "メモ",
+            PanelId::Widgets => "ウィジェット",
+            PanelId::Tools => "ツール",
+            PanelId::Shelf => "ファイルシェルフ",
+            PanelId::TaskMgr => "タスクマネージャー",
+            PanelId::Clipboard => "クリップボード",
+            PanelId::Notifications => "通知",
+            PanelId::Controls => "クイック設定",
+        }
+    }
+
     /// Segoe Fluent Icons glyph for the tab.
     pub fn glyph(self) -> char {
         match self {
@@ -92,6 +140,12 @@ pub fn panel_order(names: &[String]) -> Vec<PanelId> {
         }
     }
     out
+}
+
+/// `tabs` の設定順。未知の名前と重複を除き、空になったら全タブの既定順に戻す。
+pub fn tab_order(names: &[String]) -> Vec<PanelId> {
+    let order = panel_order(names);
+    if order.is_empty() { ALL.to_vec() } else { order }
 }
 
 /// What a panel may use while handling input or events.
@@ -180,6 +234,23 @@ mod tests {
     fn panel_order_keeps_config_order_drops_unknown_and_dupes() {
         let names = ["clipboard", "bogus", "calendar", "clipboard"].map(String::from);
         assert_eq!(panel_order(&names), [PanelId::Clipboard, PanelId::Calendar]);
+    }
+
+    #[test]
+    fn tab_order_falls_back_to_every_tab_when_empty_or_unknown() {
+        assert_eq!(tab_order(&[]), ALL);
+        assert_eq!(tab_order(&["bogus".into()]), ALL);
+        assert_eq!(tab_order(&["notes".into(), "bogus".into(), "notes".into()]), [PanelId::Notes]);
+    }
+
+    #[test]
+    fn keyboard_tab_switching_skips_hidden_tabs() {
+        let order = [PanelId::Clipboard, PanelId::Calendar];
+        assert_eq!(step_tab(&order, PanelId::Clipboard, true), Some(PanelId::Calendar));
+        assert_eq!(step_tab(&order, PanelId::Clipboard, false), Some(PanelId::Calendar));
+        assert_eq!(step_tab(&order, PanelId::Notes, true), Some(PanelId::Clipboard));
+        assert_eq!(step_tab(&order, PanelId::Notes, false), Some(PanelId::Calendar));
+        assert_eq!(first_tab(&order), Some(PanelId::Clipboard));
     }
 
     #[test]

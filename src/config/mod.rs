@@ -214,6 +214,19 @@ pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
     out
 }
 
+/// `tabs` の値を正規化する。名前は `PanelId::config_name` にそろえ、
+/// 未知の名前と重複（先頭だけ残す）を除く。空なら全タブの既定順に戻す。
+pub fn normalize_tabs(names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in names.iter().filter_map(|name| crate::panels::PanelId::from_config_name(name)) {
+        let name = id.config_name();
+        if !out.iter().any(|existing| existing == name) {
+            out.push(name.to_string());
+        }
+    }
+    if out.is_empty() { PANELS.map(String::from).to_vec() } else { out }
+}
+
 /// In the order Settings shows them.
 fn builtin_themes() -> [(&'static str, Theme); 9] {
     let solid = |tint| Theme { backdrop: Backdrop::Solid, tint, ..Theme::default() };
@@ -384,6 +397,9 @@ pub struct Config {
     /// `PANELS_VERSION` when `panels` was written: tabs that came later are
     /// added to it, those left out on purpose aren't.
     pub panels_version: u32,
+    /// タブバーに出すタブを表示順に並べる。未設定・空なら全タブ。
+    /// 例: `tabs = ["calendar", "notes", "clipboard"]`
+    pub tabs: Vec<String>,
     pub popups: PopupsCfg,
     pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
@@ -403,6 +419,8 @@ impl Default for Config {
             themes: BTreeMap::new(),
             panels: PANELS.map(String::from).to_vec(),
             panels_version: 0,
+            // 未設定時は全タブを表示する。
+            tabs: PANELS.map(String::from).to_vec(),
             popups: PopupsCfg::default(),
             calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
@@ -475,6 +493,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1),
         message: e.message().to_string(),
     })?;
+    cfg.tabs = normalize_tabs(&cfg.tabs);
     cfg.add_builtin_themes();
     cfg.add_later_panels();
     Ok(cfg)
@@ -523,6 +542,27 @@ mod tests {
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
     }
+
+    #[test]
+    fn tabs_default_to_all_panels() {
+        let c = parse("").unwrap();
+        assert_eq!(c.tabs, PANELS);
+        assert_eq!(c.tabs, Config::default().tabs);
+    }
+
+    #[test]
+    fn tabs_keep_order_and_drop_unknown_names_and_duplicates() {
+        let c = parse("tabs = [\"clipboard\", \"bogus\", \"calendar\", \"clipboard\", \"NOTES\"]").unwrap();
+        assert_eq!(c.tabs, ["clipboard", "calendar", "notes"]);
+    }
+
+    #[test]
+    fn empty_tabs_fall_back_to_all_panels() {
+        assert_eq!(parse("tabs = []").unwrap().tabs, PANELS);
+        // 未知の名前だけでも、表示できるタブが無いので既定に戻す。
+        assert_eq!(parse("tabs = [\"bogus\", \"unknown\"]").unwrap().tabs, PANELS);
+    }
+
 
     #[test]
     fn new_tabs_join_an_older_list_once() {
