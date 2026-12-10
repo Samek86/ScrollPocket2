@@ -9,6 +9,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+use crate::window::mousehook::WheelDir;
+
 /// Posted to the overlay window when events are waiting in the channel.
 pub const WM_APP_EVENT: u32 = WM_APP + 1;
 /// Posted by a second instance to ask the running one to show itself.
@@ -34,6 +36,8 @@ pub enum AppEvent {
     ShowRequested,
     /// config.toml failed to parse; the last good config stays active.
     ConfigError(crate::config::ConfigError),
+    /// 上端でのホイール。ピルを隠していても開閉に使う。
+    TopEdgeWheel(WheelDir),
     /// Master volume changed (0..=1).
     Volume { level: f32, muted: bool },
     MicMuted(bool),

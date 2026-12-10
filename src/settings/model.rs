@@ -78,6 +78,7 @@ pub fn pages() -> Vec<Page> {
                     },
                 ),
                 row("Hide in fullscreen", "Games and videos get the whole screen", toggle("island", "hide_in_fullscreen", |c| c.island.hide_in_fullscreen)),
+                row("上端のピルを表示", "非表示でも上端ホイールと Ctrl+Alt+S で開けます", toggle("island", "show_pill", |c| c.island.show_pill)),
                 row(
                     "Over maximised windows",
                     "Shrink to a thin line so it never covers tabs",
