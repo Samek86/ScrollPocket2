@@ -13,6 +13,7 @@ mod config;
 mod events;
 mod kept;
 mod layout;
+mod i18n;
 mod log;
 mod monitors;
 mod net;

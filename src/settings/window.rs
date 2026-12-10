@@ -32,8 +32,9 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
-use super::model::{Control, Page, Row, move_tab, pages_for, slider_toml, slider_value, toggle_panel};
+use super::model::{Control, Page, PageId, Row, move_tab, pages_for, slider_toml, slider_value, toggle_panel};
 use crate::config::{self, Config, Rgba, Theme};
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
@@ -372,7 +373,7 @@ impl Win {
         let title = TextStyle { size: 17.0, weight: 700, color: WHITE, ..TextStyle::default() };
         p.text("ScrollPocket2", RectF { x: 66.0, y: 24.0, w: 150.0, h: 24.0 }, &title);
         let sub = TextStyle { size: 11.5, color: faint(0x88), ..TextStyle::default() };
-        p.text("Settings", RectF { x: 66.0, y: 45.0, w: 150.0, h: 16.0 }, &sub);
+        p.text(i18n::text_in(self.cfg.language, key::SETTINGS_TITLE), RectF { x: 66.0, y: 45.0, w: 150.0, h: 16.0 }, &sub);
         for (i, page) in self.pages.iter().enumerate() {
             let r = RectF { x: 12.0, y: 84.0 + i as f32 * 40.0, w: SIDEBAR_W - 24.0, h: 36.0 };
             let on = i == self.page;
@@ -394,7 +395,7 @@ impl Win {
     /// Keeps the page's scroll within its content.
     fn clamp_scroll(&mut self) {
         let page = &self.pages[self.page];
-        let preview = if page.title == "Appearance" { 130.0 } else { 0.0 };
+        let preview = if page.id == PageId::Appearance { 130.0 } else { 0.0 };
         let total: f32 = page.rows.iter().map(|r| self.row_height(r) + ROW_GAP).sum::<f32>() + preview;
         let view_h = self.size.1 - TOP;
         self.scroll = self.scroll.clamp(0.0, (total - view_h + 20.0).max(0.0));
@@ -407,7 +408,7 @@ impl Win {
         let view = RectF { x: area.x, y: TOP, w: area.w, h: area.h - TOP };
         let x = area.x + PAD;
         let w = area.w - 2.0 * PAD;
-        let preview = page.title == "Appearance";
+        let preview = page.id == PageId::Appearance;
         p.push_clip(view);
         let mut y = TOP - self.scroll;
         if preview {
@@ -473,8 +474,10 @@ impl Win {
                 let can_down = at.is_some_and(|i| i < last);
                 let down_x = right - 42.0 - 8.0 - TAB_BUTTON_W;
                 let up_x = down_x - 8.0 - TAB_BUTTON_W;
-                let up = order_button(p, up_x, cy, "上へ", can_up);
-                let down = order_button(p, down_x, cy, "下へ", can_down);
+                let up_label = i18n::text_in(self.cfg.language, key::UP);
+                let down_label = i18n::text_in(self.cfg.language, key::DOWN);
+                let up = order_button(p, up_x, cy, up_label, can_up);
+                let down = order_button(p, down_x, cy, down_label, can_down);
                 if can_up {
                     hits.push((up, Hit::MoveTab(name, -1)));
                 }
@@ -661,6 +664,7 @@ impl Win {
         match super::edit::save_keys(table, keys) {
             Ok(c) => {
                 self.cfg = c;
+                i18n::set_language(self.cfg.language);
                 self.pages = pages_for(&self.cfg);
             }
             Err(e) => log::debug(&format!("settings: {e}")),
@@ -788,7 +792,9 @@ fn capitalise(s: &str) -> String {
 
 fn read_config() -> Config {
     let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
-    config::parse(&text).unwrap_or_default()
+    let cfg = config::parse(&text).unwrap_or_default();
+    i18n::set_language(cfg.language);
+    cfg
 }
 
 fn shell_open(path: &str) {

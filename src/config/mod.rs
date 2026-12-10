@@ -11,6 +11,7 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer};
 
+pub use crate::i18n::Language;
 pub use crate::storage::{cache_dir, config_path, data_dir};
 
 use crate::window::hotkeys::Hotkey;
@@ -392,6 +393,8 @@ impl Default for ScreenshotsCfg {
 pub struct Config {
     pub general: General,
     pub island: IslandCfg,
+    /// UI の表示言語。未知の値は日本語として読む。
+    pub language: Language,
     pub theme: String,
     pub themes: BTreeMap<String, Theme>,
     pub panels: Vec<String>,
@@ -416,6 +419,7 @@ impl Default for Config {
         let mut c = Self {
             general: General::default(),
             island: IslandCfg::default(),
+            language: Language::Ja,
             theme: "glass".into(),
             themes: BTreeMap::new(),
             panels: PANELS.map(String::from).to_vec(),
@@ -618,5 +622,21 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     fn unknown_theme_name_falls_back_to_glass() {
         let c = parse("theme=\"nope\"").unwrap();
         assert_eq!(c.active_theme().backdrop, Backdrop::Glass);
+    }
+
+    #[test]
+    fn language_defaults_to_japanese_and_can_be_changed() {
+        assert_eq!(parse("").unwrap().language, Language::Ja);
+        assert_eq!(parse("language = \"en\"").unwrap().language, Language::En);
+        assert_eq!(parse("language = \"ko\"").unwrap().language, Language::Ko);
+        assert_eq!(parse("language = \"ja\"").unwrap().language, Language::Ja);
+    }
+
+    #[test]
+    fn unknown_language_falls_back_to_japanese() {
+        for code in ["fr", "EN", "", "ja-JP"] {
+            let text = format!("language = \"{code}\"");
+            assert_eq!(parse(&text).unwrap().language, Language::Ja, "{code}");
+        }
     }
 }

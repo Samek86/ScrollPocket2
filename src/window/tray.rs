@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR};
 
 use crate::events::WM_APP_TRAY;
+use crate::i18n::{self, Language, key};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrayCommand {
@@ -29,12 +30,24 @@ const ID_UPDATE: u32 = 6;
 /// A separator line in `menu_items`.
 const SEPARATOR: u32 = 0;
 
-/// The menu's entries, top to bottom: (command id, label); id 0 is a
-/// separator. "Install update" appears only when there is one.
+/// 現在の言語でのメニュー項目。
 pub fn menu_items(paused: bool, update: bool) -> Vec<(u32, &'static str)> {
-    let mut items = if update { vec![(ID_UPDATE, "Install update"), (SEPARATOR, "")] } else { Vec::new() };
-    items.extend([(ID_SETTINGS, "Settings"), (ID_PAUSE, if paused { "Show notch" } else { "Pause notch" })]);
-    items.extend([(SEPARATOR, ""), (ID_RESTART, "Restart"), (ID_QUIT, "Quit")]);
+    menu_items_for(i18n::language(), paused, update)
+}
+
+/// `language` でのメニュー項目。id 0 は区切り線。
+pub fn menu_items_for(language: Language, paused: bool, update: bool) -> Vec<(u32, &'static str)> {
+    let label = |key| i18n::text_in(language, key);
+    let mut items = if update { vec![(ID_UPDATE, label(key::TRAY_INSTALL_UPDATE)), (SEPARATOR, "")] } else { Vec::new() };
+    items.extend([
+        (ID_SETTINGS, label(key::TRAY_SETTINGS)),
+        (ID_PAUSE, label(if paused { key::TRAY_SHOW_NOTCH } else { key::TRAY_PAUSE_NOTCH })),
+    ]);
+    items.extend([
+        (SEPARATOR, ""),
+        (ID_RESTART, label(key::TRAY_RESTART)),
+        (ID_QUIT, label(key::TRAY_QUIT)),
+    ]);
     items
 }
 
@@ -122,8 +135,16 @@ mod tests {
 
     #[test]
     fn app_menu_has_the_notch_and_update_entries() {
-        assert!(menu_items(true, false).iter().any(|(_, s)| *s == "Show notch"));
-        let has = |update| menu_items(false, update).iter().any(|(_, s)| *s == "Install update");
-        assert!(has(true) && !has(false));
+        let en = menu_items_for(Language::En, true, false);
+        assert!(en.iter().any(|(_, s)| *s == "Show notch"));
+        let has = |items: &[(u32, &'static str)]| items.iter().any(|(_, s)| *s == "Install update");
+        assert!(has(&menu_items_for(Language::En, false, true)));
+        assert!(!has(&menu_items_for(Language::En, false, false)));
+    }
+
+    #[test]
+    fn the_menu_is_translated() {
+        assert!(menu_items_for(Language::Ja, false, false).iter().any(|(_, s)| *s == "設定"));
+        assert!(menu_items_for(Language::Ko, true, false).iter().any(|(_, s)| *s == "노치 표시"));
     }
 }
