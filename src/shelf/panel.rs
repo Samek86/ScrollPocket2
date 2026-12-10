@@ -8,14 +8,13 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
 
-use super::{Item, News, Shelf, look, same, with, without_moved};
+use super::{Item, News, Shelf, look, same, show_in_folder, with, without_moved};
 use crate::clipboard::dragout::{self, DragPayload};
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::image::upload_pbgra;
-use crate::search::shell::show_in_folder;
 use crate::tools::panel::fitted;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};

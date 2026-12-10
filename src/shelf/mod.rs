@@ -10,7 +10,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::UI::Shell::{
+    IShellItem, SHCreateItemFromParsingName, SHGetIDListFromObject, SHOpenFolderAndSelectItems,
+};
+use windows::core::{HSTRING, Result};
 
 use crate::events::{AppEvent, EventSender};
 use crate::log;
@@ -158,5 +162,21 @@ mod tests {
     fn names_are_the_last_part() {
         let name = |p: &str| Item { path: p.into(), out: false }.name();
         assert_eq!((name("D:/x/holiday.png").as_str(), name("D:/").as_str()), ("holiday.png", "D:/"));
+    }
+}
+
+/// Opens the folder `path` is in, with it selected.
+pub fn show_in_folder(path: &str) {
+    let shown = || -> Result<()> {
+        unsafe {
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
+            let list = SHGetIDListFromObject(&item)?;
+            let done = SHOpenFolderAndSelectItems(list, None, 0);
+            CoTaskMemFree(Some(list as *const _));
+            done
+        }
+    };
+    if let Err(e) = shown() {
+        log::debug(&format!("showing a file in its folder failed: {e}"));
     }
 }

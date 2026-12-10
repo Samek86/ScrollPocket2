@@ -191,8 +191,8 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 11] = [
-    "music", "search", "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "clipboard", "notifications", "controls",
+pub const PANELS: [&str; 9] = [
+    "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "clipboard", "notifications", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
@@ -255,14 +255,6 @@ impl Default for PopupsCfg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub struct MusicCfg {
-    /// Synced lyrics from LRCLIB. The only network feature; off by default.
-    pub lyrics: bool,
-    /// The island takes on the music's colour while it plays.
-    pub tint: bool,
-}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -529,18 +521,6 @@ impl Default for PreviewCfg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SearchCfg {
-    /// Opens the Search tab from any app.
-    pub key: Hotkey,
-}
-
-impl Default for SearchCfg {
-    fn default() -> Self {
-        Self { key: Hotkey::parse("alt+space").unwrap_or_default() }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -569,14 +549,12 @@ pub struct Config {
     /// added to it, those left out on purpose aren't.
     pub panels_version: u32,
     pub popups: PopupsCfg,
-    pub music: MusicCfg,
     pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
     pub notifications: NotificationsCfg,
     pub taskmgr: TaskMgrCfg,
     pub taskbar: TaskbarCfg,
     pub widgets: WidgetsCfg,
-    pub search: SearchCfg,
     pub preview: PreviewCfg,
     pub screenshots: ScreenshotsCfg,
 }
@@ -591,14 +569,12 @@ impl Default for Config {
             panels: PANELS.map(String::from).to_vec(),
             panels_version: 0,
             popups: PopupsCfg::default(),
-            music: MusicCfg::default(),
             calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
             notifications: NotificationsCfg::default(),
             taskmgr: TaskMgrCfg::default(),
             taskbar: TaskbarCfg::default(),
             widgets: WidgetsCfg::default(),
-            search: SearchCfg::default(),
             preview: PreviewCfg::default(),
             screenshots: ScreenshotsCfg::default(),
         };
@@ -738,13 +714,6 @@ mod tests {
         assert_eq!(parse("[taskbar]\nedge = \"left\"\n").unwrap().taskbar.edge, BarEdge::Left);
     }
 
-    #[test]
-    fn the_music_colour_on_the_island_is_off_until_chosen() {
-        assert!(!MusicCfg::default().tint);
-        assert!(parse("[music]
-tint = true
-").unwrap().music.tint);
-    }
 
     #[test]
     fn the_docks_speed_and_show_desktop_are_read() {
@@ -776,7 +745,6 @@ speed = \"quick\"
         let c = parse("").unwrap();
         assert_eq!(c.panels, PANELS);
         assert_eq!(c.theme, "glass");
-        assert!(!c.music.lyrics);
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
@@ -786,8 +754,8 @@ speed = \"quick\"
     fn new_tabs_join_an_older_list_once() {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "notes", "shelf", "clipboard"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "notes", "tools", "shelf"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "tools"]);
+        assert_eq!(panels("panels = [\"calendar\", \"tools\"]"), ["calendar", "notes", "tools", "shelf"]);
+        assert_eq!(panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"), ["calendar", "tools"]);
     }
 
     #[test]

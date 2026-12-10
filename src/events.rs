@@ -48,10 +48,6 @@ pub enum AppEvent {
     BluetoothConnected { name: String, battery: Option<u8> },
     /// The default audio device changed; re-bind volume watchers.
     AudioDeviceChanged,
-    /// The media session to show changed (None: nothing is playing anywhere).
-    Media(Option<crate::music::MediaSnapshot>),
-    /// Lyrics for (title, artist); empty when none were found.
-    Lyrics { key: (String, String), lines: Vec<crate::music::lyrics::LyricLine> },
     /// The weather at `place` (as the user typed it), or why there is none.
     Weather { place: String, answer: Result<crate::widgets::weather::Report, crate::widgets::weather::Trouble> },
     /// The wait for this run of the timer is over.
@@ -76,8 +72,6 @@ pub enum AppEvent {
     Run(crate::window::tray::TrayCommand),
     /// The dock's battery was clicked: open the notch's Quick Controls.
     OpenControls,
-    /// Found by the Search tab's background threads.
-    Search(crate::search::News),
     /// A file was loaded for the preview.
     Preview(crate::preview::News),
     /// For the Tools tab.

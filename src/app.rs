@@ -28,7 +28,6 @@ use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_r
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
 
-use crate::music::panel::MusicPanel;
 use crate::panels::{Ctx, Panel, PanelId, panel_order};
 use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
@@ -38,7 +37,6 @@ use crate::preview::{Preview, Signal};
 use crate::presence::{HoverDwell, Presence, hover_zone, presence, rest_size};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
-use crate::search::panel::SearchAction;
 use crate::taskbar::{self, clock};
 use crate::tools::{self, News, capture, picker::{self, Picked, Picker}};
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
@@ -104,8 +102,6 @@ pub struct App {
     rx: Receiver<AppEvent>,
     dev: RenderDevice,
     visual: IslandVisual,
-    /// The music's colour the island is tinted with, while it plays.
-    tinted: Option<crate::config::Rgba>,
     text: TextCache,
     monitor: MonitorInfo,
     monitor_count: usize,
@@ -153,8 +149,6 @@ pub struct App {
     picker: Option<Picker>,
     /// The screenshot waiting for the island to close is of the whole screen.
     shot_whole: bool,
-    /// The calendar was opened for want of music, not picked.
-    stood_in: bool,
     tray: Tray,
     taskbar_created: u32,
     /// Single-instance mutex; released early on Restart.
@@ -164,7 +158,7 @@ pub struct App {
 /// Corner radius (px), whether the top is flush with the screen edge, and
 /// shoulder width (px) for a state.
 /// Whether an event that changed the panels needs the island redrawn. The slim
-/// line only shows the music colour, so it redraws just when that changes.
+/// line only shows the live colour, so it redraws just when that changes.
 fn needs_redraw(size: SizeClass, changed: bool, before: Option<crate::config::Rgba>, after: Option<crate::config::Rgba>) -> bool {
     changed && (size != SizeClass::Slim || before != after)
 }
@@ -195,12 +189,10 @@ fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Op
 
 fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
     match id {
-        PanelId::Music => Box::new(MusicPanel::new(tx.clone())),
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
-        PanelId::Search => Box::new(crate::search::panel::SearchPanel::new()),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
@@ -211,7 +203,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
 
 fn panel_ids(cfg: &Config) -> Vec<PanelId> {
     let order = panel_order(&cfg.panels);
-    if order.is_empty() { vec![PanelId::Music] } else { order }
+    if order.is_empty() { vec![PanelId::Calendar] } else { order }
 }
 
 /// Builds panels in config order, reusing existing ones (they keep their
@@ -254,7 +246,6 @@ impl App {
             rx,
             dev,
             visual,
-            tinted: None,
             text: TextCache::default(),
             monitor,
             monitor_count: monitors::enumerate().len(),
@@ -288,7 +279,6 @@ impl App {
             preview: None,
             picker: None,
             shot_whole: false,
-            stood_in: false,
             tray,
             taskbar_created,
             mutex,
@@ -380,7 +370,6 @@ impl App {
         for job in JOBS {
             let has = |id| self.panels.iter().any(|p| p.id() == id);
             let key = match job {
-                Job::Search if has(PanelId::Search) => self.cfg.current.search.key,
                 Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
                 _ => Default::default(),
             };
@@ -403,17 +392,6 @@ impl App {
         }
     }
 
-    /// The search key: opens the Search tab ready to type, or closes it.
-    fn toggle_search(&mut self) {
-        let Some(idx) = self.panels.iter().position(|p| p.id() == PanelId::Search) else { return };
-        if self.size == SizeClass::Expanded && self.active == idx && self.panels[idx].holds_open() {
-            self.collapse();
-            return;
-        }
-        if self.show_tab(PanelId::Search) {
-            self.panel_action(&Action::Search(SearchAction::Focus));
-        }
-    }
 
     /// The screenshot key, or the Tools tab once the island has closed.
     fn take_shot(&mut self, whole: bool) {
@@ -497,7 +475,6 @@ impl App {
         } else if let Some(idx) = self.panels.iter().position(|p| p.id() == id) {
             // Straight onto the tab (expanding opens it).
             self.active = idx;
-            self.stood_in = false;
             self.expand();
         }
         self.size == SizeClass::Expanded && self.panels[self.active].id() == id
@@ -591,7 +568,7 @@ impl App {
         rest_size(self.presence, live, self.cfg.current.island.idle)
     }
 
-    /// Whether music started or ended while closed, for another size.
+    /// Whether a live activity started or ended while closed, for another size.
     fn rest_changed(&self) -> bool {
         let closed = self.size != SizeClass::Expanded && !self.size.is_popup();
         closed && !self.paused && self.presence != Presence::Hidden && self.size != self.rest_size()
@@ -678,8 +655,6 @@ impl App {
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.current(Self::now_ms()).cloned();
         let live = self.panels.iter().find_map(|p| p.live());
-        // Without a picture there is no colour of its own to take.
-        self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
@@ -692,7 +667,7 @@ impl App {
                     panels[active].draw(p, area, &mut hits);
                 }
                 SizeClass::Slim => {
-                    // No room for art here: the line glows in the music's colour.
+                    // No room for art here: the line glows in the live colour.
                     if let Some(l) = &live {
                         let c = l.color;
                         p.round_rect(full, full.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, 0xCC));
@@ -866,15 +841,8 @@ impl App {
         }
     }
 
-    /// Opened by the pointer: the calendar instead of an empty Music tab.
-    fn pick_first_tab(&mut self) {
-        let at = |id| self.panels.iter().position(|p| p.id() == id);
-        let playing = self.panels.iter().any(|p| p.live().is_some());
-        (self.active, self.stood_in) = first_tab(self.active, at(PanelId::Music), at(PanelId::Calendar), playing, self.stood_in);
-    }
 
     fn select_tab(&mut self, id: PanelId) {
-        self.stood_in = false;
         let Some(idx) = self.panels.iter().position(|p| p.id() == id) else { return };
         if idx == self.active {
             return;
@@ -915,8 +883,7 @@ impl App {
         let redraw = match &hit.action {
             Action::SelectTab(id) => {
                 self.select_tab(*id);
-                // Clicked to search: type at once.
-                *id == PanelId::Search && self.with_active(|p, ctx| p.on_action(&Action::Search(SearchAction::Focus), ctx))
+                false
             }
             Action::Update => {
                 self.install_update();
@@ -987,14 +954,11 @@ impl App {
             AppEvent::BluetoothConnected { name, battery } if self.cfg.current.popups.bluetooth => {
                 self.push_popup(PopupKind::Bluetooth { name, battery });
             }
-            AppEvent::Media(_)
-            | AppEvent::Lyrics { .. }
-            | AppEvent::Weather { .. }
+            AppEvent::Weather { .. }
             | AppEvent::TimerEnded(_)
             | AppEvent::ReminderDue
             | AppEvent::CalendarsChanged
             | AppEvent::EventSoon { .. }
-            | AppEvent::Search(_)
             | AppEvent::TaskSample(_)
             | AppEvent::ClipboardChanged
             | AppEvent::Notifications(_)
@@ -1030,14 +994,9 @@ impl App {
         }
     }
 
-    /// The island's theme, its tint leaning towards the music's colour
-    /// while it plays (with that option on).
+    /// The island's theme.
     fn island_theme(&self) -> crate::config::Theme {
-        let theme = self.cfg.current.active_theme().clone();
-        match self.tinted {
-            Some(c) => crate::config::Theme { tint: crate::render::music_tint(theme.tint, c), ..theme },
-            None => theme,
-        }
+        self.cfg.current.active_theme().clone()
     }
 
     fn set_island_theme(&mut self) {
@@ -1046,14 +1005,6 @@ impl App {
         }
     }
 
-    /// Tints the island with the playing music's colour, or stops.
-    fn follow_music_colour(&mut self, live: Option<crate::config::Rgba>) {
-        let want = music_colour(live, self.cfg.current.music.tint, self.size);
-        if want != self.tinted {
-            self.tinted = want;
-            self.set_island_theme();
-        }
-    }
 
     fn apply_config(&mut self) {
         self.set_island_theme();
@@ -1199,7 +1150,6 @@ impl App {
             return;
         }
         if self.dwell.update(inside, now, delay) {
-            self.pick_first_tab();
             self.expand();
             return;
         }
@@ -1448,7 +1398,6 @@ impl App {
             }
             WM_HOTKEY => {
                 match Job::from_id(wparam.0) {
-                    Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
                     Some(Job::Screenshot) => self.take_shot(false),
                     _ => {}
                 }
@@ -1655,15 +1604,6 @@ fn held_open(until: Option<u64>, now: u64) -> bool {
     until.is_some_and(|t| now < t)
 }
 
-/// The tab to open with `active` last used, and whether the calendar stands
-/// in for Music: it does while nothing plays, until music is back.
-fn first_tab(active: usize, music: Option<usize>, calendar: Option<usize>, playing: bool, stood_in: bool) -> (usize, bool) {
-    match (music, calendar) {
-        (Some(m), Some(c)) if active == m && !playing => (c, true),
-        (Some(m), Some(c)) if active == c && playing && stood_in => (m, false),
-        _ => (active, stood_in),
-    }
-}
 
 /// What a click on the dock's battery opens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1679,27 +1619,12 @@ fn controls_action(notch_can: bool) -> ControlsAction {
     if notch_can { ControlsAction::Notch } else { ControlsAction::WindowsQuickSettings }
 }
 
-/// The music's colour the island takes (`[music] tint`): closed only, so
-/// the open island's text stays easy to read whatever the colour.
-fn music_colour(live: Option<crate::config::Rgba>, on: bool, size: SizeClass) -> Option<crate::config::Rgba> {
-    live.filter(|_| on && size != SizeClass::Expanded)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Rgba;
 
-    #[test]
-    fn the_music_colour_is_on_the_closed_island_only() {
-        let c = Some(Rgba(250, 250, 250, 255));
-        for size in [SizeClass::Slim, SizeClass::Idle, SizeClass::Collapsed, SizeClass::Level, SizeClass::Popup] {
-            assert_eq!(music_colour(c, true, size), c, "{size:?}");
-        }
-        assert_eq!(music_colour(c, true, SizeClass::Expanded), None, "open, the text must stay easy to read");
-        assert_eq!(music_colour(c, false, SizeClass::Collapsed), None, "not chosen");
-        assert_eq!(music_colour(None, true, SizeClass::Collapsed), None);
-    }
 
     #[test]
     fn notch_opened_from_the_dock_waits_for_the_pointer() {
@@ -1708,16 +1633,6 @@ mod tests {
         assert!(!held_open(None, 1_000));
     }
 
-    #[test]
-    fn the_calendar_stands_in_for_silent_music_only() {
-        let (m, c) = (Some(0), Some(1));
-        assert_eq!(first_tab(0, m, c, false, false), (1, true));
-        assert_eq!(first_tab(1, m, c, true, true), (0, false));
-        // Picked by hand, it stays; other tabs always do.
-        assert_eq!(first_tab(1, m, c, true, false), (1, false));
-        assert_eq!(first_tab(4, m, c, false, false), (4, false));
-        assert_eq!(first_tab(0, m, None, false, false), (0, false));
-    }
 
     #[test]
     fn battery_opens_the_notch_tab_or_windows_quick_settings() {
@@ -1737,7 +1652,7 @@ mod tests {
     }
 
     #[test]
-    fn slim_line_redraws_when_the_music_colour_changes() {
+    fn slim_line_redraws_when_the_live_colour_changes() {
         let (a, b) = (Some(Rgba(1, 2, 3, 255)), Some(Rgba(9, 9, 9, 255)));
         assert!(needs_redraw(SizeClass::Slim, true, a, b));
         assert!(needs_redraw(SizeClass::Slim, true, None, a));

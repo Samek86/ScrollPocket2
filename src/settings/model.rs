@@ -6,7 +6,6 @@ use crate::layout::OPEN_WIDTH_MIN;
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
 
-const SEARCH_KEYS: &[(&str, &str)] = &[("alt+space", "Alt+Space"), ("ctrl+space", "Ctrl+Space"), ("off", "Off")];
 const SHOT_KEYS: &[(&str, &str)] = &[("ctrl+printscreen", "Ctrl+Print Screen"), ("ctrl+shift+s", "Ctrl+Shift+S"), ("off", "Off")];
 
 /// Which of `options` is in use; none when config.toml has other keys.
@@ -265,16 +264,6 @@ pub fn pages() -> Vec<Page> {
                 .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title(), "", Control::Panel(name))))
                 .chain([
                     row(
-                        "Search key",
-                        "Opens the Search tab from any app",
-                        Control::Choice {
-                            table: "search",
-                            key: "key",
-                            options: SEARCH_KEYS,
-                            get: |c| chosen_key(SEARCH_KEYS, c.search.key),
-                        },
-                    ),
-                    row(
                         "Screenshot key",
                         "Pick an area or a window, from any app",
                         Control::Choice {
@@ -309,18 +298,6 @@ pub fn pages() -> Vec<Page> {
                     ),
                 ])
                 .collect(),
-        },
-        Page {
-            title: "Music",
-            glyph: '\u{E8D6}',
-            rows: vec![
-                row(
-                    "Synced lyrics",
-                    "Fetched from LRCLIB using only the song title and artist",
-                    toggle("music", "lyrics", |c| c.music.lyrics),
-                ),
-                row("Island in the music's colour", "While something plays", toggle("music", "tint", |c| c.music.tint)),
-            ],
         },
         Page {
             title: "Calendar",
@@ -430,10 +407,10 @@ mod tests {
 
     #[test]
     fn panels_switch_back_on_in_their_usual_place() {
-        let cur = ["music", "clipboard"].map(String::from);
-        assert_eq!(toggle_panel(&cur, "taskmgr", true), ["music", "taskmgr", "clipboard"]);
-        assert_eq!(toggle_panel(&cur, "music", false), ["clipboard"]);
-        assert_eq!(toggle_panel(&cur, "music", true), ["music", "clipboard"]);
+        let cur = ["calendar", "clipboard"].map(String::from);
+        assert_eq!(toggle_panel(&cur, "taskmgr", true), ["calendar", "taskmgr", "clipboard"]);
+        assert_eq!(toggle_panel(&cur, "calendar", false), ["clipboard"]);
+        assert_eq!(toggle_panel(&cur, "calendar", true), ["calendar", "clipboard"]);
     }
 
     #[test]

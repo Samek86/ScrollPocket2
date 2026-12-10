@@ -1,5 +1,5 @@
-//! Keys that work in every app: "alt+space" in the settings, registered
-//! with Windows for the island's window.
+//! Keys that work in every app: the screenshot key in the settings,
+//! registered with Windows for the island's window.
 
 use std::fmt;
 
@@ -13,11 +13,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 /// What a key does; its number with Windows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Job {
-    Search = 1,
-    Screenshot = 2,
+    Screenshot = 1,
 }
 
-pub const JOBS: [Job; 2] = [Job::Search, Job::Screenshot];
+pub const JOBS: [Job; 1] = [Job::Screenshot];
 
 impl Job {
     pub fn from_id(id: usize) -> Option<Job> {

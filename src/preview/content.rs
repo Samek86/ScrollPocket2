@@ -10,7 +10,6 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE
 use crate::calendar::dates::Day;
 use crate::log;
 use crate::render::picture;
-use crate::search::split_path;
 use crate::taskbar::icons::{icon_pixels, thumbnail_pixels};
 
 /// The longest side a picture is kept at (px), and an icon's.
@@ -87,6 +86,11 @@ fn as_text(bytes: &[u8], cut: bool) -> Option<String> {
 /// Only in the cloud: reading it would download it.
 fn elsewhere(attributes: u32) -> bool {
     attributes & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE).0 != 0
+}
+
+/// A path's last part, and the folder it is in.
+fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('\\').map_or((path, ""), |(dir, name)| (name, dir))
 }
 
 fn ending(path: &str) -> String {

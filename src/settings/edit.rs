@@ -142,8 +142,8 @@ mod tests {
 
     #[test]
     fn appends_a_missing_table() {
-        assert_eq!(set_value("theme = \"glass\"\n", "music", "lyrics", "true"), "theme = \"glass\"\n\n[music]\nlyrics = true\n");
-        assert_eq!(set_value("", "music", "lyrics", "true"), "[music]\nlyrics = true\n");
+        assert_eq!(set_value("theme = \"glass\"\n", "calendar", "notes", "true"), "theme = \"glass\"\n\n[calendar]\nnotes = true\n");
+        assert_eq!(set_value("", "calendar", "notes", "true"), "[calendar]\nnotes = true\n");
     }
 
     #[test]
@@ -156,8 +156,8 @@ mod tests {
 
     #[test]
     fn a_multi_line_array_is_replaced_whole() {
-        let t = "panels = [\n  \"music\",\n  \"clipboard\",\n]\n[island]\n";
-        assert_eq!(set_value(t, "", "panels", "[\"music\"]"), "panels = [\"music\"]\n[island]\n");
+        let t = "panels = [\n  \"calendar\",\n  \"clipboard\",\n]\n[island]\n";
+        assert_eq!(set_value(t, "", "panels", "[\"calendar\"]"), "panels = [\"calendar\"]\n[island]\n");
     }
 
     #[test]
@@ -169,6 +169,6 @@ mod tests {
     #[test]
     fn toml_strings_are_escaped() {
         assert_eq!(toml_string(r#"a"b\c"#), r#""a\"b\\c""#);
-        assert_eq!(toml_array(&["music".into(), "taskmgr".into()]), "[\"music\", \"taskmgr\"]");
+        assert_eq!(toml_array(&["calendar".into(), "taskmgr".into()]), "[\"calendar\", \"taskmgr\"]");
     }
 }

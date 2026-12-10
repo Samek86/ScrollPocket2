@@ -12,11 +12,9 @@ use crate::ui::painter::Painter;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum PanelId {
-    Music,
     Calendar,
     Notes,
     Widgets,
-    Search,
     Tools,
     Shelf,
     TaskMgr,
@@ -28,11 +26,9 @@ pub enum PanelId {
 impl PanelId {
     pub fn config_name(self) -> &'static str {
         match self {
-            PanelId::Music => "music",
             PanelId::Calendar => "calendar",
             PanelId::Notes => "notes",
             PanelId::Widgets => "widgets",
-            PanelId::Search => "search",
             PanelId::Tools => "tools",
             PanelId::Shelf => "shelf",
             PanelId::TaskMgr => "taskmgr",
@@ -44,11 +40,9 @@ impl PanelId {
 
     pub fn from_config_name(s: &str) -> Option<PanelId> {
         match s.to_ascii_lowercase().as_str() {
-            "music" => Some(PanelId::Music),
             "calendar" => Some(PanelId::Calendar),
             "notes" => Some(PanelId::Notes),
             "widgets" => Some(PanelId::Widgets),
-            "search" => Some(PanelId::Search),
             "tools" => Some(PanelId::Tools),
             "shelf" => Some(PanelId::Shelf),
             "taskmgr" => Some(PanelId::TaskMgr),
@@ -61,11 +55,9 @@ impl PanelId {
 
     pub fn title(self) -> &'static str {
         match self {
-            PanelId::Music => "Music",
             PanelId::Calendar => "Calendar",
             PanelId::Notes => "Notes",
             PanelId::Widgets => "Widgets",
-            PanelId::Search => "Search",
             PanelId::Tools => "Tools",
             PanelId::Shelf => "File shelf",
             PanelId::TaskMgr => "Task Manager",
@@ -78,11 +70,9 @@ impl PanelId {
     /// Segoe Fluent Icons glyph for the tab.
     pub fn glyph(self) -> char {
         match self {
-            PanelId::Music => '\u{E8D6}',
             PanelId::Calendar => '\u{E787}',
             PanelId::Notes => '\u{E70B}',
             PanelId::Widgets => '\u{ECA5}',
-            PanelId::Search => '\u{E721}',
             PanelId::Tools => '\u{E90F}',
             PanelId::Shelf => '\u{E7B8}',
             PanelId::TaskMgr => '\u{E9D9}',
@@ -112,7 +102,7 @@ pub struct Ctx<'a> {
     pub dev: &'a RenderDevice,
 }
 
-/// A small live indicator shown on the collapsed strip (music playing, unread dot).
+/// A small live indicator shown on the collapsed strip (live activity, unread dot).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StripIndicator {
     pub glyph: char,
@@ -169,7 +159,7 @@ pub trait Panel {
     fn countdown(&self) -> Option<String> {
         None
     }
-    /// Something live to show on the closed island (music playing).
+    /// Something live to show on the closed island (a live activity).
     fn live(&self) -> Option<Live> {
         None
     }
@@ -188,8 +178,8 @@ mod tests {
 
     #[test]
     fn panel_order_keeps_config_order_drops_unknown_and_dupes() {
-        let names = ["clipboard", "bogus", "music", "clipboard"].map(String::from);
-        assert_eq!(panel_order(&names), [PanelId::Clipboard, PanelId::Music]);
+        let names = ["clipboard", "bogus", "calendar", "clipboard"].map(String::from);
+        assert_eq!(panel_order(&names), [PanelId::Clipboard, PanelId::Calendar]);
     }
 
     #[test]
@@ -198,6 +188,6 @@ mod tests {
         let order = panel_order(&names);
         assert_eq!(order.len(), names.len());
         assert_eq!(order.iter().map(|id| id.config_name()).collect::<Vec<_>>(), names);
-        assert_eq!(PanelId::from_config_name("MUSIC"), Some(PanelId::Music));
+        assert_eq!(PanelId::from_config_name("CALENDAR"), Some(PanelId::Calendar));
     }
 }
