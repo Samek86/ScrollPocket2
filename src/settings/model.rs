@@ -1,7 +1,7 @@
 //! What the Settings window shows: pages of rows, each bound to one config
 //! key. Pure data plus the small maths the window needs.
 
-use crate::config::{Backdrop, BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
+use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
 use crate::layout::OPEN_WIDTH_MIN;
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
@@ -150,113 +150,6 @@ pub fn pages() -> Vec<Page> {
             ],
         },
         Page {
-            title: "Taskbar",
-            glyph: '\u{E75B}',
-            rows: vec![
-                row(
-                    "Use PixelPerch's taskbar",
-                    "Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.",
-                    toggle("taskbar", "enabled", |c| c.taskbar.enabled),
-                ),
-                row(
-                    "Shape",
-                    "Hang from the edge like the notch, or float above it",
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "shape",
-                        options: &[("notch", "Notch"), ("island", "Island")],
-                        get: |c| match c.taskbar.shape {
-                            BarShape::Notch => "notch",
-                            BarShape::Island => "island",
-                        },
-                    },
-                ),
-                row(
-                    "Side",
-                    "The dock sits in the middle of this edge",
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "edge",
-                        options: &[("auto", "Same as Windows"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right"), ("top", "Top")],
-                        get: |c| match c.taskbar.edge {
-                            BarEdge::Auto => "auto",
-                            BarEdge::Bottom => "bottom",
-                            BarEdge::Left => "left",
-                            BarEdge::Right => "right",
-                            BarEdge::Top => "top",
-                        },
-                    },
-                ),
-                row(
-                    "Auto-hide",
-                    "Push the pointer against the edge to bring the dock back",
-                    toggle("taskbar", "autohide", |c| c.taskbar.hiding() != BarHide::Off),
-                ),
-                row(
-                    "Hide the dock",
-                    "With Auto-hide on",
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "hide",
-                        options: &[("maximized", "Over maximised windows"), ("always", "Always")],
-                        get: |c| match c.taskbar.hide {
-                            BarHide::Always => "always",
-                            BarHide::Maximized | BarHide::Off => "maximized",
-                        },
-                    },
-                ),
-                row(
-                    "Screens",
-                    "",
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "monitors",
-                        options: &[("all", "Every screen"), ("primary", "Main screen")],
-                        get: |c| match c.taskbar.monitors {
-                            BarMonitors::All => "all",
-                            BarMonitors::Primary => "primary",
-                        },
-                    },
-                ),
-                row(
-                    "Apps on each screen",
-                    "With more than one screen",
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "apps",
-                        options: &[("all", "All apps"), ("screen", "Only that screen's")],
-                        get: |c| match c.taskbar.apps {
-                            BarApps::All => "all",
-                            BarApps::Screen => "screen",
-                        },
-                    },
-                ),
-                row("Unread badges", "Counts an app's new notifications on its icon", toggle("taskbar", "badges", |c| c.taskbar.badges)),
-                row("Search on the dock", "Opens Windows' search", toggle("taskbar", "search", |c| c.taskbar.search)),
-                row("Microphone on the dock", "Shows when it's muted or in use; a click opens its settings", toggle("taskbar", "mic", |c| c.taskbar.mic)),
-                row("Clock on the dock", "The notch already shows the time when nothing is playing", toggle("taskbar", "clock", |c| c.taskbar.clock)),
-                row("Show desktop", "A thin strip at the end of the dock", toggle("taskbar", "desktop", |c| c.taskbar.desktop)),
-                row("Icon zoom", "Icons grow under the pointer", toggle("taskbar", "zoom", |c| c.taskbar.zoom)),
-                row(
-                    "Animation speed",
-                    "How fast the dock moves",
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "speed",
-                        options: &[("calm", "Calm"), ("normal", "Normal"), ("quick", "Quick")],
-                        get: |c| match c.taskbar.speed {
-                            BarSpeed::Calm => "calm",
-                            BarSpeed::Normal => "normal",
-                            BarSpeed::Quick => "quick",
-                        },
-                    },
-                ),
-                row("Size", "How thick the dock is", slider("taskbar", "height", 32.0, 72.0, 2.0, "", |c| c.taskbar.height_dip())),
-                row("Icon size", "How large the app icons are", slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
-                row("Gap from edge", "Space between an island dock and the screen edge", slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
-            ],
-        },
-        Page {
             title: "Tabs",
             glyph: '\u{E8A9}',
             rows: PANELS
@@ -376,21 +269,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn taskbar_page_edits_the_taskbar_section() {
-        let page = pages().into_iter().find(|p| p.title == "Taskbar").expect("Taskbar page");
-        let keys: Vec<&str> = page
-            .rows
-            .iter()
-            .filter_map(|r| match r.control {
-                Control::Toggle { table: "taskbar", key, .. }
-                | Control::Choice { table: "taskbar", key, .. }
-                | Control::Slider { table: "taskbar", key, .. } => Some(key),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(keys, ["enabled", "shape", "edge", "autohide", "hide", "monitors", "apps", "badges", "search", "mic", "clock", "desktop", "zoom", "speed", "height", "icons", "gap"]);
-    }
 
     #[test]
     fn choice_options_are_valid_values() {

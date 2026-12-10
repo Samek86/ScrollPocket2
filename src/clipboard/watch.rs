@@ -249,8 +249,8 @@ fn set(fmt: u32, data: &[u8]) -> Result<()> {
     }
 }
 
-/// Desktop and taskbar windows: pasting there means nothing (or would
-/// drop files on the desktop), so a click only copies.
+/// Desktop and shell surfaces: pasting there means nothing (or would drop
+/// files on the desktop), so a click only copies.
 const NO_PASTE_CLASSES: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 /// Whether clicking a card should also paste into the focused app.

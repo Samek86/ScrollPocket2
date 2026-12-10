@@ -82,8 +82,8 @@ pub fn attach(hwnd: HWND, app: Box<App>) {
     }
 }
 
-/// Windows is about to replace or remove the app and will end it next. This
-/// is the moment to give Windows' taskbar back. Signing out is left alone.
+/// Windows is about to replace or remove the app and will end it next.
+/// Signing out is left alone.
 fn is_being_closed(msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     msg == WM_ENDSESSION && wparam.0 != 0 && lparam.0 as u32 & ENDSESSION_CLOSEAPP != 0
 }

@@ -13,20 +13,20 @@
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GetForegroundWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GetClassNameW,
+    GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, GW_OWNER, GWL_EXSTYLE, IsIconic,
+    IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, w};
 
 use crate::events::WM_APP_FOREGROUND;
 use crate::layout::RectI;
 use crate::monitors::{is_desktop, is_fullscreen};
-use crate::taskbar::tasks::counts_as_task;
-use crate::taskbar::winwatch::{class_of, facts};
 
 thread_local! {
     static TARGET: Cell<isize> = const { Cell::new(0) };
@@ -34,6 +34,65 @@ thread_local! {
     static MIN_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_PID: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Shell surfaces and our own windows are never app windows.
+const IGNORED_CLASSES: [&str; 10] = [
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "Progman",
+    "WorkerW",
+    "Windows.UI.Core.CoreWindow",
+    "PixelPerchBar",
+    "PixelPerchFlyout",
+    "PixelPerchTip",
+    "PixelPerchPeek",
+    "PixelPerchOverlay",
+];
+
+#[derive(Default)]
+struct WindowFacts {
+    visible: bool,
+    cloaked: bool,
+    owned: bool,
+    tool: bool,
+    app_window: bool,
+    no_activate: bool,
+    deleted: bool,
+    class: String,
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut buf = [0u16; 256];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+fn facts(hwnd: HWND) -> WindowFacts {
+    unsafe {
+        let mut cloaked = 0u32;
+        let cloaked_ok = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), size_of::<u32>() as u32);
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        WindowFacts {
+            visible: IsWindowVisible(hwnd).as_bool(),
+            cloaked: cloaked_ok.is_ok() && cloaked != 0,
+            owned: GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid()),
+            tool: ex & WS_EX_TOOLWINDOW.0 != 0,
+            app_window: ex & WS_EX_APPWINDOW.0 != 0,
+            no_activate: ex & WS_EX_NOACTIVATE.0 != 0,
+            deleted: !GetPropW(hwnd, w!("ITaskList_Deleted")).is_invalid(),
+            class: class_of(hwnd),
+        }
+    }
+}
+
+/// The same visible, top-level app windows Windows shows as applications.
+fn counts_as_app_window(f: &WindowFacts) -> bool {
+    f.visible
+        && !f.cloaked
+        && !f.deleted
+        && !IGNORED_CLASSES.contains(&f.class.as_str())
+        && (f.app_window || (!f.owned && !f.tool && !f.no_activate))
 }
 
 /// An app's window on the island's screen.
@@ -48,8 +107,8 @@ pub struct AppWindow {
 /// Only apps count: Start, Windows' key popups, menus and our own windows
 /// come and go over a maximised window without uncovering it.
 pub fn screen_state(windows: &[AppWindow], screen: RectI) -> (bool, bool) {
-    // A maximized window can cover the whole monitor when no taskbar holds
-    // any of it; that is "maximized", not "fullscreen".
+    // A maximized window can cover the whole monitor when no shell bar
+    // reserves any of it; that is "maximized", not "fullscreen".
     let fills = |w: &AppWindow| !w.zoomed && is_fullscreen(w.rect, screen, &w.class);
     // What is behind the desktop can't be seen.
     let windows = windows.split(|w| is_desktop(&w.class)).next().unwrap_or_default();
@@ -87,7 +146,7 @@ pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
             }
             let f = facts(hwnd);
             let desktop = is_desktop(&f.class) && is_fullscreen(rect, walk.screen, "");
-            if desktop || counts_as_task(&f) {
+            if desktop || counts_as_app_window(&f) {
                 walk.found.push(AppWindow { rect, class: f.class, zoomed });
             }
         }

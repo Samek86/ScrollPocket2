@@ -3,18 +3,35 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use windows::Win32::Foundation::{HWND, POINTL};
-use windows::Win32::System::Com::IDataObject;
-use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop};
+use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
+use windows::Win32::System::Ole::{
+    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium,
+};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+use windows::Win32::UI::Shell::HDROP;
 use windows::core::{Ref, Result, implement};
 
 use super::News;
 use crate::clipboard::dragout;
+use crate::clipboard::watch::files_in;
 use crate::events::{AppEvent, EventSender};
 use crate::log;
-use crate::taskbar::drop::dropped_files;
 use crate::tools;
 use crate::tools::convert::kind_of;
+
+fn hdrop_format() -> FORMATETC {
+    FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }
+}
+
+/// The files a shell drag carries.
+fn dropped_files(data: &IDataObject) -> Vec<String> {
+    unsafe {
+        let Ok(mut m) = data.GetData(&hdrop_format()) else { return Vec::new() };
+        let files = files_in(HDROP(m.u.hGlobal.0));
+        ReleaseStgMedium(&mut m);
+        files
+    }
+}
 
 /// Which of the two tabs that take files there are.
 static SHELF: AtomicBool = AtomicBool::new(false);

@@ -15,7 +15,7 @@ use crate::events::{AppEvent, EventSender};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
-use crate::taskbar::clock::{clock_text, time_of};
+use crate::calendar::dates::{clock_text, time_of};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};

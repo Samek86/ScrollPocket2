@@ -26,8 +26,8 @@ use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Result, w};
 
 use crate::log;
 
-const PACKAGE: &[u8] = include_bytes!("../../package/pixelperch.msix");
-const CERTIFICATE: &[u8] = include_bytes!("../../package/pixelperch.cer");
+const PACKAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pixelperch.msix"));
+const CERTIFICATE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pixelperch.cer"));
 /// As in package\content\AppxManifest.xml.
 const NAME: &str = "PixelPerch.Personal";
 const PUBLISHER: &str = "CN=PixelPerch Dev";

@@ -22,7 +22,6 @@ mod shelf;
 mod setup;
 mod store;
 mod support;
-mod taskbar;
 mod popups;
 mod presence;
 mod preview;
@@ -67,12 +66,6 @@ pub fn ui_thread() -> Result<DispatcherQueueController> {
 fn run() -> Result<()> {
     // `pixelperch.exe --settings` opens the Settings window.
     let args: Vec<String> = std::env::args().collect();
-    // `pixelperch.exe --watchdog <pid>` restores Windows' taskbar if that
-    // process dies while it is hidden. Not a second instance of the app.
-    if let Some(pid) = taskbar::watchdog::watchdog_pid(&args) {
-        taskbar::watchdog::run(pid);
-        return Ok(());
-    }
     // Installing, updating, removing.
     let exe = std::env::current_exe().unwrap_or_default();
     if let Some(job) = setup::job(&exe, &args[1.min(args.len())..]) {
@@ -88,8 +81,6 @@ fn run() -> Result<()> {
             return Ok(());
         }
 
-        // A run that ended without restoring Windows' taskbar left a marker.
-        taskbar::explorer::recover_at_startup();
         store::come_back_after_updates();
         let _queue = ui_thread()?;
 
