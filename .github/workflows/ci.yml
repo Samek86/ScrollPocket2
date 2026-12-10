@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust ツールチェーン
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo キャッシュ
+        uses: Swatinem/rust-cache@v2
+
+      - name: テスト
+        run: cargo test --release
+
+      - name: リリースビルド
+        run: cargo build --release
+
+      - name: exe サイズ確認（性能予算 6MB 以下）
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
+          $mb = [math]::Round($exe.Length / 1MB, 2)
+          Write-Host "exe: $($exe.Name) $mb MB"
+          if ($exe.Length -gt 6MB) { throw "性能予算超過: $mb MB > 6 MB" }
+
+      - name: ベータ exe をアーティファクトに保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScrollPocket2-beta
+          path: target/release/*.exe
+          retention-days: 30
