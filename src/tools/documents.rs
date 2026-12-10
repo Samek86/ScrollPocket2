@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::convert::{Kind, To, cannot, ending_of};
 use super::office::Made;
 use super::{libre, office, pages};
-use crate::config::data_dir;
+use crate::config::cache_dir;
 use crate::log;
 use crate::net;
 
@@ -47,7 +47,7 @@ pub struct WorkDir(PathBuf);
 impl WorkDir {
     pub fn new() -> std::io::Result<WorkDir> {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let all = data_dir().join("work");
+        let all = cache_dir().join("work");
         // Left by a job that was cut short. There is one job at a time.
         let _ = std::fs::remove_dir_all(&all);
         let dir = all.join(format!("{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));

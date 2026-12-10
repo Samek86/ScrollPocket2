@@ -1,7 +1,7 @@
-//! Calendars followed by their secret link (Google Calendar, Outlook,
-//! Todoist): read only, never written to. The links are kept sealed for this
-//! Windows user in `data\calendars.json` (see `clipboard::secret`), and the
-//! events fetched every half hour and kept in memory only.
+//! 秘密のリンクで購読するカレンダー（Google Calendar、Outlook、Todoist）。
+//! 読み取り専用で、リンクはこの Windows ユーザー向けに密封してデータルートの
+//! `calendars.json` へ保存する（`clipboard::secret` 参照）。予定は 30 分ごとに
+//! 取得し、メモリ上にだけ保持する。
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};

@@ -217,9 +217,11 @@ General**.
 
 ## Uninstall
 
-**Windows Settings, Apps, Installed apps, ScrollPocket2, Uninstall.** You can keep
-your settings and history, or delete them too. The copy from the Store always
-takes them with it, screenshots too, so copy the ones you want to keep first.
+**Windows Settings, Apps, Installed apps, ScrollPocket2, Uninstall.** The setup
+copy lets you keep your settings and history, or delete them too. Removing the
+Store package does not remove `%APPDATA%\ScrollPocket2`; delete that folder
+yourself if you no longer want it, after copying out screenshots you want to
+keep.
 
 ## What goes online
 
@@ -240,11 +242,15 @@ As with any website, these services see your internet address. The whole
 
 ## Your data
 
-Everything is in the `data` folder next to `scrollpocket2.exe`. Unless you chose
-another folder, that is `%LOCALAPPDATA%\Programs\ScrollPocket2\data`. The copy from
-the Store has a folder of its own, which **Settings, Data & about** opens.
+Settings and history are in `%APPDATA%\ScrollPocket2` (Roaming), with
+`config.toml` directly in that folder. **Settings, Data & about** opens it.
+Temporary conversion files are in `%LOCALAPPDATA%\ScrollPocket2` instead.
 
-| What | Where |
+If `portable.txt` is next to `scrollpocket2.exe`, everything stays beside the
+program: `data\` for settings and history, and `data\cache\` for work files.
+The copy from the Store uses the same AppData folders.
+
+| What | Where, under the data folder |
 |---|---|
 | Settings | `config.toml` |
 | Clipboard history (at most 200 items; pictures at most 200 MB) | `clipboard\` |

@@ -194,8 +194,12 @@ pub fn finish() -> Option<Finished> {
     if STORE {
         return None;
     }
-    if let Some(app) = data_dir().parent() {
-        install::tidy(app);
+    // 以前は data_dir() の親をアプリフォルダとしていたが、データが
+    // AppData へ移ったため、実行中の exe から求める。
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(app) = exe.parent() {
+            install::tidy(app);
+        }
     }
     let dir = folder();
     let from = std::fs::read_to_string(dir.join("from.txt")).ok()?;

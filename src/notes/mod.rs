@@ -1,4 +1,4 @@
-//! The Notes tab: short notes, kept in `data\notes.json` by themselves.
+//! Notes タブ。短いメモをデータルートの `notes.json` に個別保存する。
 
 pub mod panel;
 

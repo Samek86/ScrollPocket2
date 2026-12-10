@@ -1,6 +1,6 @@
-//! The File shelf: files dropped on the island wait here until they are
-//! dragged out again. Only where they are is kept (`data\shelf.json`); the
-//! files themselves stay where they were.
+//! ファイルシェルフ。島にドロップされたファイルをここに置き、後で開く・
+//! ドラッグアウト・忘れることができる。保存するのはデータルートの
+//! `shelf.json` に記録した場所だけで、ファイル自体は動かさない。
 
 pub mod drop;
 pub mod panel;

@@ -1,9 +1,9 @@
-//! Watches the data folder and reports config.toml edits.
-//!
-//! A background thread blocks on a change notification (no polling), waits
-//! 200 ms for editors that write in several steps, then sends
-//! `ConfigChanged`. The UI thread ignores it when the file text is unchanged,
-//! so other files in the folder changing costs only a cheap read.
+//! 設定ルートを監視して config.toml の変更を通知する。
+//! 監視対象は storage.rs が決めるルートで、ポータブル時だけ exe 隣になる。
+//! バックグラウンドスレッドが変更通知で待ち（ポーリングなし）、エディタが
+//! 何段階かに分けて書けるよう 200 ms 待ってから `ConfigChanged` を送る。
+//! UI スレッドはファイル内容が変わっていなければ無視するので、フォルダ内の
+//! 他ファイルの変更は安価な読み取り一度で済む。
 
 use std::path::PathBuf;
 use std::time::Duration;

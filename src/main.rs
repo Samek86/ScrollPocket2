@@ -21,6 +21,7 @@ mod settings;
 mod shelf;
 mod setup;
 mod store;
+mod storage;
 mod support;
 mod popups;
 mod presence;
@@ -82,6 +83,7 @@ fn run() -> Result<()> {
         }
 
         store::come_back_after_updates();
+        storage::migrate_legacy_data();
         let _queue = ui_thread()?;
 
         let hwnd = window::overlay::create()?;

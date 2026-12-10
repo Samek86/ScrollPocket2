@@ -1,5 +1,5 @@
-//! Reminders: kept in `data\reminders.json`, said once when their time comes
-//! (or as soon as the app runs again after it).
+//! リマインダー。データルートの `reminders.json` に保存し、時刻が来たら
+//! 一度だけ知らせる（アプリが動いていなければ、次に起動した時）。
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -22,8 +22,10 @@ PC.
 | Screenshots you take, wallpapers you pick | to show and use them | until you delete them |
 | The last things you opened from Search | to offer them again | the last 10 |
 
-All of it is in the app's own data folder on your PC, and so are your settings,
-with the place you typed for the weather.
+All of it is under `%APPDATA%\ScrollPocket2` on your PC, and so are your
+settings, with the place you typed for the weather. Temporary conversion files
+are under `%LOCALAPPDATA%\ScrollPocket2`. With `portable.txt` next to the exe,
+they are under `data\` next to it instead.
 
 In the copy from the Microsoft Store, text that is kept (clipboard, notes,
 reminders, screen time, the shelf and Search) is encrypted for your Windows
@@ -57,8 +59,9 @@ but not who you are.
 - Take back the access to notifications in Windows' Settings, under Privacy &
   security, Notifications.
 - Delete single entries or everything in each tab, or delete the data folder.
-- Uninstalling the copy from the Store deletes its data, screenshots too: copy
-  the ones you want to keep first. The one from GitHub asks whether to.
+- The copy from GitHub asks whether to delete settings and history when it is
+  removed. Removing the Store package leaves `%APPDATA%\ScrollPocket2` behind:
+  delete it yourself, after copying out screenshots you want to keep.
 
 ## Questions
 
