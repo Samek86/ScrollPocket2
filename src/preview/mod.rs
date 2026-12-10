@@ -10,8 +10,12 @@ pub mod window;
 use std::sync::mpsc::{Sender, channel};
 
 use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, KillTimer, SetTimer};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::UI::Shell::{
+    IShellItem, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, KillTimer, SetTimer, SW_SHOWNORMAL};
+use windows::core::HSTRING;
 
 use crate::config::Theme;
 use crate::events::{AppEvent, EventSender};
@@ -76,6 +80,30 @@ pub struct Preview {
     text: TextCache,
 }
 
+/// Opens a file through its shell item, never through a command line.
+fn open_path(path: &str) -> bool {
+    if path.chars().any(char::is_control) {
+        return false;
+    }
+    unsafe {
+        let item: IShellItem = match SHCreateItemFromParsingName(&HSTRING::from(path), None) {
+            Ok(item) => item,
+            Err(_) => return false,
+        };
+        let Ok(pidl) = SHGetIDListFromObject(&item) else { return false };
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+            lpIDList: pidl.cast(),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let ok = ShellExecuteExW(&mut info).is_ok();
+        CoTaskMemFree(Some(pidl as *const _));
+        ok
+    }
+}
+
 impl Preview {
     pub fn start(tx: EventSender, timer: usize) -> Preview {
         let (ask, asked) = channel::<Ask>();
@@ -109,7 +137,9 @@ impl Preview {
                 let path = self.window.as_ref().map(|w| w.file().path.clone());
                 self.close();
                 if let Some(p) = path {
-                    crate::taskbar::pins::launch(&p);
+                    if !open_path(&p) {
+                        log::debug("preview: the file couldn't be opened");
+                    }
                 }
             }
             Signal::Wheel => {

@@ -2,10 +2,57 @@
 //! weekday of the user's own Windows region.
 
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
+use windows::Win32::Globalization::{DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_IFIRSTDAYOFWEEK, TIME_NOSECONDS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::{HSTRING, PCWSTR};
+
+/// Milliseconds from `sec:ms` past the minute to the next minute (1..=60000).
+pub fn ms_to_next_minute(sec: u16, ms: u16) -> u32 {
+    let into = u32::from(sec.min(59)) * 1_000 + u32::from(ms.min(999));
+    60_000 - into
+}
+
+/// Milliseconds until the clock next changes.
+pub fn delay_now() -> u32 {
+    let t = unsafe { GetLocalTime() };
+    ms_to_next_minute(t.wSecond, t.wMilliseconds)
+}
+
+/// A time of day (minutes from midnight) in the user's format.
+pub fn time_of(minute: u16) -> String {
+    let t = SYSTEMTIME { wHour: minute / 60 % 24, wMinute: minute % 60, ..Default::default() };
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&t), PCWSTR::null(), Some(&mut buf)) };
+    locale_text(&buf, n)
+}
+
+/// (time, short date) in the user's own formats.
+pub fn clock_text() -> (String, String) {
+    (time_text(TIME_NOSECONDS), short_date())
+}
+
+/// Today in short, with its weekday ("Mon 7 Dec").
+pub fn day_text() -> String {
+    Day::today().text("ddd d MMM")
+}
+
+fn time_text(flags: windows::Win32::Globalization::TIME_FORMAT_FLAGS) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), flags, None, PCWSTR::null(), Some(&mut buf)) };
+    locale_text(&buf, n)
+}
+
+fn short_date() -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, None, PCWSTR::null(), Some(&mut buf), PCWSTR::null()) };
+    locale_text(&buf, n)
+}
+
+fn locale_text(buf: &[u16], n: i32) -> String {
+    let len = usize::try_from(n).unwrap_or(0).saturating_sub(1).min(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
 
 /// Cells in the month grid: six weeks always hold a month.
 pub const CELLS: usize = 42;

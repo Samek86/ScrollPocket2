@@ -19,12 +19,6 @@ pub const WM_APP_TRAY: u32 = WM_APP + 3;
 pub const WM_APP_ANIM_DONE: u32 = WM_APP + 4;
 /// Posted by the WinEvent hook when the foreground window changes or moves.
 pub const WM_APP_FOREGROUND: u32 = WM_APP + 5;
-/// A window was cloaked or uncloaked (its handle in wParam), for the taskbar.
-pub const WM_APP_TASKS: u32 = WM_APP + 7;
-
-/// Win and a digit (app number from 0 in wParam; 1 in lParam: a new window).
-pub const WM_APP_NUMBER: u32 = WM_APP + 8;
-
 /// For the file preview: a `preview::Signal` in wParam.
 pub const WM_APP_PREVIEW: u32 = WM_APP + 9;
 
@@ -68,10 +62,8 @@ pub enum AppEvent {
     NotificationAccess(bool),
     /// Quick Controls state (only while that tab is open).
     Controls(crate::controls::service::ControlsState),
-    /// A command picked from the dock's own menu (as from the tray icon's).
+    /// A command picked from the tray icon's menu.
     Run(crate::window::tray::TrayCommand),
-    /// The dock's battery was clicked: open the notch's Quick Controls.
-    OpenControls,
     /// A file was loaded for the preview.
     Preview(crate::preview::News),
     /// For the Tools tab.
@@ -86,8 +78,6 @@ pub enum AppEvent {
     Update(crate::update::Status),
     /// Notifications were set up from their tab, or not.
     Identity(crate::setup::identity::Outcome),
-    /// An app added, changed or removed a tray icon.
-    TrayChanged,
 }
 
 /// Cloneable, thread-safe handle for sending events to the UI thread.

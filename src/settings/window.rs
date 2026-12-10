@@ -144,7 +144,7 @@ fn create(dev: &RenderDevice) -> Result<()> {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            // The app icon (resource 1) on the title bar and taskbar button.
+            // The app icon (resource 1) on the title bar and window switcher.
             hIcon: LoadIconW(Some(instance.into()), PCWSTR(1 as _)).unwrap_or_default(),
             hIconSm: LoadImageW(Some(instance.into()), PCWSTR(1 as _), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR)
                 .map(|h| HICON(h.0))

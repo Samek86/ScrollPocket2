@@ -299,173 +299,6 @@ impl Default for NotificationsCfg {
     }
 }
 
-/// Which monitors get a taskbar.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarMonitors {
-    #[default]
-    All,
-    Primary,
-}
-
-/// Which screen edge the taskbar sits on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarEdge {
-    /// The same edge as Windows' own taskbar.
-    #[default]
-    Auto,
-    Bottom,
-    Top,
-    Left,
-    Right,
-}
-
-/// When the dock tucks itself into its edge. (It always makes way for a
-/// fullscreen app.)
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarHide {
-    /// Never: maximised windows stop beside it.
-    Off,
-    /// While a window is maximised, or snapped under the dock.
-    #[default]
-    Maximized,
-    /// Always, until the pointer calls it.
-    Always,
-}
-
-/// How fast the dock moves: its springs, fades and growing icons.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarSpeed {
-    Calm,
-    #[default]
-    Normal,
-    Quick,
-}
-
-impl BarSpeed {
-    /// How long its animations take next to the usual ones.
-    pub fn pace(self) -> f32 {
-        match self {
-            BarSpeed::Calm => 1.5,
-            BarSpeed::Normal => 1.0,
-            BarSpeed::Quick => 0.6,
-        }
-    }
-}
-
-/// Which running apps each screen's dock shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarApps {
-    #[default]
-    All,
-    /// Only those with a window on that screen (and the pinned ones).
-    Screen,
-}
-
-/// How the dock meets its screen edge.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarShape {
-    /// Hangs flush from the edge with curved shoulders, like the island's notch.
-    #[default]
-    Notch,
-    /// A rounded pill floating `gap` away from the edge.
-    Island,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TaskbarCfg {
-    /// Replace Windows' taskbar with ours (hides Windows' while on).
-    pub enabled: bool,
-    /// Draw our bars over Windows' taskbar without hiding it or taking over
-    /// its jobs: for checking the look only.
-    pub preview: bool,
-    pub monitors: BarMonitors,
-    pub shape: BarShape,
-    pub edge: BarEdge,
-    /// Off: the dock stays, and maximised windows stop beside it.
-    pub autohide: bool,
-    /// When it hides, with `autohide` on.
-    pub hide: BarHide,
-    pub apps: BarApps,
-    /// Unread notifications counted on the app icons.
-    pub badges: bool,
-    /// Icons grow under the pointer.
-    pub zoom: bool,
-    /// How fast it moves.
-    pub speed: BarSpeed,
-    /// A thin strip at the end that shows the desktop.
-    pub desktop: bool,
-    /// The button for Windows' search, after Start.
-    pub search: bool,
-    /// The microphone's button; a click opens its settings.
-    pub mic: bool,
-    /// The time and date on the dock too (the notch shows them when idle).
-    pub clock: bool,
-    /// Dock thickness in DIPs (32..=72): its height, or its width on a side edge.
-    pub height: f32,
-    /// Gap between the dock and the screen edge in DIPs (0..=24).
-    pub gap: f32,
-    /// The app icons' size in percent (100..=150).
-    pub icons: f32,
-    /// Pinned apps: paths or `shell:AppsFolder\<id>`. Absent until imported
-    /// once from Windows' own pins.
-    pub pinned: Option<Vec<String>>,
-}
-
-impl Default for TaskbarCfg {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            preview: false,
-            monitors: BarMonitors::All,
-            shape: BarShape::Notch,
-            edge: BarEdge::Auto,
-            autohide: true,
-            hide: BarHide::Maximized,
-            apps: BarApps::All,
-            badges: true,
-            zoom: true,
-            speed: BarSpeed::Normal,
-            desktop: false,
-            search: true,
-            mic: true,
-            clock: false,
-            height: 48.0,
-            gap: 8.0,
-            icons: 100.0,
-            pinned: None,
-        }
-    }
-}
-
-impl TaskbarCfg {
-    pub fn hiding(&self) -> BarHide {
-        if self.autohide { self.hide } else { BarHide::Off }
-    }
-
-    pub fn height_dip(&self) -> f32 {
-        self.height.clamp(32.0, 72.0)
-    }
-
-    /// How much larger than usual the app icons are drawn (1..=1.5).
-    pub fn icon_scale(&self) -> f32 {
-        self.icons.clamp(100.0, 150.0) / 100.0
-    }
-
-    /// The space between the dock and its edge: none for a notch.
-    pub fn gap_dip(&self) -> f32 {
-        match self.shape {
-            BarShape::Notch => 0.0,
-            BarShape::Island => self.gap.clamp(0.0, 24.0),
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -553,7 +386,6 @@ pub struct Config {
     pub clipboard: ClipboardCfg,
     pub notifications: NotificationsCfg,
     pub taskmgr: TaskMgrCfg,
-    pub taskbar: TaskbarCfg,
     pub widgets: WidgetsCfg,
     pub preview: PreviewCfg,
     pub screenshots: ScreenshotsCfg,
@@ -573,7 +405,6 @@ impl Default for Config {
             clipboard: ClipboardCfg::default(),
             notifications: NotificationsCfg::default(),
             taskmgr: TaskMgrCfg::default(),
-            taskbar: TaskbarCfg::default(),
             widgets: WidgetsCfg::default(),
             preview: PreviewCfg::default(),
             screenshots: ScreenshotsCfg::default(),
@@ -679,66 +510,6 @@ impl ConfigHolder {
 mod tests {
     use super::*;
 
-    #[test]
-    fn taskbar_defaults_off_48_all_monitors_not_imported() {
-        let t = Config::default().taskbar;
-        assert!(!t.enabled && !t.preview);
-        assert_eq!((t.monitors, t.edge, t.height, t.pinned.clone()), (BarMonitors::All, BarEdge::Auto, 48.0, None));
-    }
-
-    #[test]
-    fn an_island_dock_gap_defaults_to_8_and_is_clamped() {
-        let island = TaskbarCfg { shape: BarShape::Island, ..TaskbarCfg::default() };
-        assert_eq!(island.gap_dip(), 8.0);
-        assert_eq!(TaskbarCfg { gap: 99.0, ..island }.gap_dip(), 24.0);
-    }
-
-    #[test]
-    fn the_dock_hangs_flush_from_its_edge_by_default() {
-        let t = TaskbarCfg::default();
-        assert_eq!((t.shape, t.gap_dip()), (BarShape::Notch, 0.0));
-        assert_eq!(parse("[taskbar]\nshape = \"island\"\n").unwrap().taskbar.shape, BarShape::Island);
-    }
-
-    #[test]
-    fn the_dock_hides_over_maximised_windows_by_default() {
-        assert_eq!(TaskbarCfg::default().hiding(), BarHide::Maximized);
-        let hiding = |text: &str| parse(text).unwrap().taskbar.hiding();
-        assert_eq!(hiding("[taskbar]\nhide = \"always\"\n"), BarHide::Always);
-        assert_eq!(hiding("[taskbar]\nautohide = false\nhide = \"always\"\n"), BarHide::Off);
-    }
-
-    #[test]
-    fn edge_parses_and_defaults_to_auto() {
-        assert_eq!(TaskbarCfg::default().edge, BarEdge::Auto);
-        assert_eq!(parse("[taskbar]\nedge = \"left\"\n").unwrap().taskbar.edge, BarEdge::Left);
-    }
-
-
-    #[test]
-    fn the_docks_speed_and_show_desktop_are_read() {
-        let d = TaskbarCfg::default();
-        assert_eq!((d.speed, d.desktop), (BarSpeed::Normal, false));
-        let c = parse("[taskbar]
-speed = \"calm\"
-desktop = true
-").unwrap();
-        assert_eq!((c.taskbar.speed, c.taskbar.desktop), (BarSpeed::Calm, true));
-        assert_eq!(parse("[taskbar]
-speed = \"quick\"
-").unwrap().taskbar.speed, BarSpeed::Quick);
-        assert!(BarSpeed::Calm.pace() > BarSpeed::Normal.pace() && BarSpeed::Normal.pace() > BarSpeed::Quick.pace());
-        assert_eq!(BarSpeed::Normal.pace(), 1.0);
-    }
-
-    #[test]
-    fn taskbar_section_parses() {
-        let c = parse("[taskbar]\nenabled = true\nmonitors = \"primary\"\ngap = 4\nheight = 100\npinned = ['C:\\x.exe']\n").unwrap();
-        assert!(c.taskbar.enabled);
-        assert_eq!((c.taskbar.monitors, c.taskbar.gap), (BarMonitors::Primary, 4.0));
-        assert_eq!(c.taskbar.height_dip(), 72.0);
-        assert_eq!(c.taskbar.pinned, Some(vec!["C:\\x.exe".to_string()]));
-    }
 
     #[test]
     fn empty_text_gives_defaults() {

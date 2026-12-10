@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
@@ -37,7 +37,7 @@ use crate::preview::{Preview, Signal};
 use crate::presence::{HoverDwell, Presence, hover_zone, presence, rest_size};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
-use crate::taskbar::{self, clock};
+use crate::calendar::dates::{clock_text, day_text, delay_now};
 use crate::tools::{self, News, capture, picker::{self, Picked, Picker}};
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
@@ -136,7 +136,7 @@ pub struct App {
     bluetooth: Option<BluetoothWatch>,
     /// Holds the volume keys so only the notch shows the volume popup.
     volume_keys: Option<VolumeKeys>,
-    /// Opened from the dock: stays open until this tick (ms) or until the
+    /// Opened by a file drop: stays open until this tick (ms) or until the
     /// pointer arrives, as it starts far from the island.
     held_until: Option<u64>,
     brightness: Option<windows::Win32::System::Power::HPOWERNOTIFY>,
@@ -150,7 +150,7 @@ pub struct App {
     /// The screenshot waiting for the island to close is of the whole screen.
     shot_whole: bool,
     tray: Tray,
-    taskbar_created: u32,
+    shell_restart: u32,
     /// Single-instance mutex; released early on Restart.
     mutex: HANDLE,
 }
@@ -172,9 +172,9 @@ fn shape_of(island: &crate::config::IslandCfg, size: SizeClass, scale: f32) -> (
 /// The closed island with nothing going on: the time, the day (or what is
 /// left of a running timer), and a dot for unread notifications.
 fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Option<crate::panels::StripIndicator>, countdown: Option<String>) {
-    let time = clock::clock_text().0;
+    let time = clock_text().0;
     let soft_color = if countdown.is_some() { theme.accent } else { theme.subtext };
-    let day = countdown.unwrap_or_else(clock::day_text);
+    let day = countdown.unwrap_or_else(day_text);
     let bold = TextStyle { size: IDLE_TEXT, weight: 600, color: theme.text, ..TextStyle::default() };
     let soft = TextStyle { size: IDLE_TEXT, color: soft_color, ..TextStyle::default() };
     let (tw, dw) = (p.text_width(&time, &bold).ceil() + 1.0, p.text_width(&day, &soft).ceil() + 1.0);
@@ -235,7 +235,7 @@ impl App {
             primary: true,
         });
         let tray = Tray::add(hwnd);
-        let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        let shell_restart = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
         let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
         config::watch::spawn(config::data_dir(), tx.clone());
@@ -280,12 +280,11 @@ impl App {
             picker: None,
             shot_whole: false,
             tray,
-            taskbar_created,
+            shell_restart,
             mutex,
         };
         app.resize_content()?;
         overlay::set_click_through(hwnd, true);
-        taskbar::sync(&app.cfg.current, &app.dev, &app.tx);
         app.update_foreground_watch();
         app.presence = app.compute_presence();
         app.place(app.rest_size(), false)?;
@@ -311,8 +310,7 @@ impl App {
     fn update_sources(&mut self) {
         let p = self.cfg.current.popups.clone();
         let hwnd = self.hwnd();
-        let t = &self.cfg.current.taskbar;
-        if p.volume || p.mic || (t.enabled && t.mic) {
+        if p.volume || p.mic {
             if self.audio.is_none() {
                 self.audio = AudioWatch::new(self.tx.clone())
                     .inspect_err(|e| log::debug(&format!("audio watch failed: {e}")))
@@ -435,7 +433,7 @@ impl App {
             }
             News::Files(_) => {
                 if self.show_tab(PanelId::Tools) {
-                    self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);
+                    self.held_until = Some(Self::now_ms() + DROP_HOLD_MS);
                 }
             }
             News::Shot(Ok(s)) => {
@@ -461,7 +459,7 @@ impl App {
             return;
         }
         if matches!(n, News::Dropped { .. }) {
-            self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);
+            self.held_until = Some(Self::now_ms() + DROP_HOLD_MS);
         }
         let s = self.monitor.scale;
         let (x, y) = ((x - self.target_rect.left) as f32 / s, (y - self.target_rect.top) as f32 / s);
@@ -721,7 +719,7 @@ impl App {
             }
             if self.size == SizeClass::Idle {
                 let counting = self.panels.iter().any(|p| p.countdown().is_some());
-                SetTimer(Some(self.hwnd()), TIMER_IDLE, if counting { COUNTDOWN_MS } else { clock::delay_now() }, None);
+                SetTimer(Some(self.hwnd()), TIMER_IDLE, if counting { COUNTDOWN_MS } else { delay_now() }, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_IDLE);
             }
@@ -819,28 +817,6 @@ impl App {
         f(self.panels[self.active].as_mut(), &mut ctx)
     }
 
-    /// The dock's battery was clicked: the notch's Quick Controls, or
-    /// Windows' own quick settings when the notch can't show them.
-    fn open_controls(&mut self) {
-        let tab = self.panels.iter().position(|p| p.id() == PanelId::Controls);
-        let can = tab.is_some() && !self.paused && self.presence != Presence::Hidden;
-        let open = self.size == SizeClass::Expanded;
-        match (controls_action(can), tab) {
-            // A second click closes it, like Windows' own quick settings.
-            (ControlsAction::Notch, Some(idx)) if open && self.active == idx => self.collapse(),
-            (ControlsAction::Notch, Some(_)) if open => self.select_tab(PanelId::Controls),
-            (ControlsAction::Notch, Some(idx)) => {
-                // Collapsed: open straight onto the tab (expand opens it).
-                self.active = idx;
-                self.expand();
-                if self.size == SizeClass::Expanded {
-                    self.held_until = Some(unsafe { GetTickCount64() } + DOCK_HOLD_MS);
-                }
-            }
-            _ => crate::controls::system::send_keys(&[VK_LWIN.0, u16::from(b'A')]),
-        }
-    }
-
 
     fn select_tab(&mut self, id: PanelId) {
         let Some(idx) = self.panels.iter().position(|p| p.id() == id) else { return };
@@ -898,7 +874,6 @@ impl App {
     }
 
     pub fn on_event(&mut self, e: AppEvent) {
-        taskbar::on_event(&e);
         // The Quick Controls tab shows these too.
         if matches!(e, AppEvent::Volume { .. } | AppEvent::MicMuted(_) | AppEvent::Brightness(_)) {
             self.route_to_panels(&e);
@@ -906,7 +881,6 @@ impl App {
         match e {
             AppEvent::ConfigChanged => self.reload_config(),
             AppEvent::Run(cmd) => self.run_tray(cmd),
-            AppEvent::OpenControls => self.open_controls(),
             AppEvent::CloseIsland => self.collapse(),
             AppEvent::Tool(n) => {
                 self.on_tool(&n);
@@ -968,8 +942,7 @@ impl App {
             | AppEvent::MicMuted(_)
             | AppEvent::CapsLock(_)
             | AppEvent::Brightness(_)
-            | AppEvent::BluetoothConnected { .. }
-            | AppEvent::TrayChanged => {}
+            | AppEvent::BluetoothConnected { .. } => {}
         }
     }
 
@@ -1010,7 +983,6 @@ impl App {
         self.set_island_theme();
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
         let cfg = &self.cfg.current;
-        taskbar::sync(cfg, &self.dev, &self.tx);
         let new_order = panel_ids(cfg);
         let old_order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         if new_order != old_order {
@@ -1088,7 +1060,7 @@ impl App {
     /// Foreground hooks run only when something depends on them.
     fn update_foreground_watch(&self) {
         let i = &self.cfg.current.island;
-        if i.hide_in_fullscreen || i.dodge != Dodge::Off || taskbar::enabled() {
+        if i.hide_in_fullscreen || i.dodge != Dodge::Off {
             foreground::start(self.hwnd());
         } else {
             foreground::stop();
@@ -1194,14 +1166,6 @@ impl App {
             },
             TrayCommand::Quit => self.quit(),
             TrayCommand::Update => self.install_update(),
-            TrayCommand::ShowWindowsTaskbar => match crate::settings::edit::save_key("taskbar", "enabled", "false") {
-                // Act at once; the config watcher's reload then finds nothing to change.
-                Ok(cfg) => taskbar::sync(&cfg, &self.dev, &self.tx),
-                Err(e) => {
-                    log::debug(&format!("taskbar off failed: {e}"));
-                    self.push_popup(PopupKind::Error(e));
-                }
-            },
         }
     }
 
@@ -1244,7 +1208,7 @@ impl App {
 
     /// The tray icon's menu, at the cursor.
     fn show_app_menu(&mut self) {
-        if let Some(cmd) = self.tray.show_menu(self.paused, taskbar::enabled(), matches!(update::status(), Status::Ready(_))) {
+        if let Some(cmd) = self.tray.show_menu(self.paused, matches!(update::status(), Status::Ready(_))) {
             self.run_tray(cmd);
         }
     }
@@ -1307,7 +1271,6 @@ impl App {
                     SetTimer(Some(self.hwnd()), TIMER_SETTLE, SETTLE_MS, None);
                 }
                 self.on_foreground();
-                taskbar::on_foreground();
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
@@ -1345,7 +1308,6 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_SETTLE);
                 }
                 self.on_foreground();
-                taskbar::on_foreground();
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_CLIP => {
@@ -1531,10 +1493,9 @@ impl App {
                 self.picker = None;
                 self.refresh_monitor();
                 self.on_foreground();
-                taskbar::on_displays_changed();
                 Some(LRESULT(0))
             }
-            m if m == self.taskbar_created && m != 0 => {
+            m if m == self.shell_restart && m != 0 => {
                 self.tray.readd();
                 popup::osd::watch();
                 Some(LRESULT(0))
@@ -1546,7 +1507,6 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        taskbar::shutdown();
         tools::convert::end();
         foreground::stop();
         popup::osd::stop();
@@ -1596,48 +1556,24 @@ pub fn load_startup_config() -> (Config, Option<config::ConfigError>) {
     }
 }
 
-/// How long the notch, opened from the dock, waits for the pointer.
-const DOCK_HOLD_MS: u64 = 5_000;
+/// How long the island opened by a file drop waits for the pointer.
+const DROP_HOLD_MS: u64 = 5_000;
 
-/// Whether an island opened from the dock is still waiting for the pointer.
+/// Whether an island opened by a file drop is still waiting for the pointer.
 fn held_open(until: Option<u64>, now: u64) -> bool {
     until.is_some_and(|t| now < t)
 }
-
-
-/// What a click on the dock's battery opens.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ControlsAction {
-    /// The notch, on its Quick Controls tab.
-    Notch,
-    /// Windows' quick settings (Win+A).
-    WindowsQuickSettings,
-}
-
-/// `notch_can`: the notch has its Quick Controls tab and can open now.
-fn controls_action(notch_can: bool) -> ControlsAction {
-    if notch_can { ControlsAction::Notch } else { ControlsAction::WindowsQuickSettings }
-}
-
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::Rgba;
 
-
     #[test]
-    fn notch_opened_from_the_dock_waits_for_the_pointer() {
+    fn a_file_drop_keeps_the_island_open_for_the_pointer() {
         assert!(held_open(Some(6_000), 1_000));
         assert!(!held_open(Some(6_000), 6_000));
         assert!(!held_open(None, 1_000));
-    }
-
-
-    #[test]
-    fn battery_opens_the_notch_tab_or_windows_quick_settings() {
-        assert_eq!(controls_action(true), ControlsAction::Notch);
-        assert_eq!(controls_action(false), ControlsAction::WindowsQuickSettings);
     }
 
     #[test]

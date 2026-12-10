@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-use super::dates::{Day, distance};
+use super::dates::{Day, distance, ms_to_next_minute, time_of};
 use super::words::DAY_MIN;
 use crate::events::{AppEvent, EventSender};
 use crate::{kept, log, net};
@@ -140,7 +140,7 @@ impl Reminders {
                     return;
                 }
                 let t = unsafe { GetLocalTime() };
-                let to_minute = Duration::from_millis(crate::taskbar::clock::ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
+                let to_minute = Duration::from_millis(ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
                 std::thread::sleep(to_minute.min(LOOK));
             }
         });
@@ -168,7 +168,7 @@ pub fn when_text(at: i64, now: i64) -> String {
         -1..=1 => distance(d, today),
         _ => d.text("dddd d MMM"),
     };
-    format!("{day}, {}", crate::taskbar::clock::time_of(at.rem_euclid(DAY_MIN) as u16))
+    format!("{day}, {}", time_of(at.rem_euclid(DAY_MIN) as u16))
 }
 
 #[cfg(test)]

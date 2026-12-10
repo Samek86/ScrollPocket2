@@ -10,7 +10,7 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE
 use crate::calendar::dates::Day;
 use crate::log;
 use crate::render::picture;
-use crate::taskbar::icons::{icon_pixels, thumbnail_pixels};
+use crate::render::image::{icon_pixels, thumbnail_pixels};
 
 /// The longest side a picture is kept at (px), and an icon's.
 const PICTURE_PX: u32 = 2048;

@@ -6,7 +6,7 @@
 //!     ├── backdrop (SpriteVisual: host-backdrop blur, or solid colour)
 //!     ├── tint     (SpriteVisual: theme tint colour over the blur)
 //!     ├── hl_layer (ContainerVisual, pinned to the window like content)
-//!     │   └── hl   (SpriteVisual: rounded hover highlight; taskbar)
+//!     │   └── hl   (SpriteVisual: rounded hover highlight)
 //!     └── content  (SpriteVisual: D2D drawing surface)
 //! └── shoulders (two corner pieces for the hanging notch; see shoulder.rs)
 //! ```
@@ -44,7 +44,7 @@ pub struct IslandVisual {
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     content: SpriteVisual,
-    /// The glass highlight under the hovered taskbar icon.
+    /// The glass highlight under the pointer.
     hl: SpriteVisual,
     hl_geo: CompositionRoundedRectangleGeometry,
     hl_on: bool,
@@ -85,7 +85,7 @@ const POP_IN_MS: i64 = 140;
 const POP_OUT_MS: i64 = 120;
 /// The shortest an animation can be.
 const AT_ONCE: TimeSpan = TimeSpan { duration: 10_000 };
-/// A sliding dock's fade.
+/// A sliding layer's fade.
 const SLIDE_FADE_MS: i64 = 200;
 
 /// Puts a property somewhere at once. Setting it plainly is ignored while a
@@ -585,7 +585,7 @@ mod tests {
         assert!(wrong.is_empty(), "(rested, gap, seen): {wrong:?}");
     }
 
-    /// The pointer going along the dock a hundred times at each speed. Takes
+    /// The pointer going along the strip a hundred times at each speed. Takes
     /// six minutes.
     #[test]
     #[ignore = "shows a window and reads its pixels"]

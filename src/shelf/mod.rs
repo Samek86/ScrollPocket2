@@ -18,7 +18,7 @@ use windows::core::{HSTRING, Result};
 
 use crate::events::{AppEvent, EventSender};
 use crate::log;
-use crate::taskbar::icons::{icon_pixels, thumbnail_pixels};
+use crate::render::image::{icon_pixels, thumbnail_pixels};
 
 pub const MOST: usize = 60;
 /// Pictures are kept at this size (px) and drawn smaller.

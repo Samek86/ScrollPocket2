@@ -4,7 +4,13 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Shell::{
+    IShellItem, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::HSTRING;
 
 use super::listener::{Listener, has_package_identity};
 use super::store::{NotifItem, NotifStore, is_muted, muted_with};
@@ -29,6 +35,37 @@ const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_CLOSE: char = '\u{E711}';
 const GLYPH_DOT: char = '\u{E91F}';
 const GLYPH_MUTE: char = '\u{E7ED}';
+
+/// Opens a notification's app from the Applications folder, by id. The id
+/// comes from another program, so it is checked and never parsed as a
+/// command line.
+fn launch_app(id: &str) -> bool {
+    if id.is_empty()
+        || id.len() > 512
+        || id.trim() != id
+        || id.chars().any(|c| c.is_control() || matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | '/' | '%'))
+    {
+        return false;
+    }
+    unsafe {
+        let parsing = format!("shell:AppsFolder\\{id}");
+        let item: IShellItem = match SHCreateItemFromParsingName(&HSTRING::from(parsing), None) {
+            Ok(item) => item,
+            Err(_) => return false,
+        };
+        let Ok(pidl) = SHGetIDListFromObject(&item) else { return false };
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+            lpIDList: pidl.cast(),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let ok = ShellExecuteExW(&mut info).is_ok();
+        CoTaskMemFree(Some(pidl as *const _));
+        ok
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NotifAction {
@@ -238,7 +275,7 @@ impl Panel for NotifPanel {
                     // Checked and opened as a shell item, never as an
                     // explorer.exe command line.
                     if !i.aumid.is_empty() {
-                        crate::taskbar::pins::launch_app(&i.aumid);
+                        launch_app(&i.aumid);
                     }
                 }
             }

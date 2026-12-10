@@ -238,7 +238,7 @@ fn shortcut(dir: &Path) -> windows::core::Result<()> {
         link.SetPath(&HSTRING::from(dir.join(EXE).as_path()))?;
         link.SetArguments(w!("--settings"))?;
         link.SetWorkingDirectory(&HSTRING::from(dir))?;
-        link.SetDescription(w!("Dynamic Island and dock"))?;
+        link.SetDescription(w!("Dynamic Island"))?;
         link.cast::<IPersistFile>()?.Save(&HSTRING::from(file.as_path()), true)
     }
 }
