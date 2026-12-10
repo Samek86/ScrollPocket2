@@ -1,12 +1,17 @@
 //! What the Settings window shows: pages of rows, each bound to one config
 //! key. Pure data plus the small maths the window needs.
 
-use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, Shape, SortBy, with_panel};
+use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, Language, Shape, SortBy, with_panel};
+use crate::i18n::{self, key};
 use crate::layout::OPEN_WIDTH_MIN;
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
 
-const SHOT_KEYS: &[(&str, &str)] = &[("ctrl+printscreen", "Ctrl+Print Screen"), ("ctrl+shift+s", "Ctrl+Shift+S"), ("off", "Off")];
+const SHOT_KEYS: &[(&str, &str)] = &[
+    ("ctrl+printscreen", "Ctrl+Print Screen"),
+    ("ctrl+shift+s", "Ctrl+Shift+S"),
+    ("off", ""),
+];
 
 /// Which of `options` is in use; none when config.toml has other keys.
 fn chosen_key(options: &'static [(&'static str, &'static str)], key: Hotkey) -> &'static str {
@@ -15,7 +20,12 @@ fn chosen_key(options: &'static [(&'static str, &'static str)], key: Hotkey) -> 
 
 pub enum Control {
     Toggle { table: &'static str, key: &'static str, get: fn(&Config) -> bool },
-    Choice { table: &'static str, key: &'static str, options: &'static [(&'static str, &'static str)], get: fn(&Config) -> &'static str },
+    Choice {
+        table: &'static str,
+        key: &'static str,
+        options: Vec<(&'static str, &'static str)>,
+        get: fn(&Config) -> &'static str,
+    },
     Slider { table: &'static str, key: &'static str, min: f32, max: f32, step: f32, unit: &'static str, get: fn(&Config) -> f32 },
     /// 1枚のタブの表示切り替えと並べ替え（トップレベルの `tabs`）。
     Panel(&'static str),
@@ -31,6 +41,19 @@ pub enum Control {
     Calendars,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PageId {
+    General,
+    Appearance,
+    Behaviour,
+    Popups,
+    Tabs,
+    Calendar,
+    Clipboard,
+    Notifications,
+    DataAbout,
+}
+
 pub struct Row {
     pub label: &'static str,
     pub desc: &'static str,
@@ -38,6 +61,7 @@ pub struct Row {
 }
 
 pub struct Page {
+    pub id: PageId,
     pub title: &'static str,
     pub glyph: char,
     pub rows: Vec<Row>,
@@ -56,6 +80,22 @@ fn slider(table: &'static str, key: &'static str, min: f32, max: f32, step: f32,
     Control::Slider { table, key, min, max, step, unit, get }
 }
 
+/// 選択肢の値と、現在言語の表示名を組にする。
+fn localized_options(language: Language, options: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+    options.iter().map(|(value, key)| (*value, i18n::text_in(language, key))).collect()
+}
+
+/// スクリーンショットキーの選択肢。キー名以外は共通、Off だけ訳す。
+fn shot_options(language: Language) -> Vec<(&'static str, &'static str)> {
+    SHOT_KEYS
+        .iter()
+        .map(|(value, label)| {
+            let label = if *value == "off" { i18n::text_in(language, key::OPT_OFF) } else { *label };
+            (*value, label)
+        })
+        .collect()
+}
+
 /// 設定の `tabs` を先頭に、非表示タブを既定順で後に並べた行。
 fn tab_rows(cfg: &Config) -> Vec<Row> {
     let mut names: Vec<&'static str> = crate::panels::tab_order(&cfg.tabs)
@@ -70,7 +110,9 @@ fn tab_rows(cfg: &Config) -> Vec<Row> {
     }
     names
         .into_iter()
-        .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title_ja(), "", Control::Panel(id.config_name()))))
+        .filter_map(|name| {
+            PanelId::from_config_name(name).map(|id| row(id.title_in(cfg.language), "", Control::Panel(id.config_name())))
+        })
         .collect()
 }
 
@@ -78,47 +120,96 @@ pub fn pages() -> Vec<Page> {
     pages_for(&Config::default())
 }
 
-/// `cfg` のタブ構成を反映した設定ページ。
+/// `cfg` のタブ構成と言語を反映した設定ページ。
 pub fn pages_for(cfg: &Config) -> Vec<Page> {
+    let language = cfg.language;
+    let t = |key| i18n::text_in(language, key);
     vec![
         Page {
-            title: "General",
+            id: PageId::General,
+            title: t(key::PAGE_GENERAL),
             glyph: '\u{E713}',
             rows: vec![
-                row("Start with Windows", "Open ScrollPocket2 when you sign in", toggle("general", "start_with_windows", |c| c.general.start_with_windows)),
-                row("Look for updates", "On GitHub, every 10 minutes; they are installed when you say so", toggle("general", "updates", |c| c.general.updates)),
                 row(
-                    "Screen",
-                    "Which monitor shows the island",
+                    t(key::START_WITH_WINDOWS),
+                    t(key::DESC_START_WITH_WINDOWS),
+                    toggle("general", "start_with_windows", |c| c.general.start_with_windows),
+                ),
+                row(
+                    t(key::LOOK_FOR_UPDATES),
+                    t(key::DESC_LOOK_FOR_UPDATES),
+                    toggle("general", "updates", |c| c.general.updates),
+                ),
+                row(
+                    t(key::LANGUAGE_LABEL),
+                    t(key::LANGUAGE_DESC),
+                    Control::Choice {
+                        table: "",
+                        key: "language",
+                        options: localized_options(
+                            language,
+                            &[
+                                ("ja", key::LANGUAGE_JA),
+                                ("en", key::LANGUAGE_EN),
+                                ("ko", key::LANGUAGE_KO),
+                            ],
+                        ),
+                        get: |c| c.language.code(),
+                    },
+                ),
+                row(
+                    t(key::SCREEN),
+                    t(key::DESC_SCREEN),
                     Control::Choice {
                         table: "general",
                         key: "follow",
-                        options: &[("follow", "Follow mouse"), ("primary", "Main screen")],
+                        options: localized_options(
+                            language,
+                            &[("follow", key::OPT_FOLLOW_MOUSE), ("primary", key::OPT_MAIN_SCREEN)],
+                        ),
                         get: |c| match c.general.follow {
                             FollowMode::Primary => "primary",
                             _ => "follow",
                         },
                     },
                 ),
-                row("Hide in fullscreen", "Games and videos get the whole screen", toggle("island", "hide_in_fullscreen", |c| c.island.hide_in_fullscreen)),
-                row("上端のピルを表示", "非表示でも上端ホイールと Ctrl+Alt+S で開けます", toggle("island", "show_pill", |c| c.island.show_pill)),
                 row(
-                    "Over maximised windows",
-                    "Shrink to a thin line so it never covers tabs",
+                    t(key::HIDE_IN_FULLSCREEN),
+                    t(key::DESC_HIDE_IN_FULLSCREEN),
+                    toggle("island", "hide_in_fullscreen", |c| c.island.hide_in_fullscreen),
+                ),
+                row(
+                    t(key::SHOW_PILL),
+                    t(key::DESC_SHOW_PILL),
+                    toggle("island", "show_pill", |c| c.island.show_pill),
+                ),
+                row(
+                    t(key::OVER_MAXIMISED),
+                    t(key::DESC_OVER_MAXIMISED),
                     Control::Choice {
                         table: "island",
                         key: "dodge",
-                        options: &[("slim", "Thin line"), ("off", "Keep pill")],
+                        options: localized_options(
+                            language,
+                            &[("slim", key::OPT_THIN_LINE), ("off", key::OPT_KEEP_PILL)],
+                        ),
                         get: |c| if c.island.dodge == Dodge::Slim { "slim" } else { "off" },
                     },
                 ),
                 row(
-                    "When nothing is playing",
-                    "What the closed island shows",
+                    t(key::WHEN_NOTHING_PLAYING),
+                    t(key::DESC_WHEN_NOTHING_PLAYING),
                     Control::Choice {
                         table: "island",
                         key: "idle",
-                        options: &[("clock", "Clock"), ("line", "Thin line"), ("pill", "Empty pill")],
+                        options: localized_options(
+                            language,
+                            &[
+                                ("clock", key::OPT_CLOCK),
+                                ("line", key::OPT_THIN_LINE),
+                                ("pill", key::OPT_EMPTY_PILL),
+                            ],
+                        ),
                         get: |c| match c.island.idle {
                             Idle::Clock => "clock",
                             Idle::Line => "line",
@@ -129,86 +220,131 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             ],
         },
         Page {
-            title: "Appearance",
+            id: PageId::Appearance,
+            title: t(key::PAGE_APPEARANCE),
             glyph: '\u{E790}',
             rows: vec![
-                row("Theme", "Colours of the island", Control::Themes),
+                row(t(key::THEME), t(key::DESC_THEME), Control::Themes),
                 row(
-                    "Shape",
-                    "Hanging joins the top edge like a laptop notch",
+                    t(key::SHAPE),
+                    t(key::DESC_SHAPE),
                     Control::Choice {
                         table: "island",
                         key: "shape",
-                        options: &[("hanging", "Hanging"), ("floating", "Floating")],
+                        options: localized_options(
+                            language,
+                            &[("hanging", key::OPT_HANGING), ("floating", key::OPT_FLOATING)],
+                        ),
                         get: |c| if c.island.shape == Shape::Hanging { "hanging" } else { "floating" },
                     },
                 ),
-                row("Closed width", "", slider("island", "collapsed_w", 140.0, 320.0, 2.0, "", |c| c.island.collapsed_w)),
-                row("Closed height", "", slider("island", "collapsed_h", 26.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
-                row("Open width", "", slider("island", "expanded_w", OPEN_WIDTH_MIN, 800.0, 10.0, "", |c| c.island.expanded_w)),
-                row("Open height", "", slider("island", "expanded_h", 200.0, 400.0, 10.0, "", |c| c.island.expanded_h)),
-                row("Closed corners", "", slider("island", "radius_collapsed", 4.0, 22.0, 1.0, "", |c| c.island.radius_collapsed)),
-                row("Open corners", "", slider("island", "radius_expanded", 12.0, 40.0, 1.0, "", |c| c.island.radius_expanded)),
-                row("Gap from top", "Floating shape only", slider("island", "top_offset", 0.0, 24.0, 1.0, "", |c| c.island.top_offset)),
+                row(t(key::CLOSED_WIDTH), "", slider("island", "collapsed_w", 140.0, 320.0, 2.0, "", |c| c.island.collapsed_w)),
+                row(t(key::CLOSED_HEIGHT), "", slider("island", "collapsed_h", 26.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
+                row(t(key::OPEN_WIDTH), "", slider("island", "expanded_w", OPEN_WIDTH_MIN, 800.0, 10.0, "", |c| c.island.expanded_w)),
+                row(t(key::OPEN_HEIGHT), "", slider("island", "expanded_h", 200.0, 400.0, 10.0, "", |c| c.island.expanded_h)),
+                row(t(key::CLOSED_CORNERS), "", slider("island", "radius_collapsed", 4.0, 22.0, 1.0, "", |c| c.island.radius_collapsed)),
+                row(t(key::OPEN_CORNERS), "", slider("island", "radius_expanded", 12.0, 40.0, 1.0, "", |c| c.island.radius_expanded)),
+                row(
+                    t(key::GAP_FROM_TOP),
+                    t(key::DESC_GAP_FROM_TOP),
+                    slider("island", "top_offset", 0.0, 24.0, 1.0, "", |c| c.island.top_offset),
+                ),
             ],
         },
         Page {
-            title: "Behaviour",
+            id: PageId::Behaviour,
+            title: t(key::PAGE_BEHAVIOUR),
             glyph: '\u{E916}',
             rows: vec![
-                row("Open after hovering", "How long the pointer rests before it opens", slider("island", "hover_delay_ms", 0.0, 1000.0, 50.0, " ms", |c| c.island.hover_delay_ms as f32)),
-                row("Close after leaving", "", slider("island", "collapse_delay_ms", 100.0, 1500.0, 50.0, " ms", |c| c.island.collapse_delay_ms as f32)),
-                row("Popup time", "How long volume, caps lock… popups stay", slider("popups", "duration_ms", 800.0, 5000.0, 100.0, " ms", |c| c.popups.duration_ms as f32)),
+                row(
+                    t(key::OPEN_AFTER_HOVERING),
+                    t(key::DESC_OPEN_AFTER_HOVERING),
+                    slider("island", "hover_delay_ms", 0.0, 1000.0, 50.0, " ms", |c| c.island.hover_delay_ms as f32),
+                ),
+                row(
+                    t(key::CLOSE_AFTER_LEAVING),
+                    "",
+                    slider("island", "collapse_delay_ms", 100.0, 1500.0, 50.0, " ms", |c| c.island.collapse_delay_ms as f32),
+                ),
+                row(
+                    t(key::POPUP_TIME),
+                    t(key::DESC_POPUP_TIME),
+                    slider("popups", "duration_ms", 800.0, 5000.0, 100.0, " ms", |c| c.popups.duration_ms as f32),
+                ),
             ],
         },
         Page {
-            title: "Popups",
+            id: PageId::Popups,
+            title: t(key::PAGE_POPUPS),
             glyph: '\u{E7E7}',
             rows: vec![
-                row("Volume", "", toggle("popups", "volume", |c| c.popups.volume)),
-                row("Microphone mute", "", toggle("popups", "mic", |c| c.popups.mic)),
-                row("Caps Lock", "", toggle("popups", "caps_lock", |c| c.popups.caps_lock)),
-                row("Brightness", "", toggle("popups", "brightness", |c| c.popups.brightness)),
-                row("Bluetooth devices", "", toggle("popups", "bluetooth", |c| c.popups.bluetooth)),
-                row("Notifications", "New notifications drop down from the island", toggle("popups", "notifications", |c| c.popups.notifications)),
+                row(t(key::VOLUME), "", toggle("popups", "volume", |c| c.popups.volume)),
+                row(t(key::MICROPHONE_MUTE), "", toggle("popups", "mic", |c| c.popups.mic)),
+                row(t(key::CAPS_LOCK), "", toggle("popups", "caps_lock", |c| c.popups.caps_lock)),
+                row(t(key::BRIGHTNESS), "", toggle("popups", "brightness", |c| c.popups.brightness)),
+                row(t(key::BLUETOOTH_DEVICES), "", toggle("popups", "bluetooth", |c| c.popups.bluetooth)),
+                row(
+                    t(key::NOTIFICATIONS_LABEL),
+                    t(key::DESC_NOTIFICATIONS_POPUP),
+                    toggle("popups", "notifications", |c| c.popups.notifications),
+                ),
             ],
         },
         Page {
-            title: "Tabs",
+            id: PageId::Tabs,
+            title: t(key::PAGE_TABS),
             glyph: '\u{E8A9}',
             rows: tab_rows(cfg)
                 .into_iter()
                 .chain([
                     row(
-                        "Screenshot key",
-                        "Pick an area or a window, from any app",
+                        t(key::SCREENSHOT_KEY),
+                        t(key::DESC_SCREENSHOT_KEY),
                         Control::Choice {
                             table: "screenshots",
                             key: "key",
-                            options: SHOT_KEYS,
+                            options: shot_options(language),
                             get: |c| chosen_key(SHOT_KEYS, c.screenshots.key),
                         },
                     ),
-                    row("Copy screenshots", "Ready to paste; each one is kept in the data folder too", toggle("screenshots", "copy", |c| c.screenshots.copy)),
-                    row("Preview files with Space", "In Explorer and on the desktop; arrow keys go on, Space or Esc closes", toggle("preview", "enabled", |c| c.preview.enabled)),
                     row(
-                        "Temperature",
-                        "For the weather in the Widgets tab",
+                        t(key::COPY_SCREENSHOTS),
+                        t(key::DESC_COPY_SCREENSHOTS),
+                        toggle("screenshots", "copy", |c| c.screenshots.copy),
+                    ),
+                    row(
+                        t(key::PREVIEW_FILES),
+                        t(key::DESC_PREVIEW_FILES),
+                        toggle("preview", "enabled", |c| c.preview.enabled),
+                    ),
+                    row(
+                        t(key::TEMPERATURE),
+                        t(key::DESC_TEMPERATURE),
                         Control::Choice {
                             table: "widgets",
                             key: "units",
-                            options: &[("auto", "Auto"), ("celsius", "°C"), ("fahrenheit", "°F")],
+                            options: localized_options(
+                                language,
+                                &[("auto", key::OPT_AUTO), ("celsius", "°C"), ("fahrenheit", "°F")],
+                            ),
                             get: |c| c.widgets.units.name(),
                         },
                     ),
-                    row("Task Manager rows", "Apps listed in the Task Manager tab", slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32)),
                     row(
-                        "Task Manager order",
+                        t(key::TASK_MANAGER_ROWS),
+                        t(key::DESC_TASK_MANAGER_ROWS),
+                        slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32),
+                    ),
+                    row(
+                        t(key::TASK_MANAGER_ORDER),
                         "",
                         Control::Choice {
                             table: "taskmgr",
                             key: "sort",
-                            options: &[("cpu", "CPU"), ("memory", "Memory")],
+                            options: localized_options(
+                                language,
+                                &[("cpu", key::OPT_CPU), ("memory", key::OPT_MEMORY)],
+                            ),
                             get: |c| if c.taskmgr.sort == SortBy::Memory { "memory" } else { "cpu" },
                         },
                     ),
@@ -216,32 +352,67 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                 .collect(),
         },
         Page {
-            title: "Calendar",
+            id: PageId::Calendar,
+            title: t(key::TAB_CALENDAR),
             glyph: '\u{E787}',
             rows: vec![
-                row("Your calendars", "Google Calendar, Outlook or Todoist, by their secret link", Control::Calendars),
-                row("A note before events", "On the island, 10 minutes before each one starts", toggle("calendar", "notes", |c| c.calendar.notes)),
+                row(t(key::YOUR_CALENDARS), t(key::DESC_YOUR_CALENDARS), Control::Calendars),
+                row(
+                    t(key::NOTE_BEFORE_EVENTS),
+                    t(key::DESC_NOTE_BEFORE_EVENTS),
+                    toggle("calendar", "notes", |c| c.calendar.notes),
+                ),
             ],
         },
         Page {
-            title: "Clipboard",
+            id: PageId::Clipboard,
+            title: t(key::TAB_CLIPBOARD),
             glyph: '\u{E77F}',
             rows: vec![
-                row("Clipboard history", "Keep what you copy", toggle("clipboard", "enabled", |c| c.clipboard.enabled)),
-                row("Paste on click", "Clicking an item also pastes it where you were typing", toggle("clipboard", "paste_on_click", |c| c.clipboard.paste_on_click)),
-                row("Keep password copies", "Hidden on screen and encrypted for your Windows account", toggle("clipboard", "capture_private", |c| c.clipboard.capture_private)),
-                row("Items to keep", "Pinned items are always kept", slider("clipboard", "max_items", 20.0, 500.0, 10.0, "", |c| c.clipboard.max_items as f32)),
+                row(
+                    t(key::CLIPBOARD_HISTORY),
+                    t(key::DESC_CLIPBOARD_HISTORY),
+                    toggle("clipboard", "enabled", |c| c.clipboard.enabled),
+                ),
+                row(
+                    t(key::PASTE_ON_CLICK),
+                    t(key::DESC_PASTE_ON_CLICK),
+                    toggle("clipboard", "paste_on_click", |c| c.clipboard.paste_on_click),
+                ),
+                row(
+                    t(key::KEEP_PASSWORD_COPIES),
+                    t(key::DESC_KEEP_PASSWORD_COPIES),
+                    toggle("clipboard", "capture_private", |c| c.clipboard.capture_private),
+                ),
+                row(
+                    t(key::ITEMS_TO_KEEP),
+                    t(key::DESC_ITEMS_TO_KEEP),
+                    slider("clipboard", "max_items", 20.0, 500.0, 10.0, "", |c| c.clipboard.max_items as f32),
+                ),
             ],
         },
         Page {
-            title: "Notifications",
+            id: PageId::Notifications,
+            title: t(key::TAB_NOTIFICATIONS),
             glyph: '\u{EA8F}',
             rows: vec![
-                row("Show notifications", "Mirror Windows notifications in the island", toggle("notifications", "enabled", |c| c.notifications.enabled)),
-                row("Muted apps", "These never pop up", Control::Muted),
+                row(
+                    t(key::SHOW_NOTIFICATIONS),
+                    t(key::DESC_SHOW_NOTIFICATIONS),
+                    toggle("notifications", "enabled", |c| c.notifications.enabled),
+                ),
+                row(t(key::MUTED_APPS), t(key::DESC_MUTED_APPS), Control::Muted),
             ],
         },
-        Page { title: "Data & about", glyph: '\u{E946}', rows: vec![row("Data folder", "Settings and clipboard history live here", Control::DataFolder), row("Updates", "", Control::Updates)] },
+        Page {
+            id: PageId::DataAbout,
+            title: t(key::PAGE_DATA_ABOUT),
+            glyph: '\u{E946}',
+            rows: vec![
+                row(t(key::DATA_FOLDER), t(key::DESC_DATA_FOLDER), Control::DataFolder),
+                row(t(key::UPDATES_LABEL), "", Control::Updates),
+            ],
+        },
     ]
 }
 
@@ -322,11 +493,32 @@ mod tests {
     }
 
     #[test]
+    fn language_row_uses_the_configured_language() {
+        let mut c = Config::default();
+        let label = |c: &Config| {
+            pages_for(c)
+                .into_iter()
+                .find(|p| p.id == PageId::General)
+                .unwrap()
+                .rows
+                .into_iter()
+                .find(|r| matches!(r.control, Control::Choice { key: "language", .. }))
+                .unwrap()
+                .label
+        };
+        assert_eq!(label(&c), "言語");
+        c.language = Language::En;
+        assert_eq!(label(&c), "Language");
+        c.language = Language::Ko;
+        assert_eq!(label(&c), "언어");
+    }
+
+    #[test]
     fn tabs_page_uses_configured_order_then_hidden_tabs() {
         let mut c = Config::default();
         c.tabs = ["clipboard", "calendar"].map(String::from).to_vec();
         let pages = pages_for(&c);
-        let tabs = pages.iter().find(|p| p.title == "Tabs").unwrap();
+        let tabs = pages.iter().find(|p| p.id == PageId::Tabs).unwrap();
         let names: Vec<&str> = tabs
             .rows
             .iter()

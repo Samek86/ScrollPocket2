@@ -5,6 +5,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
 use crate::config::{Config, Rgba};
 use crate::events::{AppEvent, EventSender};
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::render::device::RenderDevice;
 use crate::ui::hit::{Action, HitRegion};
@@ -86,33 +87,30 @@ impl PanelId {
         }
     }
 
+    /// 現在の表示言語でのタブ名。
     pub fn title(self) -> &'static str {
-        match self {
-            PanelId::Calendar => "Calendar",
-            PanelId::Notes => "Notes",
-            PanelId::Widgets => "Widgets",
-            PanelId::Tools => "Tools",
-            PanelId::Shelf => "File shelf",
-            PanelId::TaskMgr => "Task Manager",
-            PanelId::Clipboard => "Clipboard",
-            PanelId::Notifications => "Notifications",
-            PanelId::Controls => "Quick Controls",
-        }
+        self.title_in(i18n::language())
     }
 
-    /// 設定画面に出す日本語名。
+    /// 指定した言語でのタブ名。
+    pub fn title_in(self, language: i18n::Language) -> &'static str {
+        let key = match self {
+            PanelId::Calendar => key::TAB_CALENDAR,
+            PanelId::Notes => key::TAB_NOTES,
+            PanelId::Widgets => key::TAB_WIDGETS,
+            PanelId::Tools => key::TAB_TOOLS,
+            PanelId::Shelf => key::TAB_SHELF,
+            PanelId::TaskMgr => key::TAB_TASKMGR,
+            PanelId::Clipboard => key::TAB_CLIPBOARD,
+            PanelId::Notifications => key::TAB_NOTIFICATIONS,
+            PanelId::Controls => key::TAB_CONTROLS,
+        };
+        i18n::text_in(language, key)
+    }
+
+    /// 日本語のタブ名。
     pub fn title_ja(self) -> &'static str {
-        match self {
-            PanelId::Calendar => "カレンダー",
-            PanelId::Notes => "メモ",
-            PanelId::Widgets => "ウィジェット",
-            PanelId::Tools => "ツール",
-            PanelId::Shelf => "ファイルシェルフ",
-            PanelId::TaskMgr => "タスクマネージャー",
-            PanelId::Clipboard => "クリップボード",
-            PanelId::Notifications => "通知",
-            PanelId::Controls => "クイック設定",
-        }
+        self.title_in(i18n::Language::Ja)
     }
 
     /// Segoe Fluent Icons glyph for the tab.

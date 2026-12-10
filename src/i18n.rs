@@ -1,0 +1,460 @@
+//! 表示言語と、UI 文字列の置き場所。
+//!
+//! 文字列はキーごとに日本語・英語・韓国語を並べる。設定の `language` が
+//! `ja` / `en` / `ko` 以外なら日本語を使う。
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use serde::{Deserialize, Deserializer};
+
+/// UI の表示言語。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub enum Language {
+    /// 日本語（既定）。
+    #[default]
+    Ja = 0,
+    En = 1,
+    Ko = 2,
+}
+
+impl Language {
+    /// 設定に書く値。
+    pub const fn code(self) -> &'static str {
+        match self {
+            Language::Ja => "ja",
+            Language::En => "en",
+            Language::Ko => "ko",
+        }
+    }
+
+    /// 設定値から言語を決める。未知の値は日本語へフォールバックする。
+    pub fn from_code(code: &str) -> Language {
+        match code {
+            "ja" => Language::Ja,
+            "en" => Language::En,
+            "ko" => Language::Ko,
+            _ => Language::Ja,
+        }
+    }
+
+    fn from_raw(raw: u8) -> Language {
+        match raw {
+            1 => Language::En,
+            2 => Language::Ko,
+            _ => Language::Ja,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Language {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let code = String::deserialize(d)?;
+        Ok(Language::from_code(&code))
+    }
+}
+
+static CURRENT: AtomicU8 = AtomicU8::new(Language::Ja as u8);
+
+/// 現在の表示言語を変える。設定の再読み込み時に呼ぶ。
+pub fn set_language(language: Language) {
+    CURRENT.store(language as u8, Ordering::Relaxed);
+}
+
+/// 現在の表示言語。
+pub fn language() -> Language {
+    Language::from_raw(CURRENT.load(Ordering::Relaxed))
+}
+
+/// 現在の言語で `key` の文字列を引く。
+pub fn text(key: &str) -> &str {
+    text_in(language(), key)
+}
+
+/// `language` で `key` の文字列を引く。未知のキーはキー自身を返す。
+pub fn text_in(language: Language, key: &str) -> &str {
+    let (ja, en, ko) = match key {
+        key::SETTINGS_TITLE => ("設定", "Settings", "설정"),
+        key::LANGUAGE_LABEL => ("言語", "Language", "언어"),
+        key::LANGUAGE_DESC => (
+            "設定画面とメニューの表示言語",
+            "Language used in Settings and menus",
+            "설정 화면과 메뉴에 사용할 언어",
+        ),
+        key::LANGUAGE_JA => ("日本語", "日本語", "日本語"),
+        key::LANGUAGE_EN => ("English", "English", "English"),
+        key::LANGUAGE_KO => ("한국어", "한국어", "한국어"),
+
+        key::PAGE_GENERAL => ("一般", "General", "일반"),
+        key::PAGE_APPEARANCE => ("外観", "Appearance", "모양"),
+        key::PAGE_BEHAVIOUR => ("動作", "Behaviour", "동작"),
+        key::PAGE_POPUPS => ("ポップアップ", "Popups", "팝업"),
+        key::PAGE_TABS => ("タブ", "Tabs", "탭"),
+        key::PAGE_DATA_ABOUT => ("データとアプリ情報", "Data & about", "데이터 및 정보"),
+
+        key::TAB_CALENDAR => ("カレンダー", "Calendar", "캘린더"),
+        key::TAB_NOTES => ("メモ", "Notes", "메모"),
+        key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
+        key::TAB_TOOLS => ("ツール", "Tools", "도구"),
+        key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
+        key::TAB_TASKMGR => ("タスクマネージャー", "Task Manager", "작업 관리자"),
+        key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
+        key::TAB_NOTIFICATIONS => ("通知", "Notifications", "알림"),
+        key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
+
+        key::START_WITH_WINDOWS => ("Windows と同時に起動", "Start with Windows", "Windows 시작 시 실행"),
+        key::DESC_START_WITH_WINDOWS => (
+            "サインイン時に ScrollPocket2 を開く",
+            "Open ScrollPocket2 when you sign in",
+            "로그인할 때 ScrollPocket2 열기",
+        ),
+        key::LOOK_FOR_UPDATES => ("更新を確認", "Look for updates", "업데이트 확인"),
+        key::DESC_LOOK_FOR_UPDATES => (
+            "10 分ごとに GitHub を確認します。インストールは確認後です",
+            "On GitHub, every 10 minutes; they are installed when you say so",
+            "10분마다 GitHub에서 확인하며, 설치는 직접 승인할 때만 합니다",
+        ),
+        key::SCREEN => ("画面", "Screen", "화면"),
+        key::DESC_SCREEN => (
+            "アイランドを表示するモニター",
+            "Which monitor shows the island",
+            "아일랜드를 표시할 모니터",
+        ),
+        key::OPT_FOLLOW_MOUSE => ("マウスに従う", "Follow mouse", "마우스 따라가기"),
+        key::OPT_MAIN_SCREEN => ("メイン画面", "Main screen", "주 화면"),
+        key::HIDE_IN_FULLSCREEN => ("全画面表示中は隠す", "Hide in fullscreen", "전체 화면에서 숨기기"),
+        key::DESC_HIDE_IN_FULLSCREEN => (
+            "ゲームや動画を画面いっぱいに表示します",
+            "Games and videos get the whole screen",
+            "게임과 동영상을 전체 화면으로 표시합니다",
+        ),
+        key::SHOW_PILL => ("上端のピルを表示", "Show the top-edge pill", "상단 알약 표시"),
+        key::DESC_SHOW_PILL => (
+            "非表示でも上端ホイールと Ctrl+Alt+S で開けます",
+            "Even when hidden, open with the top-edge wheel or Ctrl+Alt+S",
+            "숨겨도 상단 휠과 Ctrl+Alt+S로 열 수 있습니다",
+        ),
+        key::OVER_MAXIMISED => ("最大化ウィンドウ上では", "Over maximised windows", "최대화된 창 위에서"),
+        key::DESC_OVER_MAXIMISED => (
+            "細い線にしてタブに重ならないようにします",
+            "Shrink to a thin line so it never covers tabs",
+            "얇은 선으로 줄여 탭을 가리지 않습니다",
+        ),
+        key::OPT_THIN_LINE => ("細い線", "Thin line", "얇은 선"),
+        key::OPT_KEEP_PILL => ("ピルを維持", "Keep pill", "알약 유지"),
+        key::WHEN_NOTHING_PLAYING => ("何も再生していないとき", "When nothing is playing", "재생 중인 항목이 없을 때"),
+        key::DESC_WHEN_NOTHING_PLAYING => (
+            "閉じたアイランドの表示内容",
+            "What the closed island shows",
+            "닫힌 아일랜드에 표시할 내용",
+        ),
+        key::OPT_CLOCK => ("時計", "Clock", "시계"),
+        key::OPT_EMPTY_PILL => ("空のピル", "Empty pill", "빈 알약"),
+
+        key::THEME => ("テーマ", "Theme", "테마"),
+        key::DESC_THEME => ("アイランドの配色", "Colours of the island", "아일랜드 색상"),
+        key::SHAPE => ("形状", "Shape", "모양"),
+        key::DESC_SHAPE => (
+            "吊り下げはノート PC のノッチのように上端へ接続します",
+            "Hanging joins the top edge like a laptop notch",
+            "매달림은 노트북 노치처럼 상단 가장자리에 붙습니다",
+        ),
+        key::OPT_HANGING => ("吊り下げ", "Hanging", "매달림"),
+        key::OPT_FLOATING => ("フローティング", "Floating", "떠 있음"),
+        key::CLOSED_WIDTH => ("閉じたときの幅", "Closed width", "닫힌 너비"),
+        key::CLOSED_HEIGHT => ("閉じたときの高さ", "Closed height", "닫힌 높이"),
+        key::OPEN_WIDTH => ("開いたときの幅", "Open width", "열린 너비"),
+        key::OPEN_HEIGHT => ("開いたときの高さ", "Open height", "열린 높이"),
+        key::CLOSED_CORNERS => ("閉じたときの角丸", "Closed corners", "닫힌 모서리"),
+        key::OPEN_CORNERS => ("開いたときの角丸", "Open corners", "열린 모서리"),
+        key::GAP_FROM_TOP => ("上端からの間隔", "Gap from top", "상단에서 간격"),
+        key::DESC_GAP_FROM_TOP => ("フローティング形状のみ", "Floating shape only", "떠 있는 모양에서만"),
+
+        key::OPEN_AFTER_HOVERING => ("ホバー後に開く", "Open after hovering", "가리킨 후 열기"),
+        key::DESC_OPEN_AFTER_HOVERING => (
+            "ポインターを静止させてから開くまでの時間",
+            "How long the pointer rests before it opens",
+            "포인터가 머문 후 열릴 때까지의 시간",
+        ),
+        key::CLOSE_AFTER_LEAVING => ("離れた後に閉じる", "Close after leaving", "벗어난 후 닫기"),
+        key::POPUP_TIME => ("ポップアップ時間", "Popup time", "팝업 시간"),
+        key::DESC_POPUP_TIME => (
+            "音量や Caps Lock などのポップアップを表示する時間",
+            "How long volume, caps lock… popups stay",
+            "음량, Caps Lock 등의 팝업이 표시되는 시간",
+        ),
+
+        key::VOLUME => ("音量", "Volume", "볼륨"),
+        key::MICROPHONE_MUTE => ("マイクのミュート", "Microphone mute", "마이크 음소거"),
+        key::CAPS_LOCK => ("Caps Lock", "Caps Lock", "Caps Lock"),
+        key::BRIGHTNESS => ("明るさ", "Brightness", "밝기"),
+        key::BLUETOOTH_DEVICES => ("Bluetooth デバイス", "Bluetooth devices", "Bluetooth 기기"),
+        key::NOTIFICATIONS_LABEL => ("通知", "Notifications", "알림"),
+        key::DESC_NOTIFICATIONS_POPUP => (
+            "新しい通知をアイランドからドロップ表示します",
+            "New notifications drop down from the island",
+            "새 알림을 아일랜드에서 아래로 표시합니다",
+        ),
+
+        key::SCREENSHOT_KEY => ("スクリーンショットキー", "Screenshot key", "스크린샷 키"),
+        key::DESC_SCREENSHOT_KEY => (
+            "どのアプリからでも範囲またはウィンドウを選べます",
+            "Pick an area or a window, from any app",
+            "어떤 앱에서든 영역이나 창을 선택합니다",
+        ),
+        key::OPT_OFF => ("オフ", "Off", "끄기"),
+        key::COPY_SCREENSHOTS => ("スクリーンショットをコピー", "Copy screenshots", "스크린샷 복사"),
+        key::DESC_COPY_SCREENSHOTS => (
+            "貼り付け可能にし、各画像をデータフォルダーにも保存します",
+            "Ready to paste; each one is kept in the data folder too",
+            "붙여넣을 수 있으며 각 이미지를 데이터 폴더에도 보관합니다",
+        ),
+        key::PREVIEW_FILES => ("Space でファイルをプレビュー", "Preview files with Space", "스페이스바로 파일 미리 보기"),
+        key::DESC_PREVIEW_FILES => (
+            "Explorer とデスクトップで使えます。矢印キーで移動、Space または Esc で閉じます",
+            "In Explorer and on the desktop; arrow keys go on, Space or Esc closes",
+            "탐색기와 바탕 화면에서 사용합니다. 화살표 키로 이동, Space 또는 Esc로 닫기",
+        ),
+        key::TEMPERATURE => ("気温", "Temperature", "온도"),
+        key::DESC_TEMPERATURE => (
+            "ウィジェットの天気に使います",
+            "For the weather in the Widgets tab",
+            "위젯 탭의 날씨에 사용합니다",
+        ),
+        key::OPT_AUTO => ("自動", "Auto", "자동"),
+        key::TASK_MANAGER_ROWS => ("タスクマネージャーの行数", "Task Manager rows", "작업 관리자 행 수"),
+        key::DESC_TASK_MANAGER_ROWS => (
+            "タスクマネージャータブに表示するアプリ数",
+            "Apps listed in the Task Manager tab",
+            "작업 관리자 탭에 표시할 앱 수",
+        ),
+        key::TASK_MANAGER_ORDER => ("タスクマネージャーの並び順", "Task Manager order", "작업 관리자 정렬"),
+        key::OPT_CPU => ("CPU", "CPU", "CPU"),
+        key::OPT_MEMORY => ("メモリ", "Memory", "메모리"),
+
+        key::YOUR_CALENDARS => ("カレンダー", "Your calendars", "내 캘린더"),
+        key::DESC_YOUR_CALENDARS => (
+            "Google カレンダー、Outlook、Todoist のシークレットリンク",
+            "Google Calendar, Outlook or Todoist, by their secret link",
+            "Google 캘린더, Outlook 또는 Todoist의 비밀 링크",
+        ),
+        key::NOTE_BEFORE_EVENTS => ("イベント前に通知", "A note before events", "일정 전 알림"),
+        key::DESC_NOTE_BEFORE_EVENTS => (
+            "開始 10 分前にアイランドへ表示します",
+            "On the island, 10 minutes before each one starts",
+            "각 일정이 시작되기 10분 전에 아일랜드에 표시합니다",
+        ),
+
+        key::CLIPBOARD_HISTORY => ("クリップボード履歴", "Clipboard history", "클립보드 기록"),
+        key::DESC_CLIPBOARD_HISTORY => ("コピーした内容を保存します", "Keep what you copy", "복사한 내용을 보관합니다"),
+        key::PASTE_ON_CLICK => ("クリックで貼り付け", "Paste on click", "클릭하여 붙여넣기"),
+        key::DESC_PASTE_ON_CLICK => (
+            "クリックした項目を、入力していた場所へ貼り付けます",
+            "Clicking an item also pastes it where you were typing",
+            "항목을 클릭하면 입력 중이던 위치에 붙여넣습니다",
+        ),
+        key::KEEP_PASSWORD_COPIES => ("パスワードのコピーを保存", "Keep password copies", "암호 복사본 보관"),
+        key::DESC_KEEP_PASSWORD_COPIES => (
+            "画面上では隠し、Windows アカウント用に暗号化します",
+            "Hidden on screen and encrypted for your Windows account",
+            "화면에서 숨기고 Windows 계정용으로 암호화합니다",
+        ),
+        key::ITEMS_TO_KEEP => ("保存する項目数", "Items to keep", "보관할 항목 수"),
+        key::DESC_ITEMS_TO_KEEP => (
+            "ピン留めした項目は常に保存されます",
+            "Pinned items are always kept",
+            "고정한 항목은 항상 보관됩니다",
+        ),
+
+        key::SHOW_NOTIFICATIONS => ("通知を表示", "Show notifications", "알림 표시"),
+        key::DESC_SHOW_NOTIFICATIONS => (
+            "Windows の通知をアイランドにミラー表示します",
+            "Mirror Windows notifications in the island",
+            "Windows 알림을 아일랜드에 표시합니다",
+        ),
+        key::MUTED_APPS => ("ミュートしたアプリ", "Muted apps", "음소거된 앱"),
+        key::DESC_MUTED_APPS => (
+            "これらの通知はポップアップ表示しません",
+            "These never pop up",
+            "이 앱들의 알림은 팝업으로 표시하지 않습니다",
+        ),
+
+        key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
+        key::DESC_DATA_FOLDER => (
+            "設定とクリップボード履歴の保存場所",
+            "Settings and clipboard history live here",
+            "설정과 클립보드 기록이 저장되는 위치",
+        ),
+        key::UPDATES_LABEL => ("更新", "Updates", "업데이트"),
+
+        key::UP => ("上へ", "Up", "위로"),
+        key::DOWN => ("下へ", "Down", "아래로"),
+
+        key::TRAY_INSTALL_UPDATE => ("アップデートをインストール", "Install update", "업데이트 설치"),
+        key::TRAY_SETTINGS => ("設定", "Settings", "설정"),
+        key::TRAY_SHOW_NOTCH => ("ノッチを表示", "Show notch", "노치 표시"),
+        key::TRAY_PAUSE_NOTCH => ("ノッチを一時停止", "Pause notch", "노치 일시 중지"),
+        key::TRAY_RESTART => ("再起動", "Restart", "다시 시작"),
+        key::TRAY_QUIT => ("終了", "Quit", "종료"),
+        _ => return key,
+    };
+    match language {
+        Language::Ja => ja,
+        Language::En => en,
+        Language::Ko => ko,
+    }
+}
+
+/// 文字列リソースのキー。
+pub mod key {
+    pub const SETTINGS_TITLE: &str = "settings.title";
+    pub const LANGUAGE_LABEL: &str = "settings.language";
+    pub const LANGUAGE_DESC: &str = "settings.language.desc";
+    pub const LANGUAGE_JA: &str = "language.ja";
+    pub const LANGUAGE_EN: &str = "language.en";
+    pub const LANGUAGE_KO: &str = "language.ko";
+
+    pub const PAGE_GENERAL: &str = "settings.page.general";
+    pub const PAGE_APPEARANCE: &str = "settings.page.appearance";
+    pub const PAGE_BEHAVIOUR: &str = "settings.page.behaviour";
+    pub const PAGE_POPUPS: &str = "settings.page.popups";
+    pub const PAGE_TABS: &str = "settings.page.tabs";
+    pub const PAGE_DATA_ABOUT: &str = "settings.page.data_about";
+
+    pub const TAB_CALENDAR: &str = "panel.calendar";
+    pub const TAB_NOTES: &str = "panel.notes";
+    pub const TAB_WIDGETS: &str = "panel.widgets";
+    pub const TAB_TOOLS: &str = "panel.tools";
+    pub const TAB_SHELF: &str = "panel.shelf";
+    pub const TAB_TASKMGR: &str = "panel.taskmgr";
+    pub const TAB_CLIPBOARD: &str = "panel.clipboard";
+    pub const TAB_NOTIFICATIONS: &str = "panel.notifications";
+    pub const TAB_CONTROLS: &str = "panel.controls";
+
+    pub const START_WITH_WINDOWS: &str = "settings.start_with_windows";
+    pub const DESC_START_WITH_WINDOWS: &str = "settings.start_with_windows.desc";
+    pub const LOOK_FOR_UPDATES: &str = "settings.look_for_updates";
+    pub const DESC_LOOK_FOR_UPDATES: &str = "settings.look_for_updates.desc";
+    pub const SCREEN: &str = "settings.screen";
+    pub const DESC_SCREEN: &str = "settings.screen.desc";
+    pub const OPT_FOLLOW_MOUSE: &str = "settings.follow_mouse";
+    pub const OPT_MAIN_SCREEN: &str = "settings.main_screen";
+    pub const HIDE_IN_FULLSCREEN: &str = "settings.hide_in_fullscreen";
+    pub const DESC_HIDE_IN_FULLSCREEN: &str = "settings.hide_in_fullscreen.desc";
+    pub const SHOW_PILL: &str = "settings.show_pill";
+    pub const DESC_SHOW_PILL: &str = "settings.show_pill.desc";
+    pub const OVER_MAXIMISED: &str = "settings.over_maximised";
+    pub const DESC_OVER_MAXIMISED: &str = "settings.over_maximised.desc";
+    pub const OPT_THIN_LINE: &str = "settings.thin_line";
+    pub const OPT_KEEP_PILL: &str = "settings.keep_pill";
+    pub const WHEN_NOTHING_PLAYING: &str = "settings.when_nothing_playing";
+    pub const DESC_WHEN_NOTHING_PLAYING: &str = "settings.when_nothing_playing.desc";
+    pub const OPT_CLOCK: &str = "settings.clock";
+    pub const OPT_EMPTY_PILL: &str = "settings.empty_pill";
+
+    pub const THEME: &str = "settings.theme";
+    pub const DESC_THEME: &str = "settings.theme.desc";
+    pub const SHAPE: &str = "settings.shape";
+    pub const DESC_SHAPE: &str = "settings.shape.desc";
+    pub const OPT_HANGING: &str = "settings.hanging";
+    pub const OPT_FLOATING: &str = "settings.floating";
+    pub const CLOSED_WIDTH: &str = "settings.closed_width";
+    pub const CLOSED_HEIGHT: &str = "settings.closed_height";
+    pub const OPEN_WIDTH: &str = "settings.open_width";
+    pub const OPEN_HEIGHT: &str = "settings.open_height";
+    pub const CLOSED_CORNERS: &str = "settings.closed_corners";
+    pub const OPEN_CORNERS: &str = "settings.open_corners";
+    pub const GAP_FROM_TOP: &str = "settings.gap_from_top";
+    pub const DESC_GAP_FROM_TOP: &str = "settings.gap_from_top.desc";
+
+    pub const OPEN_AFTER_HOVERING: &str = "settings.open_after_hovering";
+    pub const DESC_OPEN_AFTER_HOVERING: &str = "settings.open_after_hovering.desc";
+    pub const CLOSE_AFTER_LEAVING: &str = "settings.close_after_leaving";
+    pub const POPUP_TIME: &str = "settings.popup_time";
+    pub const DESC_POPUP_TIME: &str = "settings.popup_time.desc";
+
+    pub const VOLUME: &str = "settings.volume";
+    pub const MICROPHONE_MUTE: &str = "settings.microphone_mute";
+    pub const CAPS_LOCK: &str = "settings.caps_lock";
+    pub const BRIGHTNESS: &str = "settings.brightness";
+    pub const BLUETOOTH_DEVICES: &str = "settings.bluetooth_devices";
+    pub const NOTIFICATIONS_LABEL: &str = "settings.notifications";
+    pub const DESC_NOTIFICATIONS_POPUP: &str = "settings.notifications_popup.desc";
+
+    pub const SCREENSHOT_KEY: &str = "settings.screenshot_key";
+    pub const DESC_SCREENSHOT_KEY: &str = "settings.screenshot_key.desc";
+    pub const OPT_OFF: &str = "settings.off";
+    pub const COPY_SCREENSHOTS: &str = "settings.copy_screenshots";
+    pub const DESC_COPY_SCREENSHOTS: &str = "settings.copy_screenshots.desc";
+    pub const PREVIEW_FILES: &str = "settings.preview_files";
+    pub const DESC_PREVIEW_FILES: &str = "settings.preview_files.desc";
+    pub const TEMPERATURE: &str = "settings.temperature";
+    pub const DESC_TEMPERATURE: &str = "settings.temperature.desc";
+    pub const OPT_AUTO: &str = "settings.auto";
+    pub const TASK_MANAGER_ROWS: &str = "settings.task_manager_rows";
+    pub const DESC_TASK_MANAGER_ROWS: &str = "settings.task_manager_rows.desc";
+    pub const TASK_MANAGER_ORDER: &str = "settings.task_manager_order";
+    pub const OPT_CPU: &str = "settings.cpu";
+    pub const OPT_MEMORY: &str = "settings.memory";
+
+    pub const YOUR_CALENDARS: &str = "settings.your_calendars";
+    pub const DESC_YOUR_CALENDARS: &str = "settings.your_calendars.desc";
+    pub const NOTE_BEFORE_EVENTS: &str = "settings.note_before_events";
+    pub const DESC_NOTE_BEFORE_EVENTS: &str = "settings.note_before_events.desc";
+
+    pub const CLIPBOARD_HISTORY: &str = "settings.clipboard_history";
+    pub const DESC_CLIPBOARD_HISTORY: &str = "settings.clipboard_history.desc";
+    pub const PASTE_ON_CLICK: &str = "settings.paste_on_click";
+    pub const DESC_PASTE_ON_CLICK: &str = "settings.paste_on_click.desc";
+    pub const KEEP_PASSWORD_COPIES: &str = "settings.keep_password_copies";
+    pub const DESC_KEEP_PASSWORD_COPIES: &str = "settings.keep_password_copies.desc";
+    pub const ITEMS_TO_KEEP: &str = "settings.items_to_keep";
+    pub const DESC_ITEMS_TO_KEEP: &str = "settings.items_to_keep.desc";
+
+    pub const SHOW_NOTIFICATIONS: &str = "settings.show_notifications";
+    pub const DESC_SHOW_NOTIFICATIONS: &str = "settings.show_notifications.desc";
+    pub const MUTED_APPS: &str = "settings.muted_apps";
+    pub const DESC_MUTED_APPS: &str = "settings.muted_apps.desc";
+
+    pub const DATA_FOLDER: &str = "settings.data_folder";
+    pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
+    pub const UPDATES_LABEL: &str = "settings.updates";
+
+    pub const UP: &str = "settings.up";
+    pub const DOWN: &str = "settings.down";
+
+    pub const TRAY_INSTALL_UPDATE: &str = "tray.install_update";
+    pub const TRAY_SETTINGS: &str = "tray.settings";
+    pub const TRAY_SHOW_NOTCH: &str = "tray.show_notch";
+    pub const TRAY_PAUSE_NOTCH: &str = "tray.pause_notch";
+    pub const TRAY_RESTART: &str = "tray.restart";
+    pub const TRAY_QUIT: &str = "tray.quit";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_codes_are_parsed() {
+        assert_eq!(Language::from_code("ja"), Language::Ja);
+        assert_eq!(Language::from_code("en"), Language::En);
+        assert_eq!(Language::from_code("ko"), Language::Ko);
+        assert_eq!(Language::En.code(), "en");
+    }
+
+    #[test]
+    fn unknown_language_codes_fall_back_to_japanese() {
+        for code in ["", "EN", "fr", "ja-JP"] {
+            assert_eq!(Language::from_code(code), Language::Ja, "{code}");
+        }
+    }
+
+    #[test]
+    fn strings_are_looked_up_per_language() {
+        assert_eq!(text_in(Language::Ja, key::TRAY_SETTINGS), "設定");
+        assert_eq!(text_in(Language::En, key::TRAY_SETTINGS), "Settings");
+        assert_eq!(text_in(Language::Ko, key::TRAY_SETTINGS), "설정");
+        assert_eq!(text_in(Language::En, "missing.key"), "missing.key");
+    }
+}

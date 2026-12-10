@@ -234,6 +234,7 @@ fn read_config_text() -> String {
 
 impl App {
     pub fn new(cfg: Config, tx: EventSender, rx: Receiver<AppEvent>, mutex: HANDLE) -> Result<Self> {
+        crate::i18n::set_language(cfg.language);
         let hwnd = tx.hwnd();
         let dev = RenderDevice::new()?;
         let mut visual = IslandVisual::new(&dev, hwnd)?;
@@ -1067,6 +1068,13 @@ impl App {
 
 
     fn apply_config(&mut self) {
+        let previous_language = crate::i18n::language();
+        let language = self.cfg.current.language;
+        crate::i18n::set_language(language);
+        if previous_language != language {
+            // 設定画面が開いていれば、外部からの書き換えもすぐ表示へ反映する。
+            crate::settings::window::reread();
+        }
         self.set_island_theme();
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
         let cfg = &self.cfg.current;
