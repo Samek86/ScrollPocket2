@@ -10,7 +10,10 @@ use std::sync::mpsc::Receiver;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL,
+    VK_SHIFT, VK_TAB,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
@@ -28,7 +31,7 @@ use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_r
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
 
-use crate::panels::{Ctx, Panel, PanelId, panel_order};
+use crate::panels::{Ctx, Panel, PanelId, first_tab, step_tab, tab_order};
 use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
 use crate::setup::identity::Outcome;
@@ -95,6 +98,11 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const FADE_OUT_MS: i64 = 90;
 const FADE_IN_MS: i64 = 160;
 const FADE_IN_DELAY_MS: i64 = 90;
+
+/// キーが押されているか。Ctrl+Tab などのタブ切替に使う。
+fn key_down(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(i32::from(key.0)) < 0 }
+}
 
 pub struct App {
     pub cfg: ConfigHolder,
@@ -204,9 +212,9 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
     }
 }
 
+/// 設定の `tabs` を実際のパネル列にする。空なら全タブ。
 fn panel_ids(cfg: &Config) -> Vec<PanelId> {
-    let order = panel_order(&cfg.panels);
-    if order.is_empty() { vec![PanelId::Calendar] } else { order }
+    tab_order(&cfg.tabs)
 }
 
 /// Builds panels in config order, reusing existing ones (they keep their
@@ -890,6 +898,17 @@ impl App {
         self.redraw();
     }
 
+    /// Ctrl+Tab / Ctrl+Shift+Tab で、設定後に残っているタブだけを巡る。
+    fn switch_tab(&mut self, forward: bool) {
+        let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
+        let Some(current) = self.panels.get(self.active).map(|p| p.id()) else {
+            return;
+        };
+        if let Some(id) = step_tab(&order, current, forward) {
+            self.select_tab(id);
+        }
+    }
+
     /// A mouse message's point, from the island's top-left (pixels).
     fn island_px(&self, lparam: LPARAM) -> (i32, i32) {
         let (ox, oy) = self.island_origin();
@@ -1055,9 +1074,22 @@ impl App {
         let old_order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         if new_order != old_order {
             let active_id = old_order.get(self.active).copied();
+            // 選択中のタブが設定から消えたら、新しい並びの先頭へ移す。
+            let next_active = active_id
+                .and_then(|id| new_order.iter().position(|p| *p == id))
+                .or_else(|| first_tab(&new_order).and_then(|id| new_order.iter().position(|p| *p == id)))
+                .unwrap_or(0);
+            let next_id = new_order.get(next_active).copied();
+            let active_changed = active_id != next_id;
+            if active_changed && active_id.is_some() && self.size == SizeClass::Expanded {
+                self.with_active(|p, ctx| p.on_close(ctx));
+            }
             let old = std::mem::take(&mut self.panels);
             self.panels = arrange_panels(&new_order, old, &self.tx);
-            self.active = active_id.and_then(|id| self.panels.iter().position(|p| p.id() == id)).unwrap_or(0);
+            self.active = next_active;
+            if active_changed && self.size == SizeClass::Expanded {
+                self.with_active(|p, ctx| p.on_open(ctx));
+            }
         }
         self.update_foreground_watch();
         self.tell_tabs();
@@ -1445,7 +1477,16 @@ impl App {
             }
             WM_KEYDOWN if self.size == SizeClass::Expanded => {
                 let key = VIRTUAL_KEY(wparam.0 as u16);
-                if self.with_active(|p, ctx| p.on_key(key, ctx)) {
+                // タブ切替は設定後の並びだけで行い、タブ内のキー操作より先に扱う。
+                let ctrl = key_down(VK_CONTROL);
+                let step = if ctrl && key == VK_TAB {
+                    Some(!key_down(VK_SHIFT))
+                } else {
+                    None
+                };
+                if let Some(forward) = step {
+                    self.switch_tab(forward);
+                } else if self.with_active(|p, ctx| p.on_key(key, ctx)) {
                     self.redraw();
                 }
                 Some(LRESULT(0))

@@ -32,7 +32,7 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
-use super::model::{Control, Page, Row, pages, slider_toml, slider_value, toggle_panel};
+use super::model::{Control, Page, Row, move_tab, pages_for, slider_toml, slider_value, toggle_panel};
 use crate::config::{self, Config, Rgba, Theme};
 use crate::layout::RectF;
 use crate::log;
@@ -68,6 +68,7 @@ enum Hit {
     Choice(&'static str, &'static str, &'static str),
     Slider(usize, RectF),
     Panel(&'static str, bool),
+    MoveTab(&'static str, isize),
     Theme(String),
     Unmute(String),
     OpenData,
@@ -131,6 +132,7 @@ pub fn refresh() {
 pub fn reread() {
     if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
         w.cfg = read_config();
+        w.pages = pages_for(&w.cfg);
         w.redraw();
     }
 }
@@ -244,6 +246,7 @@ impl Win {
         let content = c.CreateSpriteVisual()?;
         root.Children()?.InsertAtTop(&content)?;
         let surface = dev.create_surface(1.0, 1.0)?;
+        let cfg = read_config();
         Ok(Win {
             hwnd,
             dev,
@@ -251,9 +254,9 @@ impl Win {
             content,
             surface,
             text: TextCache::default(),
-            pages: pages(),
+            pages: pages_for(&cfg),
             page: 0,
-            cfg: read_config(),
+            cfg,
             hits: Vec::new(),
             scroll: 0.0,
             drag: None,
@@ -277,6 +280,7 @@ impl Win {
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
                 self.cfg = read_config();
+                self.pages = pages_for(&self.cfg);
                 self.redraw();
                 return None;
             }
@@ -458,9 +462,25 @@ impl Win {
                 hits.push((t, Hit::Toggle(table, key, !on)));
             }
             Control::Panel(name) => {
-                let on = self.cfg.panels.iter().any(|p| p == name);
+                let at = self.cfg.tabs.iter().position(|p| p == name);
+                let on = at.is_some();
                 let t = switch(p, right, cy, on);
                 hits.push((t, Hit::Panel(name, !on)));
+
+                // 並べ替えは表示中のタブだけ。非表示タブはまず表示に戻す。
+                let last = self.cfg.tabs.len().saturating_sub(1);
+                let can_up = at.is_some_and(|i| i > 0);
+                let can_down = at.is_some_and(|i| i < last);
+                let down_x = right - 42.0 - 8.0 - TAB_BUTTON_W;
+                let up_x = down_x - 8.0 - TAB_BUTTON_W;
+                let up = order_button(p, up_x, cy, "上へ", can_up);
+                let down = order_button(p, down_x, cy, "下へ", can_down);
+                if can_up {
+                    hits.push((up, Hit::MoveTab(name, -1)));
+                }
+                if can_down {
+                    hits.push((down, Hit::MoveTab(name, 1)));
+                }
             }
             Control::Choice { table, key, options, get } => {
                 let cur = get(&self.cfg);
@@ -555,11 +575,17 @@ impl Win {
             Hit::Toggle(t, k, on) => self.write(t, k, &on.to_string()),
             Hit::Choice(t, k, v) => self.write(t, k, &toml_string(v)),
             Hit::Panel(name, on) => {
-                let list = toggle_panel(&self.cfg.panels, name, on);
+                let list = toggle_panel(&self.cfg.tabs, name, on);
                 if list.is_empty() {
-                    return; // At least one tab stays.
+                    return; // 最後の1枚は残す。
                 }
-                self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
+                self.write_all("", &[("tabs", &toml_array(&list))]);
+            }
+            Hit::MoveTab(name, delta) => {
+                let list = move_tab(&self.cfg.tabs, name, delta);
+                if list != self.cfg.tabs {
+                    self.write_all("", &[("tabs", &toml_array(&list))]);
+                }
             }
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
             Hit::Unmute(app) => {
@@ -633,7 +659,10 @@ impl Win {
 
     fn write_all(&mut self, table: &str, keys: &[(&str, &str)]) {
         match super::edit::save_keys(table, keys) {
-            Ok(c) => self.cfg = c,
+            Ok(c) => {
+                self.cfg = c;
+                self.pages = pages_for(&self.cfg);
+            }
             Err(e) => log::debug(&format!("settings: {e}")),
         }
     }
@@ -641,6 +670,9 @@ impl Win {
 
 /// The top part of a row (where label and control sit) for rows without a description.
 const TOP_ROW_H: f32 = 52.0;
+
+/// タブの並べ替えボタンの幅。
+const TAB_BUTTON_W: f32 = 58.0;
 
 /// Theme cards.
 const CARD_W: f32 = 104.0;
@@ -714,6 +746,16 @@ fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
     let b = RectF { x, y, w: 26.0 + label.len() as f32 * 6.9, h: 30.0 };
     p.round_rect(b, 15.0, faint(0x1C));
     let st = TextStyle { size: 12.0, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
+    p.text(label, b, &st);
+    b
+}
+
+/// タブの上下移動ボタン。押せないときは色を落とす。
+fn order_button(p: &mut Painter, x: f32, cy: f32, label: &str, enabled: bool) -> RectF {
+    let b = RectF { x, y: cy - 15.0, w: TAB_BUTTON_W, h: 30.0 };
+    p.round_rect(b, 15.0, if enabled { faint(0x1C) } else { faint(0x0A) });
+    let color = if enabled { WHITE } else { faint(0x50) };
+    let st = TextStyle { size: 12.0, weight: 600, color, align: Align::Center, ..TextStyle::default() };
     p.text(label, b, &st);
     b
 }
