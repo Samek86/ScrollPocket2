@@ -6,14 +6,6 @@ use crate::layout::OPEN_WIDTH_MIN;
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
 
-/// What to say about a tab besides its name.
-fn panel_words(id: PanelId) -> &'static str {
-    match id {
-        PanelId::ScreenTime => "Off: nothing is counted. It never leaves your PC.",
-        _ => "",
-    }
-}
-
 const SEARCH_KEYS: &[(&str, &str)] = &[("alt+space", "Alt+Space"), ("ctrl+space", "Ctrl+Space"), ("off", "Off")];
 const SHOT_KEYS: &[(&str, &str)] = &[("ctrl+printscreen", "Ctrl+Print Screen"), ("ctrl+shift+s", "Ctrl+Shift+S"), ("off", "Off")];
 
@@ -270,7 +262,7 @@ pub fn pages() -> Vec<Page> {
             glyph: '\u{E8A9}',
             rows: PANELS
                 .iter()
-                .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title(), panel_words(id), Control::Panel(name))))
+                .filter_map(|name| PanelId::from_config_name(name).map(|id| row(id.title(), "", Control::Panel(name))))
                 .chain([
                     row(
                         "Search key",
@@ -294,7 +286,6 @@ pub fn pages() -> Vec<Page> {
                     ),
                     row("Copy screenshots", "Ready to paste; each one is kept in the data folder too", toggle("screenshots", "copy", |c| c.screenshots.copy)),
                     row("Preview files with Space", "In Explorer and on the desktop; arrow keys go on, Space or Esc closes", toggle("preview", "enabled", |c| c.preview.enabled)),
-                    row("New wallpaper every day", "From the section you switch \"Daily\" on for in the Wallpapers tab", toggle("wallpapers", "daily", |c| c.wallpapers.daily)),
                     row(
                         "Temperature",
                         "For the weather in the Widgets tab",

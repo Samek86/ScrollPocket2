@@ -9,11 +9,9 @@ pub mod watch;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use serde::{Deserialize, Deserializer};
 
-use crate::wallpaper::sources::Section;
 use crate::window::hotkeys::Hotkey;
 
 /// An RGBA colour, written in the config as `"#RRGGBB"` or `"#RRGGBBAA"`.
@@ -193,15 +191,15 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 14] = [
-    "music", "search", "ai", "calendar", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls",
+pub const PANELS: [&str; 11] = [
+    "music", "search", "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "clipboard", "notifications", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
 pub const PANELS_VERSION: u32 = 1;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 3] = [("notes", 1), ("shelf", 1), ("screentime", 1)];
+const LATER_PANELS: [(&str, u32); 2] = [("notes", 1), ("shelf", 1)];
 
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
@@ -213,30 +211,11 @@ pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
     out
 }
 
-/// The theme whose colours come from the desktop's picture.
-pub const WALLPAPER_THEME: &str = "wallpaper";
-
-/// Those colours, once the picture has been looked at.
-static FROM_WALLPAPER: Mutex<Option<Theme>> = Mutex::new(None);
-
-/// Keeps them for every config read from now on; whether they are new.
-pub fn set_wallpaper_theme(t: Theme) -> bool {
-    let mut kept = FROM_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner());
-    let new = kept.as_ref() != Some(&t);
-    *kept = Some(t);
-    new
-}
-
-fn wallpaper_theme() -> Theme {
-    FROM_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
-}
-
 /// In the order Settings shows them.
-fn builtin_themes() -> [(&'static str, Theme); 10] {
+fn builtin_themes() -> [(&'static str, Theme); 9] {
     let solid = |tint| Theme { backdrop: Backdrop::Solid, tint, ..Theme::default() };
     let glass = |(r, g, b), accent| Theme { tint: Rgba(r, g, b, 0xB8), accent, ..Theme::default() };
     [
-        (WALLPAPER_THEME, wallpaper_theme()),
         ("glass", Theme::default()),
         ("black", solid(Rgba(0x00, 0x00, 0x00, 0xFF))),
         ("graphite", solid(Rgba(0x2B, 0x2B, 0x2E, 0xFF))),
@@ -537,22 +516,6 @@ pub struct WidgetsCfg {
     pub units: TempUnit,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub struct WallpapersCfg {
-    /// Put a new picture on the desktop every day by itself.
-    pub daily: bool,
-    /// The section of the Wallpapers tab it comes from.
-    pub from: Section,
-}
-
-impl WallpapersCfg {
-    /// Where a new picture comes from every day, if that is on.
-    pub fn section(&self) -> Option<Section> {
-        self.daily.then_some(self.from)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PreviewCfg {
@@ -613,7 +576,6 @@ pub struct Config {
     pub taskmgr: TaskMgrCfg,
     pub taskbar: TaskbarCfg,
     pub widgets: WidgetsCfg,
-    pub wallpapers: WallpapersCfg,
     pub search: SearchCfg,
     pub preview: PreviewCfg,
     pub screenshots: ScreenshotsCfg,
@@ -636,7 +598,6 @@ impl Default for Config {
             taskmgr: TaskMgrCfg::default(),
             taskbar: TaskbarCfg::default(),
             widgets: WidgetsCfg::default(),
-            wallpapers: WallpapersCfg::default(),
             search: SearchCfg::default(),
             preview: PreviewCfg::default(),
             screenshots: ScreenshotsCfg::default(),
@@ -824,8 +785,8 @@ speed = \"quick\"
     #[test]
     fn new_tabs_join_an_older_list_once() {
         let panels = |text: &str| parse(text).unwrap().panels;
-        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "notes", "shelf", "screentime", "clipboard"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "notes", "tools", "shelf", "screentime"]);
+        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "notes", "shelf", "clipboard"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "notes", "tools", "shelf"]);
         assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "tools"]);
     }
 
@@ -840,7 +801,7 @@ speed = \"quick\"
     fn themes_are_listed_built_in_ones_first() {
         let c = parse("[themes.aqua]\ntint=\"#101010\"").unwrap();
         let names = c.theme_names();
-        assert_eq!((names[0], names[1], *names.last().unwrap()), ("wallpaper", "glass", "aqua"));
+        assert_eq!((names[0], names[1], *names.last().unwrap()), ("glass", "black", "aqua"));
         assert_eq!(names.len(), c.themes.len());
         assert_eq!(parse("theme = \"ocean\"").unwrap().active_theme().accent, Rgba(0x66, 0xCC, 0xFF, 0xFF));
     }
