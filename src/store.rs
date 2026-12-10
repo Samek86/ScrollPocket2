@@ -18,8 +18,9 @@ pub const STORE: bool = cfg!(feature = "store");
 /// As in package/store/AppxManifest.xml.
 const TASK: &str = "ScrollPocket2";
 
-/// Where this copy keeps its files: a folder Windows made for it, and takes
-/// away with it. None: beside the exe, as usual.
+/// Windows がこのパッケージ用に用意した LocalFolder。設定・ユーザーデータは
+/// `storage.rs` の方針で AppData 配下に置くため、保存先としては使わない。
+/// None: Store 以外の通常版。
 pub fn folder() -> Option<PathBuf> {
     static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
     if !STORE {

@@ -259,6 +259,23 @@ pub fn start_setup(exe: &Path, what: &str, dir: &Path) -> Result<(), String> {
     Command::new(exe).arg(what).arg(dir).current_dir(home).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// アプリ本体の削除後に、AppData の設定・履歴・キャッシュも消す。
+/// ポータブル時は `remove_files` が data ごと消している。
+fn remove_user_data(dir: &Path) -> io::Result<()> {
+    let roots = crate::storage::roots_for_exe_dir(dir);
+    if roots.portable {
+        return Ok(());
+    }
+    for folder in [roots.data, roots.cache] {
+        match std::fs::remove_dir_all(folder) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// Takes everything back; settings and history only if `data`.
 pub fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
     if !dir.join(EXE).is_file() {
@@ -278,6 +295,9 @@ pub fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
         let _ = std::fs::remove_file(link);
     }
     remove_files(dir, data).map_err(|e| format!("Some files are still in use: {e}"))?;
+    if data {
+        remove_user_data(dir).map_err(|e| format!("Some files are still in use: {e}"))?;
+    }
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, APPS_KEY) };
     Ok(())
 }

@@ -1,6 +1,6 @@
-//! The few requests ScrollPocket2 makes to the internet, each for something the
-//! user asked for (lyrics, weather). No cookies and nothing in
-//! Windows' web cache; what is kept, the callers keep in the data folder.
+//! ScrollPocket2 がインターネットへ送る少数の要求。それぞれユーザーが求めた
+//! もの（歌詞、天気など）だけ。Cookie は使わず、Windows の Web キャッシュにも
+//! 置かない。保持するものは呼び出し側がデータ／キャッシュルートに置く。
 
 use windows::Foundation::Uri;
 use windows::Storage::Streams::{DataReader, InputStreamOptions};

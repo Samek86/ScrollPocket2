@@ -1,16 +1,17 @@
-//! Configuration: types, defaults, parsing and live-reload holder.
+//! 設定の型・既定値・解析・ライブリロード保持。
 //!
-//! The config file is `<exe dir>\data\config.toml`. Every key is optional;
-//! an empty file means "all defaults". Unknown keys are errors so typos are
-//! reported instead of silently ignored.
+//! 設定ファイルは `%APPDATA%\ScrollPocket2\config.toml`。ポータブル時は
+//! exe 隣の `data\config.toml`。各キーは省略でき、空ファイルは全既定値を
+//! 意味する。打ち間違いを黙って無視しないため、未知のキーはエラーにする。
 
 pub mod watch;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer};
+
+pub use crate::storage::{cache_dir, config_path, data_dir};
 
 use crate::window::hotkeys::Hotkey;
 
@@ -499,22 +500,8 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     Ok(cfg)
 }
 
-/// `<dir of current exe>\data`, created if missing. Never under %APPDATA%,
-/// except for the copy from the Store, which has its own folder there.
-pub fn data_dir() -> PathBuf {
-    // Windows made that one; after an uninstall it must not come back.
-    if let Some(dir) = crate::store::folder() {
-        return dir;
-    }
-    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("data")));
-    let dir = beside.unwrap_or_else(|| PathBuf::from("data"));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
-pub fn config_path() -> PathBuf {
-    data_dir().join("config.toml")
-}
+// 保存先の決定は storage.rs に集約する。既存モジュールからは
+// `config::data_dir()` / `config::cache_dir()` をそのまま使う。
 
 /// Holds the live config; a failed reload keeps the last good one.
 pub struct ConfigHolder {

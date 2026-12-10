@@ -1,4 +1,4 @@
-//! Small files in the data folder, written whole or not at all.
+//! データルート配下の小さなファイルを、全体として書くか一切書かないかする。
 
 use std::io;
 use std::path::Path;
