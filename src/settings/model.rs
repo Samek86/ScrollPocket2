@@ -62,7 +62,7 @@ pub fn pages() -> Vec<Page> {
             title: "General",
             glyph: '\u{E713}',
             rows: vec![
-                row("Start with Windows", "Open PixelPerch when you sign in", toggle("general", "start_with_windows", |c| c.general.start_with_windows)),
+                row("Start with Windows", "Open ScrollPocket2 when you sign in", toggle("general", "start_with_windows", |c| c.general.start_with_windows)),
                 row("Look for updates", "On GitHub, every 10 minutes; they are installed when you say so", toggle("general", "updates", |c| c.general.updates)),
                 row(
                     "Screen",

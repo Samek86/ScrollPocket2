@@ -1,24 +1,24 @@
 <div align="center">
 
-<img src="package/content/Assets/logo.png" width="88" alt="PixelPerch's logo">
+<img src="package/content/Assets/logo.png" width="88" alt="ScrollPocket2's logo">
 
-# PixelPerch
+# ScrollPocket2
 
 **A Dynamic Island and a glass dock for Windows 11. One small file, written in Rust.**
 
-[![Latest release](https://img.shields.io/github/v/release/Rover1218/PixelPerch)](https://github.com/Rover1218/PixelPerch/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/Samek86/ScrollPocket2)](https://github.com/Samek86/ScrollPocket2/releases/latest)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 
 <a href="https://apps.microsoft.com/detail/9P2959VB9726"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="220" alt="Get it from Microsoft"></a>
 
-### [⬇ Download PixelPerch-Setup.exe](https://github.com/Rover1218/PixelPerch/releases/latest/download/PixelPerch-Setup.exe)
+### [⬇ Download ScrollPocket2-Setup.exe](https://github.com/Samek86/ScrollPocket2/releases/latest/download/ScrollPocket2-Setup.exe)
 
 ![The island opens with music, a reminder is typed, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
 
 </div>
 
-PixelPerch sits at the top of your screen as a small pill with the time. Point
+ScrollPocket2 sits at the top of your screen as a small pill with the time. Point
 at it and it opens: music, search, clipboard history, notes, reminders, quick
 settings and more. If you like, it also replaces the taskbar with a glass dock.
 
@@ -45,14 +45,14 @@ only one copy runs at a time, and each has its own settings.
 
 ### From the Microsoft Store
 
-Open [PixelPerch in the Microsoft Store](https://apps.microsoft.com/detail/9P2959VB9726)
+Open [ScrollPocket2 in the Microsoft Store](https://apps.microsoft.com/detail/9P2959VB9726)
 and click **Get** or **Install**. Windows shows no warning, and the Store keeps
 it up to date.
 
 ### With the setup file
 
 1. Download
-   [PixelPerch-Setup.exe](https://github.com/Rover1218/PixelPerch/releases/latest/download/PixelPerch-Setup.exe)
+   [ScrollPocket2-Setup.exe](https://github.com/Samek86/ScrollPocket2/releases/latest/download/ScrollPocket2-Setup.exe)
    and open it.
 2. Windows may say "Windows protected your PC", because the file isn't signed
    with a paid certificate. Click **More info**, then **Run anyway**.
@@ -61,7 +61,7 @@ it up to date.
    the island. With **No**, everything else still works, and you can allow it
    later in the Notifications tab.
 
-That's all. PixelPerch starts right away, and again each time you sign in. You
+That's all. ScrollPocket2 starts right away, and again each time you sign in. You
 can switch that off in Settings.
 
 <img src="docs/pictures/setup.png" width="520" alt="The setup window">
@@ -71,7 +71,7 @@ can switch that off in Settings.
 
 Windows lets an app read notifications only if the app belongs to a *package*,
 and takes a package only if it trusts the certificate that signed it.
-PixelPerch carries a tiny package with its own certificate. Adding the
+ScrollPocket2 carries a tiny package with its own certificate. Adding the
 certificate to this PC's "Trusted People" needs an administrator's Yes. The key
 behind the certificate signed this one package and was then destroyed, so
 nothing else can be signed with it. Uninstalling takes both away again.
@@ -83,7 +83,7 @@ altogether, as it does with most small unsigned apps.
 
 ## The island
 
-Point at the pill to open it. Right-click PixelPerch's icon near the clock for
+Point at the pill to open it. Right-click ScrollPocket2's icon near the clock for
 Settings. Every tab can be switched on or off there.
 
 | | |
@@ -137,8 +137,8 @@ the PC was off, you see it at the next start.
 The Calendar tab can show the events of Google Calendar, Outlook or Todoist
 too, each calendar with a colour of its own. In **Settings, Calendar**, pick
 where your calendar is, follow the three steps to copy its secret link, and
-press **Paste link**: PixelPerch checks it at once and says how many events it
-found. There is no sign-in, and PixelPerch only reads the calendar, every half
+press **Paste link**: ScrollPocket2 checks it at once and says how many events it
+found. There is no sign-in, and ScrollPocket2 only reads the calendar, every half
 hour. Ten minutes before an event, the island says so; that can be switched
 off on the same page.
 
@@ -195,7 +195,7 @@ Windows' taskbar:
 - hidden while a window is maximised, always, or never
 
 Drag apps to reorder them. Drop a file on an app to open it there. To get
-Windows' own taskbar back, right-click PixelPerch's tray icon. If PixelPerch
+Windows' own taskbar back, right-click ScrollPocket2's tray icon. If ScrollPocket2
 ever stops unexpectedly, Windows' taskbar comes back by itself.
 
 ## File preview
@@ -207,7 +207,7 @@ go on to the next file; Space or Esc closes it.
 
 **From the Microsoft Store:** the Store updates it.
 
-**With the setup file:** PixelPerch looks for a new version here on GitHub
+**With the setup file:** ScrollPocket2 looks for a new version here on GitHub
 every ten minutes. When there is one, an **Update** button shows in the island.
 One click puts it in place, and your settings stay. Nothing is installed without that click, and only
 updates signed with this project's own key are accepted.
@@ -217,7 +217,7 @@ General**.
 
 ## Uninstall
 
-**Windows Settings, Apps, Installed apps, PixelPerch, Uninstall.** You can keep
+**Windows Settings, Apps, Installed apps, ScrollPocket2, Uninstall.** You can keep
 your settings and history, or delete them too. The copy from the Store always
 takes them with it, screenshots too, so copy the ones you want to keep first.
 
@@ -240,8 +240,8 @@ As with any website, these services see your internet address. The whole
 
 ## Your data
 
-Everything is in the `data` folder next to `pixelperch.exe`. Unless you chose
-another folder, that is `%LOCALAPPDATA%\Programs\PixelPerch\data`. The copy from
+Everything is in the `data` folder next to `scrollpocket2.exe`. Unless you chose
+another folder, that is `%LOCALAPPDATA%\Programs\ScrollPocket2\data`. The copy from
 the Store has a folder of its own, which **Settings, Data & about** opens.
 
 | What | Where |
@@ -277,7 +277,7 @@ off "Show notification banners" in Windows Settings, System, Notifications.
 media controls. Browsers, Spotify and most players do.
 
 **Something is wrong.**
-[Open an issue](https://github.com/Rover1218/PixelPerch/issues) and say what
+[Open an issue](https://github.com/Samek86/ScrollPocket2/issues) and say what
 you did, what happened, and your Windows version.
 
 ## Build it yourself
@@ -285,13 +285,13 @@ you did, what happened, and your Windows version.
 You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools.
 
 ```powershell
-git clone https://github.com/Rover1218/PixelPerch
-cd PixelPerch
+git clone https://github.com/Samek86/ScrollPocket2
+cd ScrollPocket2
 cargo test
 cargo build --release
 ```
 
-`target\release\pixelperch.exe` is the app. Renamed to `PixelPerch-Setup.exe`
+`target\release\scrollpocket2.exe` is the app. Renamed to `ScrollPocket2-Setup.exe`
 it is the setup. How the code is put together and how releases are made is in
 [CLAUDE.md](CLAUDE.md), for people as well as for coding agents.
 
@@ -299,5 +299,5 @@ it is the setup. How the code is put together and how releases are made is in
 
 [MIT](LICENSE). The logos in `res/brands` belong to their owners and are only
 used to point to their services; see
-[res/brands/LICENSE.txt](res/brands/LICENSE.txt). PixelPerch has nothing to do
+[res/brands/LICENSE.txt](res/brands/LICENSE.txt). ScrollPocket2 has nothing to do
 with Microsoft, Apple or any of the services it links to.

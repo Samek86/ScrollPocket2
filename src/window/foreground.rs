@@ -43,11 +43,11 @@ const IGNORED_CLASSES: [&str; 10] = [
     "Progman",
     "WorkerW",
     "Windows.UI.Core.CoreWindow",
-    "PixelPerchBar",
-    "PixelPerchFlyout",
-    "PixelPerchTip",
-    "PixelPerchPeek",
-    "PixelPerchOverlay",
+    "ScrollPocket2Bar",
+    "ScrollPocket2Flyout",
+    "ScrollPocket2Tip",
+    "ScrollPocket2Peek",
+    "ScrollPocket2Overlay",
 ];
 
 #[derive(Default)]
