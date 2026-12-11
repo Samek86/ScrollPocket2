@@ -1,0 +1,591 @@
+//! Todo タブ。グループを選び、追加・完了・削除・名前変更を行う。
+
+use std::time::{Duration, Instant};
+
+use chrono::{Datelike, Local, NaiveDateTime};
+
+use super::{Priority, TodoSetting};
+use crate::i18n::{self, key};
+use crate::layout::RectF;
+use crate::log;
+use crate::panels::{Ctx, Panel, PanelId};
+use crate::ui::field::Field;
+use crate::ui::hit::{Action, HitRegion};
+use crate::ui::painter::{Align, Painter, TextStyle};
+
+const GROUP_H: f32 = 26.0;
+const FIELD_H: f32 = 30.0;
+const ROW_H: f32 = 30.0;
+const ROW_GAP: f32 = 3.0;
+const GAP: f32 = 6.0;
+const WHEEL_STEP: f32 = 63.0;
+const GROUP_ARROW: f32 = 18.0;
+const GROUP_BUTTON: f32 = 22.0;
+const SHOW_DONE_W: f32 = 54.0;
+const DELETE_AGAIN: Duration = Duration::from_secs(3);
+
+const GLYPH_ADD: char = '\u{E710}';
+const GLYPH_EDIT: char = '\u{E70F}';
+const GLYPH_DELETE: char = '\u{E74D}';
+const GLYPH_BACK: char = '\u{E76B}';
+const GLYPH_FORWARD: char = '\u{E76C}';
+const GLYPH_BOX: char = '\u{E739}';
+const GLYPH_CHECKED: char = '\u{E73A}';
+const GLYPH_DONE: char = '\u{E73E}';
+
+const OVERDUE: crate::config::Rgba = crate::config::Rgba(0xFF, 0x8A, 0x80, 0xFF);
+const HIGH: crate::config::Rgba = crate::config::Rgba(0xE6, 0xC8, 0x5C, 0xFF);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TodoAction {
+    SelectGroup(String),
+    GroupStep(i32),
+    ToggleDoneVisible,
+    AddGroup,
+    RenameGroup,
+    DeleteGroup,
+    Write,
+    Submit,
+    Toggle(String),
+    Edit(String),
+    Delete(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EditMode {
+    AddItem,
+    RenameItem(String),
+    AddGroup,
+    RenameGroup,
+}
+
+pub struct TodoPanel {
+    store: TodoSetting,
+    loaded: bool,
+    field: Field,
+    mode: EditMode,
+    scroll: f32,
+    group_first: usize,
+    list: RectF,
+    over_list: bool,
+    delete_group_armed: Option<Instant>,
+}
+
+impl TodoPanel {
+    pub fn new() -> Self {
+        TodoPanel {
+            store: TodoSetting::default(),
+            loaded: false,
+            field: Field::default(),
+            mode: EditMode::AddItem,
+            scroll: 0.0,
+            group_first: 0,
+            list: RectF::default(),
+            over_list: false,
+            delete_group_armed: None,
+        }
+    }
+
+    fn save(&self) {
+        if let Err(e) = self.store.save() {
+            log::debug(&format!("keeping the todos failed: {e}"));
+        }
+    }
+
+    fn group_title(&self) -> String {
+        self.store
+            .groups()
+            .into_iter()
+            .find(|g| g.id() == self.store.selected_group())
+            .map(|g| g.title().to_string())
+            .unwrap_or_default()
+    }
+
+    fn start_add_task(&mut self) {
+        self.mode = EditMode::AddItem;
+        self.field.text.clear();
+    }
+
+    fn submit(&mut self) {
+        let text = self.field.text.clone();
+        if text.trim().is_empty() {
+            return;
+        }
+        match self.mode.clone() {
+            EditMode::AddItem => {
+                let group = self.store.selected_group().to_string();
+                if let Some(id) = self.store.add_item(&text, &group) {
+                    self.field.text.clear();
+                    let shown = self.store.shown_items(&group, self.store.show_completed());
+                    let at = shown.iter().position(|item| item.id() == id.as_str()).unwrap_or(0);
+                    self.scroll = at as f32 * (ROW_H + ROW_GAP);
+                    self.save();
+                }
+            }
+            EditMode::RenameItem(id) => {
+                if self.store.rename_item(&id, &text) {
+                    self.mode = EditMode::AddItem;
+                    self.field.text.clear();
+                    self.save();
+                }
+            }
+            EditMode::AddGroup => {
+                if let Some(id) = self.store.add_group(&text) {
+                    self.mode = EditMode::AddItem;
+                    self.field.text.clear();
+                    self.group_first = self.store.ordered_groups().iter().position(|g| g.id() == id).unwrap_or(0);
+                    self.scroll = 0.0;
+                    self.save();
+                }
+            }
+            EditMode::RenameGroup => {
+                let group = self.store.selected_group().to_string();
+                if self.store.rename_group(&group, &text) {
+                    self.mode = EditMode::AddItem;
+                    self.field.text.clear();
+                    self.save();
+                }
+            }
+        }
+    }
+
+    fn step_group(&mut self, delta: i32) {
+        let groups = self.store.ordered_groups();
+        if groups.is_empty() {
+            return;
+        }
+        let at = groups.iter().position(|g| g.id() == self.store.selected_group()).unwrap_or(0) as i32;
+        let next = (at + delta).rem_euclid(groups.len() as i32) as usize;
+        if self.store.select_group(groups[next].id()) {
+            self.group_first = next;
+            self.scroll = 0.0;
+            self.start_add_task();
+            self.save();
+        }
+    }
+
+    fn delete_group(&mut self) {
+        if self.store.groups().len() <= 1 {
+            return;
+        }
+        let armed = self.delete_group_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN);
+        if !armed {
+            self.delete_group_armed = Some(Instant::now());
+            return;
+        }
+        self.delete_group_armed = None;
+        let selected = self.store.selected_group().to_string();
+        if self.store.delete_group(&selected).is_some() {
+            self.start_add_task();
+            self.group_first = 0;
+            self.scroll = 0.0;
+            self.save();
+        }
+    }
+
+    fn draw_groups(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let groups = self.store.ordered_groups();
+        if groups.is_empty() {
+            return;
+        }
+        let selected = groups.iter().position(|g| g.id() == self.store.selected_group()).unwrap_or(0);
+        self.group_first = self.group_first.min(selected);
+
+        let actions_w = SHOW_DONE_W + 3.0 * GROUP_BUTTON;
+        let room = (r.w - actions_w - 2.0 * GROUP_ARROW - 2.0).max(0.0);
+        let label = TextStyle { size: 11.0, color: theme.text, align: Align::Center, ..TextStyle::default() };
+        let widths: Vec<f32> = groups
+            .iter()
+            .map(|g| (p.text_width(g.title(), &label) + 18.0).clamp(34.0, 92.0))
+            .collect();
+        let mut count = fit_count(&widths, self.group_first, room);
+        if selected >= self.group_first + count {
+            self.group_first = selected;
+            count = fit_count(&widths, self.group_first, room);
+        }
+        if count == 0 {
+            self.group_first = selected;
+            count = 1;
+        }
+        self.group_first = self.group_first.min(groups.len() - 1);
+
+        let arrow = |at: f32, glyph: char, on: bool, p: &mut Painter| {
+            let cell = RectF { x: at, y: r.y, w: GROUP_ARROW, h: r.h };
+            p.icon(glyph, cell, 9.0, if on { theme.text } else { crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55) });
+            cell
+        };
+        if groups.len() > 1 {
+            let left = arrow(r.x, GLYPH_BACK, selected > 0, p);
+            if selected > 0 {
+                hits.push(HitRegion { rect: left, action: Action::Todo(TodoAction::GroupStep(-1)), drag: false });
+            }
+            let right = arrow(r.x + GROUP_ARROW + room + 2.0, GLYPH_FORWARD, selected + 1 < groups.len(), p);
+            if selected + 1 < groups.len() {
+                hits.push(HitRegion { rect: right, action: Action::Todo(TodoAction::GroupStep(1)), drag: false });
+            }
+        }
+
+        let mut x = r.x + GROUP_ARROW;
+        for (i, group) in groups.iter().enumerate().skip(self.group_first).take(count) {
+            let chip = RectF { x, y: r.y + 1.0, w: widths[i], h: r.h - 2.0 };
+            let on = i == selected;
+            p.round_rect(chip, chip.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x24 } else { 0x10 }));
+            let color = if on { theme.text } else { theme.subtext };
+            p.text(group.title(), RectF { x: chip.x + 5.0, w: chip.w - 10.0, ..chip }, &TextStyle { color, weight: if on { 600 } else { 400 }, ..label });
+            hits.push(HitRegion { rect: chip, action: Action::Todo(TodoAction::SelectGroup(group.id().to_string())), drag: false });
+            x += chip.w + 3.0;
+        }
+
+        let mut x = r.x + r.w;
+        let done = RectF { x: x - SHOW_DONE_W, y: r.y, w: SHOW_DONE_W, h: r.h };
+        p.icon(if self.store.show_completed() { GLYPH_CHECKED } else { GLYPH_BOX }, RectF { x: done.x, w: 17.0, ..done }, 10.0, theme.subtext);
+        p.text(
+            i18n::text(key::TODO_DONE_SHORT),
+            RectF { x: done.x + 17.0, w: done.w - 17.0, ..done },
+            &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+        );
+        hits.push(HitRegion { rect: done, action: Action::Todo(TodoAction::ToggleDoneVisible), drag: false });
+        x -= SHOW_DONE_W;
+
+        let buttons = [
+            (GLYPH_DELETE, TodoAction::DeleteGroup),
+            (GLYPH_EDIT, TodoAction::RenameGroup),
+            (GLYPH_ADD, TodoAction::AddGroup),
+        ];
+        for (glyph, action) in buttons {
+            x -= GROUP_BUTTON;
+            let cell = RectF { x, y: r.y, w: GROUP_BUTTON, h: r.h };
+            let dangerous = action == TodoAction::DeleteGroup && self.delete_group_armed.is_some();
+            if dangerous {
+                p.round_rect(
+                    RectF { y: cell.y + 2.0, h: cell.h - 4.0, ..cell },
+                    7.0,
+                    crate::config::Rgba(OVERDUE.0, OVERDUE.1, OVERDUE.2, 0x30),
+                );
+            }
+            let enabled = action != TodoAction::DeleteGroup || groups.len() > 1;
+            let color = if dangerous {
+                OVERDUE
+            } else if enabled {
+                theme.subtext
+            } else {
+                crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55)
+            };
+            p.icon(glyph, cell, 11.0, color);
+            if enabled {
+                hits.push(HitRegion { rect: cell, action: Action::Todo(action), drag: false });
+            }
+        }
+    }
+
+    fn draw_field(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        p.round_rect(
+            r,
+            r.h / 2.0,
+            crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if self.field.active() { 0x22 } else { 0x12 }),
+        );
+        p.icon(
+            if self.mode == EditMode::AddItem { GLYPH_ADD } else { GLYPH_EDIT },
+            RectF { x: r.x + 7.0, w: 18.0, ..r },
+            11.0,
+            theme.accent,
+        );
+        let hint = match &self.mode {
+            EditMode::AddItem => key::TODO_ADD_HINT,
+            EditMode::RenameItem(_) => key::TODO_RENAME_HINT,
+            EditMode::AddGroup => key::TODO_ADD_GROUP_HINT,
+            EditMode::RenameGroup => key::TODO_RENAME_GROUP_HINT,
+        };
+        self.field.draw(p, RectF { x: r.x + 30.0, w: r.w - 66.0, ..r }, i18n::text(hint), 12.0);
+        hits.push(HitRegion {
+            rect: RectF { x: r.x, w: r.w - 36.0, ..r },
+            action: Action::Todo(TodoAction::Write),
+            drag: false,
+        });
+        let submit = RectF { x: r.x + r.w - 32.0, w: 26.0, ..r };
+        p.icon(if self.mode == EditMode::AddItem { GLYPH_ADD } else { GLYPH_DONE }, submit, 12.0, theme.accent);
+        hits.push(HitRegion { rect: submit, action: Action::Todo(TodoAction::Submit), drag: false });
+    }
+
+    fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>, now: NaiveDateTime) {
+        self.list = r;
+        let theme = p.theme.clone();
+        let items = self.store.shown_items(self.store.selected_group(), self.store.show_completed());
+        if items.is_empty() {
+            self.scroll = 0.0;
+            p.text(
+                i18n::text(key::TODO_EMPTY),
+                RectF { h: 20.0, ..r },
+                &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() },
+            );
+            return;
+        }
+        let all = items.len() as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
+        self.scroll = self.scroll.min((all - r.h).max(0.0)).max(0.0);
+        p.push_clip(r);
+        for (i, item) in items.iter().enumerate() {
+            let row = RectF { y: r.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..r };
+            if row.y + row.h <= r.y || row.y >= r.y + r.h {
+                continue;
+            }
+            let overdue = item.is_overdue_at(now);
+            let editing = matches!(&self.mode, EditMode::RenameItem(id) if id == item.id());
+            if overdue {
+                p.round_rect(row, 7.0, crate::config::Rgba(OVERDUE.0, OVERDUE.1, OVERDUE.2, 0x12));
+            } else if editing {
+                p.round_rect(row, 7.0, crate::config::Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x18));
+            }
+            let done = item.status();
+            let title_color = if done { theme.subtext } else { theme.text };
+            let box_rect = RectF { x: row.x + 1.0, w: 26.0, ..row };
+            p.icon(if done { GLYPH_CHECKED } else { GLYPH_BOX }, box_rect, 13.0, if done { theme.accent } else { theme.subtext });
+            if let Some(visible) = clip_rect(box_rect, r) {
+                hits.push(HitRegion {
+                    rect: visible,
+                    action: Action::Todo(TodoAction::Toggle(item.id().to_string())),
+                    drag: false,
+                });
+            }
+
+            let title = RectF { x: row.x + 30.0, y: row.y + 1.0, w: row.w - 86.0, h: 16.0 };
+            p.text(
+                item.title(),
+                title,
+                &TextStyle { size: 12.0, weight: if done { 400 } else { 500 }, color: title_color, ..TextStyle::default() },
+            );
+            if let Some(visible) = clip_rect(RectF { x: row.x + 28.0, w: row.w - 82.0, ..row }, r) {
+                hits.push(HitRegion {
+                    rect: visible,
+                    action: Action::Todo(TodoAction::Edit(item.id().to_string())),
+                    drag: false,
+                });
+            }
+
+            let edit = RectF { x: row.x + row.w - 51.0, w: 24.0, ..row };
+            p.icon(GLYPH_EDIT, edit, 10.0, theme.subtext);
+            if let Some(visible) = clip_rect(edit, r) {
+                hits.push(HitRegion {
+                    rect: visible,
+                    action: Action::Todo(TodoAction::Edit(item.id().to_string())),
+                    drag: false,
+                });
+            }
+
+            let mut parts = Vec::new();
+            match item.priority() {
+                Priority::High => parts.push(i18n::text(key::TODO_PRIORITY_HIGH).to_string()),
+                Priority::Low => parts.push(i18n::text(key::TODO_PRIORITY_LOW).to_string()),
+                Priority::Normal => {}
+            }
+            if let Some(due) = item.due() {
+                let mut text = format!("{} {}", i18n::text(key::TODO_DUE), due_text(due, item.has_due_time(), now));
+                if overdue {
+                    text.push_str(" · ");
+                    text.push_str(i18n::text(key::TODO_OVERDUE));
+                }
+                parts.push(text);
+            }
+            let meta_color = if overdue {
+                OVERDUE
+            } else {
+                match item.priority() {
+                    Priority::High => HIGH,
+                    Priority::Low => theme.subtext,
+                    Priority::Normal => theme.subtext,
+                }
+            };
+            p.text(
+                &parts.join(" · "),
+                RectF { x: row.x + 30.0, y: row.y + 16.0, w: row.w - 86.0, h: 13.0 },
+                &TextStyle { size: 10.0, color: meta_color, ..TextStyle::default() },
+            );
+
+            let delete = RectF { x: row.x + row.w - 27.0, w: 24.0, ..row };
+            p.icon(GLYPH_DELETE, delete, 10.0, theme.subtext);
+            if let Some(visible) = clip_rect(delete, r) {
+                hits.push(HitRegion {
+                    rect: visible,
+                    action: Action::Todo(TodoAction::Delete(item.id().to_string())),
+                    drag: false,
+                });
+            }
+        }
+        p.pop_clip();
+    }
+}
+
+fn fit_count(widths: &[f32], first: usize, room: f32) -> usize {
+    let mut used = 0.0;
+    let mut count = 0;
+    for width in widths.iter().skip(first) {
+        let next = if count == 0 { *width } else { used + 3.0 + *width };
+        if next > room {
+            break;
+        }
+        used = next;
+        count += 1;
+    }
+    count
+}
+
+fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
+    let left = r.x.max(clip.x);
+    let right = (r.x + r.w).min(clip.x + clip.w);
+    let top = r.y.max(clip.y);
+    let bottom = (r.y + r.h).min(clip.y + clip.h);
+    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
+}
+
+fn due_text(due: NaiveDateTime, has_time: bool, now: NaiveDateTime) -> String {
+    let date = if due.year() == now.year() {
+        due.format("%m/%d").to_string()
+    } else {
+        due.format("%Y/%m/%d").to_string()
+    };
+    if has_time {
+        format!("{date} {}", due.format("%H:%M"))
+    } else {
+        date
+    }
+}
+
+impl Panel for TodoPanel {
+    fn id(&self) -> PanelId {
+        PanelId::Todo
+    }
+
+    fn on_open(&mut self, _ctx: &mut Ctx) {
+        if !self.loaded {
+            self.store = TodoSetting::load(TodoSetting::file_path());
+            self.loaded = true;
+            self.mode = EditMode::AddItem;
+        }
+    }
+
+    fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.field.release();
+        self.field.text.clear();
+        self.mode = EditMode::AddItem;
+        self.delete_group_armed = None;
+    }
+
+    fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        if self.delete_group_armed.is_some_and(|at| at.elapsed() >= DELETE_AGAIN) {
+            self.delete_group_armed = None;
+        }
+        let now = Local::now().naive_local();
+        let groups = RectF { h: GROUP_H, ..area };
+        let field = RectF { y: area.y + area.h - FIELD_H, h: FIELD_H, ..area };
+        let list = RectF {
+            y: area.y + GROUP_H + GAP,
+            h: (area.h - GROUP_H - FIELD_H - 2.0 * GAP).max(0.0),
+            ..area
+        };
+        self.draw_groups(p, groups, hits);
+        self.draw_list(p, list, hits, now);
+        self.draw_field(p, field, hits);
+    }
+
+    fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
+        let Action::Todo(action) = action else {
+            return false;
+        };
+        match action {
+            TodoAction::SelectGroup(id) => {
+                if self.store.select_group(id) {
+                    self.scroll = 0.0;
+                    self.start_add_task();
+                    self.save();
+                }
+            }
+            TodoAction::GroupStep(delta) => self.step_group(*delta),
+            TodoAction::ToggleDoneVisible => {
+                self.store.set_show_completed(!self.store.show_completed());
+                self.scroll = 0.0;
+                self.save();
+            }
+            TodoAction::AddGroup => {
+                self.mode = EditMode::AddGroup;
+                self.field.text.clear();
+                self.field.focus(ctx.hwnd);
+            }
+            TodoAction::RenameGroup => {
+                self.mode = EditMode::RenameGroup;
+                self.field.text = self.group_title();
+                self.field.focus(ctx.hwnd);
+            }
+            TodoAction::DeleteGroup => self.delete_group(),
+            TodoAction::Write => self.field.focus(ctx.hwnd),
+            TodoAction::Submit => self.submit(),
+            TodoAction::Toggle(id) => {
+                if self.store.toggle_item(id) {
+                    self.save();
+                }
+            }
+            TodoAction::Edit(id) => {
+                if let Some(title) = self.store.item(id).map(|item| item.title().to_string()) {
+                    self.mode = EditMode::RenameItem(id.clone());
+                    self.field.text = title;
+                    self.field.focus(ctx.hwnd);
+                }
+            }
+            TodoAction::Delete(id) => {
+                if self.store.delete_item(id) {
+                    if matches!(&self.mode, EditMode::RenameItem(editing) if editing == id) {
+                        self.start_add_task();
+                    }
+                    self.save();
+                }
+            }
+        }
+        true
+    }
+
+    fn on_event(&mut self, _event: &crate::events::AppEvent, _ctx: &mut Ctx) -> bool {
+        false
+    }
+
+    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+        if !self.field.active() {
+            return false;
+        }
+        match c {
+            '\r' => self.submit(),
+            '\u{1b}' => {
+                if !self.field.text.is_empty() || self.mode != EditMode::AddItem {
+                    self.start_add_task();
+                } else {
+                    self.field.release();
+                }
+            }
+            c => self.field.type_char(c),
+        }
+        true
+    }
+
+    fn on_hover(&mut self, x: f32, y: f32) {
+        self.over_list = self.list.contains(x, y);
+    }
+
+    fn on_wheel(&mut self, delta: i32) -> bool {
+        if !self.over_list {
+            return false;
+        }
+        self.scroll -= delta as f32 / 120.0 * WHEEL_STEP;
+        true
+    }
+
+    fn holds_open(&self) -> bool {
+        self.field.has_keyboard()
+    }
+
+    fn tick_ms(&self) -> Option<u32> {
+        if self.delete_group_armed.is_some() {
+            Some(250)
+        } else {
+            Some(60_000)
+        }
+    }
+}

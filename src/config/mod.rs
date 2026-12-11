@@ -194,15 +194,15 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 8] = [
-    "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "clipboard", "controls",
+pub const PANELS: [&str; 9] = [
+    "calendar", "notes", "todo", "widgets", "tools", "shelf", "taskmgr", "clipboard", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 1;
+pub const PANELS_VERSION: u32 = 2;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 2] = [("notes", 1), ("shelf", 1)];
+const LATER_PANELS: [(&str, u32); 3] = [("notes", 1), ("shelf", 1), ("todo", 2)];
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
 pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
@@ -542,9 +542,10 @@ mod tests {
     #[test]
     fn new_tabs_join_an_older_list_once() {
         let panels = |text: &str| parse(text).unwrap().panels;
-        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "notes", "shelf", "clipboard"]);
-        assert_eq!(panels("panels = [\"calendar\", \"tools\"]"), ["calendar", "notes", "tools", "shelf"]);
-        assert_eq!(panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"), ["calendar", "tools"]);
+        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "notes", "todo", "shelf", "clipboard"]);
+        assert_eq!(panels("panels = [\"calendar\", \"tools\"]"), ["calendar", "notes", "todo", "tools", "shelf"]);
+        assert_eq!(panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"), ["calendar", "todo", "tools"]);
+        assert_eq!(panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"), ["calendar", "tools"]);
     }
 
     #[test]
