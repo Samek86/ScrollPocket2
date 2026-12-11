@@ -423,6 +423,41 @@ impl App {
         self.with_active(|p, ctx| p.on_hover(x, y, ctx));
     }
 
+    /// Files or links dragged onto the favourites tab: open it, tell the
+    /// panel where the pointer is, and where it was dropped.
+    fn on_favorite(&mut self, n: crate::favorites::News) {
+        use crate::favorites::News;
+        if self.panels.iter().all(|p| p.id() != PanelId::Favorites) {
+            return;
+        }
+        if matches!(&n, News::Left) {
+            if self.panels.get(self.active).map(|p| p.id()) == Some(PanelId::Favorites) {
+                self.route_to_panels(&AppEvent::Favorite(News::Left));
+            }
+            return;
+        }
+        if !self.show_tab(PanelId::Favorites) {
+            return;
+        }
+        let s = self.monitor.scale;
+        let at = |x: f32, y: f32| {
+            ((x - self.target_rect.left as f32) / s, (y - self.target_rect.top as f32) / s)
+        };
+        let event = match n {
+            News::Over { x, y } => {
+                let (x, y) = at(x, y);
+                AppEvent::Favorite(News::Over { x, y })
+            }
+            News::Left => AppEvent::Favorite(News::Left),
+            News::Dropped { files, url, x, y } => {
+                self.held_until = Some(Self::now_ms() + DROP_HOLD_MS);
+                let (x, y) = at(x, y);
+                AppEvent::Favorite(News::Dropped { files, url, x, y })
+            }
+        };
+        self.route_to_panels(&event);
+    }
+
     /// Opens the island on a tab; false when it can't open now.
     fn show_tab(&mut self, id: PanelId) -> bool {
         if self.size == SizeClass::Expanded {
@@ -430,6 +465,7 @@ impl App {
         } else if let Some(idx) = self.panels.iter().position(|p| p.id() == id) {
             // Straight onto the tab (expanding opens it).
             self.active = idx;
+            self.tell_tabs();
             self.expand();
         }
         self.size == SizeClass::Expanded && self.panels[self.active].id() == id
@@ -904,6 +940,7 @@ impl App {
         }
         self.with_active(|p, ctx| p.on_close(ctx));
         self.active = idx;
+        self.tell_tabs();
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
     }
@@ -1059,6 +1096,8 @@ impl App {
                 self.on_shelf(&n);
                 self.route_to_panels(&AppEvent::Shelf(n));
             }
+            AppEvent::Favorite(n) => self.on_favorite(n),
+            AppEvent::FavoritePick { .. } => self.route_to_panels(&e),
             AppEvent::Preview(n) => {
                 if let Some(p) = &mut self.preview {
                     p.on_news(n, &self.dev, self.cfg.current.active_theme());
@@ -1238,6 +1277,8 @@ impl App {
     fn tell_tabs(&self) {
         let has = |id| self.panels.iter().any(|p| p.id() == id);
         crate::shelf::drop::set_tabs(has(PanelId::Shelf), has(PanelId::Tools));
+        let active = self.panels.get(self.active).map(|p| p.id());
+        crate::shelf::drop::set_favorites(has(PanelId::Favorites), active == Some(PanelId::Favorites));
     }
 
     /// Foreground hooks run only when something depends on them.
@@ -1669,6 +1710,10 @@ impl App {
                 if std::mem::take(&mut self.pressed_in) {
                     unsafe {
                         let _ = ReleaseCapture();
+                    }
+                    let (x, y) = self.dip_from_lparam(lparam);
+                    if self.with_active(|p, ctx| p.on_press_end(x, y, ctx)) {
+                        self.redraw();
                     }
                     return Some(LRESULT(0));
                 }

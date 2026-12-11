@@ -11,7 +11,7 @@ pub const MAX_TEXT: usize = 64;
 const CARET_H: f32 = 14.0;
 
 /// The keyboard while something in the island is typed into.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Keyboard {
     active: bool,
     /// The window that had the keyboard before, and the island's own.
@@ -66,17 +66,34 @@ impl Keyboard {
 
 }
 
-#[derive(Default)]
+#[derive(Clone)]
 pub struct Field {
     pub text: String,
     keys: Keyboard,
+    /// Most characters this field takes (paths are longer than searches).
+    pub max_chars: usize,
+}
+
+impl Default for Field {
+    fn default() -> Self {
+        Field { text: String::new(), keys: Keyboard::default(), max_chars: MAX_TEXT }
+    }
 }
 
 impl Field {
     /// Being typed into, for a picture: without a window.
     #[cfg(test)]
     pub fn typed(text: &str) -> Field {
-        Field { text: text.into(), keys: Keyboard { active: true, ..Keyboard::default() } }
+        Field {
+            text: text.into(),
+            keys: Keyboard { active: true, ..Keyboard::default() },
+            max_chars: MAX_TEXT,
+        }
+    }
+
+    pub fn with_max(mut self, max_chars: usize) -> Field {
+        self.max_chars = max_chars;
+        self
     }
 
     pub fn active(&self) -> bool {
@@ -92,7 +109,7 @@ impl Field {
     }
 
     pub fn let_go(&mut self) {
-        self.keys.let_go();
+        self.keys.let_go()
     }
 
     pub fn release(&mut self) {
@@ -100,13 +117,30 @@ impl Field {
     }
 
     pub fn type_char(&mut self, c: char) {
-        self.text = edited(&self.text, c);
+        self.text = edited_with(&self.text, c, self.max_chars);
     }
 
     /// The text (or `hint` while empty and unused) in `r`, with a caret.
     pub fn draw(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
+        self.paint(p, r, hint, size, false);
+    }
+
+    /// The same, with the characters hidden (a password).
+    pub fn draw_secret(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
+        self.paint(p, r, hint, size, true);
+    }
+
+    fn paint(&self, p: &mut Painter, r: RectF, hint: &str, size: f32, secret: bool) {
         let hinting = self.text.is_empty() && !self.active();
-        let (text, color) = if hinting { (hint, p.theme.subtext) } else { (self.text.as_str(), p.theme.text) };
+        let hidden;
+        let (text, color) = if hinting {
+            (hint, p.theme.subtext)
+        } else if secret {
+            hidden = "•".repeat(self.text.chars().count());
+            (hidden.as_str(), p.theme.text)
+        } else {
+            (self.text.as_str(), p.theme.text)
+        };
         let st = TextStyle { size, color, ..TextStyle::default() };
         let tw = p.text_width(text, &st).ceil();
         // Too long while typing: its end shows, where the typing is.
@@ -131,6 +165,10 @@ impl Field {
 /// `text` after typing `c` (Backspace deletes, Esc clears; other control
 /// characters are ignored). At most `MAX_TEXT` characters.
 fn edited(text: &str, c: char) -> String {
+    edited_with(text, c, MAX_TEXT)
+}
+
+fn edited_with(text: &str, c: char, max_chars: usize) -> String {
     match c {
         '\u{8}' => {
             let mut s = text.to_string();
@@ -138,7 +176,7 @@ fn edited(text: &str, c: char) -> String {
             s
         }
         '\u{1b}' => String::new(),
-        c if c.is_control() || text.chars().count() >= MAX_TEXT => text.to_string(),
+        c if c.is_control() || text.chars().count() >= max_chars => text.to_string(),
         c => format!("{text}{c}"),
     }
 }

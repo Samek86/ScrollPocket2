@@ -68,6 +68,13 @@ pub enum AppEvent {
     /// For the Tools tab.
     Tool(crate::tools::News),
     Shelf(crate::shelf::News),
+    /// A drag from Explorer or a browser over the favourites tab.
+    Favorite(crate::favorites::News),
+    /// The file/folder dialog finished.
+    FavoritePick {
+        target: crate::favorites::PickTarget,
+        paths: Vec<String>,
+    },
     /// The open tab is done (something was opened from it).
     CloseIsland,
 }

@@ -245,6 +245,103 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "일치하는 항목이 없습니다",
         ),
         key::FAVORITES_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
+        key::FAV_TAB_SETTINGS => ("タブの設定", "Tab settings", "탭 설정"),
+        key::FAV_NEW_ITEM => ("項目を追加", "Add item", "항목 추가"),
+        key::FAV_EDIT_ITEM => ("項目を編集", "Edit item", "항목 편집"),
+        key::FAV_EDIT_FOLDER => ("フォルダーを編集", "Edit folder", "폴더 편집"),
+        key::FAV_NEW_FOLDER => ("新しいフォルダー", "New folder", "새 폴더"),
+        key::FAV_FOLDERS => ("フォルダー", "Folders", "폴더"),
+        key::FAV_ITEMS => ("項目", "Items", "항목"),
+        key::FAV_SEARCH_RESULTS => ("検索結果", "Search results", "검색 결과"),
+        key::FAV_KIND => ("区分", "Kind", "종류"),
+        key::FAV_NAME => ("表示名", "Name", "이름"),
+        key::FAV_PATH => ("パス", "Path", "경로"),
+        key::FAV_ICON => ("アイコン", "Icon", "아이콘"),
+        key::FAV_ARGS => ("引数", "Arguments", "인수"),
+        key::FAV_MEMO => ("メモ", "Memo", "메모"),
+        key::FAV_COLOR => ("色", "Color", "색"),
+        key::FAV_IS_EXCEL => ("Excel ファイル", "Excel file", "Excel 파일"),
+        key::FAV_DOUBLE_CLICK => ("ダブルクリック", "Double-click", "더블 클릭"),
+        key::FAV_RDP_SERVER => ("接続先", "Server", "서버"),
+        key::FAV_RDP_USER => ("ユーザー", "User", "사용자"),
+        key::FAV_RDP_PASSWORD => ("パスワード", "Password", "암호"),
+        key::FAV_RDP_WIDTH => ("幅", "Width", "너비"),
+        key::FAV_RDP_HEIGHT => ("高さ", "Height", "높이"),
+        key::FAV_RDP_MULTIMON => ("マルチモニター", "All monitors", "다중 모니터"),
+        key::FAV_RDP_WAIT => ("資格情報削除（秒）", "Credential delete (s)", "자격 증명 삭제(초)"),
+        key::FAV_BROWSE => ("参照…", "Browse…", "찾아보기…"),
+        key::FAV_SAVE => ("保存", "Save", "저장"),
+        key::FAV_CANCEL => ("キャンセル", "Cancel", "취소"),
+        key::FAV_DEFAULT_COLOR => ("既定", "Default", "기본"),
+        key::FAV_TAB_NAME => ("タブ名", "Tab name", "탭 이름"),
+        key::FAV_TAB_PASSWORD => ("パスワード", "Password", "암호"),
+        key::FAV_PASSWORD_NOTE => (
+            "パスワードはお気に入りファイルに保存されます。",
+            "The password is stored in the favourite file.",
+            "암호는 즐겨찾기 파일에 저장됩니다.",
+        ),
+        key::FAV_KIND_DIR => ("フォルダー", "Folder", "폴더"),
+        key::FAV_KIND_FILE => ("ファイル", "File", "파일"),
+        key::FAV_KIND_COMMAND => ("コマンド", "Command", "명령"),
+        key::FAV_KIND_URL => ("URL", "URL", "URL"),
+        key::FAV_KIND_RDP => ("RDP", "Remote desktop", "원격 데스크톱"),
+        key::FAV_KIND_NULL => ("なし", "None", "없음"),
+        key::FAV_DOUBLE_OPEN => ("開く", "Open", "열기"),
+        key::FAV_DOUBLE_NULL => ("何もしない", "Do nothing", "아무 작업 안 함"),
+        key::FAV_READ_ONLY => ("読み取り専用で開く", "Open read-only", "읽기 전용으로 열기"),
+        key::FAV_COPY_OPEN => ("コピーして開く", "Copy and open", "복사해서 열기"),
+        key::FAV_NO_FOLDERS => ("フォルダーがありません", "No folders", "폴더가 없습니다"),
+        key::FAV_ADD_TAB => ("タブを追加", "Add tab", "탭 추가"),
+        key::FAV_RENAME_TAB => ("タブ名を変更", "Rename tab", "탭 이름 바꾸기"),
+        key::FAV_DELETE_TAB => ("タブを削除", "Delete tab", "탭 삭제"),
+        key::FAV_MOVE_LEFT => ("左へ移動", "Move left", "왼쪽으로 이동"),
+        key::FAV_MOVE_RIGHT => ("右へ移動", "Move right", "오른쪽으로 이동"),
+        key::FAV_ADD_FOLDER => ("フォルダーを追加", "Add folder", "폴더 추가"),
+        key::FAV_ADD_CHILD_FOLDER => ("サブフォルダーを追加", "Add subfolder", "하위 폴더 추가"),
+        key::FAV_RENAME_FOLDER => ("フォルダー名を変更", "Rename folder", "폴더 이름 바꾸기"),
+        key::FAV_DELETE_FOLDER => ("フォルダーを削除", "Delete folder", "폴더 삭제"),
+        key::FAV_MOVE_UP => ("上へ移動", "Move up", "위로 이동"),
+        key::FAV_MOVE_DOWN => ("下へ移動", "Move down", "아래로 이동"),
+        key::FAV_ADD_FILE => ("ファイルを追加", "Add file", "파일 추가"),
+        key::FAV_ADD_FOLDER_ITEM => ("フォルダーを追加", "Add folder", "폴더 추가"),
+        key::FAV_ADD_URL => ("URL を追加", "Add URL", "URL 추가"),
+        key::FAV_ADD_RDP => ("リモートデスクトップを追加", "Add remote desktop", "원격 데스크톱 추가"),
+        key::FAV_EDIT => ("編集", "Edit", "편집"),
+        key::FAV_DUPLICATE => ("複製", "Duplicate", "복제"),
+        key::FAV_DELETE => ("削除", "Delete", "삭제"),
+        key::FAV_OPEN => ("開く", "Open", "열기"),
+        key::FAV_OPEN_FOLDER => ("フォルダーを開く", "Open containing folder", "파일 위치 열기"),
+        key::FAV_COPY_PATH => ("フルパスをコピー", "Copy full path", "전체 경로 복사"),
+        key::FAV_COPY_FOLDER_PATH => ("フォルダーのパスをコピー", "Copy folder path", "폴더 경로 복사"),
+        key::FAV_MOVE_TO => ("フォルダーへ移動", "Move to folder", "폴더로 이동"),
+        key::FAV_PROPERTIES => ("属性", "Properties", "속성"),
+        key::FAV_CONFIRM_DELETE_TAB => (
+            "このタブを削除します。先にバックアップを作ります。",
+            "Delete this tab? A backup is made first.",
+            "이 탭을 삭제할까요? 먼저 백업이 만들어집니다.",
+        ),
+        key::FAV_CONFIRM_DELETE_FOLDER => (
+            "このフォルダーと中の項目をすべて削除します。",
+            "Delete this folder and everything in it?",
+            "이 폴더와 안의 항목을 모두 삭제할까요?",
+        ),
+        key::FAV_CONFIRM_DELETE_ITEM => ("この項目を削除します。", "Delete this item?", "이 항목을 삭제할까요?"),
+        key::FAV_ERROR_NAME => ("表示名を入力してください。", "Enter a name.", "이름을 입력하세요."),
+        key::FAV_ERROR_PATH => ("パスを入力してください。", "Enter a path.", "경로를 입력하세요."),
+        key::FAV_ERROR_URL => (
+            "http または https の URL を入力してください。",
+            "Enter an http or https URL.",
+            "http 또는 https URL을 입력하세요.",
+        ),
+        key::FAV_ERROR_RDP => ("接続先を入力してください。", "Enter the remote desktop server.", "서버를 입력하세요."),
+        key::FAV_ERROR_COLOR => (
+            "色は #RRGGBB または #RRGGBBAA で入力してください。",
+            "Color must be #RRGGBB or #RRGGBBAA.",
+            "색은 #RRGGBB 또는 #RRGGBBAA로 입력하세요.",
+        ),
+        key::FAV_ERROR_NUMBER => ("1 以上の数値を入力してください。", "Enter a positive number.", "1 이상의 숫자를 입력하세요."),
+        key::FAV_ERROR_SAVE => ("保存できませんでした", "Couldn't save favorites", "저장하지 못했습니다"),
+        key::FAV_NEW_TAB => ("新しいタブ", "New tab", "새 탭"),
 
         key::SNIPPET_SEARCH => ("検索…", "Search…", "검색…"),
         key::SNIPPET_NEW => ("新しい定型文", "New snippet", "새 스니펫"),
@@ -754,6 +851,83 @@ pub mod key {
     pub const FAVORITES_NO_ITEMS: &str = "favorites.no_items";
     pub const FAVORITES_NO_MATCH: &str = "favorites.no_match";
     pub const FAVORITES_UNTITLED: &str = "favorites.untitled";
+    pub const FAV_TAB_SETTINGS: &str = "favorites.tab_settings";
+    pub const FAV_NEW_ITEM: &str = "favorites.new_item";
+    pub const FAV_EDIT_ITEM: &str = "favorites.edit_item";
+    pub const FAV_EDIT_FOLDER: &str = "favorites.edit_folder";
+    pub const FAV_NEW_FOLDER: &str = "favorites.new_folder";
+    pub const FAV_FOLDERS: &str = "favorites.folders";
+    pub const FAV_ITEMS: &str = "favorites.items";
+    pub const FAV_SEARCH_RESULTS: &str = "favorites.search_results";
+    pub const FAV_KIND: &str = "favorites.kind";
+    pub const FAV_NAME: &str = "favorites.name";
+    pub const FAV_PATH: &str = "favorites.path";
+    pub const FAV_ICON: &str = "favorites.icon";
+    pub const FAV_ARGS: &str = "favorites.args";
+    pub const FAV_MEMO: &str = "favorites.memo";
+    pub const FAV_COLOR: &str = "favorites.color";
+    pub const FAV_IS_EXCEL: &str = "favorites.is_excel";
+    pub const FAV_DOUBLE_CLICK: &str = "favorites.double_click";
+    pub const FAV_RDP_SERVER: &str = "favorites.rdp_server";
+    pub const FAV_RDP_USER: &str = "favorites.rdp_user";
+    pub const FAV_RDP_PASSWORD: &str = "favorites.rdp_password";
+    pub const FAV_RDP_WIDTH: &str = "favorites.rdp_width";
+    pub const FAV_RDP_HEIGHT: &str = "favorites.rdp_height";
+    pub const FAV_RDP_MULTIMON: &str = "favorites.rdp_multimon";
+    pub const FAV_RDP_WAIT: &str = "favorites.rdp_wait";
+    pub const FAV_BROWSE: &str = "favorites.browse";
+    pub const FAV_SAVE: &str = "favorites.save";
+    pub const FAV_CANCEL: &str = "favorites.cancel";
+    pub const FAV_DEFAULT_COLOR: &str = "favorites.default_color";
+    pub const FAV_TAB_NAME: &str = "favorites.tab_name";
+    pub const FAV_TAB_PASSWORD: &str = "favorites.tab_password";
+    pub const FAV_PASSWORD_NOTE: &str = "favorites.password_note";
+    pub const FAV_KIND_DIR: &str = "favorites.kind_dir";
+    pub const FAV_KIND_FILE: &str = "favorites.kind_file";
+    pub const FAV_KIND_COMMAND: &str = "favorites.kind_command";
+    pub const FAV_KIND_URL: &str = "favorites.kind_url";
+    pub const FAV_KIND_RDP: &str = "favorites.kind_rdp";
+    pub const FAV_KIND_NULL: &str = "favorites.kind_null";
+    pub const FAV_DOUBLE_OPEN: &str = "favorites.double_open";
+    pub const FAV_DOUBLE_NULL: &str = "favorites.double_null";
+    pub const FAV_READ_ONLY: &str = "favorites.read_only";
+    pub const FAV_COPY_OPEN: &str = "favorites.copy_open";
+    pub const FAV_NO_FOLDERS: &str = "favorites.no_folders";
+    pub const FAV_ADD_TAB: &str = "favorites.add_tab";
+    pub const FAV_RENAME_TAB: &str = "favorites.rename_tab";
+    pub const FAV_DELETE_TAB: &str = "favorites.delete_tab";
+    pub const FAV_MOVE_LEFT: &str = "favorites.move_left";
+    pub const FAV_MOVE_RIGHT: &str = "favorites.move_right";
+    pub const FAV_ADD_FOLDER: &str = "favorites.add_folder";
+    pub const FAV_ADD_CHILD_FOLDER: &str = "favorites.add_child_folder";
+    pub const FAV_RENAME_FOLDER: &str = "favorites.rename_folder";
+    pub const FAV_DELETE_FOLDER: &str = "favorites.delete_folder";
+    pub const FAV_MOVE_UP: &str = "favorites.move_up";
+    pub const FAV_MOVE_DOWN: &str = "favorites.move_down";
+    pub const FAV_ADD_FILE: &str = "favorites.add_file";
+    pub const FAV_ADD_FOLDER_ITEM: &str = "favorites.add_folder_item";
+    pub const FAV_ADD_URL: &str = "favorites.add_url";
+    pub const FAV_ADD_RDP: &str = "favorites.add_rdp";
+    pub const FAV_EDIT: &str = "favorites.edit";
+    pub const FAV_DUPLICATE: &str = "favorites.duplicate";
+    pub const FAV_DELETE: &str = "favorites.delete";
+    pub const FAV_OPEN: &str = "favorites.open";
+    pub const FAV_OPEN_FOLDER: &str = "favorites.open_folder";
+    pub const FAV_COPY_PATH: &str = "favorites.copy_path";
+    pub const FAV_COPY_FOLDER_PATH: &str = "favorites.copy_folder_path";
+    pub const FAV_MOVE_TO: &str = "favorites.move_to";
+    pub const FAV_PROPERTIES: &str = "favorites.properties";
+    pub const FAV_CONFIRM_DELETE_TAB: &str = "favorites.confirm_delete_tab";
+    pub const FAV_CONFIRM_DELETE_FOLDER: &str = "favorites.confirm_delete_folder";
+    pub const FAV_CONFIRM_DELETE_ITEM: &str = "favorites.confirm_delete_item";
+    pub const FAV_ERROR_NAME: &str = "favorites.error_name";
+    pub const FAV_ERROR_PATH: &str = "favorites.error_path";
+    pub const FAV_ERROR_URL: &str = "favorites.error_url";
+    pub const FAV_ERROR_RDP: &str = "favorites.error_rdp";
+    pub const FAV_ERROR_COLOR: &str = "favorites.error_color";
+    pub const FAV_ERROR_NUMBER: &str = "favorites.error_number";
+    pub const FAV_ERROR_SAVE: &str = "favorites.error_save";
+    pub const FAV_NEW_TAB: &str = "favorites.new_tab";
 
     pub const SNIPPET_SEARCH: &str = "snippet.search";
     pub const SNIPPET_NEW: &str = "snippet.new";
