@@ -1,14 +1,17 @@
 //! Timer タブ。残り時間・プリセット・開始/一時停止/リセット・
-//! ポモドーロを、開いている間は 250 ms ごとに描き直す。
+//! ポモドーロと、指定した時刻に鳴るアラームを描く。
 //!
 //! 計測は Windows の uptime clock 上の終端時刻で行う。タブが閉じていても
 //! App の背景 tick が `TimerTick` を届けるので、UI スレッドを止めずに
-//! 終了を検知できる。
+//! 終了と壁時計のアラームを検知できる。
 
+use chrono::{Local, NaiveDateTime};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_ESCAPE, VIRTUAL_KEY};
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
-use super::{Mode, Phase, TimerSetting, TimerState, now_ms, remaining_text};
+use super::{AlarmClock, ClockTime, Mode, Phase, TimerSetting, TimerState, now_ms, remaining_text};
 use crate::config::Rgba;
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
@@ -16,6 +19,7 @@ use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
+use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
@@ -30,6 +34,30 @@ const GLYPH_BACK: char = '\u{E76B}';
 const GLYPH_FORWARD: char = '\u{E76C}';
 const GLYPH_TIMER: char = '\u{E916}';
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimerView {
+    Countdown,
+    Alarm,
+    Pomodoro,
+}
+
+impl TimerView {
+    pub fn label(self) -> &'static str {
+        match self {
+            TimerView::Countdown => i18n::text(key::TIMER_COUNTDOWN),
+            TimerView::Alarm => i18n::text(key::TIMER_ALARM),
+            TimerView::Pomodoro => i18n::text(key::TIMER_POMODORO),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlarmFocus {
+    None,
+    Time,
+    Label,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TimerAction {
     /// A preset's length in minutes.
@@ -38,13 +66,24 @@ pub enum TimerAction {
     ToggleStart,
     Reset,
     TogglePomodoro,
+    ShowView(TimerView),
     ScrollPresets(i32),
+    FocusAlarmTime,
+    FocusAlarmLabel,
+    SaveAlarm,
+    ToggleAlarm,
 }
 
 pub struct TimerPanel {
     store: TimerSetting,
     state: TimerState,
     loaded: bool,
+    view: TimerView,
+    alarm_clock: AlarmClock,
+    alarm_time: Field,
+    alarm_label: Field,
+    alarm_focus: AlarmFocus,
+    alarm_error: bool,
     popups: Vec<PopupKind>,
     preset_row: RectF,
     preset_scroll: f32,
@@ -55,21 +94,44 @@ pub struct TimerPanel {
     flash_drawn: bool,
 }
 
+struct Rows {
+    time: RectF,
+    progress: RectF,
+    presets: RectF,
+    adjust: RectF,
+    controls: RectF,
+    modes: RectF,
+}
+
+fn field_with(text: String) -> Field {
+    let mut field = Field::default();
+    field.text = text;
+    field
+}
+
 impl TimerPanel {
     pub fn new() -> Self {
-        let store = TimerSetting::default();
+        let store = TimerSetting::load(TimerSetting::file_path());
         let state = TimerState::new(&store);
-        TimerPanel {
+        let mut panel = TimerPanel {
+            alarm_time: field_with(store.alarm_time.clone()),
+            alarm_label: field_with(store.alarm_label.clone()),
             store,
             state,
-            loaded: false,
+            loaded: true,
+            view: TimerView::Countdown,
+            alarm_clock: AlarmClock::default(),
+            alarm_focus: AlarmFocus::None,
+            alarm_error: false,
             popups: Vec::new(),
             preset_row: RectF::default(),
             preset_scroll: 0.0,
             preset_max_scroll: 0.0,
             over_presets: false,
             flash_drawn: false,
-        }
+        };
+        panel.rearm_alarm(Local::now().naive_local());
+        panel
     }
 
     fn ensure_loaded(&mut self) {
@@ -78,12 +140,103 @@ impl TimerPanel {
         }
         self.store = TimerSetting::load(TimerSetting::file_path());
         self.state = TimerState::new(&self.store);
+        self.sync_alarm_fields();
+        self.rearm_alarm(Local::now().naive_local());
         self.loaded = true;
     }
 
     fn save(&self) {
         if let Err(e) = self.store.save() {
             log::debug(&format!("keeping the timer settings failed: {e}"));
+        }
+    }
+
+    fn sync_alarm_fields(&mut self) {
+        self.alarm_time.text = self.store.alarm_time.clone();
+        self.alarm_label.text = self.store.alarm_label.clone();
+        self.alarm_error = false;
+    }
+
+    fn rearm_alarm(&mut self, now: NaiveDateTime) {
+        self.alarm_clock.next = match (self.store.alarm_enabled, self.store.alarm_clock_time()) {
+            (true, Some(time)) => Some(self.alarm_clock.arm(now, time)),
+            _ => None,
+        };
+    }
+
+    /// Writes valid fields into the setting, preserving unknown keys, and
+    /// starts a new next-fire calculation when the alarm is on.
+    fn commit_alarm(&mut self, now: NaiveDateTime) -> bool {
+        let Some(time) = ClockTime::parse(&self.alarm_time.text) else {
+            self.alarm_error = true;
+            return false;
+        };
+        let label = self.alarm_label.text.trim().to_string();
+        let time_text = time.format();
+        let changed = self.store.alarm_time != time_text || self.store.alarm_label != label;
+        self.store.alarm_time = time_text.clone();
+        self.store.alarm_label = label.clone();
+        self.alarm_time.text = time_text;
+        self.alarm_label.text = label;
+        self.alarm_error = false;
+        if changed {
+            self.save();
+        }
+        if self.store.alarm_enabled {
+            self.alarm_clock.arm(now, time);
+        } else {
+            self.alarm_clock.next = None;
+        }
+        true
+    }
+
+    fn release_alarm_focus(&mut self) {
+        match self.alarm_focus {
+            AlarmFocus::Time => self.alarm_time.release(),
+            AlarmFocus::Label => self.alarm_label.release(),
+            AlarmFocus::None => {}
+        }
+        self.alarm_focus = AlarmFocus::None;
+    }
+
+    fn focus_alarm(&mut self, which: AlarmFocus, hwnd: HWND) {
+        self.alarm_time.release();
+        self.alarm_label.release();
+        self.alarm_focus = which;
+        match which {
+            AlarmFocus::Time => self.alarm_time.focus(hwnd),
+            AlarmFocus::Label => self.alarm_label.focus(hwnd),
+            AlarmFocus::None => {}
+        }
+    }
+
+    fn switch_view(&mut self, view: TimerView) {
+        if self.view == view {
+            return;
+        }
+        if self.view == TimerView::Alarm && view != TimerView::Alarm {
+            if !self.commit_alarm(Local::now().naive_local()) {
+                self.sync_alarm_fields();
+            }
+            self.release_alarm_focus();
+        }
+        self.view = view;
+        if view == TimerView::Alarm {
+            self.sync_alarm_fields();
+            return;
+        }
+        self.alarm_error = false;
+        // Selecting a timer mode is what the next Start uses. A timer that is
+        // already running keeps its own mode.
+        if !self.state.is_running() {
+            let mode = match view {
+                TimerView::Countdown => Mode::Countdown,
+                TimerView::Pomodoro => Mode::Pomodoro,
+                TimerView::Alarm => return,
+            };
+            if self.state.mode != mode {
+                self.state.set_mode(mode, &self.store);
+            }
         }
     }
 
@@ -94,6 +247,15 @@ impl TimerPanel {
             Phase::LongBreak => i18n::text(key::TIMER_LONG_BREAK),
         };
         format!("{phase} · {} {}", i18n::text(key::TIMER_ROUND), self.state.pomodoro.cycle)
+    }
+
+    fn draw_modes(&self, p: &mut Painter, row: RectF, hits: &mut Vec<HitRegion>) {
+        let gap = 4.0;
+        let w = ((row.w - 2.0 * gap) / 3.0).max(0.0);
+        for (i, view) in [TimerView::Countdown, TimerView::Alarm, TimerView::Pomodoro].into_iter().enumerate() {
+            let r = RectF { x: row.x + i as f32 * (w + gap), w, ..row };
+            button(p, r, view.label(), TimerAction::ShowView(view), hits, self.view == view);
+        }
     }
 
     fn draw_presets(&mut self, p: &mut Painter, row: RectF, hits: &mut Vec<HitRegion>) {
@@ -152,7 +314,9 @@ impl TimerPanel {
             // Only a chip wholly inside the viewport is drawn: the painter
             // has no clip rectangle, and text must not spill into the arrows.
             if chip.x >= view.x - 0.5 && chip.x + chip.w <= view.x + view.w + 0.5 {
-                let selected = self.state.mode == Mode::Countdown && self.state.timer.minutes == preset.minutes();
+                let selected = self.view == TimerView::Countdown
+                    && self.state.mode == Mode::Countdown
+                    && self.state.timer.minutes == preset.minutes();
                 let bg = if selected {
                     Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x38)
                 } else {
@@ -193,7 +357,7 @@ impl TimerPanel {
                 x += button.w + 4.0;
             }
         }
-        let text = if self.state.mode == Mode::Pomodoro {
+        let text = if self.view == TimerView::Pomodoro {
             self.phase_text()
         } else {
             i18n::text(key::TIMER_COUNTDOWN).to_string()
@@ -206,13 +370,10 @@ impl TimerPanel {
     }
 
     fn draw_controls(&self, p: &mut Painter, row: RectF, hits: &mut Vec<HitRegion>) {
-        let pomodoro_w = 130.0;
-        let reset_w = 80.0;
+        let reset_w = 90.0;
         let gap = 8.0;
-        let pomodoro = RectF { x: row.x + row.w - pomodoro_w, w: pomodoro_w, ..row };
-        let reset = RectF { x: pomodoro.x - gap - reset_w, w: reset_w, ..row };
+        let reset = RectF { x: row.x + row.w - reset_w, w: reset_w, ..row };
         let start = RectF { x: row.x, w: (reset.x - gap - row.x).max(0.0), ..row };
-
         let label = if self.state.is_running() {
             i18n::text(key::TIMER_PAUSE)
         } else if matches!(self.state.timer.state, crate::widgets::timer::State::Paused { .. }) {
@@ -222,9 +383,114 @@ impl TimerPanel {
         };
         button(p, start, label, TimerAction::ToggleStart, hits, true);
         button(p, reset, i18n::text(key::TIMER_RESET), TimerAction::Reset, hits, false);
-        let on = self.state.mode == Mode::Pomodoro;
-        let label = format!("{}: {}", i18n::text(key::TIMER_POMODORO), if on { "ON" } else { "OFF" });
-        button(p, pomodoro, &label, TimerAction::TogglePomodoro, hits, on);
+    }
+
+    fn alarm_status(&self) -> String {
+        if self.alarm_error {
+            return i18n::text(key::TIMER_ALARM_INVALID).to_string();
+        }
+        if !self.store.alarm_enabled {
+            return i18n::text(key::TIMER_ALARM_OFF).to_string();
+        }
+        match self.alarm_clock.next {
+            Some(next) => format!(
+                "{} {}",
+                i18n::text(key::TIMER_ALARM_NEXT),
+                next.format("%Y-%m-%d %H:%M")
+            ),
+            None => i18n::text(key::TIMER_ALARM_ON).to_string(),
+        }
+    }
+
+    fn draw_alarm_field(
+        &self,
+        p: &mut Painter,
+        r: RectF,
+        field: &Field,
+        hint: &str,
+        focused: bool,
+        action: TimerAction,
+        hits: &mut Vec<HitRegion>,
+    ) {
+        let theme = p.theme.clone();
+        let bg = if focused {
+            Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x28)
+        } else {
+            Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10)
+        };
+        p.round_rect(r, 8.0, bg);
+        let inner = RectF { x: r.x + 8.0, w: (r.w - 16.0).max(0.0), ..r };
+        field.draw(p, inner, hint, 12.0);
+        hits.push(HitRegion { rect: r, action: Action::Timer(action), drag: false });
+    }
+
+    fn draw_alarm(&self, p: &mut Painter, rows: &Rows, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let time_text = ClockTime::parse(&self.alarm_time.text)
+            .map(ClockTime::format)
+            .unwrap_or_else(|| self.store.alarm_time.clone());
+        let mut style = TextStyle {
+            size: (rows.time.h * 0.62).clamp(18.0, 58.0),
+            weight: 600,
+            color: if self.alarm_error { WARNING } else { theme.text },
+            align: Align::Center,
+            mono: true,
+            ..TextStyle::default()
+        };
+        let width = p.text_width(&time_text, &style);
+        if width > rows.time.w - 16.0 && width > 0.0 {
+            style.size = (style.size * (rows.time.w - 16.0) / width).max(14.0);
+        }
+        p.text(&time_text, rows.time, &style);
+
+        let time_box = RectF { w: 110.0, ..rows.presets };
+        let label_box = RectF {
+            x: time_box.x + time_box.w + 6.0,
+            w: (rows.presets.w - time_box.w - 6.0).max(0.0),
+            ..rows.presets
+        };
+        self.draw_alarm_field(
+            p,
+            time_box,
+            &self.alarm_time,
+            i18n::text(key::TIMER_ALARM_TIME_HINT),
+            self.alarm_focus == AlarmFocus::Time,
+            TimerAction::FocusAlarmTime,
+            hits,
+        );
+        self.draw_alarm_field(
+            p,
+            label_box,
+            &self.alarm_label,
+            i18n::text(key::TIMER_ALARM_LABEL_HINT),
+            self.alarm_focus == AlarmFocus::Label,
+            TimerAction::FocusAlarmLabel,
+            hits,
+        );
+
+        let status = self.alarm_status();
+        let color = if self.alarm_error { WARNING } else { theme.subtext };
+        p.text(
+            &status,
+            rows.adjust,
+            &TextStyle { size: 11.5, color, ..TextStyle::default() },
+        );
+
+        let gap = 8.0;
+        let save_w = (rows.controls.w * 0.36).clamp(90.0, 150.0);
+        let save = RectF { w: save_w, ..rows.controls };
+        let toggle = RectF {
+            x: save.x + save.w + gap,
+            w: (rows.controls.w - save.w - gap).max(0.0),
+            ..rows.controls
+        };
+        button(p, save, i18n::text(key::TIMER_SAVE), TimerAction::SaveAlarm, hits, false);
+        let label = if self.store.alarm_enabled {
+            i18n::text(key::TIMER_ALARM_DISABLE)
+        } else {
+            i18n::text(key::TIMER_ALARM_ENABLE)
+        };
+        button(p, toggle, label, TimerAction::ToggleAlarm, hits, self.store.alarm_enabled);
     }
 }
 
@@ -262,7 +528,8 @@ pub fn minutes_label_in(language: i18n::Language, minutes: u32) -> String {
     }
 }
 
-fn rows(area: RectF) -> (RectF, RectF, RectF, RectF, RectF) {
+fn rows(area: RectF) -> Rows {
+    let modes = RectF { y: area.y, h: 24.0, ..area };
     let controls = RectF { y: area.y + area.h - 32.0, h: 32.0, ..area };
     let adjust = RectF { y: controls.y - 6.0 - 24.0, h: 24.0, ..area };
     let presets = RectF { y: adjust.y - 6.0 - 26.0, h: 26.0, ..area };
@@ -272,8 +539,14 @@ fn rows(area: RectF) -> (RectF, RectF, RectF, RectF, RectF) {
         w: (area.w - 40.0).max(0.0),
         h: 5.0,
     };
-    let time = RectF { h: (progress.y - 2.0 - area.y).max(24.0), ..area };
-    (time, progress, presets, adjust, controls)
+    let time_y = modes.y + modes.h + 2.0;
+    let time = RectF {
+        x: area.x,
+        y: time_y,
+        w: area.w,
+        h: (progress.y - 2.0 - time_y).max(0.0),
+    };
+    Rows { time, progress, presets, adjust, controls, modes }
 }
 
 impl Panel for TimerPanel {
@@ -283,13 +556,27 @@ impl Panel for TimerPanel {
 
     fn on_open(&mut self, _ctx: &mut Ctx) {
         self.ensure_loaded();
+        if self.alarm_focus == AlarmFocus::None {
+            self.sync_alarm_fields();
+        }
     }
 
-    fn on_close(&mut self, _ctx: &mut Ctx) {}
+    fn on_close(&mut self, _ctx: &mut Ctx) {
+        if self.view == TimerView::Alarm && !self.commit_alarm(Local::now().naive_local()) {
+            self.sync_alarm_fields();
+        }
+        self.release_alarm_focus();
+    }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        let rows = rows(area);
+        self.draw_modes(p, rows.modes, hits);
+        if self.view == TimerView::Alarm {
+            self.draw_alarm(p, &rows, hits);
+            return;
+        }
+
         let now = now_ms();
-        let (time_rect, progress, presets, adjust, controls) = rows(area);
         let theme = p.theme.clone();
         let remaining = self.state.remaining_ms(now);
         let warning = self.state.warning(&self.store, now);
@@ -297,7 +584,7 @@ impl Panel for TimerPanel {
         let flash_on = self.state.flash_on(now);
         let done = matches!(self.state.timer.state, crate::widgets::timer::State::Done);
 
-        let mut size = (time_rect.h * 0.62).clamp(26.0, 58.0);
+        let mut size = (rows.time.h * 0.62).clamp(12.0, 58.0);
         let text = remaining_text(remaining);
         let mut style = TextStyle {
             size,
@@ -308,8 +595,8 @@ impl Panel for TimerPanel {
             ..TextStyle::default()
         };
         let width = p.text_width(&text, &style);
-        if width > time_rect.w - 16.0 && width > 0.0 {
-            size = (size * (time_rect.w - 16.0) / width).max(18.0);
+        if width > rows.time.w - 16.0 && width > 0.0 {
+            size = (size * (rows.time.w - 16.0) / width).max(10.0);
             style.size = size;
         }
         style.color = if done {
@@ -321,31 +608,42 @@ impl Panel for TimerPanel {
         } else {
             theme.text
         };
-        p.text(&text, time_rect, &style);
+        p.text(&text, rows.time, &style);
 
         let color = if warning || done { WARNING } else { theme.accent };
-        p.progress(progress, self.state.elapsed_fraction(now), color);
-
-        self.preset_row = presets;
-        self.draw_presets(p, presets, hits);
-        self.draw_adjust(p, adjust, hits);
-        self.draw_controls(p, controls, hits);
+        p.progress(rows.progress, self.state.elapsed_fraction(now), color);
+        if self.view == TimerView::Countdown {
+            self.preset_row = rows.presets;
+            self.draw_presets(p, rows.presets, hits);
+        } else {
+            self.preset_row = RectF::default();
+            p.text(
+                &self.phase_text(),
+                rows.presets,
+                &TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() },
+            );
+        }
+        self.draw_adjust(p, rows.adjust, hits);
+        self.draw_controls(p, rows.controls, hits);
     }
 
-    fn on_action(&mut self, action: &Action, _ctx: &mut Ctx) -> bool {
+    fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
         let Action::Timer(action) = action else { return false };
         self.ensure_loaded();
         match *action {
-            TimerAction::Preset(minutes) => self.state.select_preset(minutes),
+            TimerAction::Preset(minutes) => {
+                self.view = TimerView::Countdown;
+                self.state.select_preset(minutes);
+            }
             TimerAction::Adjust(delta) => {
                 // After a Pomodoro phase the next phase is already shown, so
                 // adjust that phase's length, not the one that just ended.
-                if self.state.mode == Mode::Pomodoro
+                if self.view == TimerView::Pomodoro
                     && matches!(self.state.timer.state, crate::widgets::timer::State::Done)
                 {
                     self.state.timer.minutes = self.state.pomodoro.minutes(&self.store);
                 }
-                let max = if self.state.mode == Mode::Pomodoro {
+                let max = if self.view == TimerView::Pomodoro {
                     let phase_max = match self.state.pomodoro.phase {
                         Phase::Work => 240,
                         Phase::ShortBreak => 120,
@@ -355,7 +653,7 @@ impl Panel for TimerPanel {
                 } else {
                     self.store.timer_max_minutes
                 };
-                if self.state.adjust(delta, max, now_ms()) && self.state.mode == Mode::Pomodoro {
+                if self.state.adjust(delta, max, now_ms()) && self.view == TimerView::Pomodoro {
                     // In Pomodoro mode the buttons change this phase's
                     // length, which is one of the Pomodoro settings.
                     let minutes = self.state.timer.minutes;
@@ -373,18 +671,47 @@ impl Panel for TimerPanel {
                     self.save();
                 }
             }
-            TimerAction::ToggleStart => self.state.start_pause(now_ms(), &self.store),
+            TimerAction::ToggleStart => {
+                let mode = match self.view {
+                    TimerView::Countdown => Mode::Countdown,
+                    TimerView::Pomodoro => Mode::Pomodoro,
+                    TimerView::Alarm => return true,
+                };
+                if !self.state.is_running() && self.state.mode != mode {
+                    self.state.set_mode(mode, &self.store);
+                }
+                self.state.start_pause(now_ms(), &self.store);
+            }
             TimerAction::Reset => self.state.reset(&self.store),
             TimerAction::TogglePomodoro => {
-                let mode = match self.state.mode {
-                    Mode::Countdown => Mode::Pomodoro,
-                    Mode::Pomodoro => Mode::Countdown,
+                let view = match self.view {
+                    TimerView::Pomodoro => TimerView::Countdown,
+                    _ => TimerView::Pomodoro,
                 };
-                self.state.set_mode(mode, &self.store);
+                self.switch_view(view);
             }
+            TimerAction::ShowView(view) => self.switch_view(view),
             TimerAction::ScrollPresets(direction) => {
                 self.preset_scroll = (self.preset_scroll + direction as f32 * 120.0)
                     .clamp(0.0, self.preset_max_scroll);
+            }
+            TimerAction::FocusAlarmTime => self.focus_alarm(AlarmFocus::Time, ctx.hwnd),
+            TimerAction::FocusAlarmLabel => self.focus_alarm(AlarmFocus::Label, ctx.hwnd),
+            TimerAction::SaveAlarm => {
+                self.commit_alarm(Local::now().naive_local());
+                self.release_alarm_focus();
+            }
+            TimerAction::ToggleAlarm => {
+                if self.store.alarm_enabled {
+                    self.store.alarm_enabled = false;
+                    self.alarm_clock.next = None;
+                    self.save();
+                } else if self.commit_alarm(Local::now().naive_local()) {
+                    self.store.alarm_enabled = true;
+                    self.save();
+                    self.rearm_alarm(Local::now().naive_local());
+                }
+                self.release_alarm_focus();
             }
         }
         true
@@ -394,7 +721,29 @@ impl Panel for TimerPanel {
         if !matches!(event, AppEvent::TimerTick) {
             return false;
         }
+        self.ensure_loaded();
         let now = now_ms();
+        let local = Local::now().naive_local();
+        let mut changed = false;
+
+        if let Some(time) = self.store.alarm_clock_time().filter(|_| self.store.alarm_enabled) {
+            if self.alarm_clock.next.is_none() {
+                self.alarm_clock.arm(local, time);
+            }
+            if self.alarm_clock.poll(local, time) {
+                self.popups.push(PopupKind::TimerAlarm {
+                    label: self.store.alarm_label.clone(),
+                    time: time.format(),
+                });
+                unsafe {
+                    let _ = MessageBeep(MB_ICONINFORMATION);
+                }
+                changed = true;
+            }
+        } else {
+            self.alarm_clock.next = None;
+        }
+
         let finished = self.state.tick(now, &self.store);
         if finished {
             self.popups.push(PopupKind::Timer { minutes: self.state.finished_minutes });
@@ -403,23 +752,76 @@ impl Panel for TimerPanel {
             }
         }
         let flashing = self.state.flashing(now);
-        let changed = finished || flashing || self.flash_drawn;
+        changed |= finished || flashing || self.flash_drawn;
         self.flash_drawn = flashing;
         changed
     }
 
+    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+        if self.alarm_focus == AlarmFocus::None || self.view != TimerView::Alarm {
+            return false;
+        }
+        if c == '\r' {
+            self.commit_alarm(Local::now().naive_local());
+            self.release_alarm_focus();
+            return true;
+        }
+        if c == '\u{1b}' {
+            self.sync_alarm_fields();
+            self.release_alarm_focus();
+            return true;
+        }
+        match self.alarm_focus {
+            AlarmFocus::Time => self.alarm_time.type_char(c),
+            AlarmFocus::Label => self.alarm_label.type_char(c),
+            AlarmFocus::None => return false,
+        }
+        self.alarm_error = false;
+        true
+    }
+
+    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if self.alarm_focus == AlarmFocus::None || self.view != TimerView::Alarm {
+            return false;
+        }
+        match key {
+            VK_RETURN => {
+                self.commit_alarm(Local::now().naive_local());
+                self.release_alarm_focus();
+                true
+            }
+            VK_ESCAPE => {
+                self.sync_alarm_fields();
+                self.release_alarm_focus();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn holds_open(&self) -> bool {
+        self.alarm_focus != AlarmFocus::None
+            && (self.alarm_time.has_keyboard() || self.alarm_label.has_keyboard())
+    }
+
     fn tick_ms(&self) -> Option<u32> {
         let now = now_ms();
-        (self.state.is_running() || self.state.flashing(now)).then_some(TICK_MS)
+        (self.state.is_running()
+            || self.state.flashing(now)
+            || (self.view == TimerView::Alarm && self.alarm_focus != AlarmFocus::None))
+        .then_some(TICK_MS)
     }
 
     fn background_tick_ms(&self) -> Option<u32> {
         let now = now_ms();
-        (self.state.is_running() || self.state.flashing(now)).then_some(BACKGROUND_TICK_MS)
+        (self.state.is_running()
+            || self.state.flashing(now)
+            || (self.store.alarm_enabled && self.alarm_clock.next.is_some()))
+        .then_some(BACKGROUND_TICK_MS)
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
-        self.over_presets = self.preset_row.contains(x, y);
+        self.over_presets = self.view == TimerView::Countdown && self.preset_row.contains(x, y);
         false
     }
 
@@ -448,6 +850,8 @@ impl Panel for TimerPanel {
             ACCENT
         } else if matches!(self.state.timer.state, crate::widgets::timer::State::Paused { .. }) {
             PAUSED
+        } else if self.store.alarm_enabled && self.alarm_clock.next.is_some() {
+            return Some(StripIndicator { glyph: GLYPH_TIMER, color: ACCENT });
         } else {
             return None;
         };
@@ -476,10 +880,32 @@ mod tests {
     }
 
     #[test]
+    fn an_enabled_alarm_keeps_the_closed_island_ticking() {
+        let mut panel = TimerPanel::new();
+        panel.store = TimerSetting::default();
+        panel.state = TimerState::new(&panel.store);
+        panel.store.alarm_enabled = true;
+        panel.store.alarm_time = "09:00".into();
+        let morning = chrono::NaiveDate::from_ymd_opt(2026, 12, 11)
+            .unwrap()
+            .and_hms_opt(8, 0, 0)
+            .unwrap();
+        panel.rearm_alarm(morning);
+        assert_eq!(panel.alarm_clock.next, Some(morning + chrono::Duration::hours(1)));
+        assert_eq!(panel.background_tick_ms(), Some(BACKGROUND_TICK_MS));
+        panel.store.alarm_enabled = false;
+        panel.rearm_alarm(morning);
+        assert_eq!(panel.background_tick_ms(), None);
+    }
+
+    #[test]
     #[ignore = "a picture for the README"]
     fn picture_timer() {
         let mut panel = TimerPanel::new();
-        panel.loaded = true;
+        panel.store = TimerSetting::default();
+        panel.state = TimerState::new(&panel.store);
+        panel.sync_alarm_fields();
+        panel.rearm_alarm(Local::now().naive_local());
         panel.state.select_preset(25);
         crate::ui::painter::shot::tab(PanelId::Timer, |p, area, hits| panel.draw(p, area, hits));
     }

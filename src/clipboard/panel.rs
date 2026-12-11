@@ -6,6 +6,8 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::DROPEFFECT_COPY;
@@ -41,6 +43,8 @@ const MAX_THUMBS: usize = 24;
 const SAVE_EVERY_MS: u64 = 1000;
 /// How long the pointer must stay on a row before its preview opens.
 const PREVIEW_DELAY_MS: u64 = 400;
+/// The saved-at line under a hover preview.
+const PREVIEW_META_H: f32 = 22.0;
 /// How long the bin waits for the confirming second click.
 const CLEAR_CONFIRM_MS: u64 = 3000;
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
@@ -89,6 +93,22 @@ pub fn relative_time(now_ms: i64, at_ms: i64) -> String {
         3600..86_400 => format!("{}h", s / 3600),
         _ => format!("{}d", s / 86_400),
     }
+}
+
+/// `Saved: 2026-12-11 16:25`, in the language's date order.
+pub fn saved_at_text(at_ms: i64, language: i18n::Language) -> String {
+    let label = i18n::text_in(language, key::CLIP_SAVED_AT);
+    let Some(local) = DateTime::<Utc>::from_timestamp_millis(at_ms).map(|t| t.with_timezone(&Local)) else {
+        return format!("{label}: —");
+    };
+    let (year, month, day) = (local.year(), local.month(), local.day());
+    let (hour, minute) = (local.hour(), local.minute());
+    let stamp = match language {
+        i18n::Language::Ja => format!("{year}/{month:02}/{day:02} {hour:02}:{minute:02}"),
+        i18n::Language::En => format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}"),
+        i18n::Language::Ko => format!("{year}. {month:02}. {day:02}. {hour:02}:{minute:02}"),
+    };
+    format!("{label}: {stamp}")
 }
 
 /// Keeps the list's scroll offset between the first and last row.
@@ -547,8 +567,9 @@ impl ClipPanel {
         let content_w = preview::text_content_width(area);
         let (_, measured) = p.wrapped_size(&text, content_w, &style);
         let full_h = measured.max(style.size * 1.5);
-        let (w, h) = preview::text_tooltip_size(area, full_h);
-        let view_h = (h - 2.0 * preview::TOOLTIP_PAD).max(0.0);
+        let (w, body_h) = preview::text_tooltip_size(area, full_h);
+        let h = (body_h + PREVIEW_META_H).min(area.h);
+        let view_h = (h - PREVIEW_META_H - 2.0 * preview::TOOLTIP_PAD).max(0.0);
         let rect = preview::place_tooltip(area, self.hover_at, (w, h));
         self.preview_scroll_max = (full_h - view_h).max(0.0);
         self.preview_scroll = self.preview_scroll.clamp(0.0, self.preview_scroll_max);
@@ -556,13 +577,20 @@ impl ClipPanel {
         self.preview_for = Some(item.id);
         draw_preview_box(p, rect);
 
-        let inner = RectF { x: rect.x + preview::TOOLTIP_PAD, y: rect.y + preview::TOOLTIP_PAD, w: (rect.w - 2.0 * preview::TOOLTIP_PAD).max(0.0), h: (rect.h - 2.0 * preview::TOOLTIP_PAD).max(0.0) };
+        let inner = RectF {
+            x: rect.x + preview::TOOLTIP_PAD,
+            y: rect.y + preview::TOOLTIP_PAD,
+            w: (rect.w - 2.0 * preview::TOOLTIP_PAD).max(0.0),
+            h: view_h,
+        };
         p.push_clip(inner);
         if let Some(lines) = p.lines(&text, inner.w, &style) {
             p.draw_lines(&lines, inner.x, inner.y - self.preview_scroll, theme.text);
         }
         p.pop_clip();
-        draw_preview_scrollbar(p, rect, view_h, full_h, self.preview_scroll, self.preview_scroll_max);
+        let body = RectF { h: (h - PREVIEW_META_H).max(0.0), ..rect };
+        draw_preview_scrollbar(p, body, view_h, full_h, self.preview_scroll, self.preview_scroll_max);
+        draw_saved_at(p, rect, item.at_ms);
         if private {
             let lock = RectF { x: rect.x + rect.w - 28.0, y: rect.y + 10.0, w: 16.0, h: 16.0 };
             p.icon(GLYPH_LOCK, lock, 11.0, theme.accent);
@@ -576,14 +604,21 @@ impl ClipPanel {
             self.draw_text_preview(p, area, item, text, false, hits);
             return;
         };
-        let (w, h) = preview::image_tooltip_size(area, info.width, info.height);
+        let image_area = RectF { h: (area.h - PREVIEW_META_H).max(0.0), ..area };
+        let (w, body_h) = preview::image_tooltip_size(image_area, info.width, info.height);
+        let h = body_h + PREVIEW_META_H;
         let rect = preview::place_tooltip(area, self.hover_at, (w, h));
         self.preview_rect = Some(rect);
         self.preview_for = Some(item.id);
         self.preview_scroll_max = 0.0;
         self.preview_scroll = 0.0;
         draw_preview_box(p, rect);
-        let inner = RectF { x: rect.x + preview::TOOLTIP_PAD, y: rect.y + preview::TOOLTIP_PAD, w: (rect.w - 2.0 * preview::TOOLTIP_PAD).max(0.0), h: (rect.h - 2.0 * preview::TOOLTIP_PAD).max(0.0) };
+        let inner = RectF {
+            x: rect.x + preview::TOOLTIP_PAD,
+            y: rect.y + preview::TOOLTIP_PAD,
+            w: (rect.w - 2.0 * preview::TOOLTIP_PAD).max(0.0),
+            h: (h - PREVIEW_META_H - 2.0 * preview::TOOLTIP_PAD).max(0.0),
+        };
         match self.thumbs.get(&item.id) {
             Some(bmp) => p.scaled_image(bmp, inner),
             None => {
@@ -591,6 +626,7 @@ impl ClipPanel {
                 p.icon(GLYPH_IMAGE, inner, 28.0, theme.subtext);
             }
         }
+        draw_saved_at(p, rect, item.at_ms);
         hits.push(HitRegion { rect, action: Action::Clip(ClipAction::DismissPreview), drag: false });
     }
 
@@ -921,6 +957,32 @@ fn draw_preview_box(p: &mut Painter, r: RectF) {
     p.round_rect(inner, 12.0, Rgba(tint.0, tint.1, tint.2, tint.3.max(0xF2)));
 }
 
+fn draw_saved_at(p: &mut Painter, r: RectF, at_ms: i64) {
+    if r.h < PREVIEW_META_H {
+        return;
+    }
+    let theme = p.theme.clone();
+    let y = r.y + r.h - PREVIEW_META_H;
+    p.round_rect(
+        RectF {
+            x: r.x + preview::TOOLTIP_PAD,
+            y: y - 1.0,
+            w: (r.w - 2.0 * preview::TOOLTIP_PAD).max(0.0),
+            h: 1.0,
+        },
+        0.5,
+        faint(theme.text, 0x18),
+    );
+    let line = RectF {
+        x: r.x + preview::TOOLTIP_PAD,
+        y,
+        w: (r.w - 2.0 * preview::TOOLTIP_PAD).max(0.0),
+        h: PREVIEW_META_H,
+    };
+    let style = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
+    p.text(&saved_at_text(at_ms, i18n::language()), line, &style);
+}
+
 fn draw_preview_scrollbar(p: &mut Painter, r: RectF, view_h: f32, full_h: f32, scroll: f32, max: f32) {
     if max <= 0.0 || full_h <= 0.0 {
         return;
@@ -946,6 +1008,16 @@ mod tests {
         assert_eq!(relative_time(now, now - 5 * 3_600_000), "5h");
         assert_eq!(relative_time(now + 3 * 86_400_000, now), "3d");
         assert_eq!(relative_time(now, now + 1_000), "now", "clock skew");
+    }
+
+    #[test]
+    fn hover_tooltips_show_the_saved_day_and_time() {
+        use chrono::TimeZone;
+        let local = chrono::Local.with_ymd_and_hms(2026, 12, 11, 16, 25, 0).single().unwrap();
+        let at = local.timestamp_millis();
+        assert_eq!(saved_at_text(at, i18n::Language::En), "Saved: 2026-12-11 16:25");
+        assert_eq!(saved_at_text(at, i18n::Language::Ja), "保存日時: 2026/12/11 16:25");
+        assert_eq!(saved_at_text(at, i18n::Language::Ko), "저장 시각: 2026. 12. 11. 16:25");
     }
 
     #[test]

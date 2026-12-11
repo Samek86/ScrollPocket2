@@ -51,7 +51,6 @@ pub enum CtlAction {
     Toggle(TileId),
     /// The tile's › part, or a tile that opens something.
     More(TileId),
-    Page(usize),
     Settings,
     /// Back from an in-island page to the tiles.
     Back,
@@ -268,7 +267,9 @@ pub struct TileSpec {
     pub kind: TileKind,
 }
 
-pub const TILES_PER_PAGE: usize = 6;
+pub const TILE_COLUMNS: usize = 3;
+/// Every quick-settings item has this height; rows scroll vertically.
+pub const TILE_ITEM_H: f32 = 50.0;
 /// Slider updates go out at most this often while dragging (~30 Hz).
 const SEND_EVERY_MS: u64 = 33;
 const GAP: f32 = 8.0;
@@ -279,7 +280,6 @@ const FOOT_H: f32 = 22.0;
 /// The button under an empty page's text.
 const HELP_W: f32 = 120.0;
 const HELP_H: f32 = 28.0;
-const DOTS_W: f32 = 14.0;
 const ROW_H: f32 = 28.0;
 const DETAIL_ROW_H: f32 = 42.0;
 const HEAD_H: f32 = 30.0;
@@ -427,8 +427,18 @@ fn fade(c: Rgba, a: u8) -> Rgba {
     Rgba(c.0, c.1, c.2, a)
 }
 
-fn pages(n: usize) -> usize {
-    n.div_ceil(TILES_PER_PAGE).max(1)
+pub fn tile_rows(count: usize, columns: usize) -> usize {
+    count.div_ceil(columns.max(1))
+}
+
+/// Height of the scrolling grid, including gaps between rows.
+pub fn tile_content_height(count: usize, columns: usize) -> f32 {
+    let rows = tile_rows(count, columns);
+    if rows == 0 { 0.0 } else { rows as f32 * TILE_ITEM_H + (rows - 1) as f32 * GAP }
+}
+
+pub fn tile_scroll_max(count: usize, columns: usize, view_h: f32) -> f32 {
+    (tile_content_height(count, columns) - view_h).max(0.0)
 }
 
 pub struct ControlsPanel {
@@ -437,7 +447,10 @@ pub struct ControlsPanel {
     dragging: Option<(Slider, f32)>,
     last_send: Option<u64>,
     outputs_open: bool,
-    page: usize,
+    tile_scroll: f32,
+    tile_scroll_max: f32,
+    tile_area: RectF,
+    over_tiles: bool,
     detail: Option<DetailKind>,
     detail_scroll: f32,
     /// A network or device being connected (cleared by the next state).
@@ -452,7 +465,10 @@ impl ControlsPanel {
             dragging: None,
             last_send: None,
             outputs_open: false,
-            page: 0,
+            tile_scroll: 0.0,
+            tile_scroll_max: 0.0,
+            tile_area: RectF::default(),
+            over_tiles: false,
             detail: None,
             detail_scroll: 0.0,
             pending: None,
@@ -717,30 +733,42 @@ impl ControlsPanel {
         hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
     }
 
-    fn draw_tiles(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+    fn draw_tiles(&mut self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
         let all = present_first(tiles(st));
-        let n_pages = pages(all.len());
-        let page = self.page.min(n_pages - 1);
-        let grid = RectF { w: r.w - DOTS_W, ..r };
-        let w = (grid.w - 2.0 * GAP) / 3.0;
-        let h = (grid.h - GAP) / 2.0;
-        for (i, t) in all.iter().skip(page * TILES_PER_PAGE).take(TILES_PER_PAGE).enumerate() {
-            let cell = RectF { x: grid.x + (i % 3) as f32 * (w + GAP), y: grid.y + (i / 3) as f32 * (h + GAP), w, h };
+        self.tile_area = r;
+        self.tile_scroll_max = tile_scroll_max(all.len(), TILE_COLUMNS, r.h);
+        self.tile_scroll = self.tile_scroll.clamp(0.0, self.tile_scroll_max);
+
+        let w = (r.w - (TILE_COLUMNS - 1) as f32 * GAP) / TILE_COLUMNS as f32;
+        let first_hit = hits.len();
+        p.push_clip(r);
+        for (i, t) in all.iter().enumerate() {
+            let col = i % TILE_COLUMNS;
+            let row = i / TILE_COLUMNS;
+            let cell = RectF {
+                x: r.x + col as f32 * (w + GAP),
+                y: r.y + row as f32 * (TILE_ITEM_H + GAP) - self.tile_scroll,
+                w,
+                h: TILE_ITEM_H,
+            };
             draw_tile(p, cell, t, hits);
         }
-        if n_pages > 1 {
-            let theme = p.theme.clone();
-            let cx = r.x + r.w - DOTS_W / 2.0 + 2.0;
-            let top = r.y + r.h / 2.0 - (n_pages as f32 * 14.0) / 2.0;
-            for i in 0..n_pages {
-                let cy = top + i as f32 * 14.0 + 7.0;
-                let c = if i == page { theme.text } else { fade(theme.subtext, 0x66) };
-                p.circle(cx, cy, if i == page { 3.5 } else { 3.0 }, c);
-                let hit = RectF { x: cx - 7.0, y: cy - 7.0, w: 14.0, h: 14.0 };
-                hits.push(HitRegion { rect: hit, action: Action::Ctl(CtlAction::Page(i)), drag: false });
-            }
-        }
+        p.pop_clip();
+        // Only the visible part of a scrolled item takes clicks.
+        let tail: Vec<HitRegion> = hits.split_off(first_hit);
+        hits.extend(tail.into_iter().filter_map(|mut h| {
+            h.rect = intersect(h.rect, r)?;
+            Some(h)
+        }));
     }
+}
+
+fn intersect(a: RectF, b: RectF) -> Option<RectF> {
+    let left = a.x.max(b.x);
+    let top = a.y.max(b.y);
+    let right = (a.x + a.w).min(b.x + b.w);
+    let bottom = (a.y + a.h).min(b.y + b.h);
+    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
 }
 
 /// An on/off switch like Windows' (accent pill with a dark knob when on).
@@ -898,6 +926,9 @@ impl Panel for ControlsPanel {
         self.outputs_open = false;
         self.detail = None;
         self.pending = None;
+        self.tile_scroll = 0.0;
+        self.over_tiles = false;
+        self.tile_area = RectF::default();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -906,6 +937,8 @@ impl Panel for ControlsPanel {
             return p.text("Loading controls…", area, &t);
         };
         if let Some(kind) = self.detail {
+            self.tile_area = RectF::default();
+            self.over_tiles = false;
             return self.draw_detail(p, area, kind, &st, hits);
         }
         let left_w = (area.w * 0.42).floor();
@@ -973,10 +1006,6 @@ impl Panel for ControlsPanel {
             CtlAction::WifiRow(_) | CtlAction::BtRow(_) | CtlAction::AccessRow(_) | CtlAction::ProjectRow(_) | CtlAction::CastRow => {
                 self.row_action(a)
             }
-            CtlAction::Page(i) => {
-                self.page = *i;
-                true
-            }
             CtlAction::Settings => {
                 self.act(ControlAction::Open("ms-settings:"));
                 false
@@ -984,16 +1013,23 @@ impl Panel for ControlsPanel {
         }
     }
 
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        self.over_tiles = self.tile_area.contains(x, y);
+        false
+    }
+
     fn on_wheel(&mut self, delta: i32) -> bool {
         if self.detail.is_some() {
             self.detail_scroll = (self.detail_scroll - delta as f32 / 120.0 * WHEEL_STEP).max(0.0);
             return true;
         }
-        let n = self.state.as_ref().map_or(1, |st| pages(tiles(st).len()));
-        let page = if delta < 0 { (self.page + 1).min(n - 1) } else { self.page.saturating_sub(1) };
-        let changed = page != self.page;
-        self.page = page;
-        changed
+        if !self.over_tiles || self.tile_scroll_max <= 0.0 {
+            return false;
+        }
+        let old = self.tile_scroll;
+        self.tile_scroll = (self.tile_scroll - delta as f32 / 120.0 * TILE_ITEM_H)
+            .clamp(0.0, self.tile_scroll_max);
+        self.tile_scroll != old
     }
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
@@ -1088,7 +1124,7 @@ mod tests {
     }
 
     #[test]
-    fn tiles_follow_windows_order_on_two_pages_without_power_mode() {
+    fn tiles_fill_one_vertically_scrolling_grid_without_power_mode() {
         let t = tiles(&state());
         let ids: Vec<TileId> = t.iter().map(|t| t.id).collect();
         assert_eq!(
@@ -1108,7 +1144,27 @@ mod tests {
                 TileId::Mic,
             ]
         );
-        assert_eq!(pages(t.len()), 2);
+        assert_eq!(tile_rows(t.len(), TILE_COLUMNS), 4);
+        assert_eq!(tile_content_height(t.len(), TILE_COLUMNS), 224.0);
+        assert_eq!(tile_scroll_max(t.len(), TILE_COLUMNS, 202.0), 22.0);
+        assert_eq!(tile_scroll_max(t.len(), TILE_COLUMNS, 442.0), 0.0);
+    }
+    #[test]
+    fn the_right_side_scrolls_by_fixed_rows_instead_of_flipping_pages() {
+        let mut c = ControlsPanel::new();
+        c.tile_area = RectF { x: 0.0, y: 0.0, w: 300.0, h: 100.0 };
+        c.tile_scroll_max = tile_scroll_max(12, TILE_COLUMNS, 100.0);
+        c.over_tiles = true;
+        assert_eq!(c.tile_scroll_max, 124.0);
+        assert!(c.on_wheel(-120));
+        assert_eq!(c.tile_scroll, TILE_ITEM_H);
+        assert!(c.on_wheel(-120));
+        assert_eq!(c.tile_scroll, 2.0 * TILE_ITEM_H);
+        assert!(c.on_wheel(120));
+        assert_eq!(c.tile_scroll, TILE_ITEM_H);
+        c.over_tiles = false;
+        assert!(!c.on_wheel(-120));
+        assert_eq!(c.tile_scroll, TILE_ITEM_H);
     }
 
     #[test]
@@ -1225,7 +1281,7 @@ mod tests {
         let mut c = ControlsPanel::new();
         c.state = Some(ControlsState { volume: Some((0.4, false)), ..ControlsState::default() });
         let mut hits = Vec::new();
-        crate::ui::painter::shot::take("controls-bare", 528, 202, |p| c.draw(p, RectF { x: 0.0, y: 0.0, w: 528.0, h: 202.0 }, &mut hits));
+        crate::ui::painter::shot::take("controls-bare", 528, 400, |p| c.draw(p, RectF { x: 0.0, y: 0.0, w: 528.0, h: 400.0 }, &mut hits));
         let has = |a: CtlAction| hits.iter().any(|h| matches!(&h.action, Action::Ctl(b) if *b == a));
         for id in [TileId::Wifi, TileId::Bluetooth, TileId::Airplane, TileId::EnergySaver] {
             assert!(!has(CtlAction::Toggle(id)) && !has(CtlAction::More(id)), "{id:?}");

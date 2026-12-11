@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::mem::discriminant;
 
 use crate::config::Rgba;
+use crate::i18n::{self, key};
 use crate::layout::{RectF, SizeClass};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
@@ -23,6 +24,8 @@ pub enum PopupKind {
     Error(String),
     /// A timer (Widgets or the Timer tab) ran out.
     Timer { minutes: u32 },
+    /// A wall-clock alarm set in the Timer tab.
+    TimerAlarm { label: String, time: String },
     /// A reminder from the Calendar tab.
     Reminder { what: String, when: String },
     /// Something the Tools tab has done (or couldn't do).
@@ -39,7 +42,7 @@ impl PopupKind {
     fn duration(&self, configured: u64) -> u64 {
         match self {
             PopupKind::Error(_) => ERROR_MS,
-            PopupKind::Timer { .. } => TIMER_MS,
+            PopupKind::Timer { .. } | PopupKind::TimerAlarm { .. } => TIMER_MS,
             PopupKind::Reminder { .. } => REMINDER_MS,
             PopupKind::Bluetooth { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
@@ -50,7 +53,7 @@ impl PopupKind {
     pub fn size(&self) -> SizeClass {
         match self {
             PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Note { .. } => {
+            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::TimerAlarm { .. } | PopupKind::Reminder { .. } | PopupKind::Note { .. } => {
                 SizeClass::Popup
             },
         }
@@ -63,7 +66,7 @@ impl PopupKind {
 
     /// Waits until it can be seen, when the island is hidden or open.
     pub fn can_wait(&self) -> bool {
-        matches!(self, PopupKind::Reminder { .. })
+        matches!(self, PopupKind::Reminder { .. } | PopupKind::TimerAlarm { .. })
     }
 
     /// `other` takes its place; two reminders both show.
@@ -166,6 +169,10 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         }
         PopupKind::Error(msg) => ('\u{E783}', "Settings error".into(), msg.clone(), None),
         PopupKind::Timer { minutes } => ('\u{E916}', "Time's up".into(), format!("Your {minutes} minute timer"), None),
+        PopupKind::TimerAlarm { label, time } => {
+            let detail = if label.is_empty() { time.clone() } else { format!("{label} · {time}") };
+            ('\u{E916}', i18n::text(key::TIMER_ALARM_NOTIFY).to_string(), detail, None)
+        }
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
         PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
     };
@@ -236,6 +243,17 @@ mod tests {
         assert_eq!(popup_content(&PopupKind::Caps(true)).detail, "On");
         assert_eq!(popup_content(&PopupKind::Mic(true)).glyph, '\u{EC54}');
         assert_eq!(popup_content(&PopupKind::Brightness(70)).level, Some(0.7));
+    }
+
+    #[test]
+    fn alarm_popup_can_wait_and_shows_label_and_time() {
+        let alarm = PopupKind::TimerAlarm { label: "Tea".into(), time: "09:00".into() };
+        assert!(alarm.can_wait());
+        let c = popup_content(&alarm);
+        assert_eq!(c.title, i18n::text(key::TIMER_ALARM_NOTIFY));
+        assert_eq!(c.detail, "Tea · 09:00");
+        let bare = popup_content(&PopupKind::TimerAlarm { label: String::new(), time: "07:30".into() });
+        assert_eq!(bare.detail, "07:30");
     }
 
     #[test]

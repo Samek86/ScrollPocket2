@@ -63,7 +63,7 @@ Settings. Every tab can be switched on or off there.
 | **Tools**: drop files on the island to convert them into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
 | **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
 | **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Snippets**: saved text, copied with one click; `{TODAY:yyyy/MM/dd}` fills in the date. It reads the first ScrollPocket's `SnippetSetting.yaml`. |
-| **Timer**: countdowns, presets and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | **Favorites**: the first ScrollPocket's `FavoriteData` tabs, folders and links. Search, and click one to open it. |
+| **Timer**: countdowns, presets, a wall-clock alarm (with an optional label) and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | **Favorites**: the first ScrollPocket's `FavoriteData` tabs, folders and links. Search, and click one to open it. |
 
 **Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices,
 reminders show in the island for a moment.

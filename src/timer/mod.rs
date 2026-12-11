@@ -1,5 +1,5 @@
 //! Timer タブ。初代 ScrollPocket の `Config\TimerSetting.yaml` を読み書きし、
-//! カウントダウンとポモドーロの状態を進める。
+//! カウントダウン・ポモドーロ・時刻アラームの状態を進める。
 //!
 //! 知らないキーとプリセット内の知らないフィールドは `serde_yaml::Value` の
 //! まま持ち、保存時に書き戻す。保存は同じフォルダーの一時ファイルへの
@@ -7,6 +7,7 @@
 
 pub mod panel;
 
+use chrono::{Days, NaiveDateTime, NaiveTime};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -18,9 +19,95 @@ use crate::{kept, log};
 
 pub const FILE_NAME: &str = "TimerSetting.yaml";
 pub const DEFAULT_MINUTES: u32 = 10;
+pub const DEFAULT_ALARM_TIME: &str = "09:00";
+
 /// How long the time display and the closed pill flash after the end.
 pub const FLASH_MS: u64 = 10_000;
 const MINUTE_MS: u64 = 60_000;
+
+/// A wall-clock time of day for the alarm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockTime {
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl ClockTime {
+    pub fn new(hour: u8, minute: u8) -> Option<ClockTime> {
+        (hour < 24 && minute < 60).then_some(ClockTime { hour, minute })
+    }
+
+    /// `H:mm` or `HH:mm`, as in the first generation's alarm box.
+    pub fn parse(text: &str) -> Option<ClockTime> {
+        let (hour, minute) = text.trim().split_once(':')?;
+        if hour.is_empty()
+            || hour.len() > 2
+            || !hour.bytes().all(|b| b.is_ascii_digit())
+            || minute.len() != 2
+            || !minute.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        ClockTime::new(hour.parse().ok()?, minute.parse().ok()?)
+    }
+
+    pub fn format(self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    fn naive(self) -> NaiveTime {
+        NaiveTime::from_hms_opt(u32::from(self.hour), u32::from(self.minute), 0)
+            .unwrap_or(NaiveTime::MIN)
+    }
+}
+
+/// The first alarm at `hour:minute` strictly after `now`. The first
+/// generation treats a time that is already here as tomorrow's.
+pub fn next_alarm_at(now: NaiveDateTime, hour: u8, minute: u8) -> Option<NaiveDateTime> {
+    Some(next_alarm_occurrence(now, ClockTime::new(hour, minute)?.naive()))
+}
+
+/// The next local wall-clock occurrence, so a daily alarm stays at the same
+/// time across daylight-saving changes.
+pub fn next_alarm_occurrence(now: NaiveDateTime, time: NaiveTime) -> NaiveDateTime {
+    let today = now.date().and_time(time);
+    if today > now {
+        return today;
+    }
+    now.date()
+        .checked_add_days(Days::new(1))
+        .unwrap_or_else(|| now.date())
+        .and_time(time)
+}
+
+/// The scheduled next fire for an enabled alarm. Kept apart from the timer
+/// countdown so the alarm also works while the island is closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlarmClock {
+    pub next: Option<NaiveDateTime>,
+}
+
+impl AlarmClock {
+    pub fn arm(&mut self, now: NaiveDateTime, time: ClockTime) -> NaiveDateTime {
+        let next = next_alarm_occurrence(now, time.naive());
+        self.next = Some(next);
+        next
+    }
+
+    /// Returns true once when the scheduled time has arrived, then schedules
+    /// the following day.
+    pub fn poll(&mut self, now: NaiveDateTime, time: ClockTime) -> bool {
+        let Some(next) = self.next else {
+            self.arm(now, time);
+            return false;
+        };
+        if now < next {
+            return false;
+        }
+        self.arm(now, time);
+        true
+    }
+}
 
 /// `MM:SS`, or `H:MM:SS` once there is an hour. A started second counts whole.
 pub fn remaining_text(ms: u64) -> String {
@@ -132,6 +219,11 @@ pub struct TimerSetting {
     pub pomodoro_short_break_minutes: u32,
     pub pomodoro_long_break_minutes: u32,
     pub pomodoro_long_break_every: u32,
+    /// Second-generation alarm settings. The first generation has no keys
+    /// for these, so they use their own names alongside the old ones.
+    pub alarm_enabled: bool,
+    pub alarm_time: String,
+    pub alarm_label: String,
 }
 
 fn default_presets() -> Vec<PresetEntry> {
@@ -166,6 +258,9 @@ impl Default for TimerSetting {
             pomodoro_short_break_minutes: 5,
             pomodoro_long_break_minutes: 15,
             pomodoro_long_break_every: 4,
+            alarm_enabled: false,
+            alarm_time: DEFAULT_ALARM_TIME.to_string(),
+            alarm_label: String::new(),
         }
     }
 }
@@ -240,6 +335,12 @@ impl TimerSetting {
                 .unwrap_or(15)
                 .clamp(1, 240) as u32,
             pomodoro_long_break_every: int_of(field(&root, "PomodoroLongBreakEvery")).unwrap_or(4).clamp(1, 12) as u32,
+            alarm_enabled: bool_or(field(&root, "AlarmEnabled"), false),
+            alarm_time: text_of(field(&root, "AlarmTime"))
+                .and_then(ClockTime::parse)
+                .map(ClockTime::format)
+                .unwrap_or_else(|| DEFAULT_ALARM_TIME.to_string()),
+            alarm_label: text_of(field(&root, "AlarmLabel")).unwrap_or_default().to_string(),
         };
         if let Some(Value::Sequence(list)) = field(&root, "TimerPresetList") {
             for value in list {
@@ -332,6 +433,24 @@ impl TimerSetting {
         self.pomodoro_long_break_every = every.clamp(1, 12);
     }
 
+    pub fn alarm_clock_time(&self) -> Option<ClockTime> {
+        ClockTime::parse(&self.alarm_time)
+    }
+
+    pub fn set_alarm_time(&mut self, time: ClockTime) {
+        self.alarm_time = time.format();
+    }
+
+    pub fn set_alarm(&mut self, enabled: bool, time: ClockTime, label: &str) {
+        self.alarm_enabled = enabled;
+        self.set_alarm_time(time);
+        self.alarm_label = label.to_string();
+    }
+
+    pub fn set_alarm_enabled(&mut self, enabled: bool) {
+        self.alarm_enabled = enabled;
+    }
+
     pub fn to_yaml(&self) -> Result<String, String> {
         let mut root = self.root.clone();
         root.insert(
@@ -378,6 +497,9 @@ impl TimerSetting {
             key("PomodoroLongBreakEvery"),
             number(i64::from(self.pomodoro_long_break_every)),
         );
+        root.insert(key("AlarmEnabled"), Value::Bool(self.alarm_enabled));
+        root.insert(key("AlarmTime"), Value::String(self.alarm_time.clone()));
+        root.insert(key("AlarmLabel"), Value::String(self.alarm_label.clone()));
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
@@ -640,6 +762,9 @@ TimerWarningThresholdMinutes: 5
 TimerOverlayEnabled: true
 TimerOverlayTimeLabelVisible: false
 TimerProgressBarHeight: 3
+AlarmEnabled: true
+AlarmTime: '07:30'
+AlarmLabel: Wake up
 PomodoroWorkMinutes: 25
 PomodoroShortBreakMinutes: 5
 PomodoroLongBreakMinutes: 15
@@ -657,7 +782,9 @@ FutureRootField:
         assert_eq!(setting.pomodoro_long_break_every, 4);
         assert_eq!(setting.timer_max_minutes, 180);
         assert!(setting.timer_overlay_enabled);
-
+        assert!(setting.alarm_enabled);
+        assert_eq!(setting.alarm_clock_time(), ClockTime::new(7, 30));
+        assert_eq!(setting.alarm_label, "Wake up");
         assert!(setting.set_preset_minutes(1, 50));
         assert!(setting.set_preset_enabled(1, true));
         assert!(setting.set_preset_name(0, "深い集中"));
@@ -677,6 +804,9 @@ FutureRootField:
         let second = list[1].as_mapping().unwrap();
         assert_eq!(int_of(field(second, "Minutes")), Some(50));
         assert_eq!(field(second, "IsEnabled").and_then(Value::as_bool), Some(true));
+        assert_eq!(field(root, "AlarmEnabled").and_then(Value::as_bool), Some(true));
+        assert_eq!(text_of(field(root, "AlarmTime")), Some("07:30"));
+        assert_eq!(text_of(field(root, "AlarmLabel")), Some("Wake up"));
 
         let again = TimerSetting::parse(&text).unwrap();
         assert_eq!(again.pomodoro_work_minutes, 50);
@@ -686,6 +816,9 @@ FutureRootField:
         assert_eq!(again.timer_warning_threshold_minutes, 7);
         assert_eq!(again.enabled_presets().len(), 2);
         assert_eq!(again.presets()[0].name(), "深い集中");
+        assert!(again.alarm_enabled);
+        assert_eq!(again.alarm_clock_time(), ClockTime::new(7, 30));
+        assert_eq!(again.alarm_label, "Wake up");
     }
 
     #[test]
@@ -701,6 +834,9 @@ FutureRootField:
         assert_eq!(setting.pomodoro_long_break_every, 4);
         assert_eq!(setting.timer_warning_threshold_percent, 10);
         assert_eq!(setting.timer_warning_threshold_minutes, 5);
+        assert!(!setting.alarm_enabled);
+        assert_eq!(setting.alarm_clock_time(), ClockTime::new(9, 0));
+        assert_eq!(setting.alarm_label, "");
     }
 
     #[test]
@@ -716,6 +852,50 @@ FutureRootField:
         assert_eq!(again.pomodoro_work_minutes, 40);
         assert_eq!(again.presets()[0].name(), "集中");
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn alarm_times_accept_the_first_generations_format_only() {
+        assert_eq!(ClockTime::parse("9:05"), ClockTime::new(9, 5));
+        assert_eq!(ClockTime::parse(" 09:05 "), ClockTime::new(9, 5));
+        assert_eq!(ClockTime::parse("23:59"), ClockTime::new(23, 59));
+        for bad in ["", "9", "9:5", "24:00", "12:60", "9:05:00", "ab:cd"] {
+            assert_eq!(ClockTime::parse(bad), None, "{bad}");
+        }
+        assert_eq!(ClockTime::new(7, 5).unwrap().format(), "07:05");
+    }
+
+    #[test]
+    fn alarm_next_fire_uses_the_injected_time_and_skips_to_tomorrow() {
+        let at = |month, day, hour, minute, second| {
+            chrono::NaiveDate::from_ymd_opt(2026, month, day)
+                .unwrap()
+                .and_hms_opt(hour, minute, second)
+                .unwrap()
+        };
+        assert_eq!(next_alarm_at(at(12, 11, 8, 59, 59), 9, 0), Some(at(12, 11, 9, 0, 0)));
+        assert_eq!(next_alarm_at(at(12, 11, 9, 0, 0), 9, 0), Some(at(12, 12, 9, 0, 0)), "the original treats the current minute as already reached");
+        assert_eq!(next_alarm_at(at(12, 11, 10, 0, 0), 9, 0), Some(at(12, 12, 9, 0, 0)));
+        let new_year = chrono::NaiveDate::from_ymd_opt(2027, 1, 1).unwrap().and_hms_opt(9, 0, 0).unwrap();
+        assert_eq!(next_alarm_at(at(12, 31, 23, 59, 0), 9, 0), Some(new_year));
+        assert_eq!(next_alarm_at(at(12, 11, 8, 0, 0), 24, 0), None);
+    }
+
+    #[test]
+    fn a_scheduled_alarm_fires_once_then_moves_to_the_next_day() {
+        let at = |day, hour, minute| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, day)
+                .unwrap()
+                .and_hms_opt(hour, minute, 0)
+                .unwrap()
+        };
+        let time = ClockTime::new(9, 0).unwrap();
+        let mut clock = AlarmClock::default();
+        assert_eq!(clock.arm(at(11, 8, 0), time), at(11, 9, 0));
+        assert!(!clock.poll(at(11, 8, 59), time));
+        assert!(clock.poll(at(11, 9, 0), time));
+        assert!(!clock.poll(at(11, 9, 1), time), "no second popup in the same minute");
+        assert_eq!(clock.next, Some(at(12, 9, 0)));
     }
     #[test]
     fn the_remaining_time_reads_like_a_clock() {

@@ -283,6 +283,22 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TIMER_ROUND => ("ラウンド", "Round", "라운드"),
         key::TIMER_HOUR_UNIT => ("時間", "h", "시간"),
         key::TIMER_MINUTE_UNIT => ("分", "m", "분"),
+        key::TIMER_ALARM => ("アラーム", "Alarm", "알람"),
+        key::TIMER_ALARM_TIME_HINT => ("HH:MM", "HH:MM", "HH:MM"),
+        key::TIMER_ALARM_LABEL_HINT => ("ラベル（任意）", "Label (optional)", "레이블(선택)"),
+        key::TIMER_ALARM_NEXT => ("次回", "Next", "다음"),
+        key::TIMER_ALARM_ON => ("オン", "On", "켜짐"),
+        key::TIMER_ALARM_OFF => ("オフ", "Off", "꺼짐"),
+        key::TIMER_ALARM_ENABLE => ("アラームを有効にする", "Enable alarm", "알람 켜기"),
+        key::TIMER_ALARM_DISABLE => ("アラームを無効にする", "Disable alarm", "알람 끄기"),
+        key::TIMER_ALARM_INVALID => (
+            "時刻は H:mm または HH:mm で入力してください",
+            "Enter the time as H:mm or HH:mm",
+            "시각을 H:mm 또는 HH:mm로 입력하세요",
+        ),
+        key::TIMER_SAVE => ("保存", "Save", "저장"),
+        key::TIMER_ALARM_NOTIFY => ("アラーム", "Alarm", "알람"),
+        key::CLIP_SAVED_AT => ("保存日時", "Saved", "저장 시각"),
 
         key::TODO_DONE_SHORT => ("完了", "Done", "완료"),
         key::TODO_ADD_HINT => ("タスクを追加…", "Add a task…", "할 일 추가…"),
@@ -764,6 +780,18 @@ pub mod key {
     pub const TIMER_ROUND: &str = "timer.round";
     pub const TIMER_HOUR_UNIT: &str = "timer.hour_unit";
     pub const TIMER_MINUTE_UNIT: &str = "timer.minute_unit";
+    pub const TIMER_ALARM: &str = "timer.alarm";
+    pub const TIMER_ALARM_TIME_HINT: &str = "timer.alarm_time_hint";
+    pub const TIMER_ALARM_LABEL_HINT: &str = "timer.alarm_label_hint";
+    pub const TIMER_ALARM_NEXT: &str = "timer.alarm_next";
+    pub const TIMER_ALARM_ON: &str = "timer.alarm_on";
+    pub const TIMER_ALARM_OFF: &str = "timer.alarm_off";
+    pub const TIMER_ALARM_ENABLE: &str = "timer.alarm_enable";
+    pub const TIMER_ALARM_DISABLE: &str = "timer.alarm_disable";
+    pub const TIMER_ALARM_INVALID: &str = "timer.alarm_invalid";
+    pub const TIMER_SAVE: &str = "timer.save";
+    pub const TIMER_ALARM_NOTIFY: &str = "timer.alarm_notify";
+    pub const CLIP_SAVED_AT: &str = "clipboard.saved_at";
 
     pub const TODO_DONE_SHORT: &str = "todo.done_short";
     pub const TODO_ADD_HINT: &str = "todo.add_hint";
@@ -1016,6 +1044,18 @@ mod tests {
                 key::TIMER_ROUND,
                 key::TIMER_HOUR_UNIT,
                 key::TIMER_MINUTE_UNIT,
+                key::TIMER_ALARM,
+                key::TIMER_ALARM_TIME_HINT,
+                key::TIMER_ALARM_LABEL_HINT,
+                key::TIMER_ALARM_NEXT,
+                key::TIMER_ALARM_ON,
+                key::TIMER_ALARM_OFF,
+                key::TIMER_ALARM_ENABLE,
+                key::TIMER_ALARM_DISABLE,
+                key::TIMER_ALARM_INVALID,
+                key::TIMER_SAVE,
+                key::TIMER_ALARM_NOTIFY,
+                key::CLIP_SAVED_AT,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
