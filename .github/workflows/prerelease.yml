@@ -29,7 +29,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: テスト
-        run: cargo test --release
+        shell: pwsh
+        run: |
+          cargo test --release 2>&1 | Tee-Object test.log
+          if ($LASTEXITCODE -ne 0) { Get-Content test.log -Tail 80; exit 1 }
+
+      - name: テストログを保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: test.log
+          retention-days: 7
 
       - name: リリースビルド
         run: cargo build --release
