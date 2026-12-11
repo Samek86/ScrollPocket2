@@ -339,7 +339,10 @@ impl TodoPanel {
             }
             let done = item.status();
             let title_color = if done { theme.subtext } else { theme.text };
-            let box_rect = RectF { x: row.x + 1.0, w: 26.0, ..row };
+            let title = title_line(row);
+            // The checkbox shares the title line's vertical centre; the
+            // metadata is a second line below it.
+            let box_rect = checkbox_rect(row);
             p.icon(if done { GLYPH_CHECKED } else { GLYPH_BOX }, box_rect, 13.0, if done { theme.accent } else { theme.subtext });
             if let Some(visible) = clip_rect(box_rect, r) {
                 hits.push(HitRegion {
@@ -349,7 +352,6 @@ impl TodoPanel {
                 });
             }
 
-            let title = RectF { x: row.x + 30.0, y: row.y + 1.0, w: row.w - 86.0, h: 16.0 };
             p.text(
                 item.title(),
                 title,
@@ -428,6 +430,14 @@ fn fit_count(widths: &[f32], first: usize, room: f32) -> usize {
         count += 1;
     }
     count
+}
+
+fn title_line(row: RectF) -> RectF {
+    RectF { x: row.x + 30.0, y: row.y + 1.0, w: row.w - 86.0, h: 16.0 }
+}
+
+fn checkbox_rect(row: RectF) -> RectF {
+    RectF { x: row.x + 1.0, w: 26.0, ..title_line(row) }
 }
 
 fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
@@ -586,6 +596,23 @@ impl Panel for TodoPanel {
             Some(250)
         } else {
             Some(60_000)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkbox_and_item_text_have_the_same_vertical_centre() {
+        for y in [0.0, 33.0, 100.5] {
+            let row = RectF { x: 10.0, y, w: 500.0, h: ROW_H };
+            let title = title_line(row);
+            let checkbox = checkbox_rect(row);
+            assert_eq!(title.y, checkbox.y);
+            assert_eq!(title.h, checkbox.h);
+            assert_eq!(title.y + title.h / 2.0, checkbox.y + checkbox.h / 2.0);
         }
     }
 }

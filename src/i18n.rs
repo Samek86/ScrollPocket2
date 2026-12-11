@@ -180,9 +180,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::SHOW_PILL => ("上端のピルを表示", "Show the top-edge pill", "상단 알약 표시"),
         key::DESC_SHOW_PILL => (
-            "非表示でも上端ホイールと Ctrl+Alt+S で開けます",
-            "Even when hidden, open with the top-edge wheel or Ctrl+Alt+S",
-            "숨겨도 상단 휠과 Ctrl+Alt+S로 열 수 있습니다",
+            "非表示は形状「なし」と同じ。上端ホイールと Ctrl+Alt+S で開けます",
+            "Hiding it is the same as shape None; open with the top-edge wheel or Ctrl+Alt+S",
+            "숨김은 모양 '없음'과 같습니다. 상단 휠과 Ctrl+Alt+S로 열 수 있습니다",
         ),
         key::OVER_MAXIMISED => ("最大化ウィンドウ上では", "Over maximised windows", "최대화된 창 위에서"),
         key::DESC_OVER_MAXIMISED => (
@@ -205,12 +205,13 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::DESC_THEME => ("アイランドの配色", "Colours of the island", "아일랜드 색상"),
         key::SHAPE => ("形状", "Shape", "모양"),
         key::DESC_SHAPE => (
-            "吊り下げはノート PC のノッチのように上端へ接続します",
-            "Hanging joins the top edge like a laptop notch",
-            "매달림은 노트북 노치처럼 상단 가장자리에 붙습니다",
+            "吊り下げは上端へ接続、フローティングは浮かせて表示、なしは閉じた表示を消します",
+            "Hanging joins the top edge, floating hovers below it, none hides the closed island",
+            "매달림은 상단에 붙이고, 떠 있음은 띄우고, 없음은 닫힌 표시를 숨깁니다",
         ),
         key::OPT_HANGING => ("吊り下げ", "Hanging", "매달림"),
         key::OPT_FLOATING => ("フローティング", "Floating", "떠 있음"),
+        key::OPT_NONE => ("なし", "None", "없음"),
         key::CLOSED_WIDTH => ("閉じたときの幅", "Closed width", "닫힌 너비"),
         key::CLOSED_HEIGHT => ("閉じたときの高さ", "Closed height", "닫힌 높이"),
         key::OPEN_WIDTH => ("開いたときの幅", "Open width", "열린 너비"),
@@ -218,8 +219,14 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CLOSED_CORNERS => ("閉じたときの角丸", "Closed corners", "닫힌 모서리"),
         key::OPEN_CORNERS => ("開いたときの角丸", "Open corners", "열린 모서리"),
         key::GAP_FROM_TOP => ("上端からの間隔", "Gap from top", "상단에서 간격"),
-        key::DESC_GAP_FROM_TOP => ("フローティング形状のみ", "Floating shape only", "떠 있는 모양에서만"),
+        key::DESC_GAP_FROM_TOP => ("フローティング／なしの形状のみ", "Floating and none shapes only", "떠 있음/없음 모양에서만"),
 
+        key::OPEN_ON_HOVER => ("ホバーで開く", "Open on hover", "가리켜서 열기"),
+        key::DESC_OPEN_ON_HOVER => (
+            "オフのときは上端ホイール・クリック・Ctrl+Alt+S で開きます",
+            "When off, open with the top-edge wheel, a click, or Ctrl+Alt+S",
+            "꺼져 있으면 상단 휠, 클릭 또는 Ctrl+Alt+S로 엽니다",
+        ),
         key::OPEN_AFTER_HOVERING => ("ホバー後に開く", "Open after hovering", "가리킨 후 열기"),
         key::DESC_OPEN_AFTER_HOVERING => (
             "ポインターを静止させてから開くまでの時間",
@@ -477,6 +484,7 @@ pub mod key {
     pub const DESC_SHAPE: &str = "settings.shape.desc";
     pub const OPT_HANGING: &str = "settings.hanging";
     pub const OPT_FLOATING: &str = "settings.floating";
+    pub const OPT_NONE: &str = "settings.none";
     pub const CLOSED_WIDTH: &str = "settings.closed_width";
     pub const CLOSED_HEIGHT: &str = "settings.closed_height";
     pub const OPEN_WIDTH: &str = "settings.open_width";
@@ -486,6 +494,8 @@ pub mod key {
     pub const GAP_FROM_TOP: &str = "settings.gap_from_top";
     pub const DESC_GAP_FROM_TOP: &str = "settings.gap_from_top.desc";
 
+    pub const OPEN_ON_HOVER: &str = "settings.open_on_hover";
+    pub const DESC_OPEN_ON_HOVER: &str = "settings.open_on_hover.desc";
     pub const OPEN_AFTER_HOVERING: &str = "settings.open_after_hovering";
     pub const DESC_OPEN_AFTER_HOVERING: &str = "settings.open_after_hovering.desc";
     pub const CLOSE_AFTER_LEAVING: &str = "settings.close_after_leaving";

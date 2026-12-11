@@ -7,6 +7,7 @@
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
@@ -18,6 +19,7 @@ use windows::core::{PCWSTR, Result, w};
 
 use crate::app::App;
 use crate::events::{WM_APP_EVENT, WM_APP_QUIT};
+use crate::layout::RectI;
 
 pub const CLASS_NAME: PCWSTR = w!("ScrollPocket2Overlay");
 
@@ -148,6 +150,15 @@ pub fn set_click_through(hwnd: HWND, on: bool) {
         if new != ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
         }
+    }
+}
+
+/// Limits the window to `region` (window coordinates), or restores the whole
+/// window with `None`. The system owns the region afterwards.
+pub fn set_input_region(hwnd: HWND, region: Option<RectI>) {
+    unsafe {
+        let rgn = region.map(|r| CreateRectRgn(r.left, r.top, r.right, r.bottom));
+        SetWindowRgn(hwnd, rgn, true);
     }
 }
 

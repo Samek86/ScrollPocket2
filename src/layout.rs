@@ -2,6 +2,8 @@
 
 use crate::config::{IslandCfg, Shape};
 
+pub use crate::config::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
+
 /// Integer rectangle in physical pixels (screen coordinates). Right/bottom exclusive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct RectI {
@@ -86,9 +88,6 @@ const POPUP_SIZE: (f32, f32) = (380.0, 60.0);
 /// The idle island's body, without shoulders.
 const IDLE_WIDTH: f32 = 148.0;
 const IDLE_HEIGHT: f32 = 30.0;
-/// Open and narrower than this, the tabs' contents would overlap.
-pub const OPEN_WIDTH_MIN: f32 = 520.0;
-
 /// Island size in DIPs for a state.
 pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
     match size {
@@ -97,9 +96,9 @@ pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
         SizeClass::Collapsed => (cfg.collapsed_w, cfg.collapsed_h),
         SizeClass::Level | SizeClass::Popup => {
             let (w, h) = if size == SizeClass::Level { LEVEL_SIZE } else { POPUP_SIZE };
-            ((w + 2.0 * shoulder_dip(cfg, size)).min(cfg.expanded_w), h)
+            ((w + 2.0 * shoulder_dip(cfg, size)).min(cfg.expanded_size().0), h)
         }
-        SizeClass::Expanded => (cfg.expanded_w.max(OPEN_WIDTH_MIN), cfg.expanded_h),
+        SizeClass::Expanded => cfg.expanded_size(),
     }
 }
 
@@ -110,7 +109,7 @@ pub fn island_rect(monitor: RectI, scale: f32, cfg: &IslandCfg, size: SizeClass)
     let h = (h_dip * scale).round() as i32;
     let top = match (cfg.shape, size) {
         (_, SizeClass::Slim) | (Shape::Hanging, _) => monitor.top,
-        (Shape::Floating, _) => monitor.top + (cfg.top_offset * scale).round() as i32,
+        (Shape::Floating | Shape::None, _) => monitor.top + (cfg.top_offset * scale).round() as i32,
     };
     let left = monitor.left + (monitor.width() - w) / 2;
     RectI { left, top, right: left + w, bottom: top + h }
@@ -131,7 +130,7 @@ pub const SHOULDER_DIP: f32 = 12.0;
 /// as the slim line (too thin to carry a curve).
 pub fn shoulder_dip(cfg: &IslandCfg, size: SizeClass) -> f32 {
     match (cfg.shape, size) {
-        (Shape::Hanging, SizeClass::Slim) | (Shape::Floating, _) => 0.0,
+        (Shape::Hanging, SizeClass::Slim) | (Shape::Floating, _) | (Shape::None, _) => 0.0,
         (Shape::Hanging, _) => SHOULDER_DIP,
     }
 }
@@ -154,7 +153,7 @@ mod tests {
     #[test]
     fn the_window_has_room_for_the_island_at_every_size() {
         let monitor = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
-        for shape in [Shape::Hanging, Shape::Floating] {
+        for shape in [Shape::Hanging, Shape::Floating, Shape::None] {
             let cfg = IslandCfg { shape, ..IslandCfg::default() };
             for scale in [1.0, 1.25, 1.5] {
                 let frame = frame_rect(monitor, scale, &cfg);
@@ -216,7 +215,7 @@ mod tests {
         let cfg = IslandCfg { shape: Shape::Hanging, ..Default::default() };
         let r = island_rect(m, 1.0, &cfg, SizeClass::Expanded);
         assert_eq!(r.top, -200);
-        assert_eq!(r.left, -1920 + (1920 - 560) / 2);
+        assert_eq!(r.left, -1920 + (1920 - 900) / 2);
     }
 
     #[test]
@@ -252,10 +251,32 @@ mod tests {
     fn shoulders_only_on_a_hanging_notch_that_is_not_slim() {
         let hang = IslandCfg { shape: Shape::Hanging, ..Default::default() };
         let float = IslandCfg { shape: Shape::Floating, ..Default::default() };
+        let none = IslandCfg { shape: Shape::None, ..Default::default() };
         assert_eq!(shoulder_dip(&hang, SizeClass::Collapsed), SHOULDER_DIP);
         assert_eq!(shoulder_dip(&hang, SizeClass::Expanded), SHOULDER_DIP);
         assert_eq!(shoulder_dip(&hang, SizeClass::Slim), 0.0);
         assert_eq!(shoulder_dip(&float, SizeClass::Expanded), 0.0);
+        assert_eq!(shoulder_dip(&none, SizeClass::Collapsed), 0.0);
+        assert_eq!(shoulder_dip(&none, SizeClass::Expanded), 0.0);
+    }
+
+    #[test]
+    fn none_has_no_closed_body_and_opens_like_floating() {
+        let cfg = IslandCfg { shape: Shape::None, ..IslandCfg::default() };
+        assert!(!cfg.draws_closed_pill());
+        assert_eq!(island_size_dip(&cfg, SizeClass::Collapsed), (200.0, 34.0));
+        let m = RectI { left: 0, top: 0, right: 2560, bottom: 1600 };
+        let open = island_rect(m, 1.5, &cfg, SizeClass::Expanded);
+        assert_eq!((open.width(), open.height(), open.top), (1350, 750, 12));
+    }
+
+    #[test]
+    fn the_default_open_size_is_large_and_clamped() {
+        assert_eq!(IslandCfg::default().expanded_size(), (900.0, 500.0));
+        let size = |w: f32, h: f32| IslandCfg { expanded_w: w, expanded_h: h, ..IslandCfg::default() }.expanded_size();
+        assert_eq!(size(100.0, 100.0), (OPEN_WIDTH_MIN, OPEN_HEIGHT_MIN));
+        assert_eq!(size(2000.0, 1200.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
+        assert_eq!(size(700.0, 350.0), (700.0, 350.0));
     }
 
     #[test]
@@ -265,7 +286,10 @@ mod tests {
 
     #[test]
     fn the_open_island_is_never_too_narrow_for_its_tabs() {
-        let width = |w| island_size_dip(&IslandCfg { expanded_w: w, ..IslandCfg::default() }, SizeClass::Expanded).0;
-        assert_eq!((width(440.0), width(560.0), width(800.0)), (OPEN_WIDTH_MIN, 560.0, 800.0));
+        let size = |w, h| island_size_dip(&IslandCfg { expanded_w: w, expanded_h: h, ..IslandCfg::default() }, SizeClass::Expanded);
+        assert_eq!(size(440.0, 260.0), (OPEN_WIDTH_MIN, 260.0));
+        assert_eq!(size(560.0, 500.0), (560.0, 500.0));
+        assert_eq!(size(800.0, 500.0), (800.0, 500.0));
+        assert_eq!(size(5000.0, 5000.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
     }
 }

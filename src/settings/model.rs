@@ -3,7 +3,7 @@
 
 use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, Language, Shape, SortBy, with_panel};
 use crate::i18n::{self, key};
-use crate::layout::OPEN_WIDTH_MIN;
+use crate::layout::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
 
@@ -225,15 +225,23 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         key: "shape",
                         options: localized_options(
                             language,
-                            &[("hanging", key::OPT_HANGING), ("floating", key::OPT_FLOATING)],
+                            &[
+                                ("hanging", key::OPT_HANGING),
+                                ("floating", key::OPT_FLOATING),
+                                ("none", key::OPT_NONE),
+                            ],
                         ),
-                        get: |c| if c.island.shape == Shape::Hanging { "hanging" } else { "floating" },
+                        get: |c| match c.island.shape {
+                            Shape::Hanging => "hanging",
+                            Shape::Floating => "floating",
+                            Shape::None => "none",
+                        },
                     },
                 ),
                 row(t(key::CLOSED_WIDTH), "", slider("island", "collapsed_w", 140.0, 320.0, 2.0, "", |c| c.island.collapsed_w)),
                 row(t(key::CLOSED_HEIGHT), "", slider("island", "collapsed_h", 26.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
-                row(t(key::OPEN_WIDTH), "", slider("island", "expanded_w", OPEN_WIDTH_MIN, 800.0, 10.0, "", |c| c.island.expanded_w)),
-                row(t(key::OPEN_HEIGHT), "", slider("island", "expanded_h", 200.0, 400.0, 10.0, "", |c| c.island.expanded_h)),
+                row(t(key::OPEN_WIDTH), "", slider("island", "expanded_w", OPEN_WIDTH_MIN, OPEN_WIDTH_MAX, 10.0, "", |c| c.island.expanded_w)),
+                row(t(key::OPEN_HEIGHT), "", slider("island", "expanded_h", OPEN_HEIGHT_MIN, OPEN_HEIGHT_MAX, 10.0, "", |c| c.island.expanded_h)),
                 row(t(key::CLOSED_CORNERS), "", slider("island", "radius_collapsed", 4.0, 22.0, 1.0, "", |c| c.island.radius_collapsed)),
                 row(t(key::OPEN_CORNERS), "", slider("island", "radius_expanded", 12.0, 40.0, 1.0, "", |c| c.island.radius_expanded)),
                 row(
@@ -248,6 +256,11 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             title: t(key::PAGE_BEHAVIOUR),
             glyph: '\u{E916}',
             rows: vec![
+                row(
+                    t(key::OPEN_ON_HOVER),
+                    t(key::DESC_OPEN_ON_HOVER),
+                    toggle("island", "open_on_hover", |c| c.island.open_on_hover),
+                ),
                 row(
                     t(key::OPEN_AFTER_HOVERING),
                     t(key::DESC_OPEN_AFTER_HOVERING),
@@ -537,5 +550,28 @@ mod tests {
         assert_eq!(slider_value(0.26, 0.0, 1000.0, 50.0), 250.0);
         assert_eq!(slider_value(2.0, 4.0, 12.0, 1.0), 12.0);
         assert_eq!(slider_toml(250.0, 50.0), "250");
+    }
+    #[test]
+    fn open_size_sliders_cover_the_default_and_the_supported_limits() {
+        let appearance = pages().into_iter().find(|p| p.id == PageId::Appearance).unwrap();
+        let mut seen = Vec::new();
+        for row in appearance.rows {
+            if let Control::Slider { key, min, max, .. } = row.control {
+                match key {
+                    "expanded_w" => {
+                        assert_eq!((min, max), (OPEN_WIDTH_MIN, OPEN_WIDTH_MAX));
+                        assert!((min..=max).contains(&900.0));
+                        seen.push(key);
+                    }
+                    "expanded_h" => {
+                        assert_eq!((min, max), (OPEN_HEIGHT_MIN, OPEN_HEIGHT_MAX));
+                        assert!((min..=max).contains(&500.0));
+                        seen.push(key);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(seen, ["expanded_w", "expanded_h"]);
     }
 }

@@ -53,6 +53,12 @@ pub enum FollowMode {
     Fixed,
 }
 
+/// Limits for the open island (DIPs). A saved size inside them is kept.
+pub const OPEN_WIDTH_MIN: f32 = 520.0;
+pub const OPEN_WIDTH_MAX: f32 = 1200.0;
+pub const OPEN_HEIGHT_MIN: f32 = 200.0;
+pub const OPEN_HEIGHT_MAX: f32 = 800.0;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
@@ -60,6 +66,8 @@ pub enum Shape {
     /// Flush with the top edge, with curved shoulders (like a laptop notch).
     #[default]
     Hanging,
+    /// Nothing is drawn while closed; the open island uses floating geometry.
+    None,
 }
 
 /// What the closed island shows while nothing is going on.
@@ -132,6 +140,9 @@ pub struct IslandCfg {
     pub collapse_delay_ms: u32,
     /// How long the pointer must rest on the closed island before it opens.
     pub hover_delay_ms: u32,
+    /// Open by resting the pointer on the closed island. Off: wheel, click,
+    /// or the hotkey only.
+    pub open_on_hover: bool,
     pub hide_in_fullscreen: bool,
     /// 上端のピルを表示する。false でも上端ホイールと Ctrl+Alt+S で開ける。
     pub show_pill: bool,
@@ -141,19 +152,42 @@ pub struct IslandCfg {
     pub slim_h: f32,
 }
 
+impl IslandCfg {
+    /// The open size, kept inside the range the settings and renderer support.
+    pub fn expanded_size(&self) -> (f32, f32) {
+        (
+            self.expanded_w.clamp(OPEN_WIDTH_MIN, OPEN_WIDTH_MAX),
+            self.expanded_h.clamp(OPEN_HEIGHT_MIN, OPEN_HEIGHT_MAX),
+        )
+    }
+
+    /// Whether anything is drawn for the closed island. `show_pill = false`
+    /// is the old spelling of `shape = "none"`.
+    pub fn draws_closed_pill(&self) -> bool {
+        self.show_pill && self.shape != Shape::None
+    }
+
+    fn clamp_open_size(&mut self) {
+        let (w, h) = self.expanded_size();
+        self.expanded_w = w;
+        self.expanded_h = h;
+    }
+}
+
 impl Default for IslandCfg {
     fn default() -> Self {
         Self {
             shape: Shape::Hanging,
             collapsed_w: 200.0,
             collapsed_h: 34.0,
-            expanded_w: 560.0,
-            expanded_h: 260.0,
+            expanded_w: 900.0,
+            expanded_h: 500.0,
             radius_collapsed: 17.0,
             radius_expanded: 28.0,
             top_offset: 8.0,
             collapse_delay_ms: 350,
             hover_delay_ms: 250,
+            open_on_hover: false,
             hide_in_fullscreen: true,
             show_pill: true,
             dodge: Dodge::Slim,
@@ -491,6 +525,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         message: e.message().to_string(),
     })?;
     cfg.tabs = normalize_tabs(&cfg.tabs);
+    cfg.island.clamp_open_size();
     cfg.add_builtin_themes();
     cfg.add_later_panels();
     Ok(cfg)
@@ -524,6 +559,52 @@ mod tests {
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
+    }
+
+    #[test]
+    fn open_size_defaults_to_900_by_500_and_saved_sizes_are_kept() {
+        let default = parse("").unwrap().island;
+        assert_eq!((default.expanded_w, default.expanded_h), (900.0, 500.0));
+
+        let saved = parse("[island]\nexpanded_w = 700.0\nexpanded_h = 350.0").unwrap().island;
+        assert_eq!((saved.expanded_w, saved.expanded_h), (700.0, 350.0));
+
+        // A config that never mentioned the open size gets the new defaults.
+        let old = parse("[island]\ncollapsed_w = 220.0").unwrap().island;
+        assert_eq!((old.expanded_w, old.expanded_h), (900.0, 500.0));
+    }
+
+    #[test]
+    fn open_size_is_clamped_to_the_supported_range() {
+        let size = |w: f32, h: f32| {
+            let i = parse(&format!("[island]\nexpanded_w = {w:.1}\nexpanded_h = {h:.1}")).unwrap().island;
+            (i.expanded_w, i.expanded_h)
+        };
+        assert_eq!(size(100.0, 100.0), (OPEN_WIDTH_MIN, OPEN_HEIGHT_MIN));
+        assert_eq!(size(5000.0, 5000.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
+        assert_eq!(size(800.0, 400.0), (800.0, 400.0));
+    }
+
+    #[test]
+    fn open_on_hover_is_off_by_default_and_can_be_turned_on() {
+        assert!(!parse("").unwrap().island.open_on_hover);
+        assert!(parse("[island]\nopen_on_hover = true").unwrap().island.open_on_hover);
+    }
+
+    #[test]
+    fn shape_none_parses_and_hides_the_closed_island() {
+        for shape in ["hanging", "floating", "none"] {
+            assert!(parse(&format!("[island]\nshape = \"{shape}\"")).is_ok(), "{shape}");
+        }
+        let none = parse("[island]\nshape = \"none\"").unwrap().island;
+        assert_eq!(none.shape, Shape::None);
+        assert!(!none.draws_closed_pill());
+        assert!(none.show_pill, "the old key stays independent and parseable");
+
+        let hanging = parse("").unwrap().island;
+        assert!(hanging.draws_closed_pill());
+        let hidden = parse("[island]\nshow_pill = false").unwrap().island;
+        assert!(!hidden.draws_closed_pill());
     }
 
     #[test]

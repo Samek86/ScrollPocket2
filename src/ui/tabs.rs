@@ -20,6 +20,11 @@ fn row(full: RectF, tabs: usize) -> (f32, f32) {
     (full.x + (full.w - n * step) / 2.0, step)
 }
 
+/// The panel area below the tab row.
+pub fn content_area(full: RectF) -> RectF {
+    RectF { x: full.x + 16.0, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 32.0, h: full.h - TAB_ROW_HEIGHT - 18.0 }
+}
+
 
 /// Draws tab icons centred in the top row (the active one bright with a dot
 /// under it) and returns the remaining area.
@@ -38,7 +43,7 @@ pub fn draw_tabs(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelI
         hits.push(HitRegion { rect: r, action: Action::SelectTab(id), drag: false });
         x += step;
     }
-    RectF { x: full.x + 16.0, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 32.0, h: full.h - TAB_ROW_HEIGHT - 18.0 }
+    content_area(full)
 }
 
 #[cfg(test)]
@@ -52,5 +57,14 @@ mod tests {
         let (x, step) = row(full, 14);
         assert!(step > 28.0 && step < TAB_SIZE && x >= 10.0 + SIDE);
         assert_eq!(row(full, 4).1, TAB_SIZE + TAB_GAP);
+    }
+
+    #[test]
+    fn large_islands_give_their_panels_the_extra_room() {
+        for (w, h) in [(900.0, 500.0), (1200.0, 800.0)] {
+            let area = content_area(RectF { x: 0.0, y: 0.0, w, h });
+            assert_eq!((area.x, area.y, area.w, area.h), (16.0, 46.0, w - 32.0, h - 58.0));
+            assert!(area.h >= 442.0);
+        }
     }
 }

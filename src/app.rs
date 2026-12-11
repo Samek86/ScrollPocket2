@@ -534,7 +534,7 @@ impl App {
     }
 
     /// Shows the current popup (growing into popup size if needed) or, when
-    /// none is left, returns to the closed island (or opens it if hovered).
+    /// none is left, returns to the closed island (or opens it on hover).
     fn show_current_popup(&mut self) {
         let now = Self::now_ms();
         let showing = self.popups.current(now).map(PopupKind::size);
@@ -543,7 +543,7 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
             }
             if self.size.is_popup() {
-                if self.cursor_inside() {
+                if self.cfg.current.island.open_on_hover && self.cursor_inside() {
                     self.expand();
                 } else {
                     let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
@@ -584,10 +584,45 @@ impl App {
         rest_size(self.presence, live, self.cfg.current.island.idle)
     }
 
-    /// `show_pill = false` で、いま平常時（閉じた状態）なら true。
+    /// `show_pill = false` or `shape = "none"` while closed.
     fn pill_hidden(&self) -> bool {
-        !self.cfg.current.island.show_pill
+        !self.cfg.current.island.draws_closed_pill()
             && matches!(self.size, SizeClass::Collapsed | SizeClass::Idle | SizeClass::Slim)
+    }
+
+    /// With hovering off, the visible closed pill is a click target. It is
+    /// made clickable with a window region so the rest stays click-through.
+    fn click_opens_pill(&self) -> bool {
+        !self.cfg.current.island.open_on_hover
+            && !self.paused
+            && self.presence != Presence::Hidden
+            && !self.pill_hidden()
+            && matches!(self.size, SizeClass::Collapsed | SizeClass::Idle | SizeClass::Slim)
+    }
+
+    /// Matches mouse input to what is visible: the open island, the clickable
+    /// closed pill, or nothing at all. The closed pill's region also clips
+    /// the window's transparent pixels, so clicks outside it reach the app
+    /// underneath.
+    fn sync_window_input(&mut self) {
+        let open = self.size == SizeClass::Expanded;
+        let click_pill = self.click_opens_pill();
+        overlay::set_click_through(self.hwnd(), !(open || click_pill));
+        let region = if open || self.size.is_popup() {
+            None
+        } else if click_pill {
+            Some(RectI {
+                left: self.target_rect.left - self.window_rect.left,
+                top: self.target_rect.top - self.window_rect.top,
+                right: self.target_rect.right - self.window_rect.left,
+                bottom: self.target_rect.bottom - self.window_rect.top,
+            })
+        } else if self.pill_hidden() {
+            Some(RectI::default())
+        } else {
+            None
+        };
+        overlay::set_input_region(self.hwnd(), region);
     }
 
     /// ピル非表示の設定を合成 visual に反映する。ウィンドウ自体は残し、
@@ -644,12 +679,20 @@ impl App {
         if moved {
             self.move_window(frame)?;
         }
+        let spring = animate && !moved;
         let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
-        self.visual.set_shape(tsize, offset, radius, hang, shoulder, animate && !moved)?;
+        self.visual.set_shape(tsize, offset, radius, hang, shoulder, spring)?;
         self.size = size;
         self.target_rect = target;
         self.update_volume_keys();
         self.sync_visual_visibility();
+        if !spring || self.size == SizeClass::Expanded || self.size.is_popup() {
+            self.sync_window_input();
+        } else {
+            // The shrink is still on screen; its clickable region follows
+            // once the animation has settled.
+            overlay::set_click_through(self.hwnd(), true);
+        }
         Ok(())
     }
 
@@ -671,6 +714,7 @@ impl App {
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
         }
         self.update_bars();
+        self.sync_window_input();
     }
 
     /// Where the island's top-left is in the window (pixels): the window has
@@ -784,7 +828,7 @@ impl App {
         let show = self.size == SizeClass::Collapsed
             && !self.paused
             && self.presence != Presence::Hidden
-            && self.cfg.current.island.show_pill;
+            && self.cfg.current.island.draws_closed_pill();
         let place = match (show, live) {
             (true, Some(l)) => {
                 let (w, h) = island_size_dip(&self.cfg.current.island, SizeClass::Collapsed);
@@ -1122,6 +1166,7 @@ impl App {
         let show = !self.paused && self.presence != Presence::Hidden;
         self.update_volume_keys();
         self.sync_visual_visibility();
+        self.sync_window_input();
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
@@ -1227,12 +1272,13 @@ impl App {
             }
             return;
         }
-        if !pill_hidden && self.dwell.update(inside, now, delay) {
+        let hover_open = self.cfg.current.island.open_on_hover;
+        if hover_open && !pill_hidden && self.dwell.update(inside, now, delay) {
             self.expand();
             return;
         }
-        if pill_hidden {
-            // 隠れている間は滞留状態を残さない。
+        if !hover_open || pill_hidden {
+            // 隠れている間やホバーで開かない設定では滞留状態を残さない。
             let _ = self.dwell.update(false, now, delay);
         }
         if !self.waiting.is_empty() {
@@ -1550,6 +1596,10 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_LBUTTONUP => {
+                if self.click_opens_pill() {
+                    self.expand();
+                    return Some(LRESULT(0));
+                }
                 if self.dragging.is_some() {
                     unsafe {
                         let _ = ReleaseCapture();
