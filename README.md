@@ -59,11 +59,15 @@ Settings. Every tab can be switched on or off there.
 | **Music**: whatever plays on your PC, with a seek bar, volume and, if you like, synced lyrics.<br>![Music](docs/pictures/music.png) | **Search** (Alt+Space): apps, settings and files. With nothing typed, the last 10 things you opened.<br>![Search](docs/pictures/search.png) |
 | **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, holidays and your events. Right-click a day to add one.<br>![Calendar](docs/pictures/calendar.png) |
 | **Memo**: Markdown notes in folders and subfolders, with search, an editor and a preview. Deleting puts them in `.trash`.<br>![Memo](docs/pictures/notes.png) | **File shelf**: drop files on the island, go to another folder or app, and drag them out again.<br>![File shelf](docs/pictures/shelf.png) |
-| **Weather**: the sky now, the next hours and five days, for the places you add.<br>![Weather](docs/pictures/weather.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
+| **Weather**: the sky now, the next hours and five days, for the places you add. Yahoo!天気 is the default, Open-Meteo the fallback, and JMA can be chosen.<br>![Weather](docs/pictures/weather.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
 | **Tools**: drop files on the island to convert them into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
 | **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
 | **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Snippets**: saved text, copied with one click; `{TODAY:yyyy/MM/dd}` fills in the date. It reads the first ScrollPocket's `SnippetSetting.yaml`. |
 | **Timer**: countdowns, presets, a wall-clock alarm (with an optional label) and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | **Favorites**: the first ScrollPocket's `FavoriteData` tabs, folders and links. Search, and click one to open it. |
+
+**Train info**: JR West's Kinki lines and Hankyu, with delays and notices,
+refreshed while the tab is open. A company sign-in page shows the last saved
+information and a button to sign in.
 
 **Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices,
 reminders show in the island for a moment.
@@ -208,7 +212,10 @@ files is sent.
 
 | Service | When | What it gets |
 |---|---|---|
-| Open-Meteo | in the Weather tab, for each place you add | that place |
+| Yahoo!天気 | in the Weather tab, for each place you add (the default) | that place, or its area code when you enter one |
+| Open-Meteo | in the Weather tab, as the fallback for Yahoo or when chosen | that place |
+| Japan Meteorological Agency | in the Weather tab, when chosen | the place's area code |
+| JR西日本, 阪急 | in Train info, while it is open and at each refresh | a request for their public running information |
 | Wallhaven, Picsum, Bing | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted its link in Settings, Calendar | a request for that calendar, by its link |

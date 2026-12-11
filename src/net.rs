@@ -15,12 +15,37 @@ const USER_AGENT: &str = "ScrollPocket2";
 /// Larger answers are refused.
 const MAX_BYTES: u32 = 40 * 1024 * 1024;
 
+/// What a caller knows the answer should look like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expect {
+    Json,
+    /// Text that is only on the real page, not on a sign-in page.
+    Html(&'static [&'static str]),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// Where the request ended (a sign-in page, after a redirect).
+    pub url: String,
+    pub status: u16,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    Offline,
+    Http(u16),
+    Auth { url: String },
+}
+
 pub struct Net(HttpClient);
 
 impl Net {
     pub fn new() -> Result<Net> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
+        // The company proxy, when there is one, is the way out.
+        filter.SetUseProxy(true)?;
         // Windows' own unpacking fails on the weather service's compressed
         // answers (0x80072F8F: decoding failed), so plain ones are asked for.
         filter.SetAutomaticDecompression(false)?;
@@ -37,6 +62,43 @@ impl Net {
     fn get(&self, url: &str) -> Result<Option<HttpResponseMessage>> {
         let resp = self.0.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join()?;
         Ok(resp.IsSuccessStatusCode()?.then_some(resp))
+    }
+
+    /// Fetches `url` and tells a sign-in page (a proxy that needs
+    /// authentication) from the content the caller asked for.
+    pub fn fetch(&self, url: &str, expected_host: &str, expect: Expect) -> std::result::Result<Answer, FetchError> {
+        let resp = self
+            .0
+            .GetAsync(&Uri::CreateUri(&HSTRING::from(url)).map_err(|_| FetchError::Offline)?)
+            .and_then(|op| op.join())
+            .map_err(|_| FetchError::Offline)?;
+        let status = resp.StatusCode().map(|s| s.0 as u16).unwrap_or(0);
+        let request = resp.RequestMessage().ok();
+        let final_url = request
+            .as_ref()
+            .and_then(|r| r.RequestUri().ok())
+            .and_then(|u| u.AbsoluteUri().ok())
+            .map(|u| u.to_string_lossy())
+            .unwrap_or_else(|| url.to_string());
+        let final_host = request
+            .as_ref()
+            .and_then(|r| r.RequestUri().ok())
+            .and_then(|u| u.Host().ok())
+            .map(|h| h.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        let body = resp
+            .Content()
+            .and_then(|c| c.ReadAsStringAsync())
+            .and_then(|op| op.join())
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default();
+        if auth_required(status, &final_host, &body, expected_host, expect) {
+            return Err(FetchError::Auth { url: final_url });
+        }
+        if !(200..300).contains(&status) {
+            return Err(FetchError::Http(status));
+        }
+        Ok(Answer { url: final_url, status, body })
     }
 
     pub fn json(&self, url: &str) -> Result<Option<serde_json::Value>> {
@@ -107,6 +169,63 @@ pub fn spawn(name: &str, job: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// Whether `host` is `expected` or one of its subdomains.
+fn host_matches(host: &str, expected: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let expected = expected.trim_end_matches('.').to_ascii_lowercase();
+    host == expected || host.strip_suffix(&expected).is_some_and(|rest| rest.ends_with('.'))
+}
+
+/// A proxy's sign-in page, a refused request, or content that is not what the
+/// service normally returns. Real pages carry `expect`'s markers, so a word
+/// like "login" in their menus does not make them a sign-in page.
+pub fn auth_required(status: u16, final_host: &str, body: &str, expected_host: &str, expect: Expect) -> bool {
+    if matches!(status, 401 | 403 | 407) {
+        return true;
+    }
+    if !final_host.is_empty() && !host_matches(final_host, expected_host) {
+        return true;
+    }
+    let expected_content = match expect {
+        Expect::Json => {
+            let text = body.trim_start();
+            text.starts_with('{') || text.starts_with('[')
+        }
+        Expect::Html(markers) => markers.is_empty() || markers.iter().any(|m| body.contains(m)),
+    };
+    if expected_content {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    const MARKERS: [&str; 24] = [
+        "netskope",
+        "proxy authentication",
+        "authentication required",
+        "authenticate",
+        "access denied",
+        "request was blocked",
+        "blocked by your administrator",
+        "login.microsoftonline",
+        "adfs/ls",
+        "saml",
+        "single sign-on",
+        "sign in",
+        "signin",
+        "sso",
+        "captive portal",
+        "認証",
+        "認証が必要です",
+        "認証してください",
+        "ログイン",
+        "サインイン",
+        "サインオン",
+        "인증",
+        "로그인",
+        "로그인이 필요",
+    ];
+    MARKERS.iter().any(|m| lower.contains(m))
+}
+
 pub fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -142,5 +261,24 @@ mod tests {
     fn query_values_are_percent_encoded() {
         assert_eq!(url_encode("AC/DC & Me ü"), "AC%2FDC%20%26%20Me%20%C3%BC");
         assert_eq!(url_encode("a-b_c.d~"), "a-b_c.d~");
+    }
+
+    #[test]
+    fn a_proxy_sign_in_page_is_not_taken_for_the_service() {
+        let login = "<html><body>Netskope authentication required. Please sign in.</body></html>";
+        assert!(auth_required(200, "tenant.goskope.com", login, "weather.yahoo.co.jp", Expect::Html(&["yjw_pinpoint"])));
+        assert!(auth_required(401, "weather.yahoo.co.jp", "", "weather.yahoo.co.jp", Expect::Json));
+        assert!(auth_required(200, "login.example.com", "hello", "westjr.co.jp", Expect::Json));
+        // The real page has a login link; it is still the real page.
+        let page = "<html><a href=\"/login\">ログイン</a><div id=\"yjw_pinpoint_today\">x</div></html>";
+        assert!(!auth_required(200, "weather.yahoo.co.jp", page, "weather.yahoo.co.jp", Expect::Html(&["yjw_pinpoint"])));
+        let json = "{\"generationtime_ms\":0.1}";
+        assert!(!auth_required(200, "api.open-meteo.com", json, "open-meteo.com", Expect::Json));
+        // Valid JSON that happens to mention a login is still the service.
+        assert!(!auth_required(200, "api.example.com", "{\"note\":\"login\"}", "example.com", Expect::Json));
+        // Something else that is not a sign-in page is an ordinary failure.
+        assert!(!auth_required(500, "api.example.com", "<h1>error</h1>", "example.com", Expect::Json));
+        assert!(host_matches("weather.yahoo.co.jp", "yahoo.co.jp"));
+        assert!(!host_matches("yahoo.co.jp.evil.example", "yahoo.co.jp"));
     }
 }

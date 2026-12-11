@@ -196,7 +196,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::WEATHER_TITLE => ("天気", "Weather", "날씨"),
         key::WEATHER_ADD_PLACE => ("場所を追加", "Add place", "장소 추가"),
         key::WEATHER_EDIT_PLACE => ("場所を編集", "Edit place", "장소 편집"),
-        key::WEATHER_PLACE_HINT => ("都市名", "Town or city", "도시 이름"),
+        key::WEATHER_PLACE_HINT => (
+            "都市名、Yahoo!天気のURLまたは地域コード",
+            "Town, Yahoo! Weather URL or area code",
+            "도시 이름, Yahoo! 날씨 URL 또는 지역 코드",
+        ),
         key::WEATHER_TYPE_PLACE => (
             "都市名を入力すると天気を表示します",
             "Add a town to see its weather",
@@ -237,6 +241,69 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::WEATHER_SHOWERS => ("にわか雨", "Showers", "소나기"),
         key::WEATHER_SNOW => ("雪", "Snow", "눈"),
         key::WEATHER_THUNDERSTORM => ("雷雨", "Thunderstorm", "뇌우"),
+        key::WEATHER_SOURCE => ("天気情報源", "Weather source", "날씨 정보원"),
+        key::DESC_WEATHER_SOURCE => (
+            "Yahoo!天気を既定にします。失敗したときは Open-Meteo を使います",
+            "Yahoo! Weather is the default; Open-Meteo is used when it fails",
+            "Yahoo! 날씨를 기본으로 하고 실패하면 Open-Meteo를 사용합니다",
+        ),
+        key::WEATHER_SOURCE_YAHOO => ("Yahoo!天気", "Yahoo! Weather", "Yahoo! 날씨"),
+        key::WEATHER_SOURCE_OPENMETEO => ("Open-Meteo", "Open-Meteo", "Open-Meteo"),
+        key::WEATHER_SOURCE_JMA => ("気象庁", "Japan Meteorological Agency", "일본 기상청"),
+        key::WEATHER_CACHED => ("保存した予報", "Saved forecast", "저장된 예보"),
+        key::TAB_TRAIN => ("電車情報", "Train info", "열차 정보"),
+        key::TRAIN_TITLE => ("電車情報", "Train info", "열차 정보"),
+        key::TRAIN_JR => ("JR西日本・近畿", "JR West · Kinki", "JR 서일본 · 긴키"),
+        key::TRAIN_HANKYU => ("阪急", "Hankyu", "한큐"),
+        key::TRAIN_REFRESH => ("更新", "Refresh", "새로 고침"),
+        key::TRAIN_OPEN_PAGE => ("公式ページを開く", "Open official page", "공식 페이지 열기"),
+        key::TRAIN_UPDATED => ("更新", "Updated", "업데이트"),
+        key::TRAIN_NO_DATA => (
+            "運行情報はまだありません",
+            "No service information yet",
+            "아직 운행 정보가 없습니다",
+        ),
+        key::TRAIN_LOADING => ("運行情報を取得しています…", "Fetching service information…", "운행 정보를 가져오는 중…"),
+        key::TRAIN_CACHED => ("保存した情報", "Saved information", "저장된 정보"),
+        key::TRAIN_OFFLINE => (
+            "運行情報を取得できませんでした",
+            "Couldn't fetch service information",
+            "운행 정보를 가져오지 못했습니다",
+        ),
+        key::TRAIN_NORMAL => ("平常運転", "Normal service", "정상 운행"),
+        key::TRAIN_DELAY => ("遅延", "Delays", "지연"),
+        key::TRAIN_SUSPENDED => ("運転見合わせ・運休", "Suspended", "운행 중지"),
+        key::TRAIN_NOTICE => ("お知らせ", "Notice", "안내"),
+        key::TRAIN_SHOW_NORMAL => ("平常の路線も表示", "Show normal lines", "정상 노선도 표시"),
+        key::DESC_TRAIN_SHOW_NORMAL => (
+            "オフのときは遅延やお知らせのある路線だけを表示します",
+            "Off shows only lines with delays or notices",
+            "끄면 지연이나 안내가 있는 노선만 표시합니다",
+        ),
+        key::TRAIN_REFRESH_INTERVAL => (
+            "電車情報の自動更新",
+            "Train auto-refresh",
+            "열차 정보 자동 새로 고침",
+        ),
+        key::DESC_TRAIN_REFRESH_INTERVAL => (
+            "開いている間、選んだ間隔で運行情報を更新します",
+            "Refreshes service information while open at this interval",
+            "열려 있는 동안 선택한 간격으로 운행 정보를 갱신합니다",
+        ),
+        key::TRAIN_REFRESH_5 => ("5分", "5 minutes", "5분"),
+        key::TRAIN_REFRESH_10 => ("10分", "10 minutes", "10분"),
+        key::TRAIN_REFRESH_30 => ("30分", "30 minutes", "30분"),
+        key::AUTH_REQUIRED => (
+            "認証が必要です。サイトを開いてサインインしてください",
+            "Authentication required. Open the site to sign in.",
+            "인증이 필요합니다. 사이트를 열어 로그인하세요.",
+        ),
+        key::AUTH_OPEN_SITE => ("サイトを開く", "Open site", "사이트 열기"),
+        key::AUTH_RETRYING => (
+            "サインイン後に再取得します…",
+            "Will retry after sign-in…",
+            "로그인 후 다시 시도합니다…",
+        ),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
         key::SHELF_DROP_TITLE => (
@@ -940,6 +1007,37 @@ pub mod key {
     pub const WEATHER_SHOWERS: &str = "weather.showers";
     pub const WEATHER_SNOW: &str = "weather.snow";
     pub const WEATHER_THUNDERSTORM: &str = "weather.thunderstorm";
+    pub const WEATHER_SOURCE: &str = "weather.source";
+    pub const DESC_WEATHER_SOURCE: &str = "weather.source.desc";
+    pub const WEATHER_SOURCE_YAHOO: &str = "weather.source.yahoo";
+    pub const WEATHER_SOURCE_OPENMETEO: &str = "weather.source.openmeteo";
+    pub const WEATHER_SOURCE_JMA: &str = "weather.source.jma";
+    pub const WEATHER_CACHED: &str = "weather.cached";
+    pub const TAB_TRAIN: &str = "panel.train";
+    pub const TRAIN_TITLE: &str = "train.title";
+    pub const TRAIN_JR: &str = "train.jr";
+    pub const TRAIN_HANKYU: &str = "train.hankyu";
+    pub const TRAIN_REFRESH: &str = "train.refresh";
+    pub const TRAIN_OPEN_PAGE: &str = "train.open_page";
+    pub const TRAIN_UPDATED: &str = "train.updated";
+    pub const TRAIN_NO_DATA: &str = "train.no_data";
+    pub const TRAIN_LOADING: &str = "train.loading";
+    pub const TRAIN_CACHED: &str = "train.cached";
+    pub const TRAIN_OFFLINE: &str = "train.offline";
+    pub const TRAIN_NORMAL: &str = "train.normal";
+    pub const TRAIN_DELAY: &str = "train.delay";
+    pub const TRAIN_SUSPENDED: &str = "train.suspended";
+    pub const TRAIN_NOTICE: &str = "train.notice";
+    pub const TRAIN_SHOW_NORMAL: &str = "train.show_normal";
+    pub const DESC_TRAIN_SHOW_NORMAL: &str = "train.show_normal.desc";
+    pub const TRAIN_REFRESH_INTERVAL: &str = "train.refresh_interval";
+    pub const DESC_TRAIN_REFRESH_INTERVAL: &str = "train.refresh_interval.desc";
+    pub const TRAIN_REFRESH_5: &str = "train.refresh.5";
+    pub const TRAIN_REFRESH_10: &str = "train.refresh.10";
+    pub const TRAIN_REFRESH_30: &str = "train.refresh.30";
+    pub const AUTH_REQUIRED: &str = "auth.required";
+    pub const AUTH_OPEN_SITE: &str = "auth.open_site";
+    pub const AUTH_RETRYING: &str = "auth.retrying";
     pub const TAB_TOOLS: &str = "panel.tools";
     pub const TAB_SHELF: &str = "panel.shelf";
     pub const SHELF_DROP_TITLE: &str = "shelf.drop_title";
@@ -1406,6 +1504,15 @@ mod tests {
                 key::WEATHER_SHOWERS,
                 key::WEATHER_SNOW,
                 key::WEATHER_THUNDERSTORM,
+                key::WEATHER_SOURCE,
+                key::DESC_WEATHER_SOURCE,
+                key::WEATHER_SOURCE_YAHOO,
+                key::WEATHER_SOURCE_OPENMETEO,
+                key::WEATHER_SOURCE_JMA,
+                key::WEATHER_CACHED,
+                key::AUTH_REQUIRED,
+                key::AUTH_OPEN_SITE,
+                key::AUTH_RETRYING,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

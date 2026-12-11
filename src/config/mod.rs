@@ -9,7 +9,7 @@ pub mod watch;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 pub use crate::i18n::Language;
 pub use crate::storage::{cache_dir, config_path, data_dir};
@@ -258,16 +258,16 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 12] = [
-    "calendar", "notes", "snippet", "todo", "timer", "weather", "tools", "shelf", "taskmgr", "clipboard",
-    "controls", "favorites",
+pub const PANELS: [&str; 13] = [
+    "calendar", "notes", "snippet", "todo", "timer", "weather", "train", "tools", "shelf", "taskmgr",
+    "clipboard", "controls", "favorites",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 6;
+pub const PANELS_VERSION: u32 = 7;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 7] = [
+const LATER_PANELS: [(&str, u32); 8] = [
     ("notes", 1),
     ("shelf", 1),
     ("todo", 2),
@@ -275,6 +275,7 @@ const LATER_PANELS: [(&str, u32); 7] = [
     ("snippet", 4),
     ("favorites", 5),
     ("weather", 6),
+    ("train", 7),
 ];
 
 /// The old Widgets tab is now Weather and the Timer tab. Both are put where
@@ -445,14 +446,38 @@ fn number_or_string<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WeatherSource {
+    /// Yahoo!天気: the default, and the owner's most accurate source.
+    #[default]
+    Yahoo,
+    #[serde(rename = "openmeteo")]
+    OpenMeteo,
+    Jma,
+}
+
+impl WeatherSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            WeatherSource::Yahoo => "yahoo",
+            WeatherSource::OpenMeteo => "openmeteo",
+            WeatherSource::Jma => "jma",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WeatherCfg {
     /// The selected town, as typed; none is asked for while empty.
     pub place: String,
-    /// Saved towns, in the order the arrows walk them.
+    /// Saved towns, in the order the arrows walk them. A town may also be a
+    /// Yahoo!天気 URL or `pref/area/city` code.
     pub places: Vec<String>,
     pub units: TempUnit,
+    /// Where the forecast comes from.
+    pub source: WeatherSource,
     /// Hours between the hourly forecasts: 1 or 3.
     #[serde(deserialize_with = "number_or_string")]
     pub interval: u32,
@@ -460,7 +485,13 @@ pub struct WeatherCfg {
 
 impl Default for WeatherCfg {
     fn default() -> Self {
-        WeatherCfg { place: String::new(), places: Vec::new(), units: TempUnit::Auto, interval: 3 }
+        WeatherCfg {
+            place: String::new(),
+            places: Vec::new(),
+            units: TempUnit::Auto,
+            source: WeatherSource::Yahoo,
+            interval: 3,
+        }
     }
 }
 
@@ -468,6 +499,72 @@ impl WeatherCfg {
     /// The value of `interval` as a settings choice.
     pub fn interval_name(&self) -> &'static str {
         if self.interval == 1 { "1" } else { "3" }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TrainSource {
+    #[default]
+    Jr,
+    Hankyu,
+}
+
+impl TrainSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            TrainSource::Jr => "jr",
+            TrainSource::Hankyu => "hankyu",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TrainCfg {
+    /// Which operator the tab shows.
+    pub source: TrainSource,
+    /// Minutes between automatic refreshes: 5, 10 or 30.
+    #[serde(deserialize_with = "number_or_string")]
+    pub refresh_minutes: u32,
+    /// Show lines that run normally too.
+    pub show_normal: bool,
+    /// Only these line names, when not empty.
+    pub lines: Vec<String>,
+    /// The file has a `[train]` table. The first generation's settings are
+    /// only used while it does not.
+    #[serde(skip)]
+    pub present: bool,
+}
+
+impl Default for TrainCfg {
+    fn default() -> Self {
+        TrainCfg {
+            source: TrainSource::Jr,
+            refresh_minutes: 10,
+            show_normal: true,
+            lines: Vec::new(),
+            present: false,
+        }
+    }
+}
+
+impl PartialEq for TrainCfg {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.refresh_minutes == other.refresh_minutes
+            && self.show_normal == other.show_normal
+            && self.lines == other.lines
+    }
+}
+
+impl TrainCfg {
+    pub fn refresh_name(&self) -> &'static str {
+        match self.refresh_minutes {
+            5 => "5",
+            30 => "30",
+            _ => "10",
+        }
     }
 }
 
@@ -521,6 +618,7 @@ pub struct Config {
     pub clipboard: ClipboardCfg,
     pub taskmgr: TaskMgrCfg,
     pub weather: WeatherCfg,
+    pub train: TrainCfg,
     /// The old `[widgets]` table. Read once, so its place and units move
     /// to `[weather]`; then ignored.
     #[serde(default, rename = "widgets")]
@@ -550,6 +648,7 @@ impl Default for Config {
             clipboard: ClipboardCfg::default(),
             taskmgr: TaskMgrCfg::default(),
             weather: WeatherCfg::default(),
+            train: TrainCfg::default(),
             legacy_widgets: None,
             preview: PreviewCfg::default(),
             removed_screenshots: RemovedSection,
@@ -615,6 +714,7 @@ impl fmt::Display for ConfigError {
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     // `[weather]` wins over the old `[widgets]` table as soon as it exists.
     let has_weather_table = text.lines().any(|l| l.trim_start().starts_with("[weather]"));
+    let has_train_table = text.lines().any(|l| l.trim() == "[train]");
     let mut cfg: Config = toml::from_str(text).map_err(|e| ConfigError {
         line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1),
         message: e.message().to_string(),
@@ -630,6 +730,10 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if cfg.weather.interval != 1 {
         cfg.weather.interval = 3;
     }
+    if !matches!(cfg.train.refresh_minutes, 5 | 10 | 30) {
+        cfg.train.refresh_minutes = 10;
+    }
+    cfg.train.present = has_train_table;
     cfg.panels = without_widgets(&cfg.panels);
     cfg.tabs = normalize_tabs(&cfg.tabs);
     cfg.island.clamp_open_size();
@@ -753,31 +857,50 @@ mod tests {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"),
-            ["controls", "favorites", "calendar", "notes", "snippet", "todo", "timer", "weather", "shelf", "clipboard"]
+            ["controls", "favorites", "calendar", "notes", "snippet", "todo", "timer", "weather", "train", "shelf", "clipboard"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]"),
-            ["calendar", "notes", "snippet", "todo", "timer", "weather", "tools", "shelf", "favorites"]
+            ["calendar", "notes", "snippet", "todo", "timer", "weather", "train", "tools", "shelf", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"),
-            ["calendar", "snippet", "todo", "timer", "weather", "tools", "favorites"]
+            ["calendar", "snippet", "todo", "timer", "weather", "train", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"),
-            ["calendar", "snippet", "timer", "weather", "tools", "favorites"]
+            ["calendar", "snippet", "timer", "weather", "train", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 3"),
-            ["calendar", "snippet", "weather", "tools", "favorites"]
+            ["calendar", "snippet", "weather", "train", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 4"),
-            ["calendar", "weather", "tools", "favorites"]
+            ["calendar", "weather", "train", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 5"),
-            ["calendar", "weather", "tools"]
+            ["calendar", "weather", "train", "tools"]
+        );
+    }
+
+    #[test]
+    fn the_train_tab_joins_an_older_panel_list_once() {
+        assert!(PANELS.contains(&"train"));
+        assert!(PANELS_VERSION >= 7);
+        let panels = |text: &str| parse(text).unwrap().panels;
+        assert_eq!(
+            panels("panels = [\"weather\", \"tools\"]\npanels_version = 6"),
+            ["weather", "train", "tools"]
+        );
+        assert_eq!(
+            panels("panels = [\"weather\", \"train\", \"tools\"]\npanels_version = 6"),
+            ["weather", "train", "tools"]
+        );
+        assert_eq!(
+            panels("panels = [\"weather\", \"tools\"]\npanels_version = 7"),
+            ["weather", "tools"]
         );
     }
 
@@ -796,7 +919,7 @@ mod tests {
         assert_eq!(tabs("tabs = [\"widgets\"]"), ["weather", "timer"]);
         assert_eq!(
             parse("panels = [\"calendar\", \"widgets\"]\npanels_version = 6").unwrap().panels,
-            ["calendar", "weather", "timer"]
+            ["calendar", "weather", "train", "timer"]
         );
         // The old table's place and units move to the Weather tab.
         let c = parse("[widgets]\nplace = \"Lisbon\"\nunits = \"celsius\"").unwrap();
@@ -805,6 +928,22 @@ mod tests {
         // Once [weather] exists it wins.
         let c = parse("[widgets]\nplace = \"Lisbon\"\n[weather]\nplace = \"Porto\"").unwrap();
         assert_eq!(c.weather.place, "Porto");
+    }
+
+    #[test]
+    fn weather_defaults_to_yahoo_and_train_has_its_own_settings() {
+        let c = parse("").unwrap();
+        assert_eq!(c.weather.source, WeatherSource::Yahoo);
+        assert_eq!(c.train.source, TrainSource::Jr);
+        assert_eq!(c.train.refresh_minutes, 10);
+        assert!(c.train.show_normal);
+        assert_eq!(parse("[weather]\nsource = \"openmeteo\"").unwrap().weather.source, WeatherSource::OpenMeteo);
+        assert_eq!(parse("[weather]\nsource = \"jma\"").unwrap().weather.source, WeatherSource::Jma);
+        assert_eq!(parse("[train]\nsource = \"hankyu\"\nrefresh_minutes = \"30\"").unwrap().train.source, TrainSource::Hankyu);
+        assert_eq!(parse("[train]\nrefresh_minutes = \"30\"").unwrap().train.refresh_minutes, 30);
+        assert_eq!(parse("[train]\nrefresh_minutes = 7").unwrap().train.refresh_minutes, 10);
+        assert!(!parse("").unwrap().train.present);
+        assert!(parse("[train]\nshow_normal = false").unwrap().train.present);
     }
 
     #[test]

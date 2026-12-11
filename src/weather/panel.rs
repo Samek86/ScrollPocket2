@@ -10,7 +10,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VIRTUAL_KEY};
 
 use super::{DayAhead, HourAhead, Report, Trouble, degrees, degrees_unit, fahrenheit};
-use crate::config::{Rgba, TempUnit, Theme};
+use crate::config::{Rgba, TempUnit, Theme, WeatherSource};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -55,6 +55,8 @@ pub enum WeatherAction {
     Refresh,
     SetInterval(u32),
     ScrollHours(i32),
+    /// The proxy's sign-in page, then a retry.
+    OpenAuth,
 }
 
 pub struct WeatherPanel {
@@ -72,6 +74,10 @@ pub struct WeatherPanel {
     hour_max_scroll: f32,
     hour_row: RectF,
     over_hours: bool,
+    source: WeatherSource,
+    open: bool,
+    /// When to try again after the sign-in page was opened.
+    retry_at: Option<u64>,
 }
 
 impl Default for WeatherPanel {
@@ -91,12 +97,24 @@ impl Default for WeatherPanel {
             hour_max_scroll: 0.0,
             hour_row: RectF::default(),
             over_hours: false,
+            source: WeatherSource::Yahoo,
+            open: false,
+            retry_at: None,
         }
     }
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
     Rgba(c.0, c.1, c.2, a)
+}
+
+fn open_url(url: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, w};
+    unsafe {
+        ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+    }
 }
 
 fn style(size: f32, weight: u16, color: Rgba) -> TextStyle {
@@ -138,6 +156,13 @@ impl WeatherPanel {
     /// Follows the settings; another list of places may change the selection.
     fn follow(&mut self, ctx: &Ctx) {
         let w = &ctx.cfg.weather;
+        if self.source != w.source {
+            self.reports.clear();
+            self.troubles.clear();
+            self.asked.clear();
+            self.waiting = None;
+        }
+        self.source = w.source;
         self.units = w.units;
         self.interval = if w.interval == 1 { 1 } else { 3 };
         self.places = w.places.clone();
@@ -161,7 +186,7 @@ impl WeatherPanel {
         }
         self.asked.insert(place.clone(), now_ms());
         self.waiting = Some(place.clone());
-        super::fetch(place, ctx.tx.clone());
+        super::fetch(place, self.source, ctx.tx.clone());
     }
 
     fn stop_editing(&mut self) {
@@ -349,6 +374,7 @@ impl WeatherPanel {
             match self.troubles.get(place) {
                 Some(Trouble::NoSuchPlace) => i18n::text(key::WEATHER_NO_PLACE),
                 Some(Trouble::Offline) => i18n::text(key::WEATHER_OFFLINE),
+                Some(Trouble::AuthRequired) => i18n::text(key::AUTH_REQUIRED),
                 None => i18n::text(key::WEATHER_TYPE_PLACE),
             }
         };
@@ -382,7 +408,7 @@ impl WeatherPanel {
         );
         let words = format!(
             "{}, {} {}",
-            i18n::text(w.words),
+            i18n::text(&w.words),
             i18n::text(key::WEATHER_FEELS),
             degrees(w.feels, f)
         );
@@ -585,6 +611,28 @@ impl WeatherPanel {
         }
     }
 
+    fn draw_auth_banner(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        p.round_rect(r, 8.0, faint(theme.accent, 0x30));
+        p.text(
+            i18n::text(key::AUTH_REQUIRED),
+            RectF { x: r.x + 10.0, w: (r.w - 128.0).max(0.0), ..r },
+            &TextStyle { size: 11.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
+        );
+        let button = RectF { x: r.x + r.w - 116.0, y: r.y + 3.0, w: 108.0, h: (r.h - 6.0).max(0.0) };
+        p.round_rect(button, button.h / 2.0, faint(theme.accent, 0x50));
+        p.text(
+            i18n::text(key::AUTH_OPEN_SITE),
+            button,
+            &TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() },
+        );
+        hits.push(HitRegion {
+            rect: button,
+            action: Action::Weather(WeatherAction::OpenAuth),
+            drag: false,
+        });
+    }
+
     fn draw_report(&mut self, p: &mut Painter, r: RectF, report: &Report, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut y = r.y;
@@ -609,11 +657,20 @@ impl WeatherPanel {
         if daily_h >= 70.0 {
             self.draw_daily(p, RectF { y, h: daily_h, ..r }, report);
         }
-        let updated = format!(
-            "Open-Meteo · {} {}",
+        let source = match report.source {
+            WeatherSource::Yahoo => i18n::text(key::WEATHER_SOURCE_YAHOO),
+            WeatherSource::OpenMeteo => i18n::text(key::WEATHER_SOURCE_OPENMETEO),
+            WeatherSource::Jma => i18n::text(key::WEATHER_SOURCE_JMA),
+        };
+        let mut updated = format!(
+            "{} · {} {}",
+            source,
             i18n::text(key::WEATHER_UPDATED),
             report.updated
         );
+        if report.cached {
+            updated.push_str(&format!(" · {}", i18n::text(key::WEATHER_CACHED)));
+        }
         p.text(
             &updated,
             RectF { y: r.y + r.h - footer_h, h: footer_h, ..r },
@@ -628,11 +685,13 @@ impl Panel for WeatherPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
         self.follow(ctx);
         self.ask(ctx);
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
         self.stop_editing();
     }
 
@@ -652,8 +711,26 @@ impl Panel for WeatherPanel {
         }
         let Some(place) = self.current().map(str::to_string) else { return };
         match self.reports.get(&place).cloned() {
-            Some(report) => self.draw_report(p, body, &report, hits),
-            None => self.draw_status(p, body, &place, hits),
+            Some(report) => {
+                let mut body = body;
+                if report.auth_required {
+                    let banner = RectF { h: 28.0, ..body };
+                    self.draw_auth_banner(p, banner, hits);
+                    body.y += 34.0;
+                    body.h = (body.h - 34.0).max(0.0);
+                }
+                self.draw_report(p, body, &report, hits);
+            }
+            None => {
+                if self.troubles.get(&place) == Some(&Trouble::AuthRequired) {
+                    let banner = RectF { h: 28.0, ..body };
+                    self.draw_auth_banner(p, banner, hits);
+                    let rest = RectF { y: body.y + 34.0, h: (body.h - 34.0).max(0.0), ..body };
+                    self.draw_status(p, rest, &place, hits);
+                } else {
+                    self.draw_status(p, body, &place, hits)
+                }
+            }
         }
     }
 
@@ -697,6 +774,16 @@ impl Panel for WeatherPanel {
                 self.hour_scroll = (self.hour_scroll + direction as f32 * (CARD_W + CARD_GAP) * 3.0)
                     .clamp(0.0, self.hour_max_scroll);
             }
+            WeatherAction::OpenAuth => {
+                let place = self.current().unwrap_or_default().to_string();
+                let url = self
+                    .report()
+                    .filter(|r| !r.auth_url.is_empty())
+                    .map(|r| r.auth_url.clone())
+                    .unwrap_or_else(|| super::auth_url_for(self.source, &place));
+                open_url(&url);
+                self.retry_at = Some(now_ms() + 5_000);
+            }
         }
         true
     }
@@ -718,6 +805,20 @@ impl Panel for WeatherPanel {
                 }
                 self.current() == Some(place.as_str())
             }
+            AppEvent::TimerTick => {
+                let Some(at) = self.retry_at else {
+                    return false;
+                };
+                if now_ms() < at {
+                    return false;
+                }
+                self.retry_at = None;
+                if let Some(place) = self.current().map(str::to_string) {
+                    self.asked.remove(&place);
+                    self.ask(ctx);
+                }
+                true
+            }
             AppEvent::ConfigChanged => {
                 self.follow(ctx);
                 self.ask(ctx);
@@ -725,6 +826,10 @@ impl Panel for WeatherPanel {
             }
             _ => false,
         }
+    }
+
+    fn background_tick_ms(&self) -> Option<u32> {
+        (self.open && self.retry_at.is_some()).then_some(1_000)
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
@@ -814,7 +919,7 @@ mod tests {
             now: 17.0,
             feels: 16.0,
             sky: super::super::sky::Sky::Partly,
-            words: key::WEATHER_PARTLY_CLOUDY,
+            words: key::WEATHER_PARTLY_CLOUDY.to_string(),
             is_day: true,
             hours: (0..24).map(|h| hour(h, super::super::sky::Sky::Partly, 17.0 - h as f32 / 3.0)).collect(),
             days: vec![
@@ -825,6 +930,10 @@ mod tests {
                 day(11, super::super::sky::Sky::Clear, 20.0, 10.0),
             ],
             updated: "12:00".into(),
+            source: WeatherSource::OpenMeteo,
+            cached: false,
+            auth_required: false,
+            auth_url: String::new(),
         };
         let mut panel = WeatherPanel::new();
         panel.places = vec!["Lisbon".into()];

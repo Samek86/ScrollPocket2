@@ -1,0 +1,50 @@
+{
+  "createdAt": "2026-12-11T22:42:11.090262879+09:00",
+  "masterData": {
+    "areas": [
+      {
+        "id": 2,
+        "name": "近畿エリア",
+        "places": [
+          {"id": 1, "name": "京阪神地区", "lines": [{"id": 3, "name": "ＪＲ京都線"}]},
+          {"id": 4, "name": "北近畿地区", "lines": [{"id": 38, "name": "山陰線"}]}
+        ]
+      }
+    ]
+  },
+  "areaTrafficInfos": [
+    {
+      "id": 2,
+      "dailyData": [
+        {
+          "date": "2026-12-11",
+          "placeTrafficInfos": [
+            {"id": 1, "conventionalLineTrafficInfos": [], "noEffectLineTrafficInfos": []},
+            {
+              "id": 4,
+              "conventionalLineTrafficInfos": [
+                {
+                  "id": 38,
+                  "lineName": "山陰線",
+                  "iconType": "0003",
+                  "conditionName": "一部列車遅延",
+                  "conventionalLineTrafficInfoDetails": [
+                    {
+                      "conditionName": "一部列車遅延",
+                      "cause": "動物と接触",
+                      "sections": [{"conditionName": "一部列車遅延", "startStation": "園部", "endStation": "福知山"}],
+                      "versionDetail": [
+                        {"id": 1, "title": "【山陰線】動物と接触による列車の遅れ", "updatedAt": "2026-12-11T22:35:00+09:00"}
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "noEffectLineTrafficInfos": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -35,7 +35,10 @@ ordinary files.
 
 | Service | When | What it gets |
 |---|---|---|
-| [Open-Meteo](https://open-meteo.com) | in the Weather tab, for each place you add | that place |
+| [Yahoo!天気](https://weather.yahoo.co.jp) | in the Weather tab, for each place you add (the default) | that place, or its area code when you enter one |
+| [Open-Meteo](https://open-meteo.com) | in the Weather tab, as the fallback for Yahoo or when chosen | that place |
+| [Japan Meteorological Agency](https://www.jma.go.jp) | in the Weather tab, when chosen | the place's area code |
+| [JR西日本](https://trafficinfo.westjr.co.jp), [阪急](https://www.hankyu.co.jp) | in Train info, while it is open and at each refresh | a request for their public running information |
 | [Wallhaven](https://wallhaven.cc), [Picsum](https://picsum.photos), [Bing](https://www.bing.com) | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | [LRCLIB](https://lrclib.net) | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted a calendar's link in Settings | a request for that calendar, by its link |

@@ -16,6 +16,7 @@ pub enum Action {
     Todo(crate::todo::panel::TodoAction),
     Timer(crate::timer::panel::TimerAction),
     Weather(crate::weather::panel::WeatherAction),
+    Train(crate::train::panel::TrainAction),
     Tool(crate::tools::panel::ToolAction),
     Shelf(crate::shelf::panel::ShelfAction),
     Fav(crate::favorites::panel::FavAction),

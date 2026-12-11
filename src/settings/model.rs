@@ -336,6 +336,45 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         },
                     ),
                     row(
+                        t(key::WEATHER_SOURCE),
+                        t(key::DESC_WEATHER_SOURCE),
+                        Control::Choice {
+                            table: "weather",
+                            key: "source",
+                            options: localized_options(
+                                language,
+                                &[
+                                    ("yahoo", key::WEATHER_SOURCE_YAHOO),
+                                    ("openmeteo", key::WEATHER_SOURCE_OPENMETEO),
+                                    ("jma", key::WEATHER_SOURCE_JMA),
+                                ],
+                            ),
+                            get: |c| c.weather.source.name(),
+                        },
+                    ),
+                    row(
+                        t(key::TRAIN_REFRESH_INTERVAL),
+                        t(key::DESC_TRAIN_REFRESH_INTERVAL),
+                        Control::Choice {
+                            table: "train",
+                            key: "refresh_minutes",
+                            options: localized_options(
+                                language,
+                                &[
+                                    ("5", key::TRAIN_REFRESH_5),
+                                    ("10", key::TRAIN_REFRESH_10),
+                                    ("30", key::TRAIN_REFRESH_30),
+                                ],
+                            ),
+                            get: |c| c.train.refresh_name(),
+                        },
+                    ),
+                    row(
+                        t(key::TRAIN_SHOW_NORMAL),
+                        t(key::DESC_TRAIN_SHOW_NORMAL),
+                        toggle("train", "show_normal", |c| c.train.show_normal),
+                    ),
+                    row(
                         t(key::TASK_MANAGER_ROWS),
                         t(key::DESC_TASK_MANAGER_ROWS),
                         slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32),
@@ -531,7 +570,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["clipboard", "calendar", "notes", "snippet", "todo", "timer", "weather", "tools", "shelf", "taskmgr", "controls", "favorites"]
+            ["clipboard", "calendar", "notes", "snippet", "todo", "timer", "weather", "train", "tools", "shelf", "taskmgr", "controls", "favorites"]
         );
         assert_eq!(tabs.rows[0].label, "クリップボード");
     }

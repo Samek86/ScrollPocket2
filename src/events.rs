@@ -45,6 +45,11 @@ pub enum AppEvent {
     AudioDeviceChanged,
     /// The weather at `place` (as the user typed it), or why there is none.
     Weather { place: String, answer: Result<crate::weather::Report, crate::weather::Trouble> },
+    /// One operator's train running information.
+    Train {
+        source: crate::config::TrainSource,
+        answer: Result<crate::train::TrainReport, crate::train::TrainTrouble>,
+    },
     /// The app's background tick for panels with something running.
     TimerTick,
     /// A reminder's time has come.

@@ -1,5 +1,6 @@
 //! Small weather pictures, drawn from shapes so they stay sharp at any size.
 
+use serde::{Deserialize, Serialize};
 use windows::Foundation::Numerics::Vector2;
 
 use crate::config::Rgba;
@@ -14,7 +15,7 @@ const DROP: Rgba = Rgba(0x5A, 0xB2, 0xFF, 0xFF);
 const FLAKE: Rgba = Rgba(0xBF, 0xE3, 0xFF, 0xFF);
 const RAYS: usize = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sky {
     Clear,
     Partly,

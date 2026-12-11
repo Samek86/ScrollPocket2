@@ -19,6 +19,7 @@ pub enum PanelId {
     Todo,
     Timer,
     Weather,
+    Train,
     Tools,
     Shelf,
     TaskMgr,
@@ -28,13 +29,14 @@ pub enum PanelId {
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 12] = [
+pub const ALL: [PanelId; 13] = [
     PanelId::Calendar,
     PanelId::Notes,
     PanelId::Snippet,
     PanelId::Todo,
     PanelId::Timer,
     PanelId::Weather,
+    PanelId::Train,
     PanelId::Tools,
     PanelId::Shelf,
     PanelId::TaskMgr,
@@ -72,6 +74,7 @@ impl PanelId {
             PanelId::Todo => "todo",
             PanelId::Timer => "timer",
             PanelId::Weather => "weather",
+            PanelId::Train => "train",
             PanelId::Tools => "tools",
             PanelId::Shelf => "shelf",
             PanelId::TaskMgr => "taskmgr",
@@ -89,6 +92,7 @@ impl PanelId {
             "todo" => Some(PanelId::Todo),
             "timer" => Some(PanelId::Timer),
             "weather" => Some(PanelId::Weather),
+            "train" | "traininfo" => Some(PanelId::Train),
             "tools" => Some(PanelId::Tools),
             "shelf" => Some(PanelId::Shelf),
             "taskmgr" => Some(PanelId::TaskMgr),
@@ -113,6 +117,7 @@ impl PanelId {
             PanelId::Todo => key::TAB_TODO,
             PanelId::Timer => key::TAB_TIMER,
             PanelId::Weather => key::TAB_WEATHER,
+            PanelId::Train => key::TAB_TRAIN,
             PanelId::Tools => key::TAB_TOOLS,
             PanelId::Shelf => key::TAB_SHELF,
             PanelId::TaskMgr => key::TAB_TASKMGR,
@@ -137,6 +142,7 @@ impl PanelId {
             PanelId::Todo => '\u{E73A}',
             PanelId::Timer => '\u{E916}',
             PanelId::Weather => '\u{E706}',
+            PanelId::Train => '\u{E7C0}',
             PanelId::Tools => '\u{E90F}',
             PanelId::Shelf => '\u{E7B8}',
             PanelId::TaskMgr => '\u{E9D9}',

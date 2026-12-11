@@ -1,6 +1,8 @@
 //! Date sums for the calendar (Gregorian, pure), and the names and first
 //! weekday of the user's own Windows region.
 
+use serde::{Deserialize, Serialize};
+
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::{
     DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx,
@@ -86,7 +88,7 @@ pub const CELLS: usize = 42;
 /// Windows' date functions know the years 1601..=30827; far fewer will do.
 const YEARS: std::ops::RangeInclusive<i32> = 1700..=2500;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Day {
     pub year: i32,
     /// 1..=12
