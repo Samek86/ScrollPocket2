@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: |
           cargo test --release 2>&1 | Tee-Object test.log
-          if ($LASTEXITCODE -ne 0) { Get-Content test.log -Tail 80; exit 1 }
+          if ($LASTEXITCODE -ne 0) { Select-String -Path test.log -Pattern 'FAILED|panicked|error\[|failures:' -Context 0,3 | ForEach-Object { Write-Host "::error::$($_.Line)" }; exit 1 }
 
       - name: テストログを保存
         if: always()
