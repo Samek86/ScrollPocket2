@@ -1146,6 +1146,7 @@ impl App {
                 self.push_popup(PopupKind::Bluetooth { name, battery });
             }
             AppEvent::Weather { .. }
+            | AppEvent::WeatherPlaces { .. }
             | AppEvent::Train { .. }
             | AppEvent::TimerTick
             | AppEvent::ReminderDue

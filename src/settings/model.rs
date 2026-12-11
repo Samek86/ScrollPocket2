@@ -387,9 +387,13 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                             key: "sort",
                             options: localized_options(
                                 language,
-                                &[("cpu", key::OPT_CPU), ("memory", key::OPT_MEMORY)],
+                                &[("cpu", key::OPT_CPU), ("memory", key::OPT_MEMORY), ("name", key::TASK_NAME)],
                             ),
-                            get: |c| if c.taskmgr.sort == SortBy::Memory { "memory" } else { "cpu" },
+                            get: |c| match c.taskmgr.sort {
+                                SortBy::Memory => "memory",
+                                SortBy::Name => "name",
+                                SortBy::Cpu => "cpu",
+                            },
                         },
                     ),
                 ])

@@ -20,9 +20,11 @@ pub struct ProcRaw {
 
 #[derive(Clone, Debug)]
 pub struct AppRow {
-    /// Lowercase image name; the grouping key.
+    /// Apps: the lowercase image name. Processes: `image#pid`.
     pub key: String,
     pub display: String,
+    /// Lowercase text the search box matches (display and image name).
+    pub search: String,
     pub exe_path: Option<String>,
     pub procs: Vec<ProcId>,
     /// 0..100, share of the whole machine.
@@ -31,6 +33,24 @@ pub struct AppRow {
     pub protected: bool,
     /// At least one process runs elevated (we can't end it without admin).
     pub admin: bool,
+    /// Set for a single-process row.
+    pub pid: Option<u32>,
+}
+
+/// Lowercase text used by the search box.
+pub fn search_text(display: &str, key: &str) -> String {
+    format!("{} {}", display.to_lowercase(), key)
+}
+
+/// Whether a row matches an already-lowercase query.
+pub fn matches(row: &AppRow, query_lower: &str) -> bool {
+    query_lower.is_empty() || row.search.contains(query_lower)
+}
+
+/// Rows matching `query`, in their current order.
+pub fn filter_rows<'a>(rows: &'a [AppRow], query: &str) -> Vec<&'a AppRow> {
+    let q = query.trim().to_lowercase();
+    rows.iter().filter(|r| matches(r, &q)).collect()
 }
 
 /// Share of the whole machine (0..100) a process used between two samples.
@@ -54,6 +74,7 @@ pub fn group(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, c
         let protected = is_protected(&key) || p.id.pid == 0 || p.id.pid == 4;
         let row = by_key.entry(key.clone()).or_insert_with(|| AppRow {
             display: display_fallback(&p.image),
+            search: search_text(&display_fallback(&p.image), &key),
             key,
             exe_path: None,
             procs: Vec::new(),
@@ -61,6 +82,7 @@ pub fn group(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, c
             mem: 0,
             protected: false,
             admin: false,
+            pid: None,
         });
         row.procs.push(p.id);
         row.cpu = (row.cpu + cpu).min(100.0);
@@ -68,6 +90,31 @@ pub fn group(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, c
         row.protected |= protected;
     }
     by_key.into_values().collect()
+}
+
+/// One row per process, for the process list.
+pub fn process_rows(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, cpus: u32) -> Vec<AppRow> {
+    cur.iter()
+        .map(|p| {
+            let image = p.image.to_lowercase();
+            let cpu = prev
+                .get(&p.id)
+                .map_or(0.0, |&before| cpu_percent(before, p.cpu_100ns, elapsed_100ns, cpus));
+            let display = display_fallback(&p.image);
+            AppRow {
+                key: format!("{image}#{}", p.id.pid),
+                search: search_text(&display, &image),
+                display,
+                exe_path: None,
+                procs: vec![p.id],
+                cpu,
+                mem: p.private_ws,
+                protected: is_protected(&image) || p.id.pid == 0 || p.id.pid == 4,
+                admin: false,
+                pid: Some(p.id.pid),
+            }
+        })
+        .collect()
 }
 
 /// The image name without a trailing `.exe`, used until a FileDescription is known.
@@ -79,14 +126,20 @@ pub fn display_fallback(image: &str) -> String {
     }
 }
 
+pub fn sort_rows(rows: &mut [AppRow], sort: SortBy) {
+    match sort {
+        SortBy::Cpu => rows.sort_by(|a, b| {
+            b.cpu.total_cmp(&a.cpu).then(b.mem.cmp(&a.mem)).then_with(|| a.key.cmp(&b.key))
+        }),
+        SortBy::Memory => rows.sort_by(|a, b| {
+            b.mem.cmp(&a.mem).then(b.cpu.total_cmp(&a.cpu)).then_with(|| a.key.cmp(&b.key))
+        }),
+        SortBy::Name => rows.sort_by_cached_key(|r| (r.display.to_lowercase(), r.key.clone())),
+    }
+}
+
 pub fn top_n(mut rows: Vec<AppRow>, sort: SortBy, n: usize) -> Vec<AppRow> {
-    rows.sort_by(|a, b| {
-        let primary = match sort {
-            SortBy::Cpu => b.cpu.total_cmp(&a.cpu),
-            SortBy::Memory => std::cmp::Ordering::Equal,
-        };
-        primary.then(b.mem.cmp(&a.mem)).then_with(|| a.key.cmp(&b.key))
-    });
+    sort_rows(&mut rows, sort);
     rows.truncate(n);
     rows
 }
@@ -188,13 +241,37 @@ mod tests {
         AppRow {
             key: key.into(),
             display: key.into(),
+            search: key.into(),
             exe_path: None,
             procs: vec![],
             cpu,
             mem,
             protected: false,
             admin: false,
+            pid: None,
         }
+    }
+
+    #[test]
+    fn name_sort_is_alphabetical_and_case_insensitive() {
+        let mut rows = vec![row("beta", 1.0, 1), row("Alpha", 1.0, 1), row("gamma", 1.0, 1)];
+        sort_rows(&mut rows, SortBy::Name);
+        let order: Vec<_> = rows.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(order, ["Alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn filtering_matches_display_and_image_without_case() {
+        let mut a = row("chrome.exe", 1.0, 1);
+        a.display = "Google Chrome".into();
+        a.search = search_text(&a.display, &a.key);
+        let b = row("notepad.exe", 1.0, 1);
+        let rows = vec![a, b];
+        let found: Vec<_> = filter_rows(&rows, "CHROME").iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(found, ["chrome.exe"]);
+        let found: Vec<_> = filter_rows(&rows, "note").iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(found, ["notepad.exe"]);
+        assert_eq!(filter_rows(&rows, "  ").len(), 2);
     }
 
     #[test]

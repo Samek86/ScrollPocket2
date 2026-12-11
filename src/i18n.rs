@@ -406,6 +406,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::WEATHER_SOURCE_OPENMETEO => ("Open-Meteo", "Open-Meteo", "Open-Meteo"),
         key::WEATHER_SOURCE_JMA => ("気象庁", "Japan Meteorological Agency", "일본 기상청"),
         key::WEATHER_CACHED => ("保存した予報", "Saved forecast", "저장된 예보"),
+        key::WEATHER_SEARCHING => (
+            "場所を検索しています…",
+            "Searching places…",
+            "장소를 검색하는 중…",
+        ),
+        key::WEATHER_USE_TYPED => (
+            "入力した名前をそのまま使う",
+            "Use the typed name",
+            "입력한 이름 그대로 사용",
+        ),
         key::TAB_TRAIN => ("電車情報", "Train info", "열차 정보"),
         key::TRAIN_TITLE => ("電車情報", "Train info", "열차 정보"),
         key::TRAIN_JR => ("JR西日本・近畿", "JR West · Kinki", "JR 서일본 · 긴키"),
@@ -960,6 +970,31 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::OPT_CPU => ("CPU", "CPU", "CPU"),
         key::OPT_MEMORY => ("メモリ", "Memory", "메모리"),
+        key::TASK_SEARCH => ("検索…", "Search…", "검색…"),
+        key::TASK_APPS => ("アプリ", "Apps", "앱"),
+        key::TASK_PROCESSES => ("プロセス", "Processes", "프로세스"),
+        key::TASK_STARTUP => ("スタートアップ", "Startup", "시작 프로그램"),
+        key::TASK_NAME => ("名前", "Name", "이름"),
+        key::TASK_ADMIN => ("管理者", "admin", "관리자"),
+        key::TASK_ON => ("オン", "On", "켜짐"),
+        key::TASK_OFF => ("オフ", "Off", "꺼짐"),
+        key::TASK_SOURCE_USER => ("ユーザー", "User", "사용자"),
+        key::TASK_SOURCE_ALL_USERS => ("全ユーザー", "All users", "모든 사용자"),
+        key::TASK_SOURCE_FOLDER => (
+            "スタートアップフォルダー",
+            "Startup folder",
+            "시작 폴더",
+        ),
+        key::TASK_NO_STARTUP => (
+            "スタートアップアプリはありません",
+            "No startup apps",
+            "시작 프로그램이 없습니다",
+        ),
+        key::TASK_NO_MATCH => (
+            "一致する項目はありません",
+            "No matching items",
+            "일치하는 항목이 없습니다",
+        ),
 
         key::YOUR_CALENDARS => ("カレンダー", "Your calendars", "내 캘린더"),
         key::DESC_YOUR_CALENDARS => (
@@ -1378,6 +1413,8 @@ pub mod key {
     pub const WEATHER_SOURCE_OPENMETEO: &str = "weather.source.openmeteo";
     pub const WEATHER_SOURCE_JMA: &str = "weather.source.jma";
     pub const WEATHER_CACHED: &str = "weather.cached";
+    pub const WEATHER_SEARCHING: &str = "weather.searching";
+    pub const WEATHER_USE_TYPED: &str = "weather.use_typed";
     pub const TAB_TRAIN: &str = "panel.train";
     pub const TRAIN_TITLE: &str = "train.title";
     pub const TRAIN_JR: &str = "train.jr";
@@ -1713,6 +1750,19 @@ pub mod key {
     pub const TASK_MANAGER_ORDER: &str = "settings.task_manager_order";
     pub const OPT_CPU: &str = "settings.cpu";
     pub const OPT_MEMORY: &str = "settings.memory";
+    pub const TASK_SEARCH: &str = "taskmgr.search";
+    pub const TASK_APPS: &str = "taskmgr.apps";
+    pub const TASK_PROCESSES: &str = "taskmgr.processes";
+    pub const TASK_STARTUP: &str = "taskmgr.startup";
+    pub const TASK_NAME: &str = "taskmgr.name";
+    pub const TASK_ADMIN: &str = "taskmgr.admin";
+    pub const TASK_ON: &str = "taskmgr.on";
+    pub const TASK_OFF: &str = "taskmgr.off";
+    pub const TASK_SOURCE_USER: &str = "taskmgr.source.user";
+    pub const TASK_SOURCE_ALL_USERS: &str = "taskmgr.source.all_users";
+    pub const TASK_SOURCE_FOLDER: &str = "taskmgr.source.folder";
+    pub const TASK_NO_STARTUP: &str = "taskmgr.no_startup";
+    pub const TASK_NO_MATCH: &str = "taskmgr.no_match";
 
     pub const YOUR_CALENDARS: &str = "settings.your_calendars";
     pub const DESC_YOUR_CALENDARS: &str = "settings.your_calendars.desc";
@@ -2013,9 +2063,38 @@ mod tests {
                 key::WEATHER_SOURCE_OPENMETEO,
                 key::WEATHER_SOURCE_JMA,
                 key::WEATHER_CACHED,
+                key::WEATHER_SEARCHING,
+                key::WEATHER_USE_TYPED,
                 key::AUTH_REQUIRED,
                 key::AUTH_OPEN_SITE,
                 key::AUTH_RETRYING,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn task_manager_strings_are_translated() {
+        assert_eq!(text_in(Language::En, key::TASK_PROCESSES), "Processes");
+        assert_eq!(text_in(Language::Ko, key::TASK_STARTUP), "시작 프로그램");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TASK_SEARCH,
+                key::TASK_APPS,
+                key::TASK_PROCESSES,
+                key::TASK_STARTUP,
+                key::TASK_NAME,
+                key::TASK_ADMIN,
+                key::TASK_ON,
+                key::TASK_OFF,
+                key::TASK_SOURCE_USER,
+                key::TASK_SOURCE_ALL_USERS,
+                key::TASK_SOURCE_FOLDER,
+                key::TASK_NO_STARTUP,
+                key::TASK_NO_MATCH,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

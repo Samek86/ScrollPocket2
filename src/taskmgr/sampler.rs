@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use super::calc::{AppRow, ProcId, display_fallback, group, top_n};
+use super::calc::{AppRow, ProcId, display_fallback, group, process_rows, search_text, sort_rows, top_n};
 use super::sys::{self, Names, Nvml, Pdh, ProcReader};
 use crate::config::SortBy;
 use crate::events::{AppEvent, EventSender};
@@ -24,6 +24,7 @@ pub struct SystemSample {
     pub disk_bps: u64,
     pub net_bps: u64,
     pub apps: Vec<AppRow>,
+    pub processes: Vec<AppRow>,
 }
 
 enum Cmd {
@@ -36,10 +37,10 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    pub fn start(tx: EventSender, rows: usize, sort: SortBy) -> Sampler {
+    pub fn start(tx: EventSender, sort: SortBy) -> Sampler {
         let (cmd, rx) = channel();
         let spawned = std::thread::Builder::new().name("taskmgr-sampler".into()).spawn(move || {
-            let mut st = State::new(rows, sort);
+            let mut st = State::new(sort);
             st.prime();
             let mut wait = FIRST_SAMPLE_MS;
             loop {
@@ -73,7 +74,6 @@ impl Sampler {
 }
 
 struct State {
-    rows: usize,
     sort: SortBy,
     procs: ProcReader,
     names: Names,
@@ -87,13 +87,13 @@ struct State {
     prev_at: Instant,
     cpus: u32,
     last: SystemSample,
-    all_rows: Vec<AppRow>,
+    all_apps: Vec<AppRow>,
+    all_processes: Vec<AppRow>,
 }
 
 impl State {
-    fn new(rows: usize, sort: SortBy) -> State {
+    fn new(sort: SortBy) -> State {
         State {
-            rows,
             sort,
             procs: ProcReader::default(),
             names: Names::default(),
@@ -107,7 +107,8 @@ impl State {
             prev_at: Instant::now(),
             cpus: std::thread::available_parallelism().map_or(1, |n| n.get() as u32),
             last: SystemSample::default(),
-            all_rows: Vec::new(),
+            all_apps: Vec::new(),
+            all_processes: Vec::new(),
         }
     }
 
@@ -129,7 +130,8 @@ impl State {
         self.prev_at = now;
 
         let raw = self.procs.read();
-        self.all_rows = group(&self.prev_cpu, &raw, elapsed_100ns, self.cpus);
+        self.all_apps = group(&self.prev_cpu, &raw, elapsed_100ns, self.cpus);
+        self.all_processes = process_rows(&self.prev_cpu, &raw, elapsed_100ns, self.cpus);
         self.prev_cpu = raw.iter().map(|p| (p.id, p.cpu_100ns)).collect();
         let alive: HashSet<ProcId> = self.prev_cpu.keys().copied().collect();
         self.names.retain(&alive);
@@ -147,20 +149,44 @@ impl State {
 
         let (gpu, gpu_temp_c, disk_bps) = self.gpu_and_disk();
         let (mem_used, mem_total) = sys::memory();
-        self.last = SystemSample { cpu, mem_used, mem_total, gpu, gpu_temp_c, disk_bps, net_bps, apps: Vec::new() };
+        self.last = SystemSample {
+            cpu,
+            mem_used,
+            mem_total,
+            gpu,
+            gpu_temp_c,
+            disk_bps,
+            net_bps,
+            apps: Vec::new(),
+            processes: Vec::new(),
+        };
         self.resend()
     }
 
     /// The last machine totals with the rows re-sorted (after a sort change).
     fn resend(&mut self) -> SystemSample {
-        let mut top = top_n(self.all_rows.clone(), self.sort, self.rows);
-        for row in &mut top {
-            let (path, desc) = self.names.resolve(&row.key, &row.procs);
+        let mut apps = top_n(self.all_apps.clone(), self.sort, usize::MAX);
+        let mut processes = self.all_processes.clone();
+        sort_rows(&mut processes, self.sort);
+        self.resolve(&mut apps);
+        self.resolve(&mut processes);
+        SystemSample { apps, processes, ..self.last.clone() }
+    }
+
+    /// Names, paths and elevation for the rows about to be shown.
+    fn resolve(&mut self, rows: &mut [AppRow]) {
+        for row in rows {
+            let name_key = if row.pid.is_some() {
+                row.key.rsplit_once('#').map_or(row.key.as_str(), |(image, _)| image)
+            } else {
+                row.key.as_str()
+            };
+            let (path, desc) = self.names.resolve(name_key, &row.procs);
             row.display = desc.unwrap_or_else(|| display_fallback(&row.display));
+            row.search = search_text(&row.display, name_key);
             row.exe_path = path;
             row.admin = !row.protected && row.procs.iter().any(|&id| self.names.admin(id));
         }
-        SystemSample { apps: top, ..self.last.clone() }
     }
 
     fn gpu_and_disk(&mut self) -> (Option<f32>, Option<u32>, u64) {

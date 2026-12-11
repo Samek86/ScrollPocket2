@@ -5,4 +5,5 @@ pub mod calc;
 pub mod endtask;
 pub mod panel;
 pub mod sampler;
+pub mod startup;
 pub(crate) mod sys;

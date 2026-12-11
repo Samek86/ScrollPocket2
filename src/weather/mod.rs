@@ -137,6 +137,30 @@ pub fn fahrenheit(unit: TempUnit, country: &str) -> bool {
     }
 }
 
+/// One place the geocoder found, for the candidate list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaceCandidate {
+    pub name: String,
+    pub admin1: String,
+    pub country: String,
+    pub country_code: String,
+    pub at: (f64, f64),
+}
+
+impl PlaceCandidate {
+    /// "Tokyo, Tokyo, Japan", without repeating the same name twice.
+    pub fn label(&self) -> String {
+        let mut parts = vec![self.name.clone()];
+        if !self.admin1.is_empty() && self.admin1 != self.name {
+            parts.push(self.admin1.clone());
+        }
+        if !self.country.is_empty() {
+            parts.push(self.country.clone());
+        }
+        parts.join(", ")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Place {
     name: String,
@@ -144,15 +168,33 @@ struct Place {
     at: (f64, f64),
 }
 
+fn parse_candidates(v: &Value) -> Vec<PlaceCandidate> {
+    v.get("results")
+        .and_then(Value::as_array)
+        .map(|results| {
+            results
+                .iter()
+                .filter_map(|hit| {
+                    let text = |key: &str| {
+                        hit.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+                    };
+                    Some(PlaceCandidate {
+                        name: hit.get("name")?.as_str()?.to_string(),
+                        admin1: text("admin1"),
+                        country: text("country"),
+                        country_code: text("country_code"),
+                        at: (hit.get("latitude")?.as_f64()?, hit.get("longitude")?.as_f64()?),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The best match.
 fn parse_place(v: &Value) -> Option<Place> {
-    let hit = v.get("results")?.get(0)?;
-    let text = |key| hit.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-    Some(Place {
-        name: hit.get("name")?.as_str()?.to_string(),
-        country: text("country_code"),
-        at: (hit.get("latitude")?.as_f64()?, hit.get("longitude")?.as_f64()?),
-    })
+    let first = parse_candidates(v).into_iter().next()?;
+    Some(Place { name: first.name, country: first.country_code, at: first.at })
 }
 
 /// "2026-12-07"
@@ -290,6 +332,20 @@ fn look_up(asked: &str) -> Result<Report, Trouble> {
     );
     let value = get_json(&url, "open-meteo.com")?;
     parse_report(place, &value).ok_or(Trouble::Offline)
+}
+
+/// Looks up candidate places in the background; `AppEvent::WeatherPlaces`
+/// brings them back for the place being typed.
+pub fn geocode(query: String, tx: EventSender) {
+    crate::net::spawn("weather-geocode", move || {
+        let language = crate::i18n::language().code();
+        let url = format!(
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=8&language={language}&format=json",
+            url_encode(&query)
+        );
+        let answer = get_json(&url, "open-meteo.com").map(|v| parse_candidates(&v));
+        tx.send(AppEvent::WeatherPlaces { query, answer });
+    });
 }
 
 /// The page to open when the company proxy asks for a sign-in.
@@ -468,6 +524,20 @@ mod tests {
         let hit = serde_json::json!({ "results": [{ "name": "London", "country_code": "GB", "latitude": 51.5, "longitude": -0.12 }] });
         assert_eq!(parse_place(&hit), Some(london()));
     }
+
+    #[test]
+    fn geocoding_gives_candidates_with_a_readable_label() {
+        let found = serde_json::json!({ "results": [
+            { "name": "London", "admin1": "England", "country": "United Kingdom", "country_code": "GB", "latitude": 51.5, "longitude": -0.12 },
+            { "name": "London", "admin1": "Ontario", "country": "Canada", "country_code": "CA", "latitude": 42.98, "longitude": -81.25 }
+        ] });
+        let candidates = parse_candidates(&found);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].label(), "London, England, United Kingdom");
+        assert_eq!(candidates[1].label(), "London, Ontario, Canada");
+        assert!(parse_candidates(&serde_json::json!({})).is_empty());
+    }
+
 
     #[test]
     fn degrees_round_in_either_unit() {

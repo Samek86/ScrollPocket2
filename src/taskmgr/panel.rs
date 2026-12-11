@@ -1,36 +1,54 @@
-//! The task manager panel: machine totals with sparklines, the top apps,
-//! and End task (polite close first, force only when offered).
+//! The task manager panel: machine totals with sparklines, an app or process
+//! list with search and sort, and End task (polite close first, force only
+//! when offered). A third view lists startup apps and can enable/disable the
+//! per-user ones.
 
 use std::collections::{HashMap, VecDeque};
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VIRTUAL_KEY};
 
-use super::calc::{AppRow, ProcId};
+use super::calc::{AppRow, ProcId, filter_rows};
 use super::endtask::{self, EndEvent, EndState, FORCE_AFTER_MS, end_step};
 use super::sampler::{Sampler, SystemSample};
+use super::startup::{self, StartupEntry};
 use crate::config::{Rgba, SortBy};
 use crate::events::AppEvent;
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::image::exe_icon;
+use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskView {
+    Apps,
+    Processes,
+    Startup,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaskAction {
     SortBy(SortBy),
+    SetView(TaskView),
+    Search,
     End(String),
     ConfirmEnd,
     ForceEnd,
     Cancel,
     OpenTaskManager,
+    OpenPath(String),
+    ToggleStartup(usize),
 }
 
 pub const MIB: u64 = 1024 * 1024;
 const HISTORY: usize = 60;
 const TILE_H: f32 = 58.0;
 const GAP: f32 = 6.0;
+const TOOLBAR_H: f32 = 24.0;
 const LIST_HEAD_H: f32 = 18.0;
 const ROW_H: f32 = 21.0;
 const ICON: f32 = 16.0;
@@ -47,6 +65,7 @@ const TILE_VALUE: f32 = 12.0;
 const GLYPH_CLOSE: char = '\u{E711}';
 const GLYPH_OPEN: char = '\u{E8A7}';
 const GLYPH_APP: char = '\u{ECAA}';
+const GLYPH_FOLDER: char = '\u{E8B7}';
 
 pub fn fmt_mem(bytes: u64) -> String {
     if bytes < 1024 * MIB {
@@ -98,6 +117,15 @@ fn now_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
+fn open_path(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    if let Err(e) = std::process::Command::new("explorer.exe").arg("/select,").arg(path).spawn() {
+        crate::log::debug(&format!("open file location failed: {e}"));
+    }
+}
+
 #[derive(Default)]
 struct Histories {
     cpu: History,
@@ -115,6 +143,10 @@ pub struct TaskPanel {
     icons: HashMap<String, Option<ID2D1Bitmap1>>,
     end: EndState,
     end_procs: Vec<ProcId>,
+    search: Field,
+    view: TaskView,
+    rows: usize,
+    startup: Vec<StartupEntry>,
 }
 
 impl TaskPanel {
@@ -127,6 +159,10 @@ impl TaskPanel {
             icons: HashMap::new(),
             end: EndState::Idle,
             end_procs: Vec::new(),
+            search: Field::default(),
+            view: TaskView::Apps,
+            rows: 8,
+            startup: Vec::new(),
         }
     }
 
@@ -137,7 +173,7 @@ impl TaskPanel {
         self.hist.gpu.push(s.gpu.unwrap_or(0.0));
         self.hist.disk.push(s.disk_bps as f32);
         self.hist.net.push(s.net_bps as f32);
-        for path in s.apps.iter().filter_map(|r| r.exe_path.as_ref()) {
+        for path in s.apps.iter().chain(s.processes.iter()).filter_map(|r| r.exe_path.as_ref()) {
             if !self.icons.contains_key(path) {
                 self.icons.insert(path.clone(), exe_icon(ctx.dev, path).ok());
             }
@@ -158,10 +194,15 @@ impl TaskPanel {
     }
 
     fn row(&self, key: &str) -> Option<&AppRow> {
-        self.sample.as_ref()?.apps.iter().find(|r| r.key == key)
+        let s = self.sample.as_ref()?;
+        s.apps.iter().chain(s.processes.iter()).find(|r| r.key == key)
     }
 
-    fn act(&mut self, a: &TaskAction) {
+    fn reload_startup(&mut self) {
+        self.startup = startup::list();
+    }
+
+    fn act(&mut self, a: &TaskAction, ctx: &mut Ctx) {
         let now = now_ms();
         match a {
             TaskAction::SortBy(s) => {
@@ -170,6 +211,13 @@ impl TaskPanel {
                     smp.set_sort(*s);
                 }
             }
+            TaskAction::SetView(view) => {
+                self.view = *view;
+                if *view == TaskView::Startup {
+                    self.reload_startup();
+                }
+            }
+            TaskAction::Search => self.search.focus(ctx.hwnd),
             TaskAction::End(key) => {
                 self.end_procs = self.row(key).map(|r| r.procs.clone()).unwrap_or_default();
                 self.end = end_step(&self.end, EndEvent::Request(key.clone()), now);
@@ -187,6 +235,13 @@ impl TaskPanel {
             }
             TaskAction::Cancel => self.end = end_step(&self.end, EndEvent::Cancel, now),
             TaskAction::OpenTaskManager => endtask::open_task_manager(),
+            TaskAction::OpenPath(path) => open_path(path),
+            TaskAction::ToggleStartup(i) => {
+                let Some(entry) = self.startup.get(*i) else { return };
+                if entry.can_toggle() && startup::set_enabled(entry, !entry.enabled) {
+                    self.reload_startup();
+                }
+            }
         }
     }
 }
@@ -239,16 +294,60 @@ impl TaskPanel {
         ]
     }
 
-    fn draw_list_head(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_toolbar(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let st = TextStyle { size: 10.5, weight: 600, color: theme.text, ..TextStyle::default() };
+        let mut x = r.x + r.w;
+        for (view, k) in [
+            (TaskView::Apps, key::TASK_APPS),
+            (TaskView::Processes, key::TASK_PROCESSES),
+            (TaskView::Startup, key::TASK_STARTUP),
+        ]
+        .into_iter()
+        .rev()
+        {
+            let label = i18n::text(k);
+            let w = (p.text_width(label, &st) + 16.0).max(38.0);
+            x -= w;
+            let b = RectF { x, y: r.y, w, h: r.h };
+            let on = self.view == view;
+            p.round_rect(b, r.h / 2.0, faint(if on { theme.accent } else { theme.text }, if on { 0x33 } else { 0x10 }));
+            let c = if on { theme.accent } else { theme.subtext };
+            p.text(label, b, &TextStyle { color: c, align: Align::Center, ..st });
+            hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::SetView(view)), drag: false });
+            x -= 4.0;
+        }
+        let search = RectF { x: r.x, y: r.y, w: (x - r.x).max(60.0), h: r.h };
+        p.round_rect(search, 8.0, faint(theme.text, 0x10));
+        let inner = RectF { x: search.x + 8.0, w: (search.w - 16.0).max(0.0), ..search };
+        self.search.draw(p, inner, i18n::text(key::TASK_SEARCH), 11.5);
+        hits.push(HitRegion { rect: search, action: Action::Task(TaskAction::Search), drag: false });
+    }
+
+    fn draw_list_head(&self, p: &mut Painter, r: RectF, s: &SystemSample, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let st = TextStyle { size: 11.0, weight: 600, color: theme.subtext, ..TextStyle::default() };
-        p.text("Apps", RectF { w: 80.0, ..r }, &st);
+        let (label, count) = match self.view {
+            TaskView::Apps => (i18n::text(key::TASK_APPS), s.apps.len()),
+            TaskView::Processes => (i18n::text(key::TASK_PROCESSES), s.processes.len()),
+            TaskView::Startup => (i18n::text(key::TASK_STARTUP), self.startup.len()),
+        };
+        let title = format!("{label} ({count})");
+        p.text(&title, RectF { w: (r.w * 0.45).max(80.0), ..r }, &st);
         let open = RectF { x: r.x + r.w - 24.0, y: r.y, w: 24.0, h: r.h };
         p.icon(GLYPH_OPEN, open, 12.0, theme.subtext);
         hits.push(HitRegion { rect: open, action: Action::Task(TaskAction::OpenTaskManager), drag: false });
+        if self.view == TaskView::Startup {
+            return;
+        }
         let sort = self.sort.unwrap_or_default();
         let mut x = open.x - 6.0;
-        for (label, by, w) in [("Memory", SortBy::Memory, 56.0), ("CPU", SortBy::Cpu, 40.0)] {
+        for (label, by) in [
+            (i18n::text(key::TASK_NAME), SortBy::Name),
+            (i18n::text(key::OPT_MEMORY), SortBy::Memory),
+            (i18n::text(key::OPT_CPU), SortBy::Cpu),
+        ] {
+            let w = (p.text_width(label, &st) + 12.0).max(30.0);
             x -= w;
             let pill = RectF { x, y: r.y, w, h: r.h };
             let on = sort == by;
@@ -256,7 +355,7 @@ impl TaskPanel {
                 p.round_rect(pill, r.h / 2.0, faint(theme.accent, 0x33));
             }
             let c = if on { theme.accent } else { theme.subtext };
-            let st = TextStyle { size: 10.5, weight: 600, color: c, align: Align::Center, ..TextStyle::default() };
+            let st = TextStyle { size: 10.0, weight: 600, color: c, align: Align::Center, ..TextStyle::default() };
             p.text(label, pill, &st);
             hits.push(HitRegion { rect: pill, action: Action::Task(TaskAction::SortBy(by)), drag: false });
             x -= 4.0;
@@ -275,26 +374,80 @@ impl TaskPanel {
             None => p.icon(GLYPH_APP, icon, 12.0, theme.subtext),
         }
         let right = r.x + r.w;
-        let name = RectF { x: r.x + 28.0, y: r.y, w: r.w - 28.0 - 150.0, h: r.h };
+        let name = RectF { x: r.x + 28.0, y: r.y, w: (r.w - 28.0 - 184.0).max(20.0), h: r.h };
         let st = TextStyle { size: 12.5, color: theme.text, ..TextStyle::default() };
-        p.text(&row.display, name, &st);
+        let label = match row.pid {
+            Some(pid) => format!("{}  ·  {pid}", row.display),
+            None => row.display.clone(),
+        };
+        p.text(&label, name, &st);
         if ending {
             self.draw_end_controls(p, RectF { x: right - 146.0, w: 146.0, ..r }, hits);
             return;
         }
         let cpu_c = if row.cpu >= 50.0 { C_HOT } else { theme.text };
         let num = TextStyle { size: 12.0, color: cpu_c, align: Align::Right, ..TextStyle::default() };
-        p.text(&format!("{:.1}%", row.cpu), RectF { x: right - 150.0, w: 46.0, ..r }, &num);
+        p.text(&format!("{:.1}%", row.cpu), RectF { x: right - 176.0, w: 46.0, ..r }, &num);
         let mem = TextStyle { color: theme.subtext, ..num };
-        p.text(&fmt_mem(row.mem), RectF { x: right - 102.0, w: 62.0, ..r }, &mem);
+        p.text(&fmt_mem(row.mem), RectF { x: right - 128.0, w: 62.0, ..r }, &mem);
+        if let Some(path) = &row.exe_path {
+            let open = RectF { x: right - 62.0, y: r.y + 1.0, w: 26.0, h: r.h - 2.0 };
+            p.icon(GLYPH_FOLDER, open, 11.0, theme.subtext);
+            hits.push(HitRegion {
+                rect: open,
+                action: Action::Task(TaskAction::OpenPath(path.clone())),
+                drag: false,
+            });
+        }
         let end = RectF { x: right - 34.0, y: r.y + 1.0, w: 30.0, h: r.h - 2.0 };
         if row.admin {
             let st = TextStyle { size: 9.5, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
-            p.text("admin", end, &st);
+            p.text(i18n::text(key::TASK_ADMIN), end, &st);
         } else if !row.protected {
             p.round_rect(end, 7.0, faint(theme.text, 0x10));
             p.icon(GLYPH_CLOSE, end, 9.0, theme.subtext);
             hits.push(HitRegion { rect: end, action: Action::Task(TaskAction::End(row.key.clone())), drag: false });
+        }
+    }
+
+    fn draw_startup_row(&self, p: &mut Painter, r: RectF, entry: &StartupEntry, index: usize, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let right = r.x + r.w;
+        let name = RectF { x: r.x + 8.0, y: r.y, w: r.w * 0.45, h: r.h };
+        let st = TextStyle { size: 12.0, color: theme.text, ..TextStyle::default() };
+        p.text(&entry.name, name, &st);
+        let source = match entry.kind {
+            startup::StartupKind::RunUser => i18n::text(key::TASK_SOURCE_USER),
+            startup::StartupKind::RunMachine => i18n::text(key::TASK_SOURCE_ALL_USERS),
+            startup::StartupKind::Folder => i18n::text(key::TASK_SOURCE_FOLDER),
+        };
+        let sub = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
+        p.text(source, RectF { x: r.x + r.w * 0.48, y: r.y, w: r.w * 0.24, h: r.h }, &sub);
+        let toggle = RectF { x: right - 100.0, y: r.y + 1.0, w: 62.0, h: r.h - 2.0 };
+        if entry.can_toggle() {
+            let on = entry.enabled;
+            p.round_rect(toggle, toggle.h / 2.0, faint(if on { theme.accent } else { theme.text }, if on { 0x33 } else { 0x10 }));
+            let label = if on { i18n::text(key::TASK_ON) } else { i18n::text(key::TASK_OFF) };
+            let c = if on { theme.accent } else { theme.subtext };
+            let st = TextStyle { size: 10.5, weight: 600, color: c, align: Align::Center, ..TextStyle::default() };
+            p.text(label, toggle, &st);
+            hits.push(HitRegion {
+                rect: toggle,
+                action: Action::Task(TaskAction::ToggleStartup(index)),
+                drag: false,
+            });
+        } else {
+            let st = TextStyle { size: 9.5, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
+            p.text(i18n::text(key::TASK_ADMIN), toggle, &st);
+        }
+        if let Some(path) = &entry.path {
+            let open = RectF { x: right - 34.0, y: r.y + 1.0, w: 30.0, h: r.h - 2.0 };
+            p.icon(GLYPH_FOLDER, open, 11.0, theme.subtext);
+            hits.push(HitRegion {
+                rect: open,
+                action: Action::Task(TaskAction::OpenPath(path.clone())),
+                drag: false,
+            });
         }
     }
 
@@ -336,16 +489,19 @@ impl Panel for TaskPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         let cfg = &ctx.cfg.taskmgr;
+        self.rows = cfg.rows.max(1);
         let sort = *self.sort.get_or_insert(cfg.sort);
         if self.sampler.is_none() {
-            self.sampler = Some(Sampler::start(ctx.tx.clone(), cfg.rows.max(1), sort));
+            self.sampler = Some(Sampler::start(ctx.tx.clone(), sort));
         }
+        self.reload_startup();
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         if let Some(s) = self.sampler.take() {
             s.stop();
         }
+        self.search.release();
         if !matches!(self.end, EndState::Closing { .. }) {
             self.end = EndState::Idle;
         }
@@ -364,20 +520,69 @@ impl Panel for TaskPanel {
             let r = RectF { x: area.x + i as f32 * (tw + GAP), y: area.y, w: tw, h: TILE_H };
             draw_tile(p, r, t);
         }
-        let head = RectF { x: area.x, y: area.y + TILE_H + GAP, w: area.w, h: LIST_HEAD_H };
-        self.draw_list_head(p, head, hits);
+        let toolbar = RectF { x: area.x, y: area.y + TILE_H + GAP, w: area.w, h: TOOLBAR_H };
+        self.draw_toolbar(p, toolbar, hits);
+        let head = RectF { x: area.x, y: toolbar.y + TOOLBAR_H + 2.0, w: area.w, h: LIST_HEAD_H };
+        self.draw_list_head(p, head, &s, hits);
         let top = head.y + LIST_HEAD_H + 2.0;
-        let n = rows_that_fit(area.y + area.h - top, s.apps.len());
-        for (i, row) in s.apps.iter().take(n).enumerate() {
-            let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
-            self.draw_row(p, r, row, hits);
+        let height = area.y + area.h - top;
+        let empty = match self.view {
+            TaskView::Apps => {
+                let filtered = filter_rows(&s.apps, &self.search.text);
+                let n = rows_that_fit(height, filtered.len().min(self.rows));
+                for (i, row) in filtered.into_iter().take(n).enumerate() {
+                    let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
+                    self.draw_row(p, r, row, hits);
+                }
+                n == 0
+            }
+            TaskView::Processes => {
+                let filtered = filter_rows(&s.processes, &self.search.text);
+                let n = rows_that_fit(height, filtered.len());
+                for (i, row) in filtered.into_iter().take(n).enumerate() {
+                    let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
+                    self.draw_row(p, r, row, hits);
+                }
+                n == 0
+            }
+            TaskView::Startup => {
+                let q = self.search.text.trim().to_lowercase();
+                let filtered: Vec<(usize, &StartupEntry)> = self
+                    .startup
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| {
+                        q.is_empty()
+                            || e.name.to_lowercase().contains(&q)
+                            || e.command.to_lowercase().contains(&q)
+                    })
+                    .collect();
+                let n = rows_that_fit(height, filtered.len());
+                for (row_i, (i, entry)) in filtered.into_iter().take(n).enumerate() {
+                    let r = RectF { x: area.x - 4.0, y: top + row_i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
+                    self.draw_startup_row(p, r, entry, i, hits);
+                }
+                n == 0
+            }
+        };
+        if empty {
+            let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
+            let msg = if self.search.text.trim().is_empty() {
+                match self.view {
+                    TaskView::Startup => i18n::text(key::TASK_NO_STARTUP),
+                    _ => i18n::text(key::TASK_NO_MATCH),
+                }
+            } else {
+                i18n::text(key::TASK_NO_MATCH)
+            };
+            p.text(msg, RectF { y: top, h: 24.0, ..area }, &st);
         }
     }
 
-    fn on_action(&mut self, a: &Action, _ctx: &mut Ctx) -> bool {
+    fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         match a {
             Action::Task(t) => {
-                self.act(t);
+                self.act(t, ctx);
                 true
             }
             _ => false,
@@ -390,8 +595,46 @@ impl Panel for TaskPanel {
                 self.take_sample(s, ctx);
                 true
             }
+            AppEvent::ConfigChanged => {
+                self.rows = ctx.cfg.taskmgr.rows.max(1);
+                true
+            }
             _ => false,
         }
+    }
+
+    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+        if !self.search.active() {
+            return false;
+        }
+        match c {
+            '\r' => self.search.release(),
+            '\u{1b}' => {
+                self.search.text.clear();
+                self.search.release();
+            }
+            c => self.search.type_char(c),
+        }
+        true
+    }
+
+    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if !self.search.active() {
+            return false;
+        }
+        match key {
+            VK_RETURN => self.search.release(),
+            VK_ESCAPE => {
+                self.search.text.clear();
+                self.search.release();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn holds_open(&self) -> bool {
+        self.search.has_keyboard()
     }
 }
 
@@ -465,12 +708,14 @@ mod tests {
         let row = |i: u32, name: &str, cpu, mem: u64| AppRow {
             key: name.to_lowercase(),
             display: name.into(),
+            search: name.to_lowercase(),
             exe_path: Some(name.into()),
             procs: vec![ProcId { pid: i, create_time: 0 }],
             cpu,
             mem: mem * MIB,
             protected: false,
             admin: false,
+            pid: None,
         };
         let apps = vec![row(1, "Browser", 6.2, 1240), row(2, "Photo editor", 3.8, 910), row(3, "Music", 0.9, 310), row(4, "Mail", 0.4, 220), row(5, "Notes", 0.1, 84)];
         let mut t = TaskPanel::new();
@@ -482,7 +727,7 @@ mod tests {
             t.hist.disk.push(w(0.9, 3.0e6, 1.4e6));
             t.hist.net.push(w(0.6, 2.0e6, 0.9e6));
         }
-        t.sample = Some(SystemSample { cpu: 23.0, mem_used: 7500 * MIB, mem_total: 16384 * MIB, gpu: Some(17.0), gpu_temp_c: Some(51), disk_bps: 3 * MIB, net_bps: 2 * MIB, apps });
+        t.sample = Some(SystemSample { cpu: 23.0, mem_used: 7500 * MIB, mem_total: 16384 * MIB, gpu: Some(17.0), gpu_temp_c: Some(51), disk_bps: 3 * MIB, net_bps: 2 * MIB, apps, processes: Vec::new() });
         shot::tab(PanelId::TaskMgr, |p, area, hits| {
             for (name, glyph, c) in [
                 ("Browser", '\u{E774}', Rgba(0x3B, 0x82, 0xF6, 0xFF)),

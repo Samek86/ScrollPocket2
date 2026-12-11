@@ -4,12 +4,12 @@
 //! generation's location tabs, source choices and Yahoo/JMA providers are
 //! not here; its hourly interval, five-day forecast and refresh are.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP, VIRTUAL_KEY};
 
-use super::{DayAhead, HourAhead, Report, Trouble, degrees, degrees_unit, fahrenheit};
+use super::{DayAhead, HourAhead, PlaceCandidate, Report, Trouble, degrees, degrees_unit, fahrenheit};
 use crate::config::{Rgba, TempUnit, Theme, WeatherSource};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
@@ -52,9 +52,15 @@ pub enum WeatherAction {
     EditPlace,
     RemovePlace,
     SwitchUnit,
+    /// Use the next source for this place only.
+    CycleSource,
     Refresh,
     SetInterval(u32),
     ScrollHours(i32),
+    /// A geocoding candidate was chosen.
+    PickCandidate(usize),
+    /// Save the typed text as it is.
+    UseTyped,
     /// The proxy's sign-in page, then a retry.
     OpenAuth,
 }
@@ -75,9 +81,18 @@ pub struct WeatherPanel {
     hour_row: RectF,
     over_hours: bool,
     source: WeatherSource,
+    /// Per-place overrides of `source`.
+    place_sources: BTreeMap<String, WeatherSource>,
     open: bool,
     /// When to try again after the sign-in page was opened.
     retry_at: Option<u64>,
+    /// Geocoding candidates for the place being typed.
+    candidates: Vec<PlaceCandidate>,
+    candidate_sel: usize,
+    searching: bool,
+    /// The query the current candidates (or "no result") belong to.
+    searched: String,
+    search_error: Option<Trouble>,
 }
 
 impl Default for WeatherPanel {
@@ -98,8 +113,14 @@ impl Default for WeatherPanel {
             hour_row: RectF::default(),
             over_hours: false,
             source: WeatherSource::Yahoo,
+            place_sources: BTreeMap::new(),
             open: false,
             retry_at: None,
+            candidates: Vec::new(),
+            candidate_sel: 0,
+            searching: false,
+            searched: String::new(),
+            search_error: None,
         }
     }
 }
@@ -153,7 +174,7 @@ impl WeatherPanel {
         self.reports.get(self.current()?)
     }
 
-    /// Follows the settings; another list of places may change the selection.
+/// Follows the settings; another list of places may change the selection.
     fn follow(&mut self, ctx: &Ctx) {
         let w = &ctx.cfg.weather;
         if self.source != w.source {
@@ -163,6 +184,7 @@ impl WeatherPanel {
             self.waiting = None;
         }
         self.source = w.source;
+        self.place_sources = w.place_sources.clone();
         self.units = w.units;
         self.interval = if w.interval == 1 { 1 } else { 3 };
         self.places = w.places.clone();
@@ -173,6 +195,13 @@ impl WeatherPanel {
             self.selected = i;
         }
         self.selected = self.selected.min(self.places.len().saturating_sub(1));
+    }
+
+    fn current_source(&self) -> WeatherSource {
+        self.current()
+            .and_then(|place| self.place_sources.get(place))
+            .copied()
+            .unwrap_or(self.source)
     }
 
     fn ask(&mut self, ctx: &Ctx) {
@@ -186,12 +215,21 @@ impl WeatherPanel {
         }
         self.asked.insert(place.clone(), now_ms());
         self.waiting = Some(place.clone());
-        super::fetch(place, self.source, ctx.tx.clone());
+        super::fetch(place, self.current_source(), ctx.tx.clone());
+    }
+
+    fn clear_candidates(&mut self) {
+        self.candidates.clear();
+        self.candidate_sel = 0;
+        self.searching = false;
+        self.searched.clear();
+        self.search_error = None;
     }
 
     fn stop_editing(&mut self) {
         self.editing = None;
         self.field.release();
+        self.clear_candidates();
     }
 
     fn start_editing(&mut self, editing: Editing, hwnd: HWND) {
@@ -199,6 +237,7 @@ impl WeatherPanel {
             Editing::New => String::new(),
             Editing::Place(i) => self.places.get(i).cloned().unwrap_or_default(),
         };
+        self.clear_candidates();
         self.editing = Some(editing);
         self.field.focus(hwnd);
     }
@@ -211,6 +250,68 @@ impl WeatherPanel {
         if let Err(e) = save_keys("weather", &keys) {
             log::debug(&e);
         }
+    }
+
+    fn save_sources(&self) {
+        let entries: Vec<String> = self
+            .place_sources
+            .iter()
+            .map(|(place, source)| format!("{} = \"{}\"", toml_string(place), source.name()))
+            .collect();
+        let value = format!("{{ {} }}", entries.join(", "));
+        if let Err(e) = save_key("weather", "place_sources", &value) {
+            log::debug(&e);
+        }
+    }
+
+    /// A URL or a Yahoo area code is saved as typed; anything else is looked
+    /// up first so the user can choose the right town.
+    fn is_direct(text: &str) -> bool {
+        text.starts_with("http://")
+            || text.starts_with("https://")
+            || (text.contains('/')
+                && text.split('/').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+    }
+
+    fn start_search(&mut self, text: String, ctx: &Ctx) {
+        self.searching = true;
+        self.search_error = None;
+        self.candidates.clear();
+        self.candidate_sel = 0;
+        self.searched = text.clone();
+        super::geocode(text, ctx.tx.clone());
+    }
+
+    fn submit_edit(&mut self, ctx: &Ctx) {
+        let text = self.field.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if Self::is_direct(&text) {
+            self.save_edit(ctx);
+            return;
+        }
+        if self.searching && self.searched == text {
+            return;
+        }
+        if self.searched == text && !self.searching {
+            if !self.candidates.is_empty() {
+                self.pick_candidate(self.candidate_sel, ctx);
+            } else if self.search_error.is_some() {
+                self.start_search(text, ctx);
+            } else {
+                // Nothing found: a second Enter keeps the typed name.
+                self.save_edit(ctx);
+            }
+            return;
+        }
+        self.start_search(text, ctx);
+    }
+
+    fn pick_candidate(&mut self, index: usize, ctx: &Ctx) {
+        let Some(candidate) = self.candidates.get(index).cloned() else { return };
+        self.field.text = candidate.name;
+        self.save_edit(ctx);
     }
 
     fn save_edit(&mut self, ctx: &Ctx) {
@@ -235,6 +336,10 @@ impl WeatherPanel {
                     self.reports.remove(&old);
                     self.troubles.remove(&old);
                     self.asked.remove(&old);
+                    if let Some(source) = self.place_sources.remove(&old) {
+                        self.place_sources.insert(self.places[i].clone(), source);
+                    }
+                    self.save_sources();
                 }
                 self.selected = i;
             }
@@ -253,6 +358,9 @@ impl WeatherPanel {
         self.reports.remove(&old);
         self.troubles.remove(&old);
         self.asked.remove(&old);
+        if self.place_sources.remove(&old).is_some() {
+            self.save_sources();
+        }
         self.selected = self.selected.min(self.places.len().saturating_sub(1));
         self.hour_scroll = 0.0;
         self.save_places();
@@ -267,6 +375,28 @@ impl WeatherPanel {
         self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
         self.hour_scroll = 0.0;
         self.save_places();
+        self.ask(ctx);
+    }
+
+    fn cycle_source(&mut self, ctx: &Ctx) {
+        let Some(place) = self.current().map(str::to_string) else { return };
+        let next = match self.current_source() {
+            WeatherSource::Yahoo => WeatherSource::OpenMeteo,
+            WeatherSource::OpenMeteo => WeatherSource::Jma,
+            WeatherSource::Jma => WeatherSource::Yahoo,
+        };
+        if next == self.source {
+            self.place_sources.remove(&place);
+        } else {
+            self.place_sources.insert(place.clone(), next);
+        }
+        self.reports.remove(&place);
+        self.troubles.remove(&place);
+        self.asked.remove(&place);
+        if self.waiting.as_deref() == Some(place.as_str()) {
+            self.waiting = None;
+        }
+        self.save_sources();
         self.ask(ctx);
     }
 
@@ -295,6 +425,18 @@ impl WeatherPanel {
         p.text(unit, unit_r, &TextStyle { align: Align::Center, ..style(11.5, 600, theme.text) });
         hits.push(HitRegion { rect: unit_r, action: Action::Weather(WeatherAction::SwitchUnit), drag: false });
 
+        let source = match self.current_source() {
+            WeatherSource::Yahoo => "Yahoo",
+            WeatherSource::OpenMeteo => "Meteo",
+            WeatherSource::Jma => "JMA",
+        };
+        let source_w = (p.text_width(source, &style(11.0, 600, theme.text)) + 16.0).max(40.0);
+        right -= 4.0 + source_w;
+        let source_r = button(right, source_w);
+        p.round_rect(source_r, source_r.h / 2.0, faint(theme.accent, 0x28));
+        p.text(source, source_r, &TextStyle { align: Align::Center, ..style(11.0, 600, theme.accent) });
+        hits.push(HitRegion { rect: source_r, action: Action::Weather(WeatherAction::CycleSource), drag: false });
+
         right -= 4.0 + 26.0;
         icon_button(p, button(right, 26.0), GLYPH_REFRESH, WeatherAction::Refresh, hits);
 
@@ -313,7 +455,7 @@ impl WeatherPanel {
         }
         let name = self.current().unwrap_or_default();
         let shown = self.reports.get(name).map_or(name, |r| r.place.as_str());
-        let reserve = if self.places.len() > 1 { 4.0 * 28.0 + 8.0 } else { 3.0 * 28.0 + 8.0 };
+        let reserve = (if self.places.len() > 1 { 4.0 * 28.0 + 8.0 } else { 3.0 * 28.0 + 8.0 }) + source_w + 4.0;
         let name_w = (right - x - reserve).max(40.0);
         p.text(
             shown,
@@ -330,6 +472,58 @@ impl WeatherPanel {
         icon_button(p, button(x, 26.0), GLYPH_EDIT, WeatherAction::EditPlace, hits);
         x += 28.0;
         icon_button(p, button(x, 26.0), GLYPH_REMOVE, WeatherAction::RemovePlace, hits);
+    }
+
+    fn draw_candidates(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let (title, color) = if self.searching {
+            (i18n::text(key::WEATHER_SEARCHING), theme.subtext)
+        } else if let Some(trouble) = self.search_error {
+            let k = match trouble {
+                Trouble::NoSuchPlace => key::WEATHER_NO_PLACE,
+                Trouble::Offline => key::WEATHER_OFFLINE,
+                Trouble::AuthRequired => key::AUTH_REQUIRED,
+            };
+            (i18n::text(k), theme.subtext)
+        } else if self.candidates.is_empty() {
+            (i18n::text(key::WEATHER_NO_PLACE), theme.subtext)
+        } else {
+            (self.searched.as_str(), theme.text)
+        };
+        p.text(title, RectF { h: 20.0, ..r }, &style(12.0, 600, color));
+        let mut y = r.y + 24.0;
+        for (i, candidate) in self.candidates.iter().take(6).enumerate() {
+            let row = RectF { x: r.x, y, w: r.w, h: 26.0 };
+            if i == self.candidate_sel {
+                p.round_rect(row, 7.0, faint(theme.accent, 0x28));
+            }
+            let label = candidate.label();
+            p.text(
+                &label,
+                RectF { x: row.x + 8.0, w: (row.w - 16.0).max(0.0), ..row },
+                &TextStyle { size: 12.0, color: theme.text, ellipsis: true, ..TextStyle::default() },
+            );
+            hits.push(HitRegion {
+                rect: row,
+                action: Action::Weather(WeatherAction::PickCandidate(i)),
+                drag: false,
+            });
+            y += 28.0;
+        }
+        if !self.searching && !self.searched.is_empty() {
+            let button = RectF { x: r.x, y: r.y + r.h - 28.0, w: r.w.min(220.0), h: 26.0 };
+            p.round_rect(button, button.h / 2.0, faint(theme.text, TILE_ALPHA));
+            p.text(
+                i18n::text(key::WEATHER_USE_TYPED),
+                button,
+                &TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() },
+            );
+            hits.push(HitRegion {
+                rect: button,
+                action: Action::Weather(WeatherAction::UseTyped),
+                drag: false,
+            });
+        }
     }
 
     fn draw_welcome(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -705,6 +899,10 @@ impl Panel for WeatherPanel {
             h: (area.h - TOP_H - GAP).max(0.0),
             ..area
         };
+        if self.editing.is_some() && (self.searching || !self.candidates.is_empty() || !self.searched.is_empty()) {
+            self.draw_candidates(p, body, hits);
+            return;
+        }
         if self.places.is_empty() {
             self.draw_welcome(p, body, hits);
             return;
@@ -745,6 +943,9 @@ impl Panel for WeatherPanel {
                 }
             }
             WeatherAction::RemovePlace => self.remove_selected(ctx),
+            WeatherAction::CycleSource => self.cycle_source(ctx),
+            WeatherAction::PickCandidate(i) => self.pick_candidate(i, ctx),
+            WeatherAction::UseTyped => self.save_edit(ctx),
             WeatherAction::SwitchUnit => {
                 let country = self.report().map_or("", |r| r.country.as_str());
                 let to = if fahrenheit(self.units, country) {
@@ -805,6 +1006,24 @@ impl Panel for WeatherPanel {
                 }
                 self.current() == Some(place.as_str())
             }
+            AppEvent::WeatherPlaces { query, answer } => {
+                if self.editing.is_none() || self.searched != *query {
+                    return false;
+                }
+                self.searching = false;
+                match answer {
+                    Ok(candidates) => {
+                        self.candidates = candidates.clone();
+                        self.candidate_sel = 0;
+                        self.search_error = None;
+                    }
+                    Err(trouble) => {
+                        self.candidates.clear();
+                        self.search_error = Some(*trouble);
+                    }
+                }
+                true
+            }
             AppEvent::TimerTick => {
                 let Some(at) = self.retry_at else {
                     return false;
@@ -837,9 +1056,12 @@ impl Panel for WeatherPanel {
             return false;
         }
         match c {
-            '\r' => self.save_edit(ctx),
+            '\r' => self.submit_edit(ctx),
             '\u{1b}' => self.stop_editing(),
-            c => self.field.type_char(c),
+            c => {
+                self.field.type_char(c);
+                self.clear_candidates();
+            }
         }
         true
     }
@@ -849,8 +1071,16 @@ impl Panel for WeatherPanel {
             return false;
         }
         match key {
-            VK_RETURN => self.save_edit(ctx),
+            VK_RETURN => self.submit_edit(ctx),
             VK_ESCAPE => self.stop_editing(),
+            VK_UP | VK_DOWN if !self.candidates.is_empty() => {
+                let n = self.candidates.len();
+                self.candidate_sel = if key == VK_UP {
+                    (self.candidate_sel + n - 1) % n
+                } else {
+                    (self.candidate_sel + 1) % n
+                };
+            }
             _ => return false,
         }
         true

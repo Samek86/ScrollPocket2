@@ -114,6 +114,7 @@ pub enum SortBy {
     #[default]
     Cpu,
     Memory,
+    Name,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -480,8 +481,10 @@ pub struct WeatherCfg {
     /// Yahoo!天気 URL or `pref/area/city` code.
     pub places: Vec<String>,
     pub units: TempUnit,
-    /// Where the forecast comes from.
+    /// Where the forecast comes from unless a place has its own source.
     pub source: WeatherSource,
+    /// Per-place source overrides, keyed by the place as saved.
+    pub place_sources: BTreeMap<String, WeatherSource>,
     /// Hours between the hourly forecasts: 1 or 3.
     #[serde(deserialize_with = "number_or_string")]
     pub interval: u32,
@@ -494,6 +497,7 @@ impl Default for WeatherCfg {
             places: Vec::new(),
             units: TempUnit::Auto,
             source: WeatherSource::Yahoo,
+            place_sources: BTreeMap::new(),
             interval: 3,
         }
     }
@@ -503,6 +507,11 @@ impl WeatherCfg {
     /// The value of `interval` as a settings choice.
     pub fn interval_name(&self) -> &'static str {
         if self.interval == 1 { "1" } else { "3" }
+    }
+
+    /// A place's own source, or the default.
+    pub fn source_for(&self, place: &str) -> WeatherSource {
+        self.place_sources.get(place).copied().unwrap_or(self.source)
     }
 }
 
@@ -983,6 +992,14 @@ mod tests {
         assert_eq!(parse("[train]\nrefresh_minutes = 7").unwrap().train.refresh_minutes, 10);
         assert!(!parse("").unwrap().train.present);
         assert!(parse("[train]\nshow_normal = false").unwrap().train.present);
+    }
+
+    #[test]
+    fn weather_can_keep_a_source_per_place() {
+        let c = parse("[weather]\nplace_sources = { Tokyo = \"jma\", \"New York\" = \"openmeteo\" }").unwrap();
+        assert_eq!(c.weather.source_for("Tokyo"), WeatherSource::Jma);
+        assert_eq!(c.weather.source_for("New York"), WeatherSource::OpenMeteo);
+        assert_eq!(c.weather.source_for("London"), WeatherSource::Yahoo);
     }
 
     #[test]
