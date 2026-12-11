@@ -1,6 +1,8 @@
 name: Prerelease
 
 on:
+  push:
+    tags: ['v*-beta*']
   workflow_dispatch:
     inputs:
       tag:
@@ -46,4 +48,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
-          gh release create "${{ inputs.tag }}" $exe.FullName --prerelease --title "ScrollPocket2 ${{ inputs.tag }}" --notes "${{ inputs.notes }}"
+          gh release create "${{ inputs.tag || github.ref_name }}" $exe.FullName --prerelease --title "ScrollPocket2 ${{ inputs.tag || github.ref_name }}" --notes "${{ inputs.notes || 'ScrollPocket2 のベータ版です。単一 exe で動作します。' }}"
