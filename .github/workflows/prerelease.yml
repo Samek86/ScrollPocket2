@@ -1,0 +1,49 @@
+name: Prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "タグ名（例: v0.1.0-beta.1）"
+        required: true
+      notes:
+        description: "リリースノート（日本語）"
+        required: false
+        default: "ScrollPocket2 のベータ版です。単一 exe で動作します。"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust ツールチェーン
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo キャッシュ
+        uses: Swatinem/rust-cache@v2
+
+      - name: テスト
+        run: cargo test --release
+
+      - name: リリースビルド
+        run: cargo build --release
+
+      - name: exe サイズ確認（性能予算 6MB 以下）
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
+          $mb = [math]::Round($exe.Length / 1MB, 2)
+          Write-Host "exe: $($exe.Name) $mb MB"
+          if ($exe.Length -gt 6MB) { throw "性能予算超過: $mb MB > 6 MB" }
+
+      - name: プレリリースを作成
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
+          gh release create "${{ inputs.tag }}" $exe.FullName --prerelease --title "ScrollPocket2 ${{ inputs.tag }}" --notes "${{ inputs.notes }}"
