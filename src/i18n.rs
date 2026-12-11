@@ -102,6 +102,21 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
         key::TAB_TIMER => ("タイマー", "Timer", "타이머"),
+        key::TAB_FAVORITES => ("お気に入り", "Favorites", "즐겨찾기"),
+
+        key::FAVORITES_SEARCH => ("お気に入りを検索…", "Search favorites…", "즐겨찾기 검색…"),
+        key::FAVORITES_EMPTY => (
+            "お気に入りがありません",
+            "No favorites yet",
+            "즐겨찾기가 없습니다",
+        ),
+        key::FAVORITES_NO_ITEMS => ("項目がありません", "No items", "항목이 없습니다"),
+        key::FAVORITES_NO_MATCH => (
+            "一致する項目がありません",
+            "No matching items",
+            "일치하는 항목이 없습니다",
+        ),
+        key::FAVORITES_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
 
         key::SNIPPET_SEARCH => ("検索…", "Search…", "검색…"),
         key::SNIPPET_NEW => ("新しい定型文", "New snippet", "새 스니펫"),
@@ -393,6 +408,13 @@ pub mod key {
     pub const TAB_CONTROLS: &str = "panel.controls";
     pub const TAB_TODO: &str = "panel.todo";
     pub const TAB_TIMER: &str = "panel.timer";
+    pub const TAB_FAVORITES: &str = "panel.favorites";
+
+    pub const FAVORITES_SEARCH: &str = "favorites.search";
+    pub const FAVORITES_EMPTY: &str = "favorites.empty";
+    pub const FAVORITES_NO_ITEMS: &str = "favorites.no_items";
+    pub const FAVORITES_NO_MATCH: &str = "favorites.no_match";
+    pub const FAVORITES_UNTITLED: &str = "favorites.untitled";
 
     pub const SNIPPET_SEARCH: &str = "snippet.search";
     pub const SNIPPET_NEW: &str = "snippet.new";
@@ -557,6 +579,26 @@ mod tests {
         assert_eq!(text_in(Language::En, key::TRAY_SETTINGS), "Settings");
         assert_eq!(text_in(Language::Ko, key::TRAY_SETTINGS), "설정");
         assert_eq!(text_in(Language::En, "missing.key"), "missing.key");
+    }
+
+    #[test]
+    fn favorites_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_FAVORITES), "お気に入り");
+        assert_eq!(text_in(Language::En, key::TAB_FAVORITES), "Favorites");
+        assert_eq!(text_in(Language::Ko, key::TAB_FAVORITES), "즐겨찾기");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::FAVORITES_SEARCH,
+                key::FAVORITES_EMPTY,
+                key::FAVORITES_NO_ITEMS,
+                key::FAVORITES_NO_MATCH,
+                key::FAVORITES_UNTITLED,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
     }
 
     #[test]

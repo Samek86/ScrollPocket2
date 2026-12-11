@@ -211,6 +211,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
         PanelId::Controls => Box::new(crate::controls::panel::ControlsPanel::new()),
+        PanelId::Favorites => Box::new(crate::favorites::panel::FavoritesPanel::new()),
     }
 }
 

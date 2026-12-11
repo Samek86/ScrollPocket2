@@ -18,6 +18,7 @@ pub enum Action {
     Widget(crate::widgets::panel::WidgetAction),
     Tool(crate::tools::panel::ToolAction),
     Shelf(crate::shelf::panel::ShelfAction),
+    Fav(crate::favorites::panel::FavAction),
 }
 
 /// A clickable rectangle (DIPs, relative to the island content) and what it does.

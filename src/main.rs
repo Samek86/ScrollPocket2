@@ -10,6 +10,7 @@ mod controls;
 mod notes;
 mod config;
 mod events;
+mod favorites;
 mod kept;
 mod layout;
 mod i18n;

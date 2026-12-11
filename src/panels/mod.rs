@@ -24,10 +24,11 @@ pub enum PanelId {
     TaskMgr,
     Clipboard,
     Controls,
+    Favorites,
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 11] = [
+pub const ALL: [PanelId; 12] = [
     PanelId::Calendar,
     PanelId::Notes,
     PanelId::Snippet,
@@ -39,6 +40,7 @@ pub const ALL: [PanelId; 11] = [
     PanelId::TaskMgr,
     PanelId::Clipboard,
     PanelId::Controls,
+    PanelId::Favorites,
 ];
 
 /// 現在のタブを、設定順の次（または前）へ進める。非表示のタブは飛ばす。
@@ -75,6 +77,7 @@ impl PanelId {
             PanelId::TaskMgr => "taskmgr",
             PanelId::Clipboard => "clipboard",
             PanelId::Controls => "controls",
+            PanelId::Favorites => "favorites",
         }
     }
 
@@ -91,6 +94,7 @@ impl PanelId {
             "taskmgr" => Some(PanelId::TaskMgr),
             "clipboard" => Some(PanelId::Clipboard),
             "controls" => Some(PanelId::Controls),
+            "favorites" | "favourites" => Some(PanelId::Favorites),
             _ => None,
         }
     }
@@ -114,6 +118,7 @@ impl PanelId {
             PanelId::TaskMgr => key::TAB_TASKMGR,
             PanelId::Clipboard => key::TAB_CLIPBOARD,
             PanelId::Controls => key::TAB_CONTROLS,
+            PanelId::Favorites => key::TAB_FAVORITES,
         };
         i18n::text_in(language, key)
     }
@@ -137,6 +142,7 @@ impl PanelId {
             PanelId::TaskMgr => '\u{E9D9}',
             PanelId::Clipboard => '\u{E77F}',
             PanelId::Controls => '\u{E713}',
+            PanelId::Favorites => '\u{E734}',
         }
     }
 }
