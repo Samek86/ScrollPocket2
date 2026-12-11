@@ -1,4 +1,7 @@
-//! Speaker volume, output device and microphone mute (Core Audio).
+//! Speaker volume, output device and microphone mute (Core Audio), and the
+//! detailed sound page in `detail`.
+
+pub mod detail;
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -7,9 +10,9 @@ use windows::Win32::Media::Audio::{
     eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
-use windows::core::{PCWSTR, Result};
+use windows::core::Result;
 
-use crate::support::{Support, guard};
+use crate::support::Support;
 
 /// An output device: endpoint id, friendly name, whether it is the default.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +34,10 @@ impl Audio {
 
     fn endpoint(&self, flow: EDataFlow) -> Result<IAudioEndpointVolume> {
         unsafe { self.enumerator.GetDefaultAudioEndpoint(flow, eConsole)?.Activate(CLSCTX_ALL, None) }
+    }
+
+    pub(crate) fn enumerator(&self) -> &IMMDeviceEnumerator {
+        &self.enumerator
     }
 
     /// Speaker level (0..=1) and mute, or None without an output device.
@@ -95,47 +102,10 @@ fn friendly_name(d: &IMMDevice) -> Option<String> {
     }
 }
 
-/// Makes `id` the default output for every role. Windows has no public API
+/// Makes `id` the default device for every role. The endpoint id decides
+/// whether it is a playback or a recording device. Windows has no public API
 /// for this; the policy-config COM object Windows' own sound settings use
 /// does it, and may be missing on some builds.
 pub fn set_default_output(id: &str) -> Support<()> {
-    let wide: Vec<u16> = id.encode_utf16().chain([0]).collect();
-    guard(|| policy::set_default(PCWSTR(wide.as_ptr())))
-}
-
-#[allow(non_snake_case)]
-mod policy {
-    use windows::Win32::Media::Audio::{ERole, eCommunications, eConsole, eMultimedia};
-    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
-    use windows::core::{GUID, HRESULT, IUnknown, PCWSTR, Result, interface};
-
-    const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
-
-    /// `id` (a NUL-terminated endpoint id) becomes the default for every role.
-    pub fn set_default(id: PCWSTR) -> Result<()> {
-        unsafe {
-            let pc: IPolicyConfig = CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)?;
-            for role in [eConsole, eMultimedia, eCommunications] {
-                pc.SetDefaultEndpoint(id, role).ok()?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Undocumented; only `SetDefaultEndpoint` is called. The earlier slots
-    /// keep the vtable layout and are never used.
-    #[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
-    unsafe trait IPolicyConfig: IUnknown {
-        fn GetMixFormat(&self) -> HRESULT;
-        fn GetDeviceFormat(&self) -> HRESULT;
-        fn ResetDeviceFormat(&self) -> HRESULT;
-        fn SetDeviceFormat(&self) -> HRESULT;
-        fn GetProcessingPeriod(&self) -> HRESULT;
-        fn SetProcessingPeriod(&self) -> HRESULT;
-        fn GetShareMode(&self) -> HRESULT;
-        fn SetShareMode(&self) -> HRESULT;
-        fn GetPropertyValue(&self) -> HRESULT;
-        fn SetPropertyValue(&self) -> HRESULT;
-        fn SetDefaultEndpoint(&self, id: PCWSTR, role: ERole) -> HRESULT;
-    }
+    detail::set_default_for_all_roles(id)
 }

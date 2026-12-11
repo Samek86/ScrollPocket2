@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
+use super::audio::detail::{self, AudioDetails, Flow, Role};
 use super::audio::{Audio, Output, set_default_output};
 use super::display::Display;
 use super::radios::{Kind, Radios};
@@ -51,6 +52,14 @@ pub enum ControlAction {
     BtConnect(String, bool),
     Access(AccessItem, bool),
     Project(ProjectMode),
+    /// Set the default device for one role of one direction.
+    AudioSetDefault { flow: Flow, role: Role, id: String },
+    /// Give a running app its own endpoint (every role of one direction).
+    AudioAssign { pid: u32, flow: Flow, id: String },
+    /// Give the app back to Windows' defaults.
+    AudioReset { pid: u32, flow: Flow },
+    MicTest,
+    SpeakerTest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +69,7 @@ pub enum DetailKind {
     Accessibility,
     Project,
     Cast,
+    Audio,
 }
 
 /// Everything the tab shows. `None` means the PC doesn't have that control.
@@ -93,6 +103,8 @@ pub struct ControlsState {
     pub list_slow: bool,
     /// How many of the panel's actions this already shows.
     pub answered: u64,
+    /// The sound page's devices, sessions, privacy and diagnostics.
+    pub audio: AudioDetails,
     /// Set when the last action could not be done.
     pub error: Option<String>,
 }
@@ -123,6 +135,8 @@ pub fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
 /// While the tab is open, state is re-read this often so changes made
 /// elsewhere (the keyboard, Windows quick settings) show up.
 const REFRESH_MS: u64 = 2000;
+/// While the sound page is open, its microphone meter is read this often.
+const METER_MS: u64 = 100;
 /// How often, and how far apart, a Wi-Fi list that fails is asked again.
 const WIFI_TRIES: u32 = 6;
 const WIFI_RETRY_MS: u64 = 1000;
@@ -188,6 +202,9 @@ struct Devices {
     access: AccessState,
     project: Option<ProjectMode>,
     cast: Vec<String>,
+    audio_detail: AudioDetails,
+    audio_detail_at: Option<Instant>,
+    meter: Option<u8>,
     list_ready: bool,
     list_slow: bool,
     /// Why the open page's list couldn't be read (e.g. location is off).
@@ -211,6 +228,7 @@ impl Devices {
         match self.detail {
             Some(DetailKind::Accessibility) => self.access = access::read(&mut self.procs),
             Some(DetailKind::Project) => self.project = project::current(),
+            Some(DetailKind::Audio) => {}
             Some(kind) => {
                 if let Some(list) = self.ask(kind, force) {
                     self.take(list);
@@ -273,7 +291,7 @@ impl Devices {
                 List::Bluetooth(bluetooth::devices())
             })),
             DetailKind::Cast => Some(Box::new(|| List::Cast(network::cast_targets()))),
-            DetailKind::Accessibility | DetailKind::Project => None,
+            DetailKind::Accessibility | DetailKind::Project | DetailKind::Audio => None,
         }
     }
 
@@ -336,6 +354,9 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         access: AccessState::default(),
         project: None,
         cast: Vec::new(),
+        audio_detail: AudioDetails::default(),
+        audio_detail_at: None,
+        meter: None,
         list_ready: false,
         list_slow: false,
         list_error: None,
@@ -346,13 +367,34 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
     let mut last = read(&mut d, answered, None);
     tx.send(AppEvent::Controls(last.clone()));
     loop {
-        let wait = if d.asked.is_some() { WAITING_MS } else { REFRESH_MS };
+        let audio_open = d.detail == Some(DetailKind::Audio);
+        let wait = if d.asked.is_some() {
+            WAITING_MS
+        } else if audio_open {
+            METER_MS
+        } else {
+            REFRESH_MS
+        };
         let first = match rx.recv_timeout(Duration::from_millis(wait)) {
             Ok(a) => a,
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {
                 d.brightness = d.display.brightness().or(d.brightness);
                 d.refresh_list(false);
+                if d.detail == Some(DetailKind::Audio) {
+                    if d.audio_detail_at.is_none_or(|t| t.elapsed() >= Duration::from_millis(REFRESH_MS)) {
+                        d.refresh_audio_detail();
+                    }
+                    let level = d
+                        .audio
+                        .as_ref()
+                        .and_then(detail::mic_level)
+                        .map(|v| (v * 100.0).round() as u8);
+                    if level != d.meter {
+                        d.meter = level;
+                        tx.send(AppEvent::AudioMeter(level));
+                    }
+                }
                 let now = read(&mut d, answered, None);
                 if now != last {
                     tx.send(AppEvent::Controls(now.clone()));
@@ -366,7 +408,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
         answered += batch.len() as u64;
         let mut error = None;
         for a in coalesce(batch) {
-            if let Err(e) = apply(&mut d, &a) {
+            if let Err(e) = apply(tx, &mut d, &a) {
                 log::debug(&format!("control {a:?} failed: {e}"));
                 error = Some(e);
             }
@@ -376,7 +418,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
     }
 }
 
-fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
+fn apply(tx: &EventSender, d: &mut Devices, a: &ControlAction) -> Result<(), String> {
     let audio = || d.audio.as_ref().ok_or_else(|| "No sound device".to_string());
     let win = |r: windows::core::Result<()>| r.map_err(|e| e.message().to_string());
     match a {
@@ -385,7 +427,7 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
         ControlAction::MicMute(m) => win(audio()?.set_mic_mute(*m)),
         ControlAction::OutputDevice(id) => match set_default_output(id) {
             Support::Available(()) => Ok(()),
-            Support::Unsupported(m) => Err(m),
+            Support::Unsupported(_) => Err(crate::i18n::text(crate::i18n::key::AUDIO_NOT_SUPPORTED).to_string()),
         },
         ControlAction::Brightness(v) => {
             if d.display.set_brightness(*v) {
@@ -425,11 +467,69 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
             d.list_slow = false;
             d.last_scan = None;
             d.refresh_list(true);
+            if d.detail == Some(DetailKind::Audio) {
+                d.refresh_audio_detail();
+            } else if d.meter.take().is_some() {
+                tx.send(AppEvent::AudioMeter(None));
+            }
             Ok(())
         }
         ControlAction::Rescan => {
             // One already on its way is the rescan.
             d.refresh_list(true);
+            if d.detail == Some(DetailKind::Audio) {
+                d.refresh_audio_detail();
+            }
+            Ok(())
+        }
+        ControlAction::AudioSetDefault { flow: _, role, id } => {
+            let result = detail::set_default_for_role(*role, id);
+            match result {
+                Support::Available(()) => {
+                    d.refresh_audio_detail();
+                    Ok(())
+                }
+                Support::Unsupported(_) => {
+                    Err(crate::i18n::text(crate::i18n::key::AUDIO_NOT_SUPPORTED).to_string())
+                }
+            }
+        }
+        ControlAction::AudioAssign { pid, flow, id } => {
+            match detail::assign_app(*pid, *flow, id) {
+                Support::Available(()) => {
+                    d.refresh_audio_detail();
+                    Ok(())
+                }
+                Support::Unsupported(_) => {
+                    Err(crate::i18n::text(crate::i18n::key::AUDIO_NOT_SUPPORTED).to_string())
+                }
+            }
+        }
+        ControlAction::AudioReset { pid, flow } => {
+            match detail::reset_app(*pid, *flow) {
+                Support::Available(()) => {
+                    d.refresh_audio_detail();
+                    Ok(())
+                }
+                Support::Unsupported(_) => {
+                    Err(crate::i18n::text(crate::i18n::key::AUDIO_NOT_SUPPORTED).to_string())
+                }
+            }
+        }
+        ControlAction::MicTest => {
+            let tx = tx.clone();
+            crate::net::spawn("audio-mic-test", move || {
+                let result = detail::mic_test(Duration::from_secs(3));
+                tx.send(AppEvent::AudioTest(detail::TestEvent::Mic(result)));
+            });
+            Ok(())
+        }
+        ControlAction::SpeakerTest => {
+            let tx = tx.clone();
+            crate::net::spawn("audio-speaker-test", move || {
+                let result = detail::speaker_test();
+                tx.send(AppEvent::AudioTest(detail::TestEvent::Speaker(result)));
+            });
             Ok(())
         }
         ControlAction::WifiConnect(net) => {
@@ -498,6 +598,13 @@ fn until(name: &str, on: bool, state: impl Fn() -> Option<bool>) -> Result<(), S
     Ok(())
 }
 
+impl Devices {
+    fn refresh_audio_detail(&mut self) {
+        self.audio_detail = detail::read_details(self.audio.as_ref(), &mut self.procs);
+        self.audio_detail_at = Some(Instant::now());
+    }
+}
+
 fn read(d: &mut Devices, answered: u64, error: Option<String>) -> ControlsState {
     let (wifi, bluetooth) = d.radios.states();
     ControlsState {
@@ -520,6 +627,7 @@ fn read(d: &mut Devices, answered: u64, error: Option<String>) -> ControlsState 
         access: d.access.clone(),
         project: d.project,
         cast_targets: d.cast.clone(),
+        audio: d.audio_detail.clone(),
         list_ready: d.list_ready,
         list_slow: d.list_slow,
         answered,

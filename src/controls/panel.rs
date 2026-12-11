@@ -6,11 +6,13 @@
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::access::AccessItem;
+use super::audio::detail::{AudioWarning, Endpoint, Flow, Role, SessionState, TestEvent};
 use super::project::{self, ProjectMode};
 use super::service::{ControlAction, ControlsState, DetailKind, Service};
 use super::system::KEYS_CAST;
 use crate::config::{Rgba, Theme};
 use crate::events::AppEvent;
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
@@ -64,6 +66,15 @@ pub enum CtlAction {
     AccessRow(AccessItem),
     ProjectRow(ProjectMode),
     CastRow,
+    /// The volume card's sound-details button.
+    OpenAudio,
+    AudioSetDefault { flow: Flow, role: Role, id: String },
+    AudioPickSession { pid: u32, flow: Flow },
+    AudioAssign { pid: u32, flow: Flow, id: String },
+    AudioResetSession { pid: u32, flow: Flow },
+    AudioMicTest,
+    AudioSpeakerTest,
+    AudioPrivacy,
 }
 
 /// What sits at the right end of a page row.
@@ -180,6 +191,7 @@ pub fn detail_rows(kind: DetailKind, st: &ControlsState, pending: Option<&str>) 
         DetailKind::Accessibility => access_rows(st),
         DetailKind::Project => project_rows(st),
         DetailKind::Cast => cast_rows(st),
+        DetailKind::Audio => Vec::new(),
     }
 }
 
@@ -190,6 +202,7 @@ fn detail_title(kind: DetailKind) -> &'static str {
         DetailKind::Accessibility => "Accessibility",
         DetailKind::Project => "Project",
         DetailKind::Cast => "Cast",
+        DetailKind::Audio => i18n::text(key::AUDIO_TITLE),
     }
 }
 
@@ -200,6 +213,7 @@ fn detail_link(kind: DetailKind) -> (&'static str, &'static str) {
         DetailKind::Bluetooth => ("More Bluetooth settings", "ms-settings:bluetooth"),
         DetailKind::Accessibility => ("More accessibility settings", "ms-settings:easeofaccess"),
         DetailKind::Project | DetailKind::Cast => ("More display settings", "ms-settings:display"),
+        DetailKind::Audio => ("More sound settings", "ms-settings:sound"),
     }
 }
 
@@ -217,6 +231,7 @@ fn detail_empty(kind: DetailKind, st: &ControlsState) -> &'static str {
         DetailKind::Bluetooth => "No paired devices",
         DetailKind::Cast => "No wireless displays found",
         DetailKind::Accessibility | DetailKind::Project => "Not available",
+        DetailKind::Audio => "Not available",
     }
 }
 
@@ -235,6 +250,7 @@ fn detail_kind_of(id: TileId) -> Option<DetailKind> {
         TileId::Accessibility => DetailKind::Accessibility,
         TileId::Project => DetailKind::Project,
         TileId::Cast => DetailKind::Cast,
+        TileId::Mic => DetailKind::Audio,
         _ => return None,
     })
 }
@@ -350,7 +366,13 @@ pub fn tiles(st: &ControlsState) -> Vec<TileSpec> {
         t(TileId::Nearby, '\u{E72D}', "Nearby sharing", switch(st.nearby), TileKind::Switch),
         t(TileId::Cast, '\u{EC15}', "Cast", TileState::Off, TileKind::Open(true)),
         t(TileId::Project, '\u{EBC6}', "Project", TileState::Off, TileKind::Open(true)),
-        t(TileId::Mic, if st.mic_muted == Some(true) { '\u{EC54}' } else { '\u{E720}' }, "Microphone", mic, TileKind::Switch),
+        t(
+            TileId::Mic,
+            if st.mic_muted == Some(true) { '\u{EC54}' } else { '\u{E720}' },
+            "Microphone",
+            mic,
+            TileKind::Split,
+        ),
     ]
 }
 
@@ -441,6 +463,64 @@ pub fn tile_scroll_max(count: usize, columns: usize, view_h: f32) -> f32 {
     (tile_content_height(count, columns) - view_h).max(0.0)
 }
 
+fn flow_label(flow: Flow) -> &'static str {
+    match flow {
+        Flow::Render => i18n::text(key::AUDIO_FLOW_RENDER),
+        Flow::Capture => i18n::text(key::AUDIO_FLOW_CAPTURE),
+    }
+}
+
+fn role_label(role: Role, short: bool) -> &'static str {
+    match (role, short) {
+        (Role::Console, false) => i18n::text(key::AUDIO_ROLE_CONSOLE),
+        (Role::Multimedia, false) => i18n::text(key::AUDIO_ROLE_MULTIMEDIA),
+        (Role::Communications, false) => i18n::text(key::AUDIO_ROLE_COMMUNICATIONS),
+        (Role::Console, true) => i18n::text(key::AUDIO_ROLE_CONSOLE_SHORT),
+        (Role::Multimedia, true) => i18n::text(key::AUDIO_ROLE_MULTIMEDIA_SHORT),
+        (Role::Communications, true) => i18n::text(key::AUDIO_ROLE_COMMUNICATIONS_SHORT),
+    }
+}
+
+fn endpoint_state_label(state: super::audio::detail::EndpointState) -> &'static str {
+    use super::audio::detail::EndpointState;
+    match state {
+        EndpointState::Active => i18n::text(key::AUDIO_STATE_ACTIVE),
+        EndpointState::Disabled => i18n::text(key::AUDIO_STATE_DISABLED),
+        EndpointState::Unplugged => i18n::text(key::AUDIO_STATE_UNPLUGGED),
+        EndpointState::NotPresent => i18n::text(key::AUDIO_STATE_NOT_PRESENT),
+        EndpointState::Unknown => i18n::text(key::AUDIO_STATE_UNKNOWN),
+    }
+}
+
+fn warning_text(w: &AudioWarning) -> String {
+    match w {
+        AudioWarning::NoDefault { flow, role } => format!(
+            "{} · {} · {}",
+            i18n::text(key::AUDIO_WARN_NO_DEFAULT),
+            flow_label(*flow),
+            role_label(*role, false)
+        ),
+        AudioWarning::CommunicationDefaultDiffers { flow } => {
+            format!("{} · {}", flow_label(*flow), i18n::text(key::AUDIO_WARN_COMM_DEFAULT))
+        }
+        AudioWarning::CommunicationAppElsewhere { app, flow, actual, expected } => format!(
+            "{app} · {}: {actual} ({}: {expected})",
+            flow_label(*flow),
+            i18n::text(key::AUDIO_WARN_COMM_DEVICE)
+        ),
+        AudioWarning::Muted { flow, name } => {
+            format!("{}: {name} ({})", i18n::text(key::AUDIO_WARN_MUTED), flow_label(*flow))
+        }
+        AudioWarning::Disabled { flow, name } => {
+            format!("{}: {name} ({})", i18n::text(key::AUDIO_WARN_DISABLED), flow_label(*flow))
+        }
+    }
+}
+
+fn test_error(e: &str) -> String {
+    format!("{}: {e}", i18n::text(key::AUDIO_TEST_FAILED))
+}
+
 pub struct ControlsPanel {
     service: Option<Service>,
     state: Option<ControlsState>,
@@ -455,6 +535,34 @@ pub struct ControlsPanel {
     detail_scroll: f32,
     /// A network or device being connected (cleared by the next state).
     pending: Option<String>,
+    /// The sound page: live microphone level and test results.
+    audio_meter: Option<u8>,
+    mic_test_running: bool,
+    mic_test: Option<Result<f32, String>>,
+    speaker_test_running: bool,
+    speaker_test: Option<Result<(), String>>,
+    audio_picker: Option<AudioPicker>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct AudioPicker {
+    pid: u32,
+    flow: Flow,
+    app: String,
+}
+
+#[derive(Clone, Debug)]
+enum AudioBlock {
+    Section(String),
+    Note(String),
+    Device(String),
+    Session { pid: u32, flow: Flow },
+    Privacy,
+    AppAccess(usize),
+    Mic,
+    Speaker,
+    Defaults,
+    Warning(usize),
 }
 
 impl ControlsPanel {
@@ -472,6 +580,12 @@ impl ControlsPanel {
             detail: None,
             detail_scroll: 0.0,
             pending: None,
+            audio_meter: None,
+            mic_test_running: false,
+            mic_test: None,
+            speaker_test_running: false,
+            speaker_test: None,
+            audio_picker: None,
         }
     }
 
@@ -529,7 +643,7 @@ impl ControlsPanel {
         heading(p, r, btn, "Volume", has.then(|| percent(level)).as_deref());
         let bar = RectF { x: r.x + 14.0, y: btn.y + btn.h + 6.0, w: r.w - 28.0, h: 16.0 };
         draw_slider(p, bar, level, has && !muted, Slider::Volume, has, hits);
-        let chip = RectF { x: r.x + 10.0, y: bar.y + bar.h + 6.0, w: r.w - 20.0, h: 24.0 };
+        let chip = RectF { x: r.x + 10.0, y: bar.y + bar.h + 6.0, w: r.w - 58.0, h: 24.0 };
         if chip.y + chip.h > r.y + r.h {
             return;
         }
@@ -541,7 +655,13 @@ impl ControlsPanel {
         if st.outputs.len() > 1 {
             p.icon(GLYPH_CHEVRON, RectF { x: chip.x + chip.w - 24.0, w: 20.0, ..chip }, 9.0, theme.subtext);
             hits.push(HitRegion { rect: chip, action: Action::Ctl(CtlAction::ShowOutputs), drag: false });
+        } else {
+            hits.push(HitRegion { rect: chip, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
         }
+        let details = RectF { x: r.x + r.w - 40.0, y: chip.y, w: 28.0, h: 24.0 };
+        p.round_rect(details, 12.0, fade(theme.text, 0x18));
+        p.icon(GLYPH_GEAR, details, 11.0, theme.text);
+        hits.push(HitRegion { rect: details, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
     }
 
     fn draw_brightness(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
@@ -570,9 +690,10 @@ impl ControlsPanel {
         let t = TextStyle { size: 12.5, weight: 700, color: theme.text, ..TextStyle::default() };
         p.text("Sound output", RectF { x: head.x + 28.0, w: head.w - 28.0, ..head }, &t);
         hits.push(HitRegion { rect: head, action: Action::Ctl(CtlAction::ShowOutputs), drag: false });
+        let foot = RectF { x: r.x + 6.0, y: r.y + r.h - 28.0, w: r.w - 12.0, h: 24.0 };
         let mut y = head.y + head.h + 4.0;
         for (i, o) in st.outputs.iter().enumerate() {
-            if y + ROW_H > r.y + r.h - 4.0 {
+            if y + ROW_H > foot.y - 4.0 {
                 break;
             }
             let row = RectF { x: r.x + 6.0, y, w: r.w - 12.0, h: ROW_H };
@@ -587,6 +708,439 @@ impl ControlsPanel {
             hits.push(HitRegion { rect: row, action: Action::Ctl(CtlAction::PickOutput(i)), drag: false });
             y += ROW_H + 2.0;
         }
+        if foot.y > head.y + head.h {
+            p.icon(GLYPH_GEAR, RectF { w: 26.0, ..foot }, 11.0, theme.subtext);
+            let t = TextStyle { size: 11.5, color: theme.text, ..TextStyle::default() };
+            p.text(i18n::text(key::AUDIO_TITLE), RectF { x: foot.x + 28.0, w: foot.w - 28.0, ..foot }, &t);
+            hits.push(HitRegion { rect: foot, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
+        }
+    }
+
+    fn draw_audio(&mut self, p: &mut Painter, area: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let head = RectF { h: HEAD_H, ..area };
+        let back = RectF { w: 30.0, ..head };
+        p.round_rect(back, 10.0, fade(theme.text, 0x10));
+        p.icon(GLYPH_BACK, back, 11.0, theme.text);
+        hits.push(HitRegion { rect: back, action: Action::Ctl(CtlAction::Back), drag: false });
+        let title = match &self.audio_picker {
+            Some(picker) => format!("{} · {}", i18n::text(key::AUDIO_CHOOSE_DEVICE), picker.app),
+            None => i18n::text(key::AUDIO_TITLE).to_string(),
+        };
+        let t = TextStyle { size: 13.5, weight: 700, color: theme.text, ..TextStyle::default() };
+        p.text(&title, RectF { x: head.x + 40.0, w: head.w - 50.0, ..head }, &t);
+
+        let foot = RectF { y: area.y + area.h - FOOT_H, h: FOOT_H, ..area };
+        if self.audio_picker.is_none() {
+            let lt = TextStyle { size: 12.0, color: theme.text, ..TextStyle::default() };
+            let lr = RectF { x: foot.x + 4.0, w: 220.0, ..foot };
+            p.text(i18n::text(key::AUDIO_MORE_SETTINGS), lr, &lt);
+            hits.push(HitRegion { rect: lr, action: Action::Ctl(CtlAction::MoreSettings), drag: false });
+            let rr = RectF { x: foot.x + foot.w - 26.0, w: 26.0, ..foot };
+            p.icon(GLYPH_REFRESH, rr, 12.0, theme.subtext);
+            hits.push(HitRegion { rect: rr, action: Action::Ctl(CtlAction::Rescan), drag: false });
+        }
+        if let Some(e) = st.error.as_ref().or(st.audio.error.as_ref()) {
+            let et = TextStyle { size: 11.0, color: DANGER, align: Align::Right, ..TextStyle::default() };
+            p.text(e, RectF { x: foot.x + 220.0, w: foot.w - 252.0, ..foot }, &et);
+        }
+
+        let list = RectF { y: head.y + head.h + 8.0, h: foot.y - head.y - head.h - 14.0, ..area };
+        if self.audio_picker.is_some() {
+            self.draw_audio_picker(p, list, st, hits);
+        } else {
+            self.draw_audio_main(p, list, st, hits);
+        }
+    }
+
+    fn draw_audio_main(&mut self, p: &mut Painter, list: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+        let mut blocks = Vec::new();
+        if !st.audio.supported {
+            blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NOT_AVAILABLE).to_string()));
+        } else {
+            blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_PLAYBACK_DEVICES).to_string()));
+            let render: Vec<&Endpoint> = st.audio.for_flow(Flow::Render).collect();
+            if render.is_empty() {
+                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_DEVICES).to_string()));
+            } else {
+                blocks.extend(render.into_iter().map(|e| AudioBlock::Device(e.id.clone())));
+            }
+            blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_RECORDING_DEVICES).to_string()));
+            let capture: Vec<&Endpoint> = st.audio.for_flow(Flow::Capture).collect();
+            if capture.is_empty() {
+                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_DEVICES).to_string()));
+            } else {
+                blocks.extend(capture.into_iter().map(|e| AudioBlock::Device(e.id.clone())));
+            }
+            blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_APP_AUDIO).to_string()));
+            if !st.audio.per_app_supported {
+                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_APP_ASSIGN_UNSUPPORTED).to_string()));
+            } else if st.audio.sessions.is_empty() {
+                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_SESSIONS).to_string()));
+            } else {
+                blocks.extend(
+                    st.audio
+                        .sessions
+                        .iter()
+                        .map(|s| AudioBlock::Session { pid: s.pid, flow: s.flow }),
+                );
+            }
+            blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_MIC_PRIVACY).to_string()));
+            if st.audio.privacy.supported {
+                blocks.push(AudioBlock::Privacy);
+                if st.audio.privacy.apps.is_empty() {
+                    blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_MIC_NO_APPS).to_string()));
+                } else {
+                    blocks.extend((0..st.audio.privacy.apps.len()).map(AudioBlock::AppAccess));
+                }
+            } else {
+                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_MIC_UNKNOWN).to_string()));
+            }
+            blocks.push(AudioBlock::Mic);
+            blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_SPEAKER).to_string()));
+            blocks.push(AudioBlock::Speaker);
+            blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_DIAGNOSTICS).to_string()));
+            blocks.push(AudioBlock::Defaults);
+            if st.audio.warnings.is_empty() {
+                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_WARNINGS).to_string()));
+            } else {
+                blocks.extend((0..st.audio.warnings.len()).map(AudioBlock::Warning));
+            }
+        }
+        let heights: Vec<f32> = blocks.iter().map(|b| self.audio_block_height(b)).collect();
+        let total: f32 = heights.iter().sum::<f32>() + 6.0 * heights.len().saturating_sub(1) as f32;
+        self.detail_scroll = self.detail_scroll.clamp(0.0, (total - list.h).max(0.0));
+        let first_hit = hits.len();
+        p.push_clip(list);
+        let mut y = list.y - self.detail_scroll;
+        for (block, h) in blocks.iter().zip(&heights) {
+            let r = RectF { x: list.x, y, w: list.w, h: *h };
+            if r.y + r.h >= list.y && r.y <= list.y + list.h {
+                self.draw_audio_block(p, r, block, st, hits);
+            }
+            y += h + 6.0;
+        }
+        p.pop_clip();
+        let tail: Vec<HitRegion> = hits.split_off(first_hit);
+        hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
+    }
+
+    fn audio_block_height(&self, block: &AudioBlock) -> f32 {
+        match block {
+            AudioBlock::Section(_) => 22.0,
+            AudioBlock::Note(_) => 30.0,
+            AudioBlock::Device(_) => 54.0,
+            AudioBlock::Session { .. } => 48.0,
+            AudioBlock::Privacy => 48.0,
+            AudioBlock::AppAccess(_) => 36.0,
+            AudioBlock::Mic => 88.0,
+            AudioBlock::Speaker => 56.0,
+            AudioBlock::Defaults => 8.0 + 20.0 + 6.0 * 20.0,
+            AudioBlock::Warning(_) => 38.0,
+        }
+    }
+
+    fn draw_audio_block(
+        &self,
+        p: &mut Painter,
+        r: RectF,
+        block: &AudioBlock,
+        st: &ControlsState,
+        hits: &mut Vec<HitRegion>,
+    ) {
+        let theme = p.theme.clone();
+        match block {
+            AudioBlock::Section(title) => {
+                let t = TextStyle { size: 11.5, weight: 700, color: theme.subtext, ..TextStyle::default() };
+                p.text(title, RectF { y: r.y + 2.0, h: 18.0, ..r }, &t);
+            }
+            AudioBlock::Note(text) => {
+                let t = TextStyle { size: 11.5, color: theme.subtext, ellipsis: false, ..TextStyle::default() };
+                p.text(text, RectF { x: r.x + 4.0, w: r.w - 8.0, ..r }, &t);
+            }
+            AudioBlock::Device(id) => {
+                let Some(e) = st.audio.endpoint(id) else { return };
+                p.round_rect(r, 10.0, fade(theme.text, 0x0C));
+                let compact = r.w < 640.0;
+                let bw = if compact { 52.0 } else { 78.0 };
+                let total = 3.0 * bw + 8.0;
+                let start = r.x + r.w - total - 8.0;
+                let name_color = if e.state.usable() { theme.text } else { theme.subtext };
+                let title = TextStyle { size: 12.5, weight: 600, color: name_color, ..TextStyle::default() };
+                p.text(&e.name, RectF { x: r.x + 12.0, y: r.y + 5.0, w: (start - r.x - 20.0).max(40.0), h: 18.0 }, &title);
+                let mut sub = vec![endpoint_state_label(e.state)];
+                if e.muted == Some(true) {
+                    sub.push(i18n::text(key::AUDIO_MUTED));
+                }
+                if !e.defaults.is_empty() {
+                    sub.push(i18n::text(key::AUDIO_DEFAULT_TAG));
+                }
+                let st_style = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
+                p.text(&sub.join(" · "), RectF { x: r.x + 12.0, y: r.y + 27.0, w: (start - r.x - 20.0).max(40.0), h: 16.0 }, &st_style);
+                let mut x = start;
+                for role in Role::ALL {
+                    let on = e.default_for(role);
+                    let b = RectF { x, y: r.y + 13.0, w: bw, h: 28.0 };
+                    let (bg, fg) = if on { (theme.accent, ON_ICON) } else { (fade(theme.text, 0x14), theme.text) };
+                    p.round_rect(b, 8.0, bg);
+                    let label = role_label(role, compact);
+                    let rt = TextStyle {
+                        size: if compact { 10.0 } else { 10.5 },
+                        weight: if on { 700 } else { 500 },
+                        color: fg,
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    };
+                    p.text(label, b, &rt);
+                    if e.state.usable() {
+                        hits.push(HitRegion {
+                            rect: b,
+                            action: Action::Ctl(CtlAction::AudioSetDefault { flow: e.flow, role, id: e.id.clone() }),
+                            drag: false,
+                        });
+                    }
+                    x += bw + 4.0;
+                }
+            }
+            AudioBlock::Session { pid, flow } => {
+                let Some(s) = st.audio.sessions.iter().find(|s| s.pid == *pid && s.flow == *flow) else {
+                    return;
+                };
+                p.round_rect(r, 10.0, fade(theme.text, 0x0C));
+                let glyph = if s.flow == Flow::Render { '\u{E767}' } else { '\u{E720}' };
+                p.icon(glyph, RectF { x: r.x + 8.0, w: 30.0, ..r }, 14.0, theme.text);
+                let name = if s.name.is_empty() {
+                    i18n::text(key::AUDIO_SYSTEM_SOUNDS)
+                } else {
+                    s.name.as_str()
+                };
+                let title = TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() };
+                p.text(name, RectF { x: r.x + 44.0, y: r.y + 5.0, w: r.w - 150.0, h: 18.0 }, &title);
+                let state = match s.state {
+                    SessionState::Active => i18n::text(key::AUDIO_SESSION_PLAYING),
+                    _ => i18n::text(key::AUDIO_SESSION_INACTIVE),
+                };
+                let mut sub = format!("{} · {state}", st.audio.endpoint_name(&s.endpoint_id));
+                if let Some(assigned) = &s.assigned_id {
+                    sub.push_str(&format!(" → {}", st.audio.endpoint_name(assigned)));
+                }
+                let ss = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
+                p.text(&sub, RectF { x: r.x + 44.0, y: r.y + 26.0, w: r.w - 150.0, h: 16.0 }, &ss);
+                let b = RectF { x: r.x + r.w - 92.0, y: r.y + 10.0, w: 84.0, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                let label = if s.assigned_id.is_some() {
+                    i18n::text(key::AUDIO_CHANGE)
+                } else {
+                    i18n::text(key::AUDIO_ASSIGN)
+                };
+                let bt = TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+                p.text(label, b, &bt);
+                hits.push(HitRegion {
+                    rect: b,
+                    action: Action::Ctl(CtlAction::AudioPickSession { pid: *pid, flow: *flow }),
+                    drag: false,
+                });
+            }
+            AudioBlock::Privacy => {
+                p.round_rect(r, 10.0, fade(theme.text, 0x0C));
+                let title = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+                p.text(
+                    i18n::text(key::AUDIO_MIC_PRIVACY),
+                    RectF { x: r.x + 12.0, y: r.y + 4.0, w: r.w - 130.0, h: 18.0 },
+                    &title,
+                );
+                let (status, color) = match st.audio.privacy.allowed {
+                    Some(true) => (i18n::text(key::AUDIO_MIC_ALLOWED), theme.subtext),
+                    Some(false) => (i18n::text(key::AUDIO_MIC_BLOCKED), DANGER),
+                    None => (i18n::text(key::AUDIO_MIC_UNKNOWN), theme.subtext),
+                };
+                let ss = TextStyle { size: 10.5, color, ..TextStyle::default() };
+                p.text(status, RectF { x: r.x + 12.0, y: r.y + 25.0, w: r.w - 130.0, h: 16.0 }, &ss);
+                let b = RectF { x: r.x + r.w - 100.0, y: r.y + 10.0, w: 88.0, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                let bt = TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+                p.text(i18n::text(key::SETTINGS_TITLE), b, &bt);
+                hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::AudioPrivacy), drag: false });
+            }
+            AudioBlock::AppAccess(i) => {
+                let Some(app) = st.audio.privacy.apps.get(*i) else { return };
+                p.round_rect(r, 8.0, fade(theme.text, 0x08));
+                let title = TextStyle { size: 11.5, weight: 600, color: theme.text, ..TextStyle::default() };
+                p.text(&app.name, RectF { x: r.x + 12.0, y: r.y + 2.0, w: r.w - 110.0, h: 16.0 }, &title);
+                let path = TextStyle { size: 9.5, color: theme.subtext, ..TextStyle::default() };
+                p.text(&app.path, RectF { x: r.x + 12.0, y: r.y + 18.0, w: r.w - 110.0, h: 14.0 }, &path);
+                let (label, color) = if app.allowed {
+                    (i18n::text(key::AUDIO_APP_ACCESS_ALLOWED), theme.subtext)
+                } else {
+                    (i18n::text(key::AUDIO_APP_ACCESS_DENIED), DANGER)
+                };
+                let at = TextStyle { size: 10.5, color, align: Align::Right, ..TextStyle::default() };
+                p.text(label, RectF { x: r.x + r.w - 96.0, w: 84.0, ..r }, &at);
+            }
+            AudioBlock::Mic => {
+                p.round_rect(r, 10.0, fade(theme.text, 0x0C));
+                let title = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+                p.text(
+                    i18n::text(key::AUDIO_MIC_LEVEL),
+                    RectF { x: r.x + 12.0, y: r.y + 4.0, w: 160.0, h: 18.0 },
+                    &title,
+                );
+                let value = self.audio_meter.map(|v| format!("{v}%")).unwrap_or_else(|| "—".to_string());
+                let vt = TextStyle { size: 11.5, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
+                p.text(&value, RectF { x: r.x + r.w - 150.0, y: r.y + 4.0, w: 50.0, h: 18.0 }, &vt);
+                let bar = RectF { x: r.x + 12.0, y: r.y + 28.0, w: (r.w - 160.0).max(60.0), h: 10.0 };
+                p.round_rect(bar, 5.0, fade(theme.text, 0x18));
+                let level = f32::from(self.audio_meter.unwrap_or(0)) / 100.0;
+                if level > 0.0 {
+                    p.round_rect(RectF { w: (bar.w * level).max(4.0), ..bar }, 5.0, theme.accent);
+                }
+                let b = RectF { x: r.x + r.w - 132.0, y: r.y + 20.0, w: 120.0, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                let label = if self.mic_test_running {
+                    i18n::text(key::AUDIO_TESTING)
+                } else {
+                    i18n::text(key::AUDIO_MIC_TEST)
+                };
+                let bt = TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+                p.text(label, b, &bt);
+                if !self.mic_test_running {
+                    hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::AudioMicTest), drag: false });
+                }
+                let status = if self.mic_test_running {
+                    i18n::text(key::AUDIO_TESTING).to_string()
+                } else {
+                    match &self.mic_test {
+                        None if self.audio_meter.is_none() => {
+                            i18n::text(key::AUDIO_MIC_LEVEL_UNAVAILABLE).to_string()
+                        }
+                        None => String::new(),
+                        Some(Ok(peak)) if *peak < 0.01 => i18n::text(key::AUDIO_TEST_NO_SIGNAL).to_string(),
+                        Some(Ok(_)) => i18n::text(key::AUDIO_TEST_OK).to_string(),
+                        Some(Err(e)) => test_error(e),
+                    }
+                };
+                let st_style = TextStyle { size: 10.5, color: theme.subtext, ellipsis: false, ..TextStyle::default() };
+                p.text(&status, RectF { x: r.x + 12.0, y: r.y + 52.0, w: r.w - 24.0, h: 30.0 }, &st_style);
+            }
+            AudioBlock::Speaker => {
+                p.round_rect(r, 10.0, fade(theme.text, 0x0C));
+                let title = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+                p.text(
+                    i18n::text(key::AUDIO_SPEAKER),
+                    RectF { x: r.x + 12.0, y: r.y + 4.0, w: r.w - 160.0, h: 18.0 },
+                    &title,
+                );
+                let b = RectF { x: r.x + r.w - 144.0, y: r.y + 8.0, w: 132.0, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                let label = if self.speaker_test_running {
+                    i18n::text(key::AUDIO_TESTING)
+                } else {
+                    i18n::text(key::AUDIO_SPEAKER_TEST)
+                };
+                let bt = TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+                p.text(label, b, &bt);
+                if !self.speaker_test_running {
+                    hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::AudioSpeakerTest), drag: false });
+                }
+                let status = if self.speaker_test_running {
+                    i18n::text(key::AUDIO_TESTING).to_string()
+                } else {
+                    match &self.speaker_test {
+                        None => String::new(),
+                        Some(Ok(())) => i18n::text(key::AUDIO_TEST_TONE_PLAYED).to_string(),
+                        Some(Err(e)) => test_error(e),
+                    }
+                };
+                let st_style = TextStyle { size: 10.5, color: theme.subtext, ellipsis: false, ..TextStyle::default() };
+                p.text(&status, RectF { x: r.x + 12.0, y: r.y + 32.0, w: r.w - 24.0, h: 20.0 }, &st_style);
+            }
+            AudioBlock::Defaults => {
+                let heading = TextStyle { size: 11.5, weight: 700, color: theme.subtext, ..TextStyle::default() };
+                p.text(
+                    i18n::text(key::AUDIO_DEFAULTS),
+                    RectF { x: r.x + 12.0, y: r.y + 2.0, w: r.w - 24.0, h: 18.0 },
+                    &heading,
+                );
+                let mut y = r.y + 24.0;
+                for flow in Flow::ALL {
+                    let defaults = st.audio.defaults.for_flow(flow);
+                    for role in Role::ALL {
+                        let value = defaults.get(role);
+                        let name = value.map(|v| v.name.as_str()).unwrap_or_else(|| i18n::text(key::AUDIO_NONE));
+                        let color = if value.is_some() { theme.text } else { DANGER };
+                        let t = TextStyle { size: 11.0, color, ..TextStyle::default() };
+                        let line = format!("{} · {}: {name}", flow_label(flow), role_label(role, false));
+                        p.text(&line, RectF { x: r.x + 12.0, y, w: r.w - 24.0, h: 18.0 }, &t);
+                        y += 20.0;
+                    }
+                }
+            }
+            AudioBlock::Warning(i) => {
+                let Some(w) = st.audio.warnings.get(*i) else { return };
+                p.round_rect(r, 8.0, fade(DANGER, 0x20));
+                p.icon('\u{E7BA}', RectF { x: r.x + 8.0, w: 26.0, ..r }, 13.0, DANGER);
+                let t = TextStyle { size: 11.0, color: theme.text, ellipsis: false, ..TextStyle::default() };
+                p.text(&warning_text(w), RectF { x: r.x + 38.0, w: r.w - 46.0, ..r }, &t);
+            }
+        }
+    }
+
+    fn draw_audio_picker(&mut self, p: &mut Painter, list: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+        let Some(picker) = self.audio_picker.clone() else { return };
+        let theme = p.theme.clone();
+        let endpoints: Vec<&Endpoint> = st.audio.for_flow(picker.flow).collect();
+        let assigned = st
+            .audio
+            .sessions
+            .iter()
+            .find(|s| s.pid == picker.pid && s.flow == picker.flow)
+            .and_then(|s| s.assigned_id.clone());
+        let row_h = 44.0;
+        let count = 1 + endpoints.len();
+        let total = count as f32 * (row_h + 4.0);
+        self.detail_scroll = self.detail_scroll.clamp(0.0, (total - list.h).max(0.0));
+        let first_hit = hits.len();
+        p.push_clip(list);
+        let mut y = list.y - self.detail_scroll;
+        let draw_row = |p: &mut Painter, y: f32, title: &str, sub: &str, selected: bool| {
+            let r = RectF { x: list.x, y, w: list.w, h: row_h };
+            let bg = if selected { fade(theme.accent, 0x30) } else { fade(theme.text, 0x0C) };
+            p.round_rect(r, 10.0, bg);
+            let t = TextStyle { size: 12.5, weight: if selected { 700 } else { 600 }, color: theme.text, ..TextStyle::default() };
+            p.text(title, RectF { x: r.x + 12.0, y: r.y + 4.0, w: r.w - 50.0, h: 18.0 }, &t);
+            let ss = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
+            p.text(sub, RectF { x: r.x + 12.0, y: r.y + 24.0, w: r.w - 50.0, h: 16.0 }, &ss);
+            if selected {
+                p.icon(GLYPH_CHECK, RectF { x: r.x + r.w - 32.0, w: 24.0, ..r }, 11.0, theme.accent);
+            }
+        };
+        if y + row_h >= list.y && y <= list.y + list.h {
+            draw_row(p, y, i18n::text(key::AUDIO_USE_DEFAULT), i18n::text(key::AUDIO_SESSION_DEFAULT), assigned.is_none());
+            hits.push(HitRegion {
+                rect: RectF { x: list.x, y, w: list.w, h: row_h },
+                action: Action::Ctl(CtlAction::AudioResetSession { pid: picker.pid, flow: picker.flow }),
+                drag: false,
+            });
+        }
+        y += row_h + 4.0;
+        for e in endpoints {
+            if y + row_h >= list.y && y <= list.y + list.h {
+                let selected = assigned.as_deref() == Some(e.id.as_str());
+                let sub = endpoint_state_label(e.state);
+                draw_row(p, y, &e.name, sub, selected);
+                if e.state.usable() {
+                    hits.push(HitRegion {
+                        rect: RectF { x: list.x, y, w: list.w, h: row_h },
+                        action: Action::Ctl(CtlAction::AudioAssign { pid: picker.pid, flow: picker.flow, id: e.id.clone() }),
+                        drag: false,
+                    });
+                }
+            }
+            y += row_h + 4.0;
+        }
+        p.pop_clip();
+        let tail: Vec<HitRegion> = hits.split_off(first_hit);
+        hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
     }
 
     fn draw_footer(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
@@ -611,6 +1165,10 @@ impl ControlsPanel {
         self.detail = Some(kind);
         self.detail_scroll = 0.0;
         self.pending = None;
+        self.audio_picker = None;
+        if kind == DetailKind::Audio {
+            self.audio_meter = None;
+        }
         self.act(ControlAction::Detail(Some(kind)));
         true
     }
@@ -618,6 +1176,8 @@ impl ControlsPanel {
     fn close_detail(&mut self) -> bool {
         self.detail = None;
         self.pending = None;
+        self.audio_picker = None;
+        self.audio_meter = None;
         self.act(ControlAction::Detail(None));
         true
     }
@@ -667,6 +1227,9 @@ impl ControlsPanel {
     }
 
     fn draw_detail(&mut self, p: &mut Painter, area: RectF, kind: DetailKind, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+        if kind == DetailKind::Audio {
+            return self.draw_audio(p, area, st, hits);
+        }
         let theme = p.theme.clone();
         let head = RectF { h: HEAD_H, ..area };
         let back = RectF { w: 30.0, ..head };
@@ -926,6 +1489,12 @@ impl Panel for ControlsPanel {
         self.outputs_open = false;
         self.detail = None;
         self.pending = None;
+        self.audio_meter = None;
+        self.mic_test_running = false;
+        self.mic_test = None;
+        self.speaker_test_running = false;
+        self.speaker_test = None;
+        self.audio_picker = None;
         self.tile_scroll = 0.0;
         self.over_tiles = false;
         self.tile_area = RectF::default();
@@ -985,9 +1554,88 @@ impl Panel for ControlsPanel {
                     None => false,
                 }
             }
-            CtlAction::Back => self.close_detail(),
+            CtlAction::Back => {
+                if self.audio_picker.is_some() {
+                    self.audio_picker = None;
+                    self.detail_scroll = 0.0;
+                    true
+                } else {
+                    self.close_detail()
+                }
+            }
             CtlAction::Rescan => {
                 self.act(ControlAction::Rescan);
+                false
+            }
+            CtlAction::OpenAudio => {
+                self.outputs_open = false;
+                self.open_detail(DetailKind::Audio)
+            }
+            CtlAction::AudioSetDefault { flow, role, id } => {
+                if let Some(st) = &mut self.state {
+                    for e in st.audio.endpoints.iter_mut().filter(|e| e.flow == *flow) {
+                        e.defaults.retain(|r| r != role);
+                        if e.id == *id && !e.defaults.contains(role) {
+                            e.defaults.push(*role);
+                        }
+                    }
+                }
+                self.act(ControlAction::AudioSetDefault { flow: *flow, role: *role, id: id.clone() });
+                true
+            }
+            CtlAction::AudioPickSession { pid, flow } => {
+                let app = self.state.as_ref().and_then(|st| {
+                    st.audio
+                        .sessions
+                        .iter()
+                        .find(|s| s.pid == *pid && s.flow == *flow)
+                        .map(|s| {
+                            if s.name.is_empty() {
+                                i18n::text(key::AUDIO_SYSTEM_SOUNDS).to_string()
+                            } else {
+                                s.name.clone()
+                            }
+                        })
+                });
+                match app {
+                    Some(app) => {
+                        self.audio_picker = Some(AudioPicker { pid: *pid, flow: *flow, app });
+                        self.detail_scroll = 0.0;
+                        true
+                    }
+                    None => false,
+                }
+            }
+            CtlAction::AudioAssign { pid, flow, id } => {
+                self.audio_picker = None;
+                self.detail_scroll = 0.0;
+                self.act(ControlAction::AudioAssign { pid: *pid, flow: *flow, id: id.clone() });
+                true
+            }
+            CtlAction::AudioResetSession { pid, flow } => {
+                self.audio_picker = None;
+                self.detail_scroll = 0.0;
+                self.act(ControlAction::AudioReset { pid: *pid, flow: *flow });
+                true
+            }
+            CtlAction::AudioMicTest => {
+                if !self.mic_test_running {
+                    self.mic_test_running = true;
+                    self.mic_test = None;
+                    self.act(ControlAction::MicTest);
+                }
+                true
+            }
+            CtlAction::AudioSpeakerTest => {
+                if !self.speaker_test_running {
+                    self.speaker_test_running = true;
+                    self.speaker_test = None;
+                    self.act(ControlAction::SpeakerTest);
+                }
+                true
+            }
+            CtlAction::AudioPrivacy => {
+                self.act(ControlAction::Open("ms-settings:privacy-microphone"));
                 false
             }
             CtlAction::MoreSettings => {
@@ -1034,6 +1682,27 @@ impl Panel for ControlsPanel {
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
         match e {
+            AppEvent::AudioMeter(level) => {
+                if self.detail != Some(DetailKind::Audio) {
+                    return false;
+                }
+                let changed = self.audio_meter != *level;
+                self.audio_meter = *level;
+                changed
+            }
+            AppEvent::AudioTest(event) => {
+                match event {
+                    TestEvent::Mic(result) => {
+                        self.mic_test_running = false;
+                        self.mic_test = Some(result.clone());
+                    }
+                    TestEvent::Speaker(result) => {
+                        self.speaker_test_running = false;
+                        self.speaker_test = Some(result.clone());
+                    }
+                }
+                self.detail == Some(DetailKind::Audio)
+            }
             AppEvent::Controls(s) => {
                 if self.service.as_ref().is_some_and(|v| v.is_old(s)) {
                     return false;
@@ -1223,10 +1892,18 @@ mod tests {
     }
 
     #[test]
-    fn the_more_arrow_opens_a_page_for_wifi_bluetooth_accessibility_cast_and_project() {
-        for id in [TileId::Wifi, TileId::Bluetooth, TileId::Accessibility, TileId::Cast, TileId::Project] {
+    fn the_more_arrow_opens_a_page_for_wifi_bluetooth_accessibility_cast_project_and_sound() {
+        for id in [
+            TileId::Wifi,
+            TileId::Bluetooth,
+            TileId::Accessibility,
+            TileId::Cast,
+            TileId::Project,
+            TileId::Mic,
+        ] {
             assert!(detail_kind_of(id).is_some(), "{id:?}");
         }
+        assert_eq!(detail_kind_of(TileId::Mic), Some(DetailKind::Audio));
         assert_eq!(detail_kind_of(TileId::EnergySaver), None);
     }
 

@@ -802,6 +802,76 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "음량, Caps Lock 등의 팝업이 표시되는 시간",
         ),
 
+        key::AUDIO_TITLE => ("サウンドの詳細", "Audio details", "오디오 상세"),
+        key::AUDIO_PLAYBACK_DEVICES => ("再生デバイス", "Playback devices", "재생 장치"),
+        key::AUDIO_RECORDING_DEVICES => ("録音デバイス", "Recording devices", "녹음 장치"),
+        key::AUDIO_ROLE_CONSOLE => ("コンソール", "Console", "콘솔"),
+        key::AUDIO_ROLE_MULTIMEDIA => ("マルチメディア", "Multimedia", "멀티미디어"),
+        key::AUDIO_ROLE_COMMUNICATIONS => ("通信", "Communications", "통신"),
+        key::AUDIO_ROLE_CONSOLE_SHORT => ("標準", "Std", "표준"),
+        key::AUDIO_ROLE_MULTIMEDIA_SHORT => ("メディア", "Media", "미디어"),
+        key::AUDIO_ROLE_COMMUNICATIONS_SHORT => ("通信", "Comm", "통신"),
+        key::AUDIO_STATE_ACTIVE => ("有効", "Active", "활성"),
+        key::AUDIO_STATE_DISABLED => ("無効", "Disabled", "사용 안 함"),
+        key::AUDIO_STATE_UNPLUGGED => ("未接続", "Not plugged in", "연결 안 됨"),
+        key::AUDIO_STATE_NOT_PRESENT => ("見つかりません", "Not present", "없음"),
+        key::AUDIO_STATE_UNKNOWN => ("不明", "Unknown", "알 수 없음"),
+        key::AUDIO_MUTED => ("ミュート", "Muted", "음소거"),
+        key::AUDIO_NONE => ("なし", "None", "없음"),
+        key::AUDIO_NO_DEVICES => ("デバイスが見つかりません", "No devices found", "장치를 찾을 수 없습니다"),
+        key::AUDIO_APP_AUDIO => ("アプリごとのサウンド", "App audio", "앱 오디오"),
+        key::AUDIO_NO_SESSIONS => ("音声を使用中のアプリはありません", "No apps are using audio", "오디오를 사용하는 앱이 없습니다"),
+        key::AUDIO_ASSIGN => ("割り当て", "Assign", "할당"),
+        key::AUDIO_CHANGE => ("変更", "Change", "변경"),
+        key::AUDIO_RESET => ("リセット", "Reset", "재설정"),
+        key::AUDIO_SYSTEM_SOUNDS => ("システム サウンド", "System sounds", "시스템 소리"),
+        key::AUDIO_UNKNOWN_APP => ("不明なアプリ", "Unknown app", "알 수 없는 앱"),
+        key::AUDIO_APP_ASSIGN_UNSUPPORTED => ("この Windows ではアプリごとのデバイス割り当てを利用できません", "Per-app device assignment isn't available on this Windows build", "이 Windows에서는 앱별 장치 할당을 사용할 수 없습니다"),
+        key::AUDIO_SESSION_DEFAULT => ("既定のデバイス", "Default device", "기본 장치"),
+        key::AUDIO_SESSION_PLAYING => ("使用中", "Active", "사용 중"),
+        key::AUDIO_SESSION_INACTIVE => ("待機中", "Inactive", "비활성"),
+        key::AUDIO_CHOOSE_DEVICE => ("デバイスを選択", "Choose a device", "장치 선택"),
+        key::AUDIO_USE_DEFAULT => ("既定のデバイスに戻す", "Use the default device", "기본 장치 사용"),
+        key::AUDIO_MIC_PRIVACY => ("マイクのプライバシー", "Microphone privacy", "마이크 개인 정보 보호"),
+        key::AUDIO_MIC_ALLOWED => ("マイクへのアクセスは許可されています", "Microphone access is allowed", "마이크 액세스가 허용되어 있습니다"),
+        key::AUDIO_MIC_BLOCKED => ("Windows の設定でマイクがブロックされています", "Windows settings are blocking the microphone", "Windows 설정에서 마이크를 차단하고 있습니다"),
+        key::AUDIO_MIC_UNKNOWN => ("マイクのプライバシー状態を取得できません", "Microphone privacy status isn't available", "마이크 개인 정보 보호 상태를 가져올 수 없습니다"),
+        key::AUDIO_MIC_NO_APPS => ("マイクを使ったアプリはありません", "No app has used the microphone", "마이크를 사용한 앱이 없습니다"),
+        key::AUDIO_MIC_LEVEL => ("入力レベル", "Input level", "입력 레벨"),
+        key::AUDIO_MIC_LEVEL_UNAVAILABLE => ("入力レベルを取得できません", "Input level isn't available", "입력 레벨을 가져올 수 없습니다"),
+        key::AUDIO_MIC_TEST => ("マイクをテスト", "Test microphone", "마이크 테스트"),
+        key::AUDIO_TESTING => ("テスト中…", "Testing…", "테스트 중…"),
+        key::AUDIO_TEST_OK => ("マイクは動作しています", "The microphone works", "마이크가 작동합니다"),
+        key::AUDIO_TEST_NO_SIGNAL => ("音が検出されませんでした。マイクと入力レベルを確認してください", "No sound was detected. Check the microphone and its input level", "소리가 감지되지 않았습니다. 마이크와 입력 레벨을 확인하세요"),
+        key::AUDIO_TEST_FAILED => ("テストできませんでした", "The test couldn't run", "테스트를 실행할 수 없습니다"),
+        key::AUDIO_SPEAKER_TEST => ("テストトーンを再生", "Play test tone", "테스트 신호음 재생"),
+        key::AUDIO_TEST_TONE_PLAYED => ("テストトーンを再生しました", "Test tone played", "테스트 신호음을 재생했습니다"),
+        key::AUDIO_OPEN_MIC_SETTINGS => ("Windows のマイク設定を開く", "Open Windows microphone settings", "Windows 마이크 설정 열기"),
+        key::AUDIO_DIAGNOSTICS => ("診断", "Diagnostics", "진단"),
+        key::AUDIO_DEFAULTS => ("ロール別の既定デバイス", "Default devices by role", "역할별 기본 장치"),
+        key::AUDIO_NO_WARNINGS => ("問題は見つかりませんでした", "No problems found", "문제가 없습니다"),
+        key::AUDIO_WARN_NO_DEFAULT => ("既定デバイスがありません", "No default device", "기본 장치가 없습니다"),
+        key::AUDIO_WARN_COMM_DEFAULT => ("通信用の既定デバイスが他のロールと異なります", "Communications default differs from other roles", "통신 기본 장치가 다른 역할과 다릅니다"),
+        key::AUDIO_WARN_COMM_DEVICE => ("通信用の既定", "communications default", "통신 기본 장치"),
+        key::AUDIO_WARN_MUTED => ("デバイスがミュートです", "A device is muted", "장치가 음소거되어 있습니다"),
+        key::AUDIO_WARN_DISABLED => ("デバイスが無効または未接続です", "A device is disabled or unplugged", "장치가 사용 안 함 또는 연결 해제 상태입니다"),
+        key::AUDIO_MORE_SETTINGS => ("サウンドの設定をもっと見る", "More sound settings", "추가 소리 설정"),
+        key::AUDIO_REFRESH => ("更新", "Refresh", "새로 고침"),
+        key::AUDIO_NOT_AVAILABLE => ("Windows のオーディオを利用できません", "Windows audio isn't available", "Windows 오디오를 사용할 수 없습니다"),
+        key::AUDIO_DEFAULT_TAG => ("既定", "Default", "기본"),
+        key::AUDIO_APP_ACCESS_ALLOWED => ("許可", "Allowed", "허용됨"),
+        key::AUDIO_APP_ACCESS_DENIED => ("拒否", "Denied", "거부됨"),
+        key::AUDIO_PRIVACY_MORE => ("ほかのアプリ", "More apps", "다른 앱"),
+
+        key::AUDIO_FLOW_RENDER => ("再生", "Playback", "재생"),
+        key::AUDIO_FLOW_CAPTURE => ("録音", "Recording", "녹음"),
+        key::AUDIO_SPEAKER => ("スピーカー", "Speaker", "스피커"),
+        key::AUDIO_NOT_SUPPORTED => ("この Windows では変更できません", "Windows wouldn't change this setting", "Windows에서 이 설정을 변경할 수 없습니다"),
+        key::AUDIO_ERR_NO_MIC => ("マイクが見つかりません", "No microphone found", "마이크를 찾을 수 없습니다"),
+        key::AUDIO_ERR_NO_SPEAKERS => ("スピーカーが見つかりません", "No speakers found", "스피커를 찾을 수 없습니다"),
+        key::AUDIO_ERR_MUTED => ("スピーカーがミュートです", "Speakers are muted", "스피커가 음소거되어 있습니다"),
+        key::AUDIO_ERR_FORMAT => ("このデバイスの形式には対応していません", "This device's format isn't supported", "이 장치의 형식을 지원하지 않습니다"),
+        key::AUDIO_UNKNOWN_DEVICE => ("不明なデバイス", "Unknown device", "알 수 없는 장치"),
         key::VOLUME => ("音量", "Volume", "볼륨"),
         key::MICROPHONE_MUTE => ("マイクのミュート", "Microphone mute", "마이크 음소거"),
         key::CAPS_LOCK => ("Caps Lock", "Caps Lock", "Caps Lock"),
@@ -1471,6 +1541,76 @@ pub mod key {
     pub const POPUP_TIME: &str = "settings.popup_time";
     pub const DESC_POPUP_TIME: &str = "settings.popup_time.desc";
 
+    pub const AUDIO_TITLE: &str = "audio.title";
+    pub const AUDIO_PLAYBACK_DEVICES: &str = "audio.playback_devices";
+    pub const AUDIO_RECORDING_DEVICES: &str = "audio.recording_devices";
+    pub const AUDIO_ROLE_CONSOLE: &str = "audio.role_console";
+    pub const AUDIO_ROLE_MULTIMEDIA: &str = "audio.role_multimedia";
+    pub const AUDIO_ROLE_COMMUNICATIONS: &str = "audio.role_communications";
+    pub const AUDIO_ROLE_CONSOLE_SHORT: &str = "audio.role_console_short";
+    pub const AUDIO_ROLE_MULTIMEDIA_SHORT: &str = "audio.role_multimedia_short";
+    pub const AUDIO_ROLE_COMMUNICATIONS_SHORT: &str = "audio.role_communications_short";
+    pub const AUDIO_STATE_ACTIVE: &str = "audio.state_active";
+    pub const AUDIO_STATE_DISABLED: &str = "audio.state_disabled";
+    pub const AUDIO_STATE_UNPLUGGED: &str = "audio.state_unplugged";
+    pub const AUDIO_STATE_NOT_PRESENT: &str = "audio.state_not_present";
+    pub const AUDIO_STATE_UNKNOWN: &str = "audio.state_unknown";
+    pub const AUDIO_MUTED: &str = "audio.muted";
+    pub const AUDIO_NONE: &str = "audio.none";
+    pub const AUDIO_NO_DEVICES: &str = "audio.no_devices";
+    pub const AUDIO_APP_AUDIO: &str = "audio.app_audio";
+    pub const AUDIO_NO_SESSIONS: &str = "audio.no_sessions";
+    pub const AUDIO_ASSIGN: &str = "audio.assign";
+    pub const AUDIO_CHANGE: &str = "audio.change";
+    pub const AUDIO_RESET: &str = "audio.reset";
+    pub const AUDIO_SYSTEM_SOUNDS: &str = "audio.system_sounds";
+    pub const AUDIO_UNKNOWN_APP: &str = "audio.unknown_app";
+    pub const AUDIO_APP_ASSIGN_UNSUPPORTED: &str = "audio.app_assign_unsupported";
+    pub const AUDIO_SESSION_DEFAULT: &str = "audio.session_default";
+    pub const AUDIO_SESSION_PLAYING: &str = "audio.session_playing";
+    pub const AUDIO_SESSION_INACTIVE: &str = "audio.session_inactive";
+    pub const AUDIO_CHOOSE_DEVICE: &str = "audio.choose_device";
+    pub const AUDIO_USE_DEFAULT: &str = "audio.use_default";
+    pub const AUDIO_MIC_PRIVACY: &str = "audio.mic_privacy";
+    pub const AUDIO_MIC_ALLOWED: &str = "audio.mic_allowed";
+    pub const AUDIO_MIC_BLOCKED: &str = "audio.mic_blocked";
+    pub const AUDIO_MIC_UNKNOWN: &str = "audio.mic_unknown";
+    pub const AUDIO_MIC_NO_APPS: &str = "audio.mic_no_apps";
+    pub const AUDIO_MIC_LEVEL: &str = "audio.mic_level";
+    pub const AUDIO_MIC_LEVEL_UNAVAILABLE: &str = "audio.mic_level_unavailable";
+    pub const AUDIO_MIC_TEST: &str = "audio.mic_test";
+    pub const AUDIO_TESTING: &str = "audio.testing";
+    pub const AUDIO_TEST_OK: &str = "audio.test_ok";
+    pub const AUDIO_TEST_NO_SIGNAL: &str = "audio.test_no_signal";
+    pub const AUDIO_TEST_FAILED: &str = "audio.test_failed";
+    pub const AUDIO_SPEAKER_TEST: &str = "audio.speaker_test";
+    pub const AUDIO_TEST_TONE_PLAYED: &str = "audio.test_tone_played";
+    pub const AUDIO_OPEN_MIC_SETTINGS: &str = "audio.open_mic_settings";
+    pub const AUDIO_DIAGNOSTICS: &str = "audio.diagnostics";
+    pub const AUDIO_DEFAULTS: &str = "audio.defaults";
+    pub const AUDIO_NO_WARNINGS: &str = "audio.no_warnings";
+    pub const AUDIO_WARN_NO_DEFAULT: &str = "audio.warn_no_default";
+    pub const AUDIO_WARN_COMM_DEFAULT: &str = "audio.warn_comm_default";
+    pub const AUDIO_WARN_COMM_DEVICE: &str = "audio.warn_comm_device";
+    pub const AUDIO_WARN_MUTED: &str = "audio.warn_muted";
+    pub const AUDIO_WARN_DISABLED: &str = "audio.warn_disabled";
+    pub const AUDIO_MORE_SETTINGS: &str = "audio.more_settings";
+    pub const AUDIO_REFRESH: &str = "audio.refresh";
+    pub const AUDIO_NOT_AVAILABLE: &str = "audio.not_available";
+    pub const AUDIO_DEFAULT_TAG: &str = "audio.default_tag";
+    pub const AUDIO_APP_ACCESS_ALLOWED: &str = "audio.app_access_allowed";
+    pub const AUDIO_APP_ACCESS_DENIED: &str = "audio.app_access_denied";
+    pub const AUDIO_PRIVACY_MORE: &str = "audio.privacy_more";
+
+    pub const AUDIO_FLOW_RENDER: &str = "audio.flow_render";
+    pub const AUDIO_FLOW_CAPTURE: &str = "audio.flow_capture";
+    pub const AUDIO_SPEAKER: &str = "audio.speaker";
+    pub const AUDIO_NOT_SUPPORTED: &str = "audio.not_supported";
+    pub const AUDIO_ERR_NO_MIC: &str = "audio.err_no_mic";
+    pub const AUDIO_ERR_NO_SPEAKERS: &str = "audio.err_no_speakers";
+    pub const AUDIO_ERR_MUTED: &str = "audio.err_muted";
+    pub const AUDIO_ERR_FORMAT: &str = "audio.err_format";
+    pub const AUDIO_UNKNOWN_DEVICE: &str = "audio.unknown_device";
     pub const VOLUME: &str = "settings.volume";
     pub const MICROPHONE_MUTE: &str = "settings.microphone_mute";
     pub const CAPS_LOCK: &str = "settings.caps_lock";
@@ -1599,6 +1739,61 @@ mod tests {
         assert_eq!(text_in(Language::En, key::TRAY_SETTINGS), "Settings");
         assert_eq!(text_in(Language::Ko, key::TRAY_SETTINGS), "설정");
         assert_eq!(text_in(Language::En, "missing.key"), "missing.key");
+    }
+
+    #[test]
+    fn audio_detail_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::AUDIO_TITLE), "サウンドの詳細");
+        assert_eq!(text_in(Language::En, key::AUDIO_TITLE), "Audio details");
+        assert_eq!(text_in(Language::Ko, key::AUDIO_TITLE), "오디오 상세");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::AUDIO_TITLE,
+                key::AUDIO_PLAYBACK_DEVICES,
+                key::AUDIO_RECORDING_DEVICES,
+                key::AUDIO_ROLE_CONSOLE,
+                key::AUDIO_ROLE_MULTIMEDIA,
+                key::AUDIO_ROLE_COMMUNICATIONS,
+                key::AUDIO_APP_AUDIO,
+                key::AUDIO_NO_SESSIONS,
+                key::AUDIO_ASSIGN,
+                key::AUDIO_RESET,
+                key::AUDIO_CHOOSE_DEVICE,
+                key::AUDIO_USE_DEFAULT,
+                key::AUDIO_MIC_PRIVACY,
+                key::AUDIO_MIC_ALLOWED,
+                key::AUDIO_MIC_BLOCKED,
+                key::AUDIO_MIC_LEVEL,
+                key::AUDIO_MIC_TEST,
+                key::AUDIO_SPEAKER_TEST,
+                key::AUDIO_TEST_OK,
+                key::AUDIO_TEST_NO_SIGNAL,
+                key::AUDIO_TEST_FAILED,
+                key::AUDIO_TEST_TONE_PLAYED,
+                key::AUDIO_DIAGNOSTICS,
+                key::AUDIO_DEFAULTS,
+                key::AUDIO_NO_WARNINGS,
+                key::AUDIO_WARN_NO_DEFAULT,
+                key::AUDIO_WARN_COMM_DEFAULT,
+                key::AUDIO_WARN_MUTED,
+                key::AUDIO_WARN_DISABLED,
+                key::AUDIO_MORE_SETTINGS,
+                key::AUDIO_NOT_AVAILABLE,
+                key::AUDIO_FLOW_RENDER,
+                key::AUDIO_FLOW_CAPTURE,
+                key::AUDIO_SPEAKER,
+                key::AUDIO_UNKNOWN_DEVICE,
+                key::AUDIO_NOT_SUPPORTED,
+                key::AUDIO_ERR_NO_MIC,
+                key::AUDIO_ERR_NO_SPEAKERS,
+                key::AUDIO_ERR_MUTED,
+                key::AUDIO_ERR_FORMAT,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
     }
 
     #[test]

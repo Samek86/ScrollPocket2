@@ -70,6 +70,10 @@ pub enum AppEvent {
     ClipboardChanged,
     /// Quick Controls state (only while that tab is open).
     Controls(crate::controls::service::ControlsState),
+    /// The sound page's microphone meter (0..=100); None when unavailable.
+    AudioMeter(Option<u8>),
+    /// A microphone or speaker test finished.
+    AudioTest(crate::controls::audio::detail::TestEvent),
     /// A command picked from the tray icon's menu.
     Run(crate::window::tray::TrayCommand),
     /// A file was loaded for the preview.

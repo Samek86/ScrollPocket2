@@ -1148,7 +1148,9 @@ impl App {
             | AppEvent::EventSoon { .. }
             | AppEvent::TaskSample(_)
             | AppEvent::ClipboardChanged
-            | AppEvent::Controls(_) => self.route_to_panels(&e),
+            | AppEvent::Controls(_)
+            | AppEvent::AudioMeter(_)
+            | AppEvent::AudioTest(_) => self.route_to_panels(&e),
             AppEvent::CaptureChanged => self.route_to_panels(&e),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)
