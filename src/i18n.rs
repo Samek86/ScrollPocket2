@@ -285,6 +285,26 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Settings and clipboard history live here",
             "설정과 클립보드 기록이 저장되는 위치",
         ),
+        key::IMPORT_BACKUP => (
+            "初代バックアップを取り込む",
+            "Import a ScrollPocket 1 backup",
+            "ScrollPocket 1 백업 가져오기",
+        ),
+        key::DESC_IMPORT_BACKUP => (
+            "バックアップフォルダーまたは %APPDATA%\\ScrollPocket を引き継ぎます。取り込み前のデータは Backups に退避します",
+            "Imports a backup folder or %APPDATA%\\ScrollPocket. Current data is saved under Backups first",
+            "백업 폴더 또는 %APPDATA%\\ScrollPocket을 가져옵니다. 가져오기 전에 현재 데이터를 Backups에 보관합니다",
+        ),
+        key::IMPORT_BACKUP_BUTTON => (
+            "フォルダーを選んで取り込む",
+            "Choose a folder…",
+            "폴더를 선택해 가져오기",
+        ),
+        key::IMPORT_BACKUP_HINT => (
+            "manifest.txt がないフォルダーは初代の実データとして扱います",
+            "A folder without manifest.txt is treated as ScrollPocket 1's live data",
+            "manifest.txt가 없는 폴더는 초대 ScrollPocket의 실제 데이터로 취급합니다",
+        ),
         key::UPDATES_LABEL => ("更新", "Updates", "업데이트"),
 
         key::UP => ("上へ", "Up", "위로"),
@@ -418,6 +438,10 @@ pub mod key {
 
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
+    pub const IMPORT_BACKUP: &str = "settings.import_backup";
+    pub const DESC_IMPORT_BACKUP: &str = "settings.import_backup.desc";
+    pub const IMPORT_BACKUP_BUTTON: &str = "settings.import_backup.button";
+    pub const IMPORT_BACKUP_HINT: &str = "settings.import_backup.hint";
     pub const UPDATES_LABEL: &str = "settings.updates";
 
     pub const UP: &str = "settings.up";
