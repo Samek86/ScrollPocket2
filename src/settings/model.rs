@@ -35,6 +35,8 @@ pub enum Control {
     Muted,
     /// Data folder path and buttons.
     DataFolder,
+    /// 初代バックアップの取り込み。
+    ImportBackup,
     /// The version, whether there is a newer one, and a button.
     Updates,
     /// Calendars followed by their link, and how to add one.
@@ -410,6 +412,11 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             glyph: '\u{E946}',
             rows: vec![
                 row(t(key::DATA_FOLDER), t(key::DESC_DATA_FOLDER), Control::DataFolder),
+                row(
+                    t(key::IMPORT_BACKUP),
+                    t(key::DESC_IMPORT_BACKUP),
+                    Control::ImportBackup,
+                ),
                 row(t(key::UPDATES_LABEL), "", Control::Updates),
             ],
         },
