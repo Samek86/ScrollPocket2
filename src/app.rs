@@ -198,6 +198,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
     match id {
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
+        PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),

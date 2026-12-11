@@ -27,6 +27,7 @@ mod presence;
 mod preview;
 mod render;
 mod taskmgr;
+mod todo;
 mod tools;
 mod ui;
 mod widgets;

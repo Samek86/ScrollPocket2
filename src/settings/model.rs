@@ -506,7 +506,7 @@ mod tests {
                 _ => panic!("tab row expected"),
             })
             .collect();
-        assert_eq!(names, ["clipboard", "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "controls"]);
+        assert_eq!(names, ["clipboard", "calendar", "notes", "todo", "widgets", "tools", "shelf", "taskmgr", "controls"]);
         assert_eq!(tabs.rows[0].label, "クリップボード");
     }
 

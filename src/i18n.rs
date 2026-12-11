@@ -97,10 +97,20 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
-        key::TAB_TASKMGR => ("タスクマネージャー", "Task Manager", "작업 관리자"),
         key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
+        key::TAB_TODO => ("Todo", "Todo", "할 일"),
 
+        key::TODO_DONE_SHORT => ("完了", "Done", "완료"),
+        key::TODO_ADD_HINT => ("タスクを追加…", "Add a task…", "할 일 추가…"),
+        key::TODO_RENAME_HINT => ("タスク名を変更…", "Rename task…", "할 일 이름 변경…"),
+        key::TODO_ADD_GROUP_HINT => ("グループ名を入力…", "New group name…", "그룹 이름 입력…"),
+        key::TODO_RENAME_GROUP_HINT => ("グループ名を変更…", "Rename group…", "그룹 이름 변경…"),
+        key::TODO_EMPTY => ("タスクはありません", "No tasks", "할 일이 없습니다"),
+        key::TODO_PRIORITY_HIGH => ("優先度: 高", "Priority: high", "우선순위: 높음"),
+        key::TODO_PRIORITY_LOW => ("優先度: 低", "Priority: low", "우선순위: 낮음"),
+        key::TODO_DUE => ("期限", "Due", "기한"),
+        key::TODO_OVERDUE => ("期限切れ", "Overdue", "기한 지남"),
         key::START_WITH_WINDOWS => ("Windows と同時に起動", "Start with Windows", "Windows 시작 시 실행"),
         key::DESC_START_WITH_WINDOWS => (
             "サインイン時に ScrollPocket2 を開く",
@@ -348,7 +358,18 @@ pub mod key {
     pub const TAB_TASKMGR: &str = "panel.taskmgr";
     pub const TAB_CLIPBOARD: &str = "panel.clipboard";
     pub const TAB_CONTROLS: &str = "panel.controls";
+    pub const TAB_TODO: &str = "panel.todo";
 
+    pub const TODO_DONE_SHORT: &str = "todo.done_short";
+    pub const TODO_ADD_HINT: &str = "todo.add_hint";
+    pub const TODO_RENAME_HINT: &str = "todo.rename_hint";
+    pub const TODO_ADD_GROUP_HINT: &str = "todo.add_group_hint";
+    pub const TODO_RENAME_GROUP_HINT: &str = "todo.rename_group_hint";
+    pub const TODO_EMPTY: &str = "todo.empty";
+    pub const TODO_PRIORITY_HIGH: &str = "todo.priority_high";
+    pub const TODO_PRIORITY_LOW: &str = "todo.priority_low";
+    pub const TODO_DUE: &str = "todo.due";
+    pub const TODO_OVERDUE: &str = "todo.overdue";
     pub const START_WITH_WINDOWS: &str = "settings.start_with_windows";
     pub const DESC_START_WITH_WINDOWS: &str = "settings.start_with_windows.desc";
     pub const SCREEN: &str = "settings.screen";
@@ -476,6 +497,30 @@ mod tests {
         assert_eq!(text_in(Language::En, key::TRAY_SETTINGS), "Settings");
         assert_eq!(text_in(Language::Ko, key::TRAY_SETTINGS), "설정");
         assert_eq!(text_in(Language::En, "missing.key"), "missing.key");
+    }
+
+    #[test]
+    fn todo_strings_are_translated_and_japanese_by_default() {
+        assert_eq!(text_in(Language::Ja, key::TAB_TODO), "Todo");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TAB_TODO,
+                key::TODO_DONE_SHORT,
+                key::TODO_ADD_HINT,
+                key::TODO_RENAME_HINT,
+                key::TODO_ADD_GROUP_HINT,
+                key::TODO_RENAME_GROUP_HINT,
+                key::TODO_EMPTY,
+                key::TODO_PRIORITY_HIGH,
+                key::TODO_PRIORITY_LOW,
+                key::TODO_DUE,
+                key::TODO_OVERDUE,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
     }
 
     #[test]
