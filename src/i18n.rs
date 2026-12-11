@@ -94,6 +94,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
 
         key::TAB_CALENDAR => ("カレンダー", "Calendar", "캘린더"),
         key::TAB_NOTES => ("メモ", "Notes", "메모"),
+        key::TAB_SNIPPET => ("定型文", "Snippets", "상용구"),
         key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
@@ -101,6 +102,23 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
         key::TAB_TIMER => ("タイマー", "Timer", "타이머"),
+
+        key::SNIPPET_SEARCH => ("検索…", "Search…", "검색…"),
+        key::SNIPPET_NEW => ("新しい定型文", "New snippet", "새 스니펫"),
+        key::SNIPPET_TITLE_HINT => ("タイトル", "Title", "제목"),
+        key::SNIPPET_BODY_HINT => (
+            "本文（{TODAY:yyyy/MM/dd} で日付）",
+            "Body ({TODAY:yyyy/MM/dd} inserts the date)",
+            "본문 ({TODAY:yyyy/MM/dd}로 날짜 삽입)",
+        ),
+        key::SNIPPET_EMPTY => ("定型文がありません", "No snippets yet", "스니펫이 없습니다"),
+        key::SNIPPET_NO_MATCH => ("一致する定型文がありません", "No matching snippets", "일치하는 스니펫이 없습니다"),
+        key::SNIPPET_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
+        key::SNIPPET_COPIED => ("コピーしました", "Copied", "복사됨"),
+        key::SNIPPET_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::SNIPPET_DELETE => ("削除", "Delete", "삭제"),
+        key::SNIPPET_DELETE_SURE => ("削除する？", "Delete?", "삭제할까요?"),
+        key::SNIPPET_UPDATED => ("更新", "Updated", "업데이트"),
 
         key::TIMER_COUNTDOWN => ("カウントダウン", "Countdown", "카운트다운"),
         key::TIMER_START => ("開始", "Start", "시작"),
@@ -366,6 +384,7 @@ pub mod key {
 
     pub const TAB_CALENDAR: &str = "panel.calendar";
     pub const TAB_NOTES: &str = "panel.notes";
+    pub const TAB_SNIPPET: &str = "panel.snippet";
     pub const TAB_WIDGETS: &str = "panel.widgets";
     pub const TAB_TOOLS: &str = "panel.tools";
     pub const TAB_SHELF: &str = "panel.shelf";
@@ -374,6 +393,19 @@ pub mod key {
     pub const TAB_CONTROLS: &str = "panel.controls";
     pub const TAB_TODO: &str = "panel.todo";
     pub const TAB_TIMER: &str = "panel.timer";
+
+    pub const SNIPPET_SEARCH: &str = "snippet.search";
+    pub const SNIPPET_NEW: &str = "snippet.new";
+    pub const SNIPPET_TITLE_HINT: &str = "snippet.title_hint";
+    pub const SNIPPET_BODY_HINT: &str = "snippet.body_hint";
+    pub const SNIPPET_EMPTY: &str = "snippet.empty";
+    pub const SNIPPET_NO_MATCH: &str = "snippet.no_match";
+    pub const SNIPPET_UNTITLED: &str = "snippet.untitled";
+    pub const SNIPPET_COPIED: &str = "snippet.copied";
+    pub const SNIPPET_COPY_FAILED: &str = "snippet.copy_failed";
+    pub const SNIPPET_DELETE: &str = "snippet.delete";
+    pub const SNIPPET_DELETE_SURE: &str = "snippet.delete_sure";
+    pub const SNIPPET_UPDATED: &str = "snippet.updated";
 
     pub const TIMER_COUNTDOWN: &str = "timer.countdown";
     pub const TIMER_START: &str = "timer.start";
@@ -570,6 +602,32 @@ mod tests {
                 key::TIMER_ROUND,
                 key::TIMER_HOUR_UNIT,
                 key::TIMER_MINUTE_UNIT,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn snippet_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_SNIPPET), "定型文");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TAB_SNIPPET,
+                key::SNIPPET_SEARCH,
+                key::SNIPPET_NEW,
+                key::SNIPPET_TITLE_HINT,
+                key::SNIPPET_BODY_HINT,
+                key::SNIPPET_EMPTY,
+                key::SNIPPET_NO_MATCH,
+                key::SNIPPET_UNTITLED,
+                key::SNIPPET_COPIED,
+                key::SNIPPET_COPY_FAILED,
+                key::SNIPPET_DELETE,
+                key::SNIPPET_DELETE_SURE,
+                key::SNIPPET_UPDATED,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

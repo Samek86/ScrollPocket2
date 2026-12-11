@@ -194,15 +194,16 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 10] = [
-    "calendar", "notes", "todo", "timer", "widgets", "tools", "shelf", "taskmgr", "clipboard", "controls",
+pub const PANELS: [&str; 11] = [
+    "calendar", "notes", "snippet", "todo", "timer", "widgets", "tools", "shelf", "taskmgr", "clipboard",
+    "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 3;
+pub const PANELS_VERSION: u32 = 4;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 4] = [("notes", 1), ("shelf", 1), ("todo", 2), ("timer", 3)];
+const LATER_PANELS: [(&str, u32); 5] = [("notes", 1), ("shelf", 1), ("todo", 2), ("timer", 3), ("snippet", 4)];
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
 pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
@@ -545,22 +546,26 @@ mod tests {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"),
-            ["controls", "calendar", "notes", "todo", "timer", "shelf", "clipboard"]
+            ["controls", "calendar", "notes", "snippet", "todo", "timer", "shelf", "clipboard"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]"),
-            ["calendar", "notes", "todo", "timer", "tools", "shelf"]
+            ["calendar", "notes", "snippet", "todo", "timer", "shelf", "tools"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"),
-            ["calendar", "todo", "timer", "tools"]
+            ["calendar", "snippet", "todo", "timer", "tools"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"),
-            ["calendar", "timer", "tools"]
+            ["calendar", "snippet", "timer", "tools"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 3"),
+            ["calendar", "snippet", "tools"]
+        );
+        assert_eq!(
+            panels("panels = [\"calendar\", \"tools\"]\npanels_version = 4"),
             ["calendar", "tools"]
         );
     }

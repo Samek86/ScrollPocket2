@@ -62,7 +62,8 @@ Settings. Every tab can be switched on or off there.
 | **Widgets**: weather, your drives and a timer.<br>![Widgets](docs/pictures/widgets.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
 | **Tools**: screenshots, and files into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
 | **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
-| **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Timer**: countdowns, presets and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. |
+| **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Snippets**: saved text, copied with one click; `{TODAY:yyyy/MM/dd}` fills in the date. It reads the first ScrollPocket's `SnippetSetting.yaml`. |
+| **Timer**: countdowns, presets and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | |
 
 **Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices,
 reminders show in the island for a moment.
@@ -216,6 +217,7 @@ program: `data\` for settings and history, and `data\cache\` for work files.
 | Wallpapers you picked, and a copy of your own one | `wallpapers\` |
 | The last things opened from Search | `search.json` |
 | Notes | `notes.json` |
+| Snippets, in the first ScrollPocket's format | `Config\SnippetSetting.yaml` |
 | Reminders, until a week after their time | `reminders.json` |
 | The links of the calendars you follow, always encrypted (their events are not kept) | `calendars.json` |
 | Where the files on the shelf are, not the files themselves | `shelf.json` |

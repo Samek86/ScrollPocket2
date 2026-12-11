@@ -15,6 +15,7 @@ use crate::ui::painter::Painter;
 pub enum PanelId {
     Calendar,
     Notes,
+    Snippet,
     Todo,
     Timer,
     Widgets,
@@ -26,9 +27,10 @@ pub enum PanelId {
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 10] = [
+pub const ALL: [PanelId; 11] = [
     PanelId::Calendar,
     PanelId::Notes,
+    PanelId::Snippet,
     PanelId::Todo,
     PanelId::Timer,
     PanelId::Widgets,
@@ -64,6 +66,7 @@ impl PanelId {
         match self {
             PanelId::Calendar => "calendar",
             PanelId::Notes => "notes",
+            PanelId::Snippet => "snippet",
             PanelId::Todo => "todo",
             PanelId::Timer => "timer",
             PanelId::Widgets => "widgets",
@@ -79,6 +82,7 @@ impl PanelId {
         match s.to_ascii_lowercase().as_str() {
             "calendar" => Some(PanelId::Calendar),
             "notes" => Some(PanelId::Notes),
+            "snippet" => Some(PanelId::Snippet),
             "todo" => Some(PanelId::Todo),
             "timer" => Some(PanelId::Timer),
             "widgets" => Some(PanelId::Widgets),
@@ -101,6 +105,7 @@ impl PanelId {
         let key = match self {
             PanelId::Calendar => key::TAB_CALENDAR,
             PanelId::Notes => key::TAB_NOTES,
+            PanelId::Snippet => key::TAB_SNIPPET,
             PanelId::Todo => key::TAB_TODO,
             PanelId::Timer => key::TAB_TIMER,
             PanelId::Widgets => key::TAB_WIDGETS,
@@ -123,6 +128,7 @@ impl PanelId {
         match self {
             PanelId::Calendar => '\u{E787}',
             PanelId::Notes => '\u{E70B}',
+            PanelId::Snippet => '\u{E8C8}',
             PanelId::Todo => '\u{E73A}',
             PanelId::Timer => '\u{E916}',
             PanelId::Widgets => '\u{ECA5}',

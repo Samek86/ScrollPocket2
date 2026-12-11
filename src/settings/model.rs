@@ -508,7 +508,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["clipboard", "calendar", "notes", "todo", "timer", "widgets", "tools", "shelf", "taskmgr", "controls"]
+            ["clipboard", "calendar", "notes", "snippet", "todo", "timer", "widgets", "tools", "shelf", "taskmgr", "controls"]
         );
         assert_eq!(tabs.rows[0].label, "クリップボード");
     }

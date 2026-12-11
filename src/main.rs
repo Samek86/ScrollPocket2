@@ -20,6 +20,7 @@ mod net;
 mod panels;
 mod settings;
 mod shelf;
+mod snippet;
 mod storage;
 mod support;
 mod popups;
