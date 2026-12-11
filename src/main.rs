@@ -8,7 +8,6 @@ mod calendar;
 mod clipboard;
 mod controls;
 mod notes;
-mod notifications;
 mod config;
 mod events;
 mod kept;
@@ -21,8 +20,6 @@ mod net;
 mod panels;
 mod settings;
 mod shelf;
-mod setup;
-mod store;
 mod storage;
 mod support;
 mod popups;
@@ -32,7 +29,6 @@ mod render;
 mod taskmgr;
 mod tools;
 mod ui;
-mod update;
 mod widgets;
 mod window;
 
@@ -69,11 +65,6 @@ pub fn ui_thread() -> Result<DispatcherQueueController> {
 fn run() -> Result<()> {
     // `scrollpocket2.exe --settings` opens the Settings window.
     let args: Vec<String> = std::env::args().collect();
-    // Installing, updating, removing.
-    let exe = std::env::current_exe().unwrap_or_default();
-    if let Some(job) = setup::job(&exe, &args[1.min(args.len())..]) {
-        std::process::exit(setup::run(job));
-    }
     let settings = args.iter().any(|a| a == "--settings");
     unsafe {
         let mutex = CreateMutexW(None, true, w!("Local\\ScrollPocket2.Personal.SingleInstance"))?;
@@ -84,7 +75,6 @@ fn run() -> Result<()> {
             return Ok(());
         }
 
-        store::come_back_after_updates();
         storage::migrate_legacy_data();
         let _queue = ui_thread()?;
 

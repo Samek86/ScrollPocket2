@@ -34,7 +34,6 @@ use crate::monitors::{self, MonitorInfo};
 use crate::panels::{Ctx, Panel, PanelId, first_tab, step_tab, tab_order};
 use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
-use crate::setup::identity::Outcome;
 use crate::popups::{self as popup, PopupKind, PopupQueue};
 use crate::preview::{Preview, Signal};
 use crate::presence::{HoverDwell, Presence, hover_zone, presence, rest_size};
@@ -44,8 +43,7 @@ use crate::calendar::dates::{clock_text, day_text, delay_now};
 use crate::tools::{self, News, capture, picker::{self, Picked, Picker}};
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
-use crate::ui::tabs::{draw_tabs, draw_update};
-use crate::update::{self, Finished, Status};
+use crate::ui::tabs::draw_tabs;
 use crate::window::tray::{Tray, TrayCommand};
 use crate::window::hotkeys::{Hotkey, Hotkeys, JOBS, Job, Refused};
 use crate::window::mousehook::{MouseHook, WheelDir};
@@ -69,8 +67,6 @@ const TIMER_PREVIEW: usize = 8;
 /// The island closes before a screenshot asked for in it.
 const TIMER_SHOT: usize = 9;
 const SHOT_WAIT_MS: u32 = 450;
-const GLYPH_UPDATE: char = '\u{E896}';
-const GLYPH_BELL_OFF: char = '\u{E7ED}';
 /// Windows have settled after another one came to the front.
 const TIMER_SETTLE: usize = 11;
 const SETTLE_MS: u32 = 400;
@@ -181,7 +177,7 @@ fn shape_of(island: &crate::config::IslandCfg, size: SizeClass, scale: f32) -> (
 }
 
 /// The closed island with nothing going on: the time, the day (or what is
-/// left of a running timer), and a dot for unread notifications.
+/// left of a running timer), and a dot for live activity.
 fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Option<crate::panels::StripIndicator>, countdown: Option<String>) {
     let time = clock_text().0;
     let soft_color = if countdown.is_some() { theme.accent } else { theme.subtext };
@@ -207,7 +203,6 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
-        PanelId::Notifications => Box::new(crate::notifications::panel::NotifPanel::new(tx)),
         PanelId::Controls => Box::new(crate::controls::panel::ControlsPanel::new()),
     }
 }
@@ -312,11 +307,6 @@ impl App {
             log::debug(&format!("clipboard listener failed: {e}"));
         }
         app.apply_autostart();
-        match update::finish() {
-            Some(Finished::New) => app.note(GLYPH_UPDATE, "Updated", concat!("This is ScrollPocket2 ", env!("CARGO_PKG_VERSION"))),
-            Some(Finished::Not) => app.push_popup(PopupKind::Error("The update couldn't be put in place. Nothing has changed.".into())),
-            None => {}
-        }
         Ok(app)
     }
 
@@ -366,7 +356,6 @@ impl App {
             self.volume_keys = None;
         }
         self.update_volume_keys();
-        update::sync(self.cfg.current.general.updates, &self.tx);
         self.update_hotkeys();
         if !self.cfg.current.preview.enabled {
             self.preview = None;
@@ -704,9 +693,6 @@ impl App {
             match size {
                 SizeClass::Expanded => {
                     let area = draw_tabs(p, full, &order, order[active], &mut hits);
-                    if matches!(update::status(), Status::Ready(_)) {
-                        draw_update(p, full, order.len(), &mut hits);
-                    }
                     panels[active].draw(p, area, &mut hits);
                 }
                 SizeClass::Slim => {
@@ -942,10 +928,6 @@ impl App {
                 self.select_tab(*id);
                 false
             }
-            Action::Update => {
-                self.install_update();
-                false
-            }
             #[allow(unreachable_patterns)]
             a => self.with_active(|p, ctx| p.on_action(a, ctx)),
         };
@@ -984,11 +966,6 @@ impl App {
                     p.on_news(n, &self.dev, self.cfg.current.active_theme());
                 }
             }
-            AppEvent::Update(s) => self.on_update(s),
-            AppEvent::Identity(ref how) => {
-                self.on_identity(how);
-                self.route_to_panels(&e);
-            }
             AppEvent::ShowRequested => self.set_paused(false),
             AppEvent::ConfigError(e) => {
                 log::debug(&format!("config.toml: {e}"));
@@ -1017,8 +994,6 @@ impl App {
             | AppEvent::EventSoon { .. }
             | AppEvent::TaskSample(_)
             | AppEvent::ClipboardChanged
-            | AppEvent::Notifications(_)
-            | AppEvent::NotificationAccess(_)
             | AppEvent::Controls(_) => self.route_to_panels(&e),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)
@@ -1278,39 +1253,9 @@ impl App {
                 self.quit();
             },
             TrayCommand::Quit => self.quit(),
-            TrayCommand::Update => self.install_update(),
         }
     }
 
-    /// The setup takes over, and starts the new version.
-    fn install_update(&mut self) {
-        match update::install() {
-            Ok(()) => self.quit(),
-            Err(e) => self.push_popup(PopupKind::Error(e)),
-        }
-    }
-
-    fn on_update(&mut self, s: Status) {
-        let version = match &s {
-            Status::Ready(o) => o.version.clone(),
-            _ => String::new(),
-        };
-        if update::note(s) {
-            self.note(GLYPH_UPDATE, "Update ready", &format!("{version}: open the island and click Update"));
-        }
-        crate::settings::window::refresh();
-        self.redraw();
-    }
-
-    /// Notifications were set up, or not.
-    fn on_identity(&mut self, how: &Outcome) {
-        match how {
-            // It counts from the next start on.
-            Outcome::Done => self.run_tray(TrayCommand::Restart),
-            Outcome::Declined => self.note(GLYPH_BELL_OFF, "Not set up", "Permission wasn't given"),
-            Outcome::Failed(e) => self.push_popup(PopupKind::Error(format!("Notifications couldn't be set up: {e}"))),
-        }
-    }
 
     /// Not at once: destroying the window frees what is running here.
     fn quit(&self) {
@@ -1321,7 +1266,7 @@ impl App {
 
     /// The tray icon's menu, at the cursor.
     fn show_app_menu(&mut self) {
-        if let Some(cmd) = self.tray.show_menu(self.paused, matches!(update::status(), Status::Ready(_))) {
+        if let Some(cmd) = self.tray.show_menu(self.paused) {
             self.run_tray(cmd);
         }
     }

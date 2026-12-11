@@ -106,15 +106,13 @@ pub enum SortBy {
 #[serde(default, deny_unknown_fields)]
 pub struct General {
     pub start_with_windows: bool,
-    /// Look for new versions on GitHub.
-    pub updates: bool,
     pub follow: FollowMode,
     pub fixed_monitor: Option<String>,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, follow: FollowMode::Follow, fixed_monitor: None }
+        Self { start_with_windows: true, follow: FollowMode::Follow, fixed_monitor: None }
     }
 }
 
@@ -196,8 +194,8 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 9] = [
-    "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "clipboard", "notifications", "controls",
+pub const PANELS: [&str; 8] = [
+    "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "clipboard", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
@@ -205,7 +203,6 @@ pub const PANELS_VERSION: u32 = 1;
 
 /// Tabs that came later, and with which version.
 const LATER_PANELS: [(&str, u32); 2] = [("notes", 1), ("shelf", 1)];
-
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
 pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
@@ -263,13 +260,12 @@ pub struct PopupsCfg {
     pub caps_lock: bool,
     pub brightness: bool,
     pub bluetooth: bool,
-    pub notifications: bool,
     pub duration_ms: u32,
 }
 
 impl Default for PopupsCfg {
     fn default() -> Self {
-        Self { volume: true, mic: true, caps_lock: true, brightness: true, bluetooth: true, notifications: true, duration_ms: 1500 }
+        Self { volume: true, mic: true, caps_lock: true, brightness: true, bluetooth: true, duration_ms: 1500 }
     }
 }
 
@@ -300,20 +296,7 @@ pub struct ClipboardCfg {
 
 impl Default for ClipboardCfg {
     fn default() -> Self {
-        Self { enabled: true, max_items: 200, capture_private: !crate::store::STORE, paste_on_click: true }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct NotificationsCfg {
-    pub enabled: bool,
-    pub muted_apps: Vec<String>,
-}
-
-impl Default for NotificationsCfg {
-    fn default() -> Self {
-        Self { enabled: true, muted_apps: Vec::new() }
+        Self { enabled: true, max_items: 200, capture_private: true, paste_on_click: true }
     }
 }
 
@@ -407,7 +390,6 @@ pub struct Config {
     pub popups: PopupsCfg,
     pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
-    pub notifications: NotificationsCfg,
     pub taskmgr: TaskMgrCfg,
     pub widgets: WidgetsCfg,
     pub preview: PreviewCfg,
@@ -429,7 +411,6 @@ impl Default for Config {
             popups: PopupsCfg::default(),
             calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
-            notifications: NotificationsCfg::default(),
             taskmgr: TaskMgrCfg::default(),
             widgets: WidgetsCfg::default(),
             preview: PreviewCfg::default(),

@@ -1,7 +1,6 @@
 # Privacy
 
-Last changed: 9 December 2026. This is for ScrollPocket2 from the Microsoft Store
-and from GitHub.
+Last changed: 11 December 2026. This is for ScrollPocket2 from GitHub.
 
 **In short:** ScrollPocket2 has no account, no advertising and no tracking. Its
 maker, Samek86, receives nothing about you. What the app keeps stays on your
@@ -12,7 +11,6 @@ PC.
 | What | What for | Kept |
 |---|---|---|
 | What you copy | the clipboard history | at most 200 items unless you choose another number, until you delete them |
-| Your notifications, if Windows gives it access | to show them in the island | not saved |
 | Which app is in front and which run behind it | screen time: names of apps and minutes | at most 14 days |
 | Wi-Fi networks nearby, when you open their list | to show and join them. Windows counts this as your location and asks you first | not saved |
 | What plays on your PC | the music tab | not saved |
@@ -27,11 +25,9 @@ settings, with the place you typed for the weather. Temporary conversion files
 are under `%LOCALAPPDATA%\ScrollPocket2`. With `portable.txt` next to the exe,
 they are under `data\` next to it instead.
 
-In the copy from the Microsoft Store, text that is kept (clipboard, notes,
-reminders, screen time, the shelf and Search) is encrypted for your Windows
-account. Copies from password managers are left out unless you switch them on.
-In the copy from GitHub, copies from password managers are encrypted, and you
-can leave them out. Pictures and settings are ordinary files in both.
+Copies from password managers are encrypted, so only your Windows account can
+read them. You can also leave them out in Settings. Pictures and settings are
+ordinary files.
 
 ## What goes online
 
@@ -42,26 +38,18 @@ can leave them out. Pictures and settings are ordinary files in both.
 | [LRCLIB](https://lrclib.net) | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted a calendar's link in Settings | a request for that calendar, by its link |
 | Google | only when you pick "Search the web for …", in your browser | the words you typed |
-| GitHub | only the copy from GitHub: every ten minutes, with "Look for updates" on | a request for the newest version |
 
 As with any website, these services see your internet address, and their own
 privacy rules apply. Nothing is sold or given to anyone else.
 
-Microsoft runs the Store and has
-[its own privacy statement](https://privacy.microsoft.com/privacystatement). It
-shows the maker of an app totals, such as how often it was installed or crashed,
-but not who you are.
 
 ## What you can do
 
-- Switch off any tab in **Settings, Tabs**. Screen time and notifications stop
-  with theirs; the clipboard history has its own switch in Settings.
-- Take back the access to notifications in Windows' Settings, under Privacy &
-  security, Notifications.
+- Switch off any tab in **Settings, Tabs**. Screen time stops with its tab; the
+  clipboard history has its own switch in Settings.
 - Delete single entries or everything in each tab, or delete the data folder.
-- The copy from GitHub asks whether to delete settings and history when it is
-  removed. Removing the Store package leaves `%APPDATA%\ScrollPocket2` behind:
-  delete it yourself, after copying out screenshots you want to keep.
+- To remove ScrollPocket2, delete the exe and, if you no longer want your
+  settings and history, `%APPDATA%\ScrollPocket2`.
 
 ## Questions
 

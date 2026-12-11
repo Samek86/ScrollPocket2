@@ -47,7 +47,6 @@ use crate::import::{ImportReport, SourceKind};
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
-use crate::update::Status;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("ScrollPocket2Settings");
@@ -80,13 +79,9 @@ enum Hit {
     Panel(&'static str, bool),
     MoveTab(&'static str, isize),
     Theme(String),
-    Unmute(String),
     OpenData,
     OpenConfig,
     ImportBackup,
-    Project,
-    CheckUpdate,
-    InstallUpdate,
     Cal(CalHit),
 }
 
@@ -543,10 +538,8 @@ impl Win {
                 hits.push((RectF { x: track.x - 8.0, w: track.w + 16.0, ..track }, Hit::Slider(i, track)));
             }
             Control::Themes => self.draw_themes(p, r, hits),
-            Control::Muted => self.draw_muted(p, r, hits),
             Control::DataFolder => draw_data(p, r, hits),
             Control::ImportBackup => self.draw_import_backup(p, r, hits),
-            Control::Updates => draw_updates(p, r, &crate::update::status(), hits),
             Control::Calendars => {
                 let mut cal = Vec::new();
                 calendars::draw(p, r, self.provider, &mut cal, &mut button);
@@ -574,27 +567,6 @@ impl Win {
         }
     }
 
-    fn draw_muted(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
-        let muted = &self.cfg.notifications.muted_apps;
-        let y = r.y + 58.0;
-        if muted.is_empty() {
-            let st = TextStyle { size: 12.0, color: faint(0x80), ..TextStyle::default() };
-            p.text("None. Use the bell-off button on a notification to mute its app.", RectF { x: r.x + 18.0, y, w: r.w - 36.0, h: 20.0 }, &st);
-            return;
-        }
-        let mut x = r.x + 18.0;
-        for app in muted {
-            let w = 34.0 + app.chars().count() as f32 * 7.0;
-            let chip = RectF { x, y, w, h: 26.0 };
-            p.round_rect(chip, 13.0, faint(0x18));
-            let st = TextStyle { size: 12.0, color: WHITE, ..TextStyle::default() };
-            p.text(app, RectF { x: chip.x + 12.0, w: chip.w - 30.0, ..chip }, &st);
-            let x_btn = RectF { x: chip.x + chip.w - 24.0, w: 22.0, ..chip };
-            p.icon('\u{E711}', x_btn, 9.0, faint(0xC0));
-            hits.push((x_btn, Hit::Unmute(app.clone())));
-            x += w + 8.0;
-        }
-    }
 
     fn draw_import_backup(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
         let label = i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_BUTTON);
@@ -706,16 +678,9 @@ impl Win {
                 }
             }
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
-            Hit::Unmute(app) => {
-                let list: Vec<String> = self.cfg.notifications.muted_apps.iter().filter(|a| **a != app).cloned().collect();
-                self.write("notifications", "muted_apps", &toml_array(&list));
-            }
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
             Hit::ImportBackup => self.start_import(),
-            Hit::Project => shell_open(crate::update::PAGE),
-            Hit::CheckUpdate => crate::update::check_now(),
-            Hit::InstallUpdate => crate::update::ask_install(),
             Hit::Slider(i, track) => {
                 unsafe {
                     SetCapture(self.hwnd);
@@ -807,10 +772,8 @@ fn themes_in_row(w: f32) -> usize {
 fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
     match r.control {
         Control::Themes => 62.0 + themes.div_ceil(themes_in_row(w)) as f32 * CARD_STEP,
-        Control::Muted => 98.0,
         Control::DataFolder => 150.0,
         Control::ImportBackup => 160.0,
-        Control::Updates => 112.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
         _ if r.desc.is_empty() => TOP_ROW_H,
         _ => 64.0,
@@ -892,9 +855,6 @@ fn draw_data(p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
     let dir = config::data_dir();
     p.text(&dir.to_string_lossy(), RectF { x: r.x + 18.0, y: r.y + 58.0, w: r.w - 36.0, h: 18.0 }, &mono);
     draw_buttons(p, r.x + 18.0, r.y + 86.0, [("Open data folder", Hit::OpenData), ("Open config file", Hit::OpenConfig)], hits);
-    let ident = if crate::notifications::listener::has_package_identity() { "set up" } else { "not set up yet: see the Notifications tab" };
-    let st = TextStyle { size: 11.5, color: faint(0x88), ..TextStyle::default() };
-    p.text(&format!("Notifications: {ident}"), RectF { x: r.x + 18.0, y: r.y + 124.0, w: r.w - 36.0, h: 18.0 }, &st);
 }
 
 fn draw_buttons<const N: usize>(p: &mut Painter, mut x: f32, y: f32, all: [(&str, Hit); N], hits: &mut Vec<(RectF, Hit)>) {
@@ -926,26 +886,6 @@ fn order_button(p: &mut Painter, x: f32, cy: f32, label: &str, enabled: bool) ->
     b
 }
 
-/// Where things stand, and what the button is for.
-fn update_words(s: &Status) -> (String, &'static str, Hit) {
-    let check = |words: &str| (words.to_string(), "Check for updates", Hit::CheckUpdate);
-    match s {
-        Status::Unknown if crate::store::STORE => check(" · Updates come from the Microsoft Store"),
-        Status::Unknown => check(""),
-        Status::Looking => check(" · Looking…"),
-        Status::Latest => check(" · This is the newest"),
-        Status::Trouble => check(" · GitHub couldn't be asked"),
-        Status::Ready(o) => (format!(" · {} is ready", o.version), "Install and restart", Hit::InstallUpdate),
-    }
-}
-
-fn draw_updates(p: &mut Painter, r: RectF, status: &Status, hits: &mut Vec<(RectF, Hit)>) {
-    let (words, label, hit) = update_words(status);
-    let st = TextStyle { size: 12.0, color: faint(0xD8), ..TextStyle::default() };
-    let line = format!("Version {}{words}", env!("CARGO_PKG_VERSION"));
-    p.text(&line, RectF { x: r.x + 18.0, y: r.y + 40.0, w: r.w - 36.0, h: 18.0 }, &st);
-    draw_buttons(p, r.x + 18.0, r.y + 68.0, [(label, hit), ("Project page", Hit::Project)], hits);
-}
 
 fn capitalise(s: &str) -> String {
     let mut c = s.chars();

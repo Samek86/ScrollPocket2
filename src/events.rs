@@ -60,10 +60,6 @@ pub enum AppEvent {
     TaskSample(crate::taskmgr::sampler::SystemSample),
     /// The Windows clipboard changed (read it on the UI thread).
     ClipboardChanged,
-    /// Every notification Windows currently holds.
-    Notifications(Vec<crate::notifications::store::NotifItem>),
-    /// Whether Windows allowed reading notifications.
-    NotificationAccess(bool),
     /// Quick Controls state (only while that tab is open).
     Controls(crate::controls::service::ControlsState),
     /// A command picked from the tray icon's menu.
@@ -78,10 +74,6 @@ pub enum AppEvent {
     Screenshot { whole: bool },
     /// The open tab is done (something was opened from it).
     CloseIsland,
-    /// What looking for an update has found.
-    Update(crate::update::Status),
-    /// Notifications were set up from their tab, or not.
-    Identity(crate::setup::identity::Outcome),
 }
 
 /// Cloneable, thread-safe handle for sending events to the UI thread.

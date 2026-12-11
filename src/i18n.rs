@@ -99,7 +99,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
         key::TAB_TASKMGR => ("タスクマネージャー", "Task Manager", "작업 관리자"),
         key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
-        key::TAB_NOTIFICATIONS => ("通知", "Notifications", "알림"),
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
 
         key::START_WITH_WINDOWS => ("Windows と同時に起動", "Start with Windows", "Windows 시작 시 실행"),
@@ -107,12 +106,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "サインイン時に ScrollPocket2 を開く",
             "Open ScrollPocket2 when you sign in",
             "로그인할 때 ScrollPocket2 열기",
-        ),
-        key::LOOK_FOR_UPDATES => ("更新を確認", "Look for updates", "업데이트 확인"),
-        key::DESC_LOOK_FOR_UPDATES => (
-            "10 分ごとに GitHub を確認します。インストールは確認後です",
-            "On GitHub, every 10 minutes; they are installed when you say so",
-            "10분마다 GitHub에서 확인하며, 설치는 직접 승인할 때만 합니다",
         ),
         key::SCREEN => ("画面", "Screen", "화면"),
         key::DESC_SCREEN => (
@@ -189,12 +182,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CAPS_LOCK => ("Caps Lock", "Caps Lock", "Caps Lock"),
         key::BRIGHTNESS => ("明るさ", "Brightness", "밝기"),
         key::BLUETOOTH_DEVICES => ("Bluetooth デバイス", "Bluetooth devices", "Bluetooth 기기"),
-        key::NOTIFICATIONS_LABEL => ("通知", "Notifications", "알림"),
-        key::DESC_NOTIFICATIONS_POPUP => (
-            "新しい通知をアイランドからドロップ表示します",
-            "New notifications drop down from the island",
-            "새 알림을 아일랜드에서 아래로 표시합니다",
-        ),
 
         key::SCREENSHOT_KEY => ("スクリーンショットキー", "Screenshot key", "스크린샷 키"),
         key::DESC_SCREENSHOT_KEY => (
@@ -272,18 +259,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Clear unpinned?",
             "고정만 남기기",
         ),
-        key::SHOW_NOTIFICATIONS => ("通知を表示", "Show notifications", "알림 표시"),
-        key::DESC_SHOW_NOTIFICATIONS => (
-            "Windows の通知をアイランドにミラー表示します",
-            "Mirror Windows notifications in the island",
-            "Windows 알림을 아일랜드에 표시합니다",
-        ),
-        key::MUTED_APPS => ("ミュートしたアプリ", "Muted apps", "음소거된 앱"),
-        key::DESC_MUTED_APPS => (
-            "これらの通知はポップアップ表示しません",
-            "These never pop up",
-            "이 앱들의 알림은 팝업으로 표시하지 않습니다",
-        ),
 
         key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
         key::DESC_DATA_FOLDER => (
@@ -311,12 +286,10 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "A folder without manifest.txt is treated as ScrollPocket 1's live data",
             "manifest.txt가 없는 폴더는 초대 ScrollPocket의 실제 데이터로 취급합니다",
         ),
-        key::UPDATES_LABEL => ("更新", "Updates", "업데이트"),
 
         key::UP => ("上へ", "Up", "위로"),
         key::DOWN => ("下へ", "Down", "아래로"),
 
-        key::TRAY_INSTALL_UPDATE => ("アップデートをインストール", "Install update", "업데이트 설치"),
         key::TRAY_SETTINGS => ("設定", "Settings", "설정"),
         key::TRAY_SHOW_NOTCH => ("ノッチを表示", "Show notch", "노치 표시"),
         key::TRAY_PAUSE_NOTCH => ("ノッチを一時停止", "Pause notch", "노치 일시 중지"),
@@ -354,13 +327,10 @@ pub mod key {
     pub const TAB_SHELF: &str = "panel.shelf";
     pub const TAB_TASKMGR: &str = "panel.taskmgr";
     pub const TAB_CLIPBOARD: &str = "panel.clipboard";
-    pub const TAB_NOTIFICATIONS: &str = "panel.notifications";
     pub const TAB_CONTROLS: &str = "panel.controls";
 
     pub const START_WITH_WINDOWS: &str = "settings.start_with_windows";
     pub const DESC_START_WITH_WINDOWS: &str = "settings.start_with_windows.desc";
-    pub const LOOK_FOR_UPDATES: &str = "settings.look_for_updates";
-    pub const DESC_LOOK_FOR_UPDATES: &str = "settings.look_for_updates.desc";
     pub const SCREEN: &str = "settings.screen";
     pub const DESC_SCREEN: &str = "settings.screen.desc";
     pub const OPT_FOLLOW_MOUSE: &str = "settings.follow_mouse";
@@ -404,8 +374,6 @@ pub mod key {
     pub const CAPS_LOCK: &str = "settings.caps_lock";
     pub const BRIGHTNESS: &str = "settings.brightness";
     pub const BLUETOOTH_DEVICES: &str = "settings.bluetooth_devices";
-    pub const NOTIFICATIONS_LABEL: &str = "settings.notifications";
-    pub const DESC_NOTIFICATIONS_POPUP: &str = "settings.notifications_popup.desc";
 
     pub const SCREENSHOT_KEY: &str = "settings.screenshot_key";
     pub const DESC_SCREENSHOT_KEY: &str = "settings.screenshot_key.desc";
@@ -441,10 +409,6 @@ pub mod key {
     pub const CLIP_UNPIN: &str = "clipboard.unpin";
     pub const CLIP_CLEAR_UNPINNED: &str = "clipboard.clear_unpinned";
 
-    pub const SHOW_NOTIFICATIONS: &str = "settings.show_notifications";
-    pub const DESC_SHOW_NOTIFICATIONS: &str = "settings.show_notifications.desc";
-    pub const MUTED_APPS: &str = "settings.muted_apps";
-    pub const DESC_MUTED_APPS: &str = "settings.muted_apps.desc";
 
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
@@ -452,12 +416,10 @@ pub mod key {
     pub const DESC_IMPORT_BACKUP: &str = "settings.import_backup.desc";
     pub const IMPORT_BACKUP_BUTTON: &str = "settings.import_backup.button";
     pub const IMPORT_BACKUP_HINT: &str = "settings.import_backup.hint";
-    pub const UPDATES_LABEL: &str = "settings.updates";
 
     pub const UP: &str = "settings.up";
     pub const DOWN: &str = "settings.down";
 
-    pub const TRAY_INSTALL_UPDATE: &str = "tray.install_update";
     pub const TRAY_SETTINGS: &str = "tray.settings";
     pub const TRAY_SHOW_NOTCH: &str = "tray.show_notch";
     pub const TRAY_PAUSE_NOTCH: &str = "tray.pause_notch";

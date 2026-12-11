@@ -8,15 +8,12 @@ use serde::de::DeserializeOwned;
 
 use crate::clipboard::secret::protect;
 use crate::log;
-use crate::store::STORE;
 
 /// In front of a file that only this Windows account can read.
 const SEALED: &[u8] = b"sealed:";
 
-/// Writes `file` whole or not at all. The Store asks for encryption, so its
-/// copy seals everything for this Windows account.
+/// Writes `file` whole or not at all.
 pub fn write(file: &Path, bytes: Vec<u8>) -> io::Result<()> {
-    let bytes = if STORE { sealed(&bytes).ok_or_else(|| io::Error::other("not encrypted"))? } else { bytes };
     let mut new = file.as_os_str().to_owned();
     new.push(".tmp");
     std::fs::write(&new, bytes)?;

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="package/content/Assets/logo.png" width="88" alt="ScrollPocket2's logo">
+<img src="res/scrollpocket2.ico" width="88" alt="ScrollPocket2's logo">
 
 # ScrollPocket2
 
@@ -10,10 +10,8 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 
-<a href="https://apps.microsoft.com/detail/9P2959VB9726"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="220" alt="Get it from Microsoft"></a>
 
-### [⬇ Download ScrollPocket2-Setup.exe](https://github.com/Samek86/ScrollPocket2/releases/latest/download/ScrollPocket2-Setup.exe)
-
+### [⬇ Download the latest release](https://github.com/Samek86/ScrollPocket2/releases/latest)
 ![The island opens with music, a reminder is typed, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
 
 </div>
@@ -34,52 +32,22 @@ settings and more. If you like, it also replaces the taskbar with a glass dock.
 ## Contents
 
 [Install](#install) · [The island](#the-island) · [The dock](#the-dock) ·
-[File preview](#file-preview) · [Updates](#updates) · [Uninstall](#uninstall) ·
+[File preview](#file-preview) · [Updates](#updates) ·
 [What goes online](#what-goes-online) · [Your data](#your-data) ·
 [Questions](#questions) · [Build it yourself](#build-it-yourself) · [Licence](#licence)
 
 ## Install
 
-You need Windows 11. There are two ways, and both are free. Pick one, not both:
-only one copy runs at a time, and each has its own settings.
+You need Windows 11.
 
-### From the Microsoft Store
-
-Open [ScrollPocket2 in the Microsoft Store](https://apps.microsoft.com/detail/9P2959VB9726)
-and click **Get** or **Install**. Windows shows no warning, and the Store keeps
-it up to date.
-
-### With the setup file
-
-1. Download
-   [ScrollPocket2-Setup.exe](https://github.com/Samek86/ScrollPocket2/releases/latest/download/ScrollPocket2-Setup.exe)
-   and open it.
-2. Windows may say "Windows protected your PC", because the file isn't signed
-   with a paid certificate. Click **More info**, then **Run anyway**.
-3. Choose a folder if you want another one, and click **Install**.
-4. Windows asks for permission once. Say **Yes** if you want notifications in
-   the island. With **No**, everything else still works, and you can allow it
-   later in the Notifications tab.
+1. Download `ScrollPocket2.exe` from the
+   [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest)
+   and put it where you want it.
+2. Open it. Windows may say "Windows protected your PC", because the file isn't
+   signed with a paid certificate. Click **More info**, then **Run anyway**.
 
 That's all. ScrollPocket2 starts right away, and again each time you sign in. You
 can switch that off in Settings.
-
-<img src="docs/pictures/setup.png" width="520" alt="The setup window">
-
-<details>
-<summary><b>What is that one permission for?</b></summary>
-
-Windows lets an app read notifications only if the app belongs to a *package*,
-and takes a package only if it trusts the certificate that signed it.
-ScrollPocket2 carries a tiny package with its own certificate. Adding the
-certificate to this PC's "Trusted People" needs an administrator's Yes. The key
-behind the certificate signed this one package and was then destroyed, so
-nothing else can be signed with it. Uninstalling takes both away again.
-
-</details>
-
-On PCs with **Smart App Control** switched on, Windows may block the setup
-altogether, as it does with most small unsigned apps.
 
 ## The island
 
@@ -94,10 +62,10 @@ Settings. Every tab can be switched on or off there.
 | **Widgets**: weather, your drives and a timer.<br>![Widgets](docs/pictures/widgets.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
 | **Tools**: screenshots, and files into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
 | **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
-| **Notifications**: the same ones as in Windows' notification centre.<br>![Notifications](docs/pictures/notifications.png) | **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) |
+| **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | |
 
 **Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices,
-reminders and new notifications show in the island for a moment.
+reminders show in the island for a moment.
 
 **Colours**: in **Settings, Appearance** there are several sets. "Wallpaper"
 takes its colour from your desktop picture and changes with it.
@@ -189,7 +157,6 @@ Windows' taskbar:
 
 - your pinned apps, running apps, and live previews of their windows
 - tray icons, battery, microphone, and a clock if you want one
-- unread notifications counted on the apps
 - at the bottom, top, left or right, on one screen or all
 - hanging from the edge like the island, or floating
 - hidden while a window is maximised, always, or never
@@ -205,23 +172,16 @@ go on to the next file; Space or Esc closes it.
 
 ## Updates
 
-**From the Microsoft Store:** the Store updates it.
-
-**With the setup file:** ScrollPocket2 looks for a new version here on GitHub
-every ten minutes. When there is one, an **Update** button shows in the island.
-One click puts it in place, and your settings stay. Nothing is installed without that click, and only
-updates signed with this project's own key are accepted.
-
-To look right now: **Settings, Data & about**. To switch it off: **Settings,
-General**.
+New versions are posted on the
+[releases page](https://github.com/Samek86/ScrollPocket2/releases). Download the
+new exe and put it where the old one was; your settings and history stay where
+they are.
 
 ## Uninstall
 
-**Windows Settings, Apps, Installed apps, ScrollPocket2, Uninstall.** The setup
-copy lets you keep your settings and history, or delete them too. Removing the
-Store package does not remove `%APPDATA%\ScrollPocket2`; delete that folder
-yourself if you no longer want it, after copying out screenshots you want to
-keep.
+Delete the exe. Settings and history stay in `%APPDATA%\ScrollPocket2`; delete
+that folder too if you no longer want it, after copying out screenshots you want
+to keep.
 
 ## What goes online
 
@@ -230,7 +190,6 @@ files is sent.
 
 | Service | When | What it gets |
 |---|---|---|
-| GitHub | only with the setup file's copy: every ten minutes, with "Look for updates" on | a request for the newest version |
 | Open-Meteo | in the Widgets tab, once you typed a place | that place |
 | Wallhaven, Picsum, Bing | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
@@ -248,7 +207,6 @@ Temporary conversion files are in `%LOCALAPPDATA%\ScrollPocket2` instead.
 
 If `portable.txt` is next to `scrollpocket2.exe`, everything stays beside the
 program: `data\` for settings and history, and `data\cache\` for work files.
-The copy from the Store uses the same AppData folders.
 
 | What | Where, under the data folder |
 |---|---|
@@ -264,9 +222,7 @@ The copy from the Store uses the same AppData folders.
 | How long each app was in front and in the background, for at most 14 days | `screentime.json` |
 
 Copies from password managers are encrypted, so only your Windows account can
-read them. You can also leave them out, in Settings. The copy from the Store
-leaves them out at first, and encrypts everything in this table except settings
-and pictures.
+read them. You can also leave them out in Settings.
 
 **Screen time** never leaves your PC. It counts only names of apps and minutes,
 not what you do in them. "Background" is how long an app ran behind another one,
@@ -275,9 +231,6 @@ the last days, and isn't part of the total. To stop it, switch the tab off in **
 bin in the tab deletes what was counted.
 
 ## Questions
-
-**I see every notification twice.** Windows still shows its own banner. Turn
-off "Show notification banners" in Windows Settings, System, Notifications.
 
 **A song doesn't show up.** The app that plays it must appear in Windows' own
 media controls. Browsers, Spotify and most players do.
@@ -297,8 +250,7 @@ cargo test
 cargo build --release
 ```
 
-`target\release\scrollpocket2.exe` is the app. Renamed to `ScrollPocket2-Setup.exe`
-it is the setup. How the code is put together and how releases are made is in
+`target\release\scrollpocket2.exe` is the app. How the code is put together is in
 [CLAUDE.md](CLAUDE.md), for people as well as for coding agents.
 
 ## Licence

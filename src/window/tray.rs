@@ -18,27 +18,24 @@ pub enum TrayCommand {
     TogglePause,
     Restart,
     Quit,
-    /// Put the fetched update in place.
-    Update,
 }
 
 const ID_SETTINGS: u32 = 1;
 const ID_PAUSE: u32 = 2;
 const ID_RESTART: u32 = 3;
 const ID_QUIT: u32 = 4;
-const ID_UPDATE: u32 = 6;
 /// A separator line in `menu_items`.
 const SEPARATOR: u32 = 0;
 
 /// 現在の言語でのメニュー項目。
-pub fn menu_items(paused: bool, update: bool) -> Vec<(u32, &'static str)> {
-    menu_items_for(i18n::language(), paused, update)
+pub fn menu_items(paused: bool) -> Vec<(u32, &'static str)> {
+    menu_items_for(i18n::language(), paused)
 }
 
 /// `language` でのメニュー項目。id 0 は区切り線。
-pub fn menu_items_for(language: Language, paused: bool, update: bool) -> Vec<(u32, &'static str)> {
+pub fn menu_items_for(language: Language, paused: bool) -> Vec<(u32, &'static str)> {
     let label = |key| i18n::text_in(language, key);
-    let mut items = if update { vec![(ID_UPDATE, label(key::TRAY_INSTALL_UPDATE)), (SEPARATOR, "")] } else { Vec::new() };
+    let mut items = Vec::new();
     items.extend([
         (ID_SETTINGS, label(key::TRAY_SETTINGS)),
         (ID_PAUSE, label(if paused { key::TRAY_SHOW_NOTCH } else { key::TRAY_PAUSE_NOTCH })),
@@ -83,11 +80,10 @@ impl Tray {
     }
 
     /// Shows the menu at the cursor and returns the chosen command.
-    /// `update`: one can be installed.
-    pub fn show_menu(&self, paused: bool, update: bool) -> Option<TrayCommand> {
+    pub fn show_menu(&self, paused: bool) -> Option<TrayCommand> {
         unsafe {
             let menu = CreatePopupMenu().ok()?;
-            for (id, label) in menu_items(paused, update) {
+            for (id, label) in menu_items(paused) {
                 if id == SEPARATOR {
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
                 } else {
@@ -114,7 +110,6 @@ impl Tray {
                 ID_PAUSE => Some(TrayCommand::TogglePause),
                 ID_RESTART => Some(TrayCommand::Restart),
                 ID_QUIT => Some(TrayCommand::Quit),
-                ID_UPDATE => Some(TrayCommand::Update),
                 _ => None,
             }
         }
@@ -134,17 +129,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn app_menu_has_the_notch_and_update_entries() {
-        let en = menu_items_for(Language::En, true, false);
+    fn app_menu_has_the_notch_entries() {
+        let en = menu_items_for(Language::En, true);
         assert!(en.iter().any(|(_, s)| *s == "Show notch"));
-        let has = |items: &[(u32, &'static str)]| items.iter().any(|(_, s)| *s == "Install update");
-        assert!(has(&menu_items_for(Language::En, false, true)));
-        assert!(!has(&menu_items_for(Language::En, false, false)));
     }
 
     #[test]
     fn the_menu_is_translated() {
-        assert!(menu_items_for(Language::Ja, false, false).iter().any(|(_, s)| *s == "設定"));
-        assert!(menu_items_for(Language::Ko, true, false).iter().any(|(_, s)| *s == "노치 표시"));
+        assert!(menu_items_for(Language::Ja, false).iter().any(|(_, s)| *s == "設定"));
+        assert!(menu_items_for(Language::Ko, true).iter().any(|(_, s)| *s == "노치 표시"));
     }
 }

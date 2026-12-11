@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteValueW,
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegDeleteValueW,
     RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows::core::{PCWSTR, w};
@@ -24,10 +24,6 @@ pub fn needs_update(current: &Option<String>, want: &Option<String>) -> bool {
 /// Adds or removes the Run entry so Windows starts this exe at sign-in.
 /// Writes only when it differs, so moving the exe re-points it.
 pub fn apply(enabled: bool) -> windows::core::Result<()> {
-    if crate::store::STORE {
-        crate::store::start_with_windows(enabled);
-        return Ok(());
-    }
     let exe = std::env::current_exe().map_err(|e| windows::core::Error::new(windows::core::HRESULT(-1), e.to_string()))?;
     let want = enabled.then(|| run_command(&exe));
     let current = read();
@@ -49,13 +45,6 @@ pub fn apply(enabled: bool) -> windows::core::Result<()> {
     }
 }
 
-/// When the app is removed from this PC.
-pub fn remove() -> windows::core::Result<()> {
-    if read().is_none() {
-        return Ok(());
-    }
-    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, VALUE) }.ok()
-}
 
 fn read() -> Option<String> {
     let mut buf = [0u16; 1024];

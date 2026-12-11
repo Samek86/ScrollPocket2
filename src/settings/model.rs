@@ -31,14 +31,10 @@ pub enum Control {
     Panel(&'static str),
     /// Theme cards with colour swatches (top-level `theme`).
     Themes,
-    /// Muted apps as chips; × unmutes.
-    Muted,
     /// Data folder path and buttons.
     DataFolder,
     /// 初代バックアップの取り込み。
     ImportBackup,
-    /// The version, whether there is a newer one, and a button.
-    Updates,
     /// Calendars followed by their link, and how to add one.
     Calendars,
 }
@@ -52,7 +48,6 @@ pub enum PageId {
     Tabs,
     Calendar,
     Clipboard,
-    Notifications,
     DataAbout,
 }
 
@@ -136,11 +131,6 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     t(key::START_WITH_WINDOWS),
                     t(key::DESC_START_WITH_WINDOWS),
                     toggle("general", "start_with_windows", |c| c.general.start_with_windows),
-                ),
-                row(
-                    t(key::LOOK_FOR_UPDATES),
-                    t(key::DESC_LOOK_FOR_UPDATES),
-                    toggle("general", "updates", |c| c.general.updates),
                 ),
                 row(
                     t(key::LANGUAGE_LABEL),
@@ -285,11 +275,6 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                 row(t(key::CAPS_LOCK), "", toggle("popups", "caps_lock", |c| c.popups.caps_lock)),
                 row(t(key::BRIGHTNESS), "", toggle("popups", "brightness", |c| c.popups.brightness)),
                 row(t(key::BLUETOOTH_DEVICES), "", toggle("popups", "bluetooth", |c| c.popups.bluetooth)),
-                row(
-                    t(key::NOTIFICATIONS_LABEL),
-                    t(key::DESC_NOTIFICATIONS_POPUP),
-                    toggle("popups", "notifications", |c| c.popups.notifications),
-                ),
             ],
         },
         Page {
@@ -394,19 +379,6 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             ],
         },
         Page {
-            id: PageId::Notifications,
-            title: t(key::TAB_NOTIFICATIONS),
-            glyph: '\u{EA8F}',
-            rows: vec![
-                row(
-                    t(key::SHOW_NOTIFICATIONS),
-                    t(key::DESC_SHOW_NOTIFICATIONS),
-                    toggle("notifications", "enabled", |c| c.notifications.enabled),
-                ),
-                row(t(key::MUTED_APPS), t(key::DESC_MUTED_APPS), Control::Muted),
-            ],
-        },
-        Page {
             id: PageId::DataAbout,
             title: t(key::PAGE_DATA_ABOUT),
             glyph: '\u{E946}',
@@ -417,7 +389,6 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     t(key::DESC_IMPORT_BACKUP),
                     Control::ImportBackup,
                 ),
-                row(t(key::UPDATES_LABEL), "", Control::Updates),
             ],
         },
     ]
@@ -535,7 +506,7 @@ mod tests {
                 _ => panic!("tab row expected"),
             })
             .collect();
-        assert_eq!(names, ["clipboard", "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "notifications", "controls"]);
+        assert_eq!(names, ["clipboard", "calendar", "notes", "widgets", "tools", "shelf", "taskmgr", "controls"]);
         assert_eq!(tabs.rows[0].label, "クリップボード");
     }
 

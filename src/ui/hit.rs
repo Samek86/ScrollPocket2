@@ -7,11 +7,8 @@ use crate::panels::PanelId;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     SelectTab(PanelId),
-    /// Put the fetched update in place.
-    Update,
     Task(crate::taskmgr::panel::TaskAction),
     Clip(crate::clipboard::panel::ClipAction),
-    Notif(crate::notifications::panel::NotifAction),
     Ctl(crate::controls::panel::CtlAction),
     Cal(crate::calendar::panel::CalAction),
     Note(crate::notes::panel::NoteAction),

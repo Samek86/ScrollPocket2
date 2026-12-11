@@ -181,7 +181,7 @@ class Film:
         k = fade(t, END + 0.1, STOP - 0.05, 0.3)
         if k <= 0:
             return
-        logo = Image.open(os.path.join(ROOT, "package", "content", "Assets", "logo.png")).convert("RGBA").resize((76 * S, 76 * S), Image.LANCZOS)
+        logo = Image.open(os.path.join(ROOT, "res", "scrollpocket2.ico")).convert("RGBA").resize((76 * S, 76 * S), Image.LANCZOS)
         layer = Image.new("RGBA", img.size)
         layer.paste(logo, ((img.width - logo.width) // 2, 108 * S), logo)
         layer.alpha_composite(self.words("ScrollPocket2", font(BOLD, 44)), (0, 196 * S))

@@ -1,6 +1,6 @@
 //! Short popups (volume, mic, caps lock, brightness, Bluetooth, errors,
-//! notifications), one at a time: levels and single words in a small pill,
-//! the rest at `SizeClass::Popup`.
+//! reminders), one at a time: levels and single words in a small pill, the
+//! rest at `SizeClass::Popup`.
 
 pub mod osd;
 pub mod sources;
@@ -25,7 +25,6 @@ pub enum PopupKind {
     Timer { minutes: u32 },
     /// A reminder from the Calendar tab.
     Reminder { what: String, when: String },
-    Notification { app: String, title: String },
     /// Something the Tools tab has done (or couldn't do).
     Note { glyph: char, title: String, detail: String },
 }
@@ -42,7 +41,7 @@ impl PopupKind {
             PopupKind::Error(_) => ERROR_MS,
             PopupKind::Timer { .. } => TIMER_MS,
             PopupKind::Reminder { .. } => REMINDER_MS,
-            PopupKind::Bluetooth { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => LONG_MS,
+            PopupKind::Bluetooth { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
         }
     }
@@ -51,7 +50,7 @@ impl PopupKind {
     pub fn size(&self) -> SizeClass {
         match self {
             PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
+            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Note { .. } => {
                 SizeClass::Popup
             },
         }
@@ -168,7 +167,6 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         PopupKind::Error(msg) => ('\u{E783}', "Settings error".into(), msg.clone(), None),
         PopupKind::Timer { minutes } => ('\u{E916}', "Time's up".into(), format!("Your {minutes} minute timer"), None),
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
-        PopupKind::Notification { app, title } => ('\u{EA8F}', app.clone(), title.clone(), None),
         PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
     };
     PopupContent { glyph, title, detail, level }
@@ -300,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn bluetooth_and_notification_use_3000ms() {
+    fn bluetooth_uses_3000ms() {
         let mut q = PopupQueue::default();
         q.push(PopupKind::Bluetooth { name: "Buds".into(), battery: Some(80) }, 0, 1500);
         assert!(q.current(2999).is_some());

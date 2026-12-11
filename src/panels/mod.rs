@@ -20,12 +20,11 @@ pub enum PanelId {
     Shelf,
     TaskMgr,
     Clipboard,
-    Notifications,
     Controls,
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 9] = [
+pub const ALL: [PanelId; 8] = [
     PanelId::Calendar,
     PanelId::Notes,
     PanelId::Widgets,
@@ -33,7 +32,6 @@ pub const ALL: [PanelId; 9] = [
     PanelId::Shelf,
     PanelId::TaskMgr,
     PanelId::Clipboard,
-    PanelId::Notifications,
     PanelId::Controls,
 ];
 
@@ -67,7 +65,6 @@ impl PanelId {
             PanelId::Shelf => "shelf",
             PanelId::TaskMgr => "taskmgr",
             PanelId::Clipboard => "clipboard",
-            PanelId::Notifications => "notifications",
             PanelId::Controls => "controls",
         }
     }
@@ -81,7 +78,6 @@ impl PanelId {
             "shelf" => Some(PanelId::Shelf),
             "taskmgr" => Some(PanelId::TaskMgr),
             "clipboard" => Some(PanelId::Clipboard),
-            "notifications" => Some(PanelId::Notifications),
             "controls" => Some(PanelId::Controls),
             _ => None,
         }
@@ -102,7 +98,6 @@ impl PanelId {
             PanelId::Shelf => key::TAB_SHELF,
             PanelId::TaskMgr => key::TAB_TASKMGR,
             PanelId::Clipboard => key::TAB_CLIPBOARD,
-            PanelId::Notifications => key::TAB_NOTIFICATIONS,
             PanelId::Controls => key::TAB_CONTROLS,
         };
         i18n::text_in(language, key)
@@ -123,7 +118,6 @@ impl PanelId {
             PanelId::Shelf => '\u{E7B8}',
             PanelId::TaskMgr => '\u{E9D9}',
             PanelId::Clipboard => '\u{E77F}',
-            PanelId::Notifications => '\u{EA8F}',
             PanelId::Controls => '\u{E713}',
         }
     }
@@ -203,7 +197,7 @@ pub trait Panel {
     }
     /// The island was shown or hidden (fullscreen app, paused).
     fn on_visibility(&mut self, _visible: bool) {}
-    /// Popups the panel wants shown (new notifications).
+    /// Popups the panel wants shown (reminders, a timer, tool notes).
     fn take_popups(&mut self) -> Vec<crate::popups::PopupKind> {
         Vec::new()
     }
