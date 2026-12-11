@@ -222,6 +222,83 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::MEMO_DEFAULT_GROUP => ("新しいグループ", "New Group", "새 그룹"),
         key::MEMO_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::TAB_SNIPPET => ("定型文", "Snippets", "상용구"),
+        key::TAB_TEXT_TEMPLATE => ("テンプレート", "Templates", "템플릿"),
+        key::TAB_CAPTURE => ("キャプチャ", "Capture", "캡처"),
+        key::TEXT_TEMPLATE_SEARCH => ("名前・タグ・本文を検索", "Search name, tags or body", "이름·태그·본문 검색"),
+        key::TEXT_TEMPLATE_NEW => ("新規", "New", "새로 만들기"),
+        key::TEXT_TEMPLATE_NEW_MAIL => ("新規メール", "New mail", "새 메일"),
+        key::TEXT_TEMPLATE_DEFAULT_NAME => ("新しい定型文", "New template", "새 템플릿"),
+        key::TEXT_TEMPLATE_DEFAULT_MAIL => ("新しいメール", "New mail", "새 메일"),
+        key::TEXT_TEMPLATE_NAME_HINT => ("テンプレート名", "Template name", "템플릿 이름"),
+        key::TEXT_TEMPLATE_TAGS_HINT => ("タグ（カンマ区切り）", "Tags (comma separated)", "태그(쉼표로 구분)"),
+        key::TEXT_TEMPLATE_KIND_GENERAL => ("汎用", "General", "일반"),
+        key::TEXT_TEMPLATE_KIND_MAIL => ("メール", "Mail", "메일"),
+        key::TEXT_TEMPLATE_BODY => ("本文", "Body", "본문"),
+        key::TEXT_TEMPLATE_TO => ("宛先", "To", "받는 사람"),
+        key::TEXT_TEMPLATE_CC => ("CC", "CC", "참조"),
+        key::TEXT_TEMPLATE_BCC => ("BCC", "BCC", "숨은 참조"),
+        key::TEXT_TEMPLATE_SUBJECT => ("件名", "Subject", "제목"),
+        key::TEXT_TEMPLATE_COPY => ("コピー", "Copy", "복사"),
+        key::TEXT_TEMPLATE_COPY_FULL => ("全文コピー", "Copy all", "전체 복사"),
+        key::TEXT_TEMPLATE_INSERT => ("挿入", "Insert", "삽입"),
+        key::TEXT_TEMPLATE_DELETE => ("削除", "Delete", "삭제"),
+        key::TEXT_TEMPLATE_DELETE_SURE => ("もう一度で削除", "Press again to delete", "한 번 더 누르면 삭제"),
+        key::TEXT_TEMPLATE_EMPTY => ("テンプレートがありません", "No templates yet", "템플릿이 없습니다"),
+        key::TEXT_TEMPLATE_NO_MATCH => ("一致するテンプレートがありません", "No matching templates", "일치하는 템플릿이 없습니다"),
+        key::TEXT_TEMPLATE_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
+        key::TEXT_TEMPLATE_UPDATED => ("更新", "Updated", "업데이트"),
+        key::TEXT_TEMPLATE_COPIED => ("コピーしました", "Copied", "복사했습니다"),
+        key::TEXT_TEMPLATE_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::TEXT_TEMPLATE_INSERTED => ("挿入しました", "Inserted", "삽입했습니다"),
+        key::TEXT_TEMPLATE_UNRESOLVED => ("未展開タグ", "Unresolved tags", "해결되지 않은 태그"),
+        key::TEXT_TEMPLATE_CATEGORY_ALL => ("すべて", "All", "전체"),
+        key::CAPTURE_REGION => ("範囲", "Region", "범위"),
+        key::CAPTURE_WINDOW => ("ウィンドウ", "Window", "창"),
+        key::CAPTURE_FULLSCREEN => ("全画面", "Fullscreen", "전체 화면"),
+        key::CAPTURE_IMAGE_FILE => ("画像ファイル", "Image file", "이미지 파일"),
+        key::CAPTURE_CLIPBOARD_IMAGE => ("貼付画像", "Clipboard image", "클립보드 이미지"),
+        key::CAPTURE_OPEN_PATH => ("パスを開く", "Open path", "경로 열기"),
+        key::CAPTURE_BRING_ALL => ("前面へ", "Bring all", "모두 앞으로"),
+        key::CAPTURE_COMPARE => ("比較", "Compare", "비교"),
+        key::CAPTURE_REFRESH => ("更新", "Refresh", "새로 고침"),
+        key::CAPTURE_FILTER_ALL => ("すべて", "All", "전체"),
+        key::CAPTURE_FILTER_ACTIVE => ("表示中", "Pinned", "표시 중"),
+        key::CAPTURE_FILTER_ARCHIVED => ("アーカイブ", "Archived", "보관됨"),
+        key::CAPTURE_ONLY_CLIPBOARD => ("キャプチャ後はクリップボードのみ", "Copy only, no history", "캡처 후 클립보드만"),
+        key::CAPTURE_EMPTY => ("キャプチャ履歴がありません", "No captures yet", "캡처 기록이 없습니다"),
+        key::CAPTURE_NO_MATCH => ("一致するキャプチャがありません", "No matching captures", "일치하는 캡처가 없습니다"),
+        key::CAPTURE_PIN => ("貼る", "Pin", "고정"),
+        key::CAPTURE_SHOW => ("表示", "Show", "표시"),
+        key::CAPTURE_ORIGINAL_SIZE => ("元のサイズに戻す", "Original size", "원래 크기"),
+        key::CAPTURE_TOPMOST => ("常に手前", "Always on top", "항상 위"),
+        key::CAPTURE_OPACITY => ("透明度を切替", "Toggle opacity", "투명도 전환"),
+        key::CAPTURE_ARCHIVE => ("格納", "Archive", "보관"),
+        key::CAPTURE_COPY => ("コピー", "Copy", "복사"),
+        key::CAPTURE_DELETE => ("削除", "Delete", "삭제"),
+        key::CAPTURE_DELETE_SURE => ("もう一度で削除", "Press again to delete", "한 번 더 누르면 삭제"),
+        key::CAPTURE_COPIED => ("コピーしました", "Copied", "복사했습니다"),
+        key::CAPTURE_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::CAPTURE_SAVED => ("Capture フォルダーに保存しました", "Saved to the Capture folder", "Capture 폴더에 저장했습니다"),
+        key::CAPTURE_ACTIVE => ("表示中", "Pinned", "표시 중"),
+        key::CAPTURE_ARCHIVED => ("アーカイブ", "Archived", "보관됨"),
+        key::CAPTURE_UNTITLED => ("キャプチャ", "Capture", "캡처"),
+        key::CAPTURE_OPEN_FOLDER => ("フォルダーを開く", "Open folder", "폴더 열기"),
+        key::CAPTURE_COMPARE_NEED_TWO => ("比較する画像を2枚以上表示してください", "Pin at least two captures to compare", "비교할 캡처를 두 개 이상 고정하세요"),
+        key::CAPTURE_FAILED => ("キャプチャできませんでした", "Couldn't capture", "캡처하지 못했습니다"),
+        key::CAPTURE_NO_IMAGE => ("クリップボードに画像がありません", "No image on the clipboard", "클립보드에 이미지가 없습니다"),
+        key::CAPTURE_PATH_OPENED => ("パスを開きました", "Opened the path", "경로를 열었습니다"),
+        key::CAPTURE_PATH_FAILED => ("パスを開けませんでした", "Couldn't open the path", "경로를 열지 못했습니다"),
+        key::CAPTURE_ONLY_CLIPBOARD_HINT => ("履歴に残さずクリップボードへコピーします", "Copies without adding to history", "기록에 남기지 않고 클립보드에 복사합니다"),
+        key::CAPTURE_REGION_HINT => (
+            "ドラッグして範囲を選択 / Esc でキャンセル",
+            "Drag to select a region / Esc to cancel",
+            "드래그하여 범위 선택 / Esc로 취소",
+        ),
+        key::CAPTURE_WINDOW_HINT => (
+            "キャプチャするウィンドウをクリック / Esc でキャンセル",
+            "Click a window to capture / Esc to cancel",
+            "캡처할 창을 클릭 / Esc로 취소",
+        ),
         key::TAB_WEATHER => ("天気", "Weather", "날씨"),
         key::WEATHER_TITLE => ("天気", "Weather", "날씨"),
         key::WEATHER_ADD_PLACE => ("場所を追加", "Add place", "장소 추가"),
@@ -1041,6 +1118,75 @@ pub mod key {
     pub const MEMO_DEFAULT_GROUP: &str = "memo.default_group";
     pub const MEMO_UNTITLED: &str = "memo.untitled";
     pub const TAB_SNIPPET: &str = "panel.snippet";
+    pub const TAB_TEXT_TEMPLATE: &str = "panel.texttemplate";
+    pub const TAB_CAPTURE: &str = "panel.capture";
+    pub const TEXT_TEMPLATE_SEARCH: &str = "texttemplate.search";
+    pub const TEXT_TEMPLATE_NEW: &str = "texttemplate.new";
+    pub const TEXT_TEMPLATE_NEW_MAIL: &str = "texttemplate.new_mail";
+    pub const TEXT_TEMPLATE_DEFAULT_NAME: &str = "texttemplate.default_name";
+    pub const TEXT_TEMPLATE_DEFAULT_MAIL: &str = "texttemplate.default_mail";
+    pub const TEXT_TEMPLATE_NAME_HINT: &str = "texttemplate.name_hint";
+    pub const TEXT_TEMPLATE_TAGS_HINT: &str = "texttemplate.tags_hint";
+    pub const TEXT_TEMPLATE_KIND_GENERAL: &str = "texttemplate.kind.general";
+    pub const TEXT_TEMPLATE_KIND_MAIL: &str = "texttemplate.kind.mail";
+    pub const TEXT_TEMPLATE_BODY: &str = "texttemplate.body";
+    pub const TEXT_TEMPLATE_TO: &str = "texttemplate.to";
+    pub const TEXT_TEMPLATE_CC: &str = "texttemplate.cc";
+    pub const TEXT_TEMPLATE_BCC: &str = "texttemplate.bcc";
+    pub const TEXT_TEMPLATE_SUBJECT: &str = "texttemplate.subject";
+    pub const TEXT_TEMPLATE_COPY: &str = "texttemplate.copy";
+    pub const TEXT_TEMPLATE_COPY_FULL: &str = "texttemplate.copy_full";
+    pub const TEXT_TEMPLATE_INSERT: &str = "texttemplate.insert";
+    pub const TEXT_TEMPLATE_DELETE: &str = "texttemplate.delete";
+    pub const TEXT_TEMPLATE_DELETE_SURE: &str = "texttemplate.delete_sure";
+    pub const TEXT_TEMPLATE_EMPTY: &str = "texttemplate.empty";
+    pub const TEXT_TEMPLATE_NO_MATCH: &str = "texttemplate.no_match";
+    pub const TEXT_TEMPLATE_UNTITLED: &str = "texttemplate.untitled";
+    pub const TEXT_TEMPLATE_UPDATED: &str = "texttemplate.updated";
+    pub const TEXT_TEMPLATE_COPIED: &str = "texttemplate.copied";
+    pub const TEXT_TEMPLATE_COPY_FAILED: &str = "texttemplate.copy_failed";
+    pub const TEXT_TEMPLATE_INSERTED: &str = "texttemplate.inserted";
+    pub const TEXT_TEMPLATE_UNRESOLVED: &str = "texttemplate.unresolved";
+    pub const TEXT_TEMPLATE_CATEGORY_ALL: &str = "texttemplate.category.all";
+    pub const CAPTURE_REGION: &str = "capture.region";
+    pub const CAPTURE_WINDOW: &str = "capture.window";
+    pub const CAPTURE_FULLSCREEN: &str = "capture.fullscreen";
+    pub const CAPTURE_IMAGE_FILE: &str = "capture.image_file";
+    pub const CAPTURE_CLIPBOARD_IMAGE: &str = "capture.clipboard_image";
+    pub const CAPTURE_OPEN_PATH: &str = "capture.open_path";
+    pub const CAPTURE_BRING_ALL: &str = "capture.bring_all";
+    pub const CAPTURE_COMPARE: &str = "capture.compare";
+    pub const CAPTURE_REFRESH: &str = "capture.refresh";
+    pub const CAPTURE_FILTER_ALL: &str = "capture.filter.all";
+    pub const CAPTURE_FILTER_ACTIVE: &str = "capture.filter.active";
+    pub const CAPTURE_FILTER_ARCHIVED: &str = "capture.filter.archived";
+    pub const CAPTURE_ONLY_CLIPBOARD: &str = "capture.only_clipboard";
+    pub const CAPTURE_EMPTY: &str = "capture.empty";
+    pub const CAPTURE_NO_MATCH: &str = "capture.no_match";
+    pub const CAPTURE_PIN: &str = "capture.pin";
+    pub const CAPTURE_SHOW: &str = "capture.show";
+    pub const CAPTURE_ORIGINAL_SIZE: &str = "capture.original_size";
+    pub const CAPTURE_TOPMOST: &str = "capture.topmost";
+    pub const CAPTURE_OPACITY: &str = "capture.opacity";
+    pub const CAPTURE_ARCHIVE: &str = "capture.archive";
+    pub const CAPTURE_COPY: &str = "capture.copy";
+    pub const CAPTURE_DELETE: &str = "capture.delete";
+    pub const CAPTURE_DELETE_SURE: &str = "capture.delete_sure";
+    pub const CAPTURE_COPIED: &str = "capture.copied";
+    pub const CAPTURE_COPY_FAILED: &str = "capture.copy_failed";
+    pub const CAPTURE_SAVED: &str = "capture.saved";
+    pub const CAPTURE_ACTIVE: &str = "capture.active";
+    pub const CAPTURE_ARCHIVED: &str = "capture.archived";
+    pub const CAPTURE_UNTITLED: &str = "capture.untitled";
+    pub const CAPTURE_OPEN_FOLDER: &str = "capture.open_folder";
+    pub const CAPTURE_COMPARE_NEED_TWO: &str = "capture.compare_need_two";
+    pub const CAPTURE_FAILED: &str = "capture.failed";
+    pub const CAPTURE_NO_IMAGE: &str = "capture.no_image";
+    pub const CAPTURE_PATH_OPENED: &str = "capture.path_opened";
+    pub const CAPTURE_PATH_FAILED: &str = "capture.path_failed";
+    pub const CAPTURE_ONLY_CLIPBOARD_HINT: &str = "capture.only_clipboard_hint";
+    pub const CAPTURE_REGION_HINT: &str = "capture.region_hint";
+    pub const CAPTURE_WINDOW_HINT: &str = "capture.window_hint";
     pub const TAB_WEATHER: &str = "panel.weather";
     pub const WEATHER_TITLE: &str = "weather.title";
     pub const WEATHER_ADD_PLACE: &str = "weather.add_place";
@@ -1868,5 +2014,88 @@ mod tests {
             }
         }
     }
-
+    #[test]
+    fn capture_and_text_template_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_CAPTURE), "キャプチャ");
+        assert_eq!(text_in(Language::En, key::TAB_CAPTURE), "Capture");
+        assert_eq!(text_in(Language::Ko, key::TAB_CAPTURE), "캡처");
+        assert_eq!(text_in(Language::Ja, key::TAB_TEXT_TEMPLATE), "テンプレート");
+        assert_eq!(text_in(Language::En, key::TAB_TEXT_TEMPLATE), "Templates");
+        assert_eq!(text_in(Language::Ko, key::TAB_TEXT_TEMPLATE), "템플릿");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TEXT_TEMPLATE_SEARCH,
+                key::TEXT_TEMPLATE_NEW,
+                key::TEXT_TEMPLATE_NEW_MAIL,
+                key::TEXT_TEMPLATE_DEFAULT_NAME,
+                key::TEXT_TEMPLATE_DEFAULT_MAIL,
+                key::TEXT_TEMPLATE_NAME_HINT,
+                key::TEXT_TEMPLATE_TAGS_HINT,
+                key::TEXT_TEMPLATE_KIND_GENERAL,
+                key::TEXT_TEMPLATE_KIND_MAIL,
+                key::TEXT_TEMPLATE_BODY,
+                key::TEXT_TEMPLATE_TO,
+                key::TEXT_TEMPLATE_CC,
+                key::TEXT_TEMPLATE_BCC,
+                key::TEXT_TEMPLATE_SUBJECT,
+                key::TEXT_TEMPLATE_COPY,
+                key::TEXT_TEMPLATE_COPY_FULL,
+                key::TEXT_TEMPLATE_INSERT,
+                key::TEXT_TEMPLATE_DELETE,
+                key::TEXT_TEMPLATE_DELETE_SURE,
+                key::TEXT_TEMPLATE_EMPTY,
+                key::TEXT_TEMPLATE_NO_MATCH,
+                key::TEXT_TEMPLATE_UNTITLED,
+                key::TEXT_TEMPLATE_UPDATED,
+                key::TEXT_TEMPLATE_COPIED,
+                key::TEXT_TEMPLATE_COPY_FAILED,
+                key::TEXT_TEMPLATE_INSERTED,
+                key::TEXT_TEMPLATE_UNRESOLVED,
+                key::TEXT_TEMPLATE_CATEGORY_ALL,
+                key::CAPTURE_REGION,
+                key::CAPTURE_WINDOW,
+                key::CAPTURE_FULLSCREEN,
+                key::CAPTURE_IMAGE_FILE,
+                key::CAPTURE_CLIPBOARD_IMAGE,
+                key::CAPTURE_OPEN_PATH,
+                key::CAPTURE_BRING_ALL,
+                key::CAPTURE_COMPARE,
+                key::CAPTURE_REFRESH,
+                key::CAPTURE_FILTER_ALL,
+                key::CAPTURE_FILTER_ACTIVE,
+                key::CAPTURE_FILTER_ARCHIVED,
+                key::CAPTURE_ONLY_CLIPBOARD,
+                key::CAPTURE_EMPTY,
+                key::CAPTURE_NO_MATCH,
+                key::CAPTURE_PIN,
+                key::CAPTURE_SHOW,
+                key::CAPTURE_ORIGINAL_SIZE,
+                key::CAPTURE_TOPMOST,
+                key::CAPTURE_OPACITY,
+                key::CAPTURE_ARCHIVE,
+                key::CAPTURE_COPY,
+                key::CAPTURE_DELETE,
+                key::CAPTURE_DELETE_SURE,
+                key::CAPTURE_COPIED,
+                key::CAPTURE_COPY_FAILED,
+                key::CAPTURE_SAVED,
+                key::CAPTURE_ACTIVE,
+                key::CAPTURE_ARCHIVED,
+                key::CAPTURE_UNTITLED,
+                key::CAPTURE_OPEN_FOLDER,
+                key::CAPTURE_COMPARE_NEED_TWO,
+                key::CAPTURE_FAILED,
+                key::CAPTURE_NO_IMAGE,
+                key::CAPTURE_PATH_OPENED,
+                key::CAPTURE_PATH_FAILED,
+                key::CAPTURE_ONLY_CLIPBOARD_HINT,
+                key::CAPTURE_REGION_HINT,
+                key::CAPTURE_WINDOW_HINT,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
 }

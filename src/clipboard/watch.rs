@@ -220,6 +220,26 @@ pub fn read_text(hwnd: HWND) -> Option<String> {
     }
     out
 }
+/// The image on the clipboard now, even when it was put there by us (the
+/// capture pack's "paste image"). `None` when there is no picture.
+pub fn read_image(hwnd: HWND) -> Option<Vec<u8>> {
+    if !open(hwnd) {
+        return None;
+    }
+    let has = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
+    let png = format("PNG");
+    let out = if has(png) {
+        bytes_of(png)
+    } else if has(CF_DIB.0 as u32) {
+        bytes_of(CF_DIB.0 as u32).and_then(|d| bmp_from_dib(&d))
+    } else {
+        None
+    };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    out
+}
 
 /// Reads the clipboard after `WM_CLIPBOARDUPDATE`; `None` when skipped,
 /// empty, or another app keeps it locked.

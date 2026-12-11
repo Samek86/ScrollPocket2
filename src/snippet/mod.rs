@@ -380,16 +380,22 @@ pub fn expand_now(text: &str) -> String {
     expand(text, Local::now().naive_local())
 }
 
+/// The `{KEY:format}` half of a tag. Keys are TODAY / NOW / YESTERDAY /
+/// TOMORROW / TODAY±n, as in the first generation's templates.
+pub(crate) fn expand_keyed(inner: &str, now: NaiveDateTime) -> Option<String> {
+    let colon = inner.find(':')?;
+    let (name, format) = inner.split_at(colon);
+    let target = key_date(name, now)?;
+    let format = &format[1..];
+    if format.is_empty() {
+        return None;
+    }
+    format_date(format, target, false)
+}
+
 fn expand_braced(inner: &str, now: NaiveDateTime) -> Option<String> {
-    if let Some(colon) = inner.find(':') {
-        let (name, format) = inner.split_at(colon);
-        if let Some(target) = key_date(name, now) {
-            let format = &format[1..];
-            if format.is_empty() {
-                return None;
-            }
-            return format_date(format, target, false);
-        }
+    if let Some(expanded) = expand_keyed(inner, now) {
+        return Some(expanded);
     }
     if inner.is_empty() {
         return None;

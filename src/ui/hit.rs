@@ -14,6 +14,7 @@ pub enum Action {
     Note(crate::notes::panel::NoteAction),
     Sticky(crate::sticky::panel::StickyAction),
     Snippet(crate::snippet::panel::SnippetAction),
+    TextTemplate(crate::texttemplate::panel::TextTemplateAction),
     Todo(crate::todo::panel::TodoAction),
     Timer(crate::timer::panel::TimerAction),
     Clock(crate::clock::panel::ClockAction),
@@ -22,6 +23,7 @@ pub enum Action {
     Tool(crate::tools::panel::ToolAction),
     Shelf(crate::shelf::panel::ShelfAction),
     Fav(crate::favorites::panel::FavAction),
+    Capture(crate::capture::panel::CaptureAction),
 }
 
 /// A clickable rectangle (DIPs, relative to the island content) and what it does.

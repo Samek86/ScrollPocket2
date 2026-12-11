@@ -17,6 +17,7 @@ pub enum PanelId {
     Notes,
     Sticky,
     Snippet,
+    TextTemplate,
     Todo,
     Timer,
     Clock,
@@ -26,16 +27,18 @@ pub enum PanelId {
     Shelf,
     TaskMgr,
     Clipboard,
+    Capture,
     Controls,
     Favorites,
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 15] = [
+pub const ALL: [PanelId; 17] = [
     PanelId::Calendar,
     PanelId::Notes,
     PanelId::Sticky,
     PanelId::Snippet,
+    PanelId::TextTemplate,
     PanelId::Todo,
     PanelId::Timer,
     PanelId::Clock,
@@ -45,6 +48,7 @@ pub const ALL: [PanelId; 15] = [
     PanelId::Shelf,
     PanelId::TaskMgr,
     PanelId::Clipboard,
+    PanelId::Capture,
     PanelId::Controls,
     PanelId::Favorites,
 ];
@@ -76,6 +80,7 @@ impl PanelId {
             PanelId::Notes => "notes",
             PanelId::Sticky => "sticky",
             PanelId::Snippet => "snippet",
+            PanelId::TextTemplate => "texttemplate",
             PanelId::Todo => "todo",
             PanelId::Timer => "timer",
             PanelId::Clock => "clock",
@@ -85,6 +90,7 @@ impl PanelId {
             PanelId::Shelf => "shelf",
             PanelId::TaskMgr => "taskmgr",
             PanelId::Clipboard => "clipboard",
+            PanelId::Capture => "capture",
             PanelId::Controls => "controls",
             PanelId::Favorites => "favorites",
         }
@@ -96,6 +102,7 @@ impl PanelId {
             "notes" => Some(PanelId::Notes),
             "sticky" | "stickynote" | "sticky_note" => Some(PanelId::Sticky),
             "snippet" => Some(PanelId::Snippet),
+            "texttemplate" | "text_template" | "template" => Some(PanelId::TextTemplate),
             "todo" => Some(PanelId::Todo),
             "timer" => Some(PanelId::Timer),
             "clock" | "analogclock" | "analog_clock" => Some(PanelId::Clock),
@@ -105,6 +112,7 @@ impl PanelId {
             "shelf" => Some(PanelId::Shelf),
             "taskmgr" => Some(PanelId::TaskMgr),
             "clipboard" => Some(PanelId::Clipboard),
+            "capture" | "screenshot" => Some(PanelId::Capture),
             "controls" => Some(PanelId::Controls),
             "favorites" | "favourites" => Some(PanelId::Favorites),
             _ => None,
@@ -123,6 +131,7 @@ impl PanelId {
             PanelId::Notes => key::TAB_NOTES,
             PanelId::Sticky => key::TAB_STICKY,
             PanelId::Snippet => key::TAB_SNIPPET,
+            PanelId::TextTemplate => key::TAB_TEXT_TEMPLATE,
             PanelId::Todo => key::TAB_TODO,
             PanelId::Timer => key::TAB_TIMER,
             PanelId::Clock => key::TAB_CLOCK,
@@ -132,6 +141,7 @@ impl PanelId {
             PanelId::Shelf => key::TAB_SHELF,
             PanelId::TaskMgr => key::TAB_TASKMGR,
             PanelId::Clipboard => key::TAB_CLIPBOARD,
+            PanelId::Capture => key::TAB_CAPTURE,
             PanelId::Controls => key::TAB_CONTROLS,
             PanelId::Favorites => key::TAB_FAVORITES,
         };
@@ -150,6 +160,7 @@ impl PanelId {
             PanelId::Notes => '\u{E70B}',
             PanelId::Sticky => '\u{E8C3}',
             PanelId::Snippet => '\u{E8C8}',
+            PanelId::TextTemplate => '\u{E8A5}',
             PanelId::Todo => '\u{E73A}',
             PanelId::Timer => '\u{E916}',
             PanelId::Clock => '\u{E823}',
@@ -159,6 +170,7 @@ impl PanelId {
             PanelId::Shelf => '\u{E7B8}',
             PanelId::TaskMgr => '\u{E9D9}',
             PanelId::Clipboard => '\u{E77F}',
+            PanelId::Capture => '\u{E722}',
             PanelId::Controls => '\u{E713}',
             PanelId::Favorites => '\u{E734}',
         }

@@ -27,7 +27,7 @@ use windows::core::{HSTRING, Result, w};
 
 use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode};
 use crate::events::{
-    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_CLOCK, WM_APP_EVENT, WM_APP_FOREGROUND,
+    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_CAPTURE, WM_APP_CLOCK, WM_APP_EVENT, WM_APP_FOREGROUND,
     WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_STICKY, WM_APP_TRAY,
 };
 use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip, position_for_island};
@@ -217,6 +217,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Sticky => Box::new(crate::sticky::StickyPanel::new()),
         PanelId::Snippet => Box::new(crate::snippet::panel::SnippetPanel::new()),
+        PanelId::TextTemplate => Box::new(crate::texttemplate::panel::TextTemplatePanel::new()),
         PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
         PanelId::Timer => Box::new(crate::timer::panel::TimerPanel::new()),
         PanelId::Clock => Box::new(crate::clock::ClockPanel::new()),
@@ -226,6 +227,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
+        PanelId::Capture => Box::new(crate::capture::CapturePanel::new()),
         PanelId::Controls => Box::new(crate::controls::panel::ControlsPanel::new()),
         PanelId::Favorites => Box::new(crate::favorites::panel::FavoritesPanel::new()),
     }
@@ -329,6 +331,7 @@ impl App {
         let desktop_theme = app.cfg.current.active_theme().clone();
         crate::sticky::init(&app.dev, &desktop_theme, hwnd);
         crate::clock::init(&app.dev, &desktop_theme, hwnd);
+        crate::capture::init(&app.dev, &desktop_theme, hwnd, app.tx.clone());
         app.update_tick();
         crate::shelf::drop::accept(hwnd, app.tx.clone());
         if let Err(e) = crate::clipboard::watch::listen(hwnd) {
@@ -1146,6 +1149,7 @@ impl App {
             | AppEvent::TaskSample(_)
             | AppEvent::ClipboardChanged
             | AppEvent::Controls(_) => self.route_to_panels(&e),
+            AppEvent::CaptureChanged => self.route_to_panels(&e),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)
             | AppEvent::CapsLock(_)
@@ -1210,6 +1214,7 @@ impl App {
         let desktop_theme = self.cfg.current.active_theme().clone();
         crate::sticky::set_theme(&desktop_theme);
         crate::clock::set_theme(&desktop_theme);
+        crate::capture::set_theme(&desktop_theme);
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
         let cfg = &self.cfg.current;
         let new_order = panel_ids(cfg);
@@ -1756,6 +1761,11 @@ impl App {
                 self.update_tick();
                 Some(LRESULT(0))
             }
+            WM_APP_CAPTURE => {
+                crate::capture::on_window_message(wparam.0, lparam.0 as isize);
+                self.route_to_panels(&AppEvent::CaptureChanged);
+                Some(LRESULT(0))
+            }
             WM_TIMER if wparam.0 == TIMER_TICK => {
                 if self.size == SizeClass::Expanded {
                     self.redraw();
@@ -1795,6 +1805,7 @@ impl Drop for App {
     fn drop(&mut self) {
         crate::sticky::shutdown();
         crate::clock::shutdown();
+        crate::capture::shutdown();
         tools::convert::end();
         foreground::stop();
         popup::osd::stop();

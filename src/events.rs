@@ -27,6 +27,8 @@ pub const WM_APP_PREVIEW: u32 = WM_APP + 9;
 pub const WM_APP_STICKY: u32 = WM_APP + 12;
 /// The desktop clock's `clock::window::WindowMsg`.
 pub const WM_APP_CLOCK: u32 = WM_APP + 13;
+/// A pinned capture window's `capture::desktop::WindowMsg`.
+pub const WM_APP_CAPTURE: u32 = WM_APP + 14;
 
 /// End the app (once nothing of it is running any more).
 pub const WM_APP_QUIT: u32 = WM_APP + 11;
@@ -84,6 +86,8 @@ pub enum AppEvent {
     },
     /// The open tab is done (something was opened from it).
     CloseIsland,
+    /// A capture was added, pinned, archived or removed.
+    CaptureChanged,
 }
 
 /// Cloneable, thread-safe handle for sending events to the UI thread.

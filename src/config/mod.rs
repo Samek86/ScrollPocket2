@@ -258,16 +258,16 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 15] = [
-    "calendar", "notes", "sticky", "snippet", "todo", "timer", "clock", "weather", "train", "tools",
-    "shelf", "taskmgr", "clipboard", "controls", "favorites",
+pub const PANELS: [&str; 17] = [
+    "calendar", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather",
+    "train", "tools", "shelf", "taskmgr", "clipboard", "capture", "controls", "favorites",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 8;
+pub const PANELS_VERSION: u32 = 9;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 10] = [
+const LATER_PANELS: [(&str, u32); 12] = [
     ("notes", 1),
     ("shelf", 1),
     ("todo", 2),
@@ -278,6 +278,8 @@ const LATER_PANELS: [(&str, u32); 10] = [
     ("train", 7),
     ("sticky", 8),
     ("clock", 8),
+    ("texttemplate", 9),
+    ("capture", 9),
 ];
 
 /// The old Widgets tab is now Weather and the Timer tab. Both are put where
@@ -859,50 +861,67 @@ mod tests {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"),
-            ["controls", "favorites", "calendar", "notes", "sticky", "snippet", "todo", "timer", "clock", "weather", "train", "shelf", "clipboard"]
+            ["controls", "favorites", "calendar", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "shelf", "clipboard", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]"),
-            ["calendar", "notes", "sticky", "snippet", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "favorites"]
+            ["calendar", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "capture", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"),
-            ["calendar", "sticky", "snippet", "todo", "timer", "clock", "weather", "train", "tools", "favorites"]
+            ["calendar", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "capture", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"),
-            ["calendar", "sticky", "snippet", "timer", "clock", "weather", "train", "tools", "favorites"]
+            ["calendar", "sticky", "snippet", "texttemplate", "timer", "clock", "weather", "train", "tools", "capture", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 3"),
-            ["calendar", "sticky", "snippet", "clock", "weather", "train", "tools", "favorites"]
+            ["calendar", "sticky", "snippet", "texttemplate", "clock", "weather", "train", "tools", "capture", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 4"),
-            ["calendar", "sticky", "clock", "weather", "train", "tools", "favorites"]
+            ["calendar", "sticky", "texttemplate", "clock", "weather", "train", "tools", "capture", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 5"),
-            ["calendar", "sticky", "clock", "weather", "train", "tools"]
+            ["calendar", "sticky", "texttemplate", "clock", "weather", "train", "tools", "capture"]
+        );
+    }
+
+    #[test]
+    fn capture_and_template_tabs_join_an_older_panel_list_once() {
+        assert!(PANELS.contains(&"capture"));
+        assert!(PANELS.contains(&"texttemplate"));
+        assert!(PANELS_VERSION >= 9);
+        let panels = |text: &str| parse(text).unwrap().panels;
+        assert_eq!(
+            panels("panels = [\"calendar\", \"tools\"]\npanels_version = 8"),
+            ["calendar", "texttemplate", "tools", "capture"]
+        );
+        // At the current version the list is left as it is.
+        assert_eq!(
+            panels("panels = [\"calendar\", \"tools\"]\npanels_version = 9"),
+            ["calendar", "tools"]
         );
     }
 
     #[test]
     fn the_train_tab_joins_an_older_panel_list_once() {
         assert!(PANELS.contains(&"train"));
-        assert!(PANELS_VERSION >= 8);
+        assert!(PANELS_VERSION >= 9);
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"weather\", \"tools\"]\npanels_version = 6"),
-            ["sticky", "clock", "weather", "train", "tools"]
+            ["sticky", "texttemplate", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"weather\", \"train\", \"tools\"]\npanels_version = 6"),
-            ["sticky", "clock", "weather", "train", "tools"]
+            ["sticky", "texttemplate", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"weather\", \"tools\"]\npanels_version = 7"),
-            ["sticky", "clock", "weather", "tools"]
+            ["sticky", "texttemplate", "clock", "weather", "tools", "capture"]
         );
     }
 
@@ -910,18 +929,19 @@ mod tests {
     fn sticky_and_clock_tabs_join_an_older_panel_list_once() {
         assert!(PANELS.contains(&"sticky"));
         assert!(PANELS.contains(&"clock"));
-        assert!(PANELS_VERSION >= 8);
+        assert!(PANELS_VERSION >= 9);
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 7"),
-            ["calendar", "sticky", "clock", "tools"]
+            ["calendar", "sticky", "texttemplate", "clock", "tools", "capture"]
         );
         // At the current version the list is left as it is.
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 8"),
-            ["calendar", "tools"]
+            ["calendar", "texttemplate", "tools", "capture"]
         );
     }
+
 
     #[test]
     fn a_saved_widgets_tab_becomes_weather_and_timer() {
@@ -938,7 +958,7 @@ mod tests {
         assert_eq!(tabs("tabs = [\"widgets\"]"), ["weather", "timer"]);
         assert_eq!(
             parse("panels = [\"calendar\", \"widgets\"]\npanels_version = 6").unwrap().panels,
-            ["calendar", "sticky", "weather", "train", "timer", "clock"]
+            ["calendar", "sticky", "texttemplate", "weather", "train", "capture", "timer", "clock"]
         );
         // The old table's place and units move to the Weather tab.
         let c = parse("[widgets]\nplace = \"Lisbon\"\nunits = \"celsius\"").unwrap();

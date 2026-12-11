@@ -5,6 +5,7 @@
 mod app;
 mod autostart;
 mod calendar;
+mod capture;
 mod clipboard;
 mod clock;
 mod controls;
@@ -33,6 +34,7 @@ mod preview;
 mod render;
 mod taskmgr;
 mod team;
+mod texttemplate;
 mod timer;
 mod todo;
 mod tools;
