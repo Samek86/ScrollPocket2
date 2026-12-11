@@ -356,11 +356,11 @@ mod tests {
     fn pinned_items_do_not_count_toward_the_cap() {
         let mut s = ClipStore::new(2);
         for id in 1..=3 {
-            s.add(text(id, "pinned"));
+            s.add(text(id, &format!("pinned{id}")));
             let _ = s.pin(id, true);
         }
         for id in 4..=6 {
-            s.add(text(id, "new"));
+            s.add(text(id, &format!("new{id}")));
         }
         assert_eq!(s.items.len(), 5, "three pinned plus two unpinned");
         assert_eq!(s.items.iter().filter(|i| i.pinned).count(), 3);
