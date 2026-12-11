@@ -16,6 +16,7 @@ use super::store::{ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR
 use super::watch::{self, Captured, Payload};
 use crate::config::Rgba;
 use crate::events::AppEvent;
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
@@ -24,7 +25,6 @@ use crate::render::image::{decode_art, exe_icon};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
-
 const HEAD_H: f32 = 26.0;
 const CARD_W: f32 = 132.0;
 const CARD_GAP: f32 = 10.0;
@@ -43,8 +43,6 @@ const GLYPH_TEXT: char = '\u{E8A5}';
 const GLYPH_LINK: char = '\u{E71B}';
 const GLYPH_IMAGE: char = '\u{EB9F}';
 const GLYPH_FILES: char = '\u{E8B7}';
-const GLYPH_PIN: char = '\u{E718}';
-const GLYPH_PINNED: char = '\u{E840}';
 const GLYPH_DELETE: char = '\u{E74D}';
 const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_PAUSE: char = '\u{E769}';
@@ -251,7 +249,7 @@ impl ClipPanel {
         };
         if let Some(b) = bmp {
             if self.thumbs.len() >= MAX_THUMBS {
-                let keep: Vec<u64> = self.store.items.iter().take(MAX_THUMBS / 2).map(|i| i.id).collect();
+                let keep: Vec<u64> = self.store.search("", None).into_iter().take(MAX_THUMBS / 2).map(|i| i.id).collect();
                 self.thumbs.retain(|k, _| keep.contains(k));
             }
             self.thumbs.insert(id, b);
@@ -334,8 +332,8 @@ impl ClipPanel {
         let clear = if armed {
             let c = RectF { x: right - 104.0, y: r.y, w: 104.0, h: r.h };
             p.round_rect(c, r.h / 2.0, faint(DANGER, 0x33));
-            let st = TextStyle { size: 11.0, weight: 600, color: DANGER, align: Align::Center, ..TextStyle::default() };
-            p.text("Clear unpinned?", c, &st);
+            let st = TextStyle { size: 10.0, weight: 600, color: DANGER, align: Align::Center, ..TextStyle::default() };
+            p.text(i18n::text(key::CLIP_CLEAR_UNPINNED), c, &st);
             c
         } else {
             let c = RectF { x: right - 24.0, y: r.y, w: 24.0, h: r.h };
@@ -415,13 +413,24 @@ impl ClipPanel {
         };
         p.icon(glyph, RectF { w: 14.0, ..foot }, 10.0, theme.subtext);
         let age = TextStyle { size: 10.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
-        p.text(&relative_time(now, it.at_ms), RectF { x: foot.x + 18.0, w: 40.0, ..foot }, &age);
+        p.text(&relative_time(now, it.at_ms), RectF { x: foot.x + 18.0, w: 32.0, ..foot }, &age);
         let del = RectF { x: foot.x + foot.w - 22.0, w: 22.0, ..foot };
         p.icon(GLYPH_DELETE, del, 11.0, theme.subtext);
         hits.push(HitRegion { rect: del, action: Action::Clip(ClipAction::Delete(it.id)), drag: false });
-        let pin = RectF { x: del.x - 24.0, ..del };
-        let (g, c) = if it.pinned { (GLYPH_PINNED, theme.accent) } else { (GLYPH_PIN, theme.subtext) };
-        p.icon(g, pin, 11.0, c);
+        // ピン留めの切替。文字でも状態が分かるようにする。
+        let pin = RectF { x: del.x - 46.0, w: 44.0, ..del };
+        if it.pinned {
+            p.round_rect(pin, pin.h / 2.0, faint(theme.accent, 0x22));
+        }
+        let label = i18n::text(if it.pinned { key::CLIP_UNPIN } else { key::CLIP_PIN });
+        let st = TextStyle {
+            size: 9.0,
+            weight: 600,
+            color: if it.pinned { theme.accent } else { theme.subtext },
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        p.text(label, pin, &st);
         hits.push(HitRegion { rect: pin, action: Action::Clip(ClipAction::Pin(it.id, !it.pinned)), drag: false });
     }
 
@@ -447,7 +456,7 @@ impl Panel for ClipPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
-        let ids: Vec<u64> = self.store.items.iter().take(MAX_THUMBS).map(|i| i.id).collect();
+        let ids: Vec<u64> = self.store.search("", None).into_iter().take(MAX_THUMBS).map(|i| i.id).collect();
         for id in ids {
             self.load_thumb(id, ctx.dev);
         }
@@ -501,7 +510,12 @@ impl Panel for ClipPanel {
                 }
             }
             ClipAction::Pin(id, on) => {
-                self.store.pin(*id, *on);
+                let dropped = self.store.pin(*id, *on);
+                self.delete_files(dropped);
+                self.thumbs.retain(|tid, _| self.store.items.iter().any(|i| i.id == *tid));
+                if *on {
+                    self.scroll = 0.0;
+                }
                 self.dirty = true;
                 self.save(false);
             }
@@ -520,7 +534,7 @@ impl Panel for ClipPanel {
                 self.clear_armed = None;
                 let files = self.store.clear_unpinned();
                 self.delete_files(files);
-                self.thumbs.retain(|_, _| false);
+                self.thumbs.retain(|id, _| self.store.items.iter().any(|i| i.id == *id));
                 self.dirty = true;
                 self.save(true);
             }

@@ -29,6 +29,8 @@ pub struct ClipItem {
     pub text: Option<String>,
     pub files: Vec<String>,
     pub image_file: Option<String>,
+    /// ピン留め。古い履歴には無いので、読めない場合は false とする。
+    #[serde(default)]
     pub pinned: bool,
     pub at_ms: i64,
     /// Copied from a password manager or an app that asked to stay out of
@@ -98,10 +100,16 @@ impl ClipStore {
         self.prune()
     }
 
-    pub fn pin(&mut self, id: u64, on: bool) {
-        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
-            i.pinned = on;
+    /// ピン留めを切り替える。解除して上限を超えた分は削除対象として返す。
+    pub fn pin(&mut self, id: u64, on: bool) -> Vec<String> {
+        let Some(i) = self.items.iter_mut().find(|i| i.id == id) else {
+            return Vec::new();
+        };
+        if i.pinned == on {
+            return Vec::new();
         }
+        i.pinned = on;
+        if on { Vec::new() } else { self.prune() }
     }
 
     /// Removes an item; returns its image file, if any, for deletion.
@@ -122,9 +130,11 @@ impl ClipStore {
     }
 
     /// Items whose text or file names contain `q` (any case), in `tab`.
+    /// ピン留めを先頭へまとめ、それぞれの並び順（新しい順）は保つ。
     pub fn search(&self, q: &str, tab: Option<ClipKind>) -> Vec<&ClipItem> {
         let q = q.trim().to_lowercase();
-        self.items
+        let mut found: Vec<&ClipItem> = self
+            .items
             .iter()
             .filter(|i| tab.is_none_or(|t| i.kind == t))
             .filter(|i| {
@@ -132,7 +142,9 @@ impl ClipStore {
                     || !i.private && i.text.as_ref().is_some_and(|t| t.to_lowercase().contains(&q))
                     || i.files.iter().any(|f| f.to_lowercase().contains(&q))
             })
-            .collect()
+            .collect();
+        found.sort_by_key(|i| !i.pinned);
+        found
     }
 
     /// Writes `<path>.tmp`, then renames it over `path`.
@@ -247,7 +259,7 @@ mod tests {
         let big = "a".repeat(MAX_TEXT_BYTES);
         let n = (MAX_TOTAL_TEXT_BYTES / MAX_TEXT_BYTES) + 3;
         s.add(text(0, &format!("pinned{big}")));
-        s.pin(0, true);
+        let _ = s.pin(0, true);
         for i in 1..=n {
             s.add(text(i as u64, &format!("{i}{big}")));
         }
@@ -285,7 +297,7 @@ mod tests {
     fn prune_keeps_pinned_and_caps_unpinned_at_max() {
         let mut s = ClipStore::new(3);
         s.add(text(1, "one"));
-        s.pin(1, true);
+        let _ = s.pin(1, true);
         for (i, t) in ["two", "three", "four", "five"].iter().enumerate() {
             s.add(text(i as u64 + 2, t));
         }
@@ -307,10 +319,98 @@ mod tests {
         s.add(image(1, "a.png"));
         s.add(image(2, "b.png"));
         s.add(text(3, "keep"));
-        s.pin(3, true);
+        let _ = s.pin(3, true);
         assert_eq!(s.remove(1), Some("a.png".into()));
         assert_eq!(s.clear_unpinned(), vec!["b.png".to_string()]);
         assert_eq!(s.items.len(), 1);
+    }
+
+    #[test]
+    fn pinned_items_come_first_in_search_and_keep_their_order() {
+        let mut s = ClipStore::new(10);
+        s.add(text(1, "one"));
+        s.add(text(2, "two"));
+        s.add(text(3, "three"));
+        let _ = s.pin(1, true);
+        let ids: Vec<u64> = s.search("", None).iter().map(|i| i.id).collect();
+        assert_eq!(ids, [1, 3, 2], "pinned first, then newest first");
+        let _ = s.pin(2, true);
+        let ids: Vec<u64> = s.search("", None).iter().map(|i| i.id).collect();
+        assert_eq!(ids, [2, 1, 3], "pinned keep their relative order");
+    }
+
+    #[test]
+    fn clear_removes_only_unpinned_items() {
+        let mut s = ClipStore::new(10);
+        s.add(image(1, "pinned.png"));
+        let _ = s.pin(1, true);
+        s.add(image(2, "old.png"));
+        s.add(text(3, "note"));
+        assert_eq!(s.clear_unpinned(), vec!["old.png".to_string()]);
+        assert_eq!(s.items.len(), 1);
+        assert!(s.items[0].pinned);
+        assert_eq!(s.items[0].id, 1);
+    }
+
+    #[test]
+    fn pinned_items_do_not_count_toward_the_cap() {
+        let mut s = ClipStore::new(2);
+        for id in 1..=3 {
+            s.add(text(id, "pinned"));
+            let _ = s.pin(id, true);
+        }
+        for id in 4..=6 {
+            s.add(text(id, "new"));
+        }
+        assert_eq!(s.items.len(), 5, "three pinned plus two unpinned");
+        assert_eq!(s.items.iter().filter(|i| i.pinned).count(), 3);
+        assert!(s.items.iter().any(|i| i.id == 5));
+        assert!(s.items.iter().any(|i| i.id == 6));
+        assert!(!s.items.iter().any(|i| i.id == 4), "oldest unpinned pruned");
+        assert_eq!(s.set_max(1), Vec::<String>::new());
+        assert_eq!(s.items.len(), 4, "three pinned plus one unpinned");
+    }
+
+    #[test]
+    fn unpinning_makes_an_item_subject_to_the_cap_again() {
+        let mut s = ClipStore::new(1);
+        s.add(image(1, "pinned.png"));
+        let _ = s.pin(1, true);
+        s.add(text(2, "two"));
+        s.add(text(3, "three"));
+        assert_eq!(s.pin(1, false), vec!["pinned.png".to_string()]);
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.items[0].id, 3);
+    }
+
+    #[test]
+    fn old_history_without_pin_fields_still_loads() {
+        let d = temp_dir("old-pin");
+        let path = d.join("clipboard.json");
+        std::fs::write(
+            &path,
+            r#"[{"id":1,"kind":"Text","text":"old","files":[],"image_file":null,"at_ms":1}]"#,
+        )
+        .unwrap();
+        let back = ClipStore::load(&path, 10);
+        assert_eq!(back.items.len(), 1);
+        assert!(!back.items[0].pinned);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn pinned_state_survives_save_and_load() {
+        let d = temp_dir("pin-roundtrip");
+        let path = d.join("clipboard.json");
+        let mut s = ClipStore::new(10);
+        s.add(text(1, "one"));
+        s.add(text(2, "two"));
+        let _ = s.pin(1, true);
+        s.save(&path).unwrap();
+        let back = ClipStore::load(&path, 10);
+        assert!(back.items.iter().find(|i| i.id == 1).is_some_and(|i| i.pinned));
+        assert_eq!(back.search("", None).first().map(|i| i.id), Some(1));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

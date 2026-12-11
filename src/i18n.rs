@@ -265,7 +265,13 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Pinned items are always kept",
             "고정한 항목은 항상 보관됩니다",
         ),
-
+        key::CLIP_PIN => ("ピン留め", "Pin", "고정"),
+        key::CLIP_UNPIN => ("解除", "Unpin", "해제"),
+        key::CLIP_CLEAR_UNPINNED => (
+            "ピン以外を消去",
+            "Clear unpinned?",
+            "고정만 남기기",
+        ),
         key::SHOW_NOTIFICATIONS => ("通知を表示", "Show notifications", "알림 표시"),
         key::DESC_SHOW_NOTIFICATIONS => (
             "Windows の通知をアイランドにミラー表示します",
@@ -430,6 +436,10 @@ pub mod key {
     pub const DESC_KEEP_PASSWORD_COPIES: &str = "settings.keep_password_copies.desc";
     pub const ITEMS_TO_KEEP: &str = "settings.items_to_keep";
     pub const DESC_ITEMS_TO_KEEP: &str = "settings.items_to_keep.desc";
+
+    pub const CLIP_PIN: &str = "clipboard.pin";
+    pub const CLIP_UNPIN: &str = "clipboard.unpin";
+    pub const CLIP_CLEAR_UNPINNED: &str = "clipboard.clear_unpinned";
 
     pub const SHOW_NOTIFICATIONS: &str = "settings.show_notifications";
     pub const DESC_SHOW_NOTIFICATIONS: &str = "settings.show_notifications.desc";
