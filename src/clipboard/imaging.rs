@@ -129,6 +129,7 @@ mod tests {
 
     #[test]
     fn png_header_gives_its_size_without_decoding() {
+        com();
         let png = to_png(&bmp_from_dib(&dib_from_bgra(3, 2, &[7; 24])).unwrap()).unwrap();
         assert_eq!(png_size(&png), Some((3, 2)));
         assert_eq!(png_size(b"not a png"), None);
