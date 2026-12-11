@@ -16,6 +16,7 @@ pub enum PanelId {
     Calendar,
     Notes,
     Todo,
+    Timer,
     Widgets,
     Tools,
     Shelf,
@@ -25,10 +26,11 @@ pub enum PanelId {
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 9] = [
+pub const ALL: [PanelId; 10] = [
     PanelId::Calendar,
     PanelId::Notes,
     PanelId::Todo,
+    PanelId::Timer,
     PanelId::Widgets,
     PanelId::Tools,
     PanelId::Shelf,
@@ -63,6 +65,7 @@ impl PanelId {
             PanelId::Calendar => "calendar",
             PanelId::Notes => "notes",
             PanelId::Todo => "todo",
+            PanelId::Timer => "timer",
             PanelId::Widgets => "widgets",
             PanelId::Tools => "tools",
             PanelId::Shelf => "shelf",
@@ -77,6 +80,7 @@ impl PanelId {
             "calendar" => Some(PanelId::Calendar),
             "notes" => Some(PanelId::Notes),
             "todo" => Some(PanelId::Todo),
+            "timer" => Some(PanelId::Timer),
             "widgets" => Some(PanelId::Widgets),
             "tools" => Some(PanelId::Tools),
             "shelf" => Some(PanelId::Shelf),
@@ -98,6 +102,7 @@ impl PanelId {
             PanelId::Calendar => key::TAB_CALENDAR,
             PanelId::Notes => key::TAB_NOTES,
             PanelId::Todo => key::TAB_TODO,
+            PanelId::Timer => key::TAB_TIMER,
             PanelId::Widgets => key::TAB_WIDGETS,
             PanelId::Tools => key::TAB_TOOLS,
             PanelId::Shelf => key::TAB_SHELF,
@@ -119,6 +124,7 @@ impl PanelId {
             PanelId::Calendar => '\u{E787}',
             PanelId::Notes => '\u{E70B}',
             PanelId::Todo => '\u{E73A}',
+            PanelId::Timer => '\u{E916}',
             PanelId::Widgets => '\u{ECA5}',
             PanelId::Tools => '\u{E90F}',
             PanelId::Shelf => '\u{E7B8}',
@@ -175,6 +181,11 @@ pub trait Panel {
     /// How often the open panel needs redrawing (e.g. a moving seek wave);
     /// `None` when it only changes on events.
     fn tick_ms(&self) -> Option<u32> {
+        None
+    }
+    /// How often the app ticks this panel while the island is closed, for
+    /// something that must finish on time (a countdown).
+    fn background_tick_ms(&self) -> Option<u32> {
         None
     }
     /// A typed character while the panel has keyboard focus.

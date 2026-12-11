@@ -13,6 +13,7 @@ pub enum Action {
     Cal(crate::calendar::panel::CalAction),
     Note(crate::notes::panel::NoteAction),
     Todo(crate::todo::panel::TodoAction),
+    Timer(crate::timer::panel::TimerAction),
     Widget(crate::widgets::panel::WidgetAction),
     Tool(crate::tools::panel::ToolAction),
     Shelf(crate::shelf::panel::ShelfAction),

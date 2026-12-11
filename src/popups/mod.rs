@@ -21,7 +21,7 @@ pub enum PopupKind {
     Brightness(u8),
     Bluetooth { name: String, battery: Option<u8> },
     Error(String),
-    /// The Widgets tab's timer ran out.
+    /// A timer (Widgets or the Timer tab) ran out.
     Timer { minutes: u32 },
     /// A reminder from the Calendar tab.
     Reminder { what: String, when: String },

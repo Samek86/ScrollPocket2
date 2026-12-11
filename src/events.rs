@@ -48,8 +48,10 @@ pub enum AppEvent {
     AudioDeviceChanged,
     /// The weather at `place` (as the user typed it), or why there is none.
     Weather { place: String, answer: Result<crate::widgets::weather::Report, crate::widgets::weather::Trouble> },
-    /// The wait for this run of the timer is over.
+    /// The wait for this run of the Widgets timer is over.
     TimerEnded(u64),
+    /// The app's background tick for panels with something running.
+    TimerTick,
     /// A reminder's time has come.
     ReminderDue,
     /// The followed calendars were fetched again.

@@ -54,6 +54,8 @@ const TIMER_POLL: usize = 2;
 const TIMER_POPUP: usize = 3;
 /// Twice a second while the open panel shows something that moves (seek bar, lyrics).
 const TIMER_TICK: usize = 4;
+/// Panels with a running countdown, even while the island is closed.
+const TIMER_BACKGROUND: usize = 12;
 /// Waits after a clipboard change before reading it, so the copying app
 /// can finish writing (reading at once makes its write fail).
 const TIMER_CLIP: usize = 5;
@@ -119,6 +121,8 @@ pub struct App {
     target_rect: RectI,
     paused: bool,
     polling: bool,
+    /// The interval of the background timer now set, if any.
+    background_tick_ms: Option<u32>,
     tracking_leave: bool,
     collapse_pending: bool,
     panels: Vec<Box<dyn Panel>>,
@@ -199,6 +203,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
+        PanelId::Timer => Box::new(crate::timer::panel::TimerPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
@@ -265,6 +270,7 @@ impl App {
             target_rect: RectI::default(),
             paused: false,
             polling: false,
+            background_tick_ms: None,
             tracking_leave: false,
             collapse_pending: false,
             panels,
@@ -740,14 +746,26 @@ impl App {
         self.update_tick();
     }
 
-    /// Runs the redraw timer only while the open panel needs it, at its rate.
-    fn update_tick(&self) {
+    /// Runs the redraw timer only while the open panel needs it, at its rate,
+    /// and the background timer while any panel has something running.
+    fn update_tick(&mut self) {
         let want = if self.size == SizeClass::Expanded { self.panels[self.active].tick_ms() } else { None };
+        let background = self.panels.iter().filter_map(|p| p.background_tick_ms()).min();
         unsafe {
             if let Some(ms) = want {
                 SetTimer(Some(self.hwnd()), TIMER_TICK, ms, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
+            }
+            // Only touch it when the interval changes: setting it again on
+            // every redraw would keep postponing it.
+            if background != self.background_tick_ms {
+                self.background_tick_ms = background;
+                if let Some(ms) = background {
+                    SetTimer(Some(self.hwnd()), TIMER_BACKGROUND, ms, None);
+                } else {
+                    let _ = KillTimer(Some(self.hwnd()), TIMER_BACKGROUND);
+                }
             }
             if self.size == SizeClass::Idle && !self.pill_hidden() {
                 let counting = self.panels.iter().any(|p| p.countdown().is_some());
@@ -990,6 +1008,7 @@ impl App {
             }
             AppEvent::Weather { .. }
             | AppEvent::TimerEnded(_)
+            | AppEvent::TimerTick
             | AppEvent::ReminderDue
             | AppEvent::CalendarsChanged
             | AppEvent::EventSoon { .. }
@@ -1547,6 +1566,10 @@ impl App {
                 }
                 let (x, y) = self.island_px(lparam);
                 self.on_click(x, y);
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_BACKGROUND => {
+                self.route_to_panels(&AppEvent::TimerTick);
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {

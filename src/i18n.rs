@@ -100,6 +100,20 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
+        key::TAB_TIMER => ("タイマー", "Timer", "타이머"),
+
+        key::TIMER_COUNTDOWN => ("カウントダウン", "Countdown", "카운트다운"),
+        key::TIMER_START => ("開始", "Start", "시작"),
+        key::TIMER_PAUSE => ("一時停止", "Pause", "일시 정지"),
+        key::TIMER_RESUME => ("再開", "Resume", "재개"),
+        key::TIMER_RESET => ("リセット", "Reset", "재설정"),
+        key::TIMER_POMODORO => ("ポモドーロ", "Pomodoro", "뽀모도로"),
+        key::TIMER_WORK => ("作業", "Work", "작업"),
+        key::TIMER_SHORT_BREAK => ("短い休憩", "Short break", "짧은 휴식"),
+        key::TIMER_LONG_BREAK => ("長い休憩", "Long break", "긴 휴식"),
+        key::TIMER_ROUND => ("ラウンド", "Round", "라운드"),
+        key::TIMER_HOUR_UNIT => ("時間", "h", "시간"),
+        key::TIMER_MINUTE_UNIT => ("分", "m", "분"),
 
         key::TODO_DONE_SHORT => ("完了", "Done", "완료"),
         key::TODO_ADD_HINT => ("タスクを追加…", "Add a task…", "할 일 추가…"),
@@ -359,6 +373,20 @@ pub mod key {
     pub const TAB_CLIPBOARD: &str = "panel.clipboard";
     pub const TAB_CONTROLS: &str = "panel.controls";
     pub const TAB_TODO: &str = "panel.todo";
+    pub const TAB_TIMER: &str = "panel.timer";
+
+    pub const TIMER_COUNTDOWN: &str = "timer.countdown";
+    pub const TIMER_START: &str = "timer.start";
+    pub const TIMER_PAUSE: &str = "timer.pause";
+    pub const TIMER_RESUME: &str = "timer.resume";
+    pub const TIMER_RESET: &str = "timer.reset";
+    pub const TIMER_POMODORO: &str = "timer.pomodoro";
+    pub const TIMER_WORK: &str = "timer.work";
+    pub const TIMER_SHORT_BREAK: &str = "timer.short_break";
+    pub const TIMER_LONG_BREAK: &str = "timer.long_break";
+    pub const TIMER_ROUND: &str = "timer.round";
+    pub const TIMER_HOUR_UNIT: &str = "timer.hour_unit";
+    pub const TIMER_MINUTE_UNIT: &str = "timer.minute_unit";
 
     pub const TODO_DONE_SHORT: &str = "todo.done_short";
     pub const TODO_ADD_HINT: &str = "todo.add_hint";
@@ -515,6 +543,33 @@ mod tests {
                 key::TODO_PRIORITY_LOW,
                 key::TODO_DUE,
                 key::TODO_OVERDUE,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn timer_strings_are_translated_and_japanese_by_default() {
+        assert_eq!(text_in(Language::Ja, key::TAB_TIMER), "タイマー");
+        assert_eq!(text_in(Language::Ja, key::TIMER_START), "開始");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TAB_TIMER,
+                key::TIMER_COUNTDOWN,
+                key::TIMER_START,
+                key::TIMER_PAUSE,
+                key::TIMER_RESUME,
+                key::TIMER_RESET,
+                key::TIMER_POMODORO,
+                key::TIMER_WORK,
+                key::TIMER_SHORT_BREAK,
+                key::TIMER_LONG_BREAK,
+                key::TIMER_ROUND,
+                key::TIMER_HOUR_UNIT,
+                key::TIMER_MINUTE_UNIT,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
