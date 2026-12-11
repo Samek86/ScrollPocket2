@@ -69,6 +69,34 @@ impl HoverDwell {
     }
 }
 
+/// Auto-close on mouse leave for one opening of the island.
+///
+/// It starts disarmed: the pointer may be on its way from anywhere (the top
+/// edge, another screen), and leaving the window before it has ever been
+/// inside must not close the island. The first time the pointer is inside
+/// arms it; after that, leaving closes as usual. Opening again disarms it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeaveGuard {
+    armed: bool,
+}
+
+impl LeaveGuard {
+    /// The island has just opened.
+    pub fn opened(&mut self) {
+        self.armed = false;
+    }
+
+    /// The pointer is inside the island's window.
+    pub fn entered(&mut self) {
+        self.armed = true;
+    }
+
+    /// Whether a mouse leave closes the island now.
+    pub fn closes_on_leave(self) -> bool {
+        self.armed
+    }
+}
+
 /// The area that counts as "on the island" while it is open: its window
 /// plus the strip above it up to the monitor's top edge (where the slim line
 /// and the screen edge are), so resting there doesn't close it.
@@ -146,5 +174,41 @@ mod tests {
     fn zero_delay_fires_immediately() {
         let mut d = HoverDwell::default();
         assert!(d.update(true, 5, 0));
+    }
+
+    #[test]
+    fn a_leave_before_the_pointer_has_been_inside_does_not_close() {
+        let mut g = LeaveGuard::default();
+        g.opened();
+        assert!(!g.closes_on_leave());
+    }
+
+    #[test]
+    fn a_leave_after_the_pointer_has_been_inside_closes() {
+        let mut g = LeaveGuard::default();
+        g.opened();
+        g.entered();
+        assert!(g.closes_on_leave());
+    }
+
+    #[test]
+    fn reopening_disarms_until_the_pointer_comes_back() {
+        let mut g = LeaveGuard::default();
+        g.opened();
+        g.entered();
+        assert!(g.closes_on_leave());
+        g.opened();
+        assert!(!g.closes_on_leave());
+        g.entered();
+        assert!(g.closes_on_leave());
+    }
+
+    #[test]
+    fn entering_again_keeps_it_armed() {
+        let mut g = LeaveGuard::default();
+        g.opened();
+        g.entered();
+        g.entered();
+        assert!(g.closes_on_leave());
     }
 }

@@ -3,7 +3,9 @@
 //!
 //! The closed island (collapsed pill or slim line) is click-through: a 100 ms
 //! poll watches the cursor and opens the island after it rests there for
-//! `hover_delay_ms`. The open island takes mouse input normally.
+//! `hover_delay_ms`. The open island takes mouse input normally. Auto-close
+//! on mouse leave stays disarmed until the pointer has been inside it once,
+//! so opening from the top edge and moving to it doesn't close it on the way.
 
 use std::sync::mpsc::Receiver;
 
@@ -36,7 +38,7 @@ use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
 use crate::popups::{self as popup, PopupKind, PopupQueue};
 use crate::preview::{Preview, Signal};
-use crate::presence::{HoverDwell, Presence, hover_zone, presence, rest_size};
+use crate::presence::{HoverDwell, LeaveGuard, Presence, hover_zone, presence, rest_size};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::calendar::dates::{clock_text, day_text, delay_now};
@@ -124,6 +126,9 @@ pub struct App {
     size: SizeClass,
     presence: Presence,
     dwell: HoverDwell,
+    /// Auto-close on mouse leave; disarmed until the pointer has been inside
+    /// the open island's window once.
+    leave: LeaveGuard,
     /// Where the window currently is (physical px).
     window_rect: RectI,
     /// Where the island is heading (physical px).
@@ -275,6 +280,7 @@ impl App {
             size: SizeClass::Collapsed,
             presence: Presence::Normal,
             dwell: HoverDwell::default(),
+            leave: LeaveGuard::default(),
             window_rect: RectI::default(),
             target_rect: RectI::default(),
             paused: false,
@@ -837,9 +843,14 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
         }
+        // The pointer may be on its way from anywhere: auto-close stays
+        // disarmed until it has been inside the open island's window.
+        self.leave.opened();
+        self.collapse_pending = false;
         // Reminders behind the one showing come once it is closed again.
         self.waiting.extend(self.popups.clear());
         unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
             let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
         }
         overlay::set_click_through(self.hwnd(), false);
@@ -857,6 +868,9 @@ impl App {
     fn collapse(&mut self) {
         self.collapse_pending = false;
         self.held_until = None;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
+        }
         if self.size != SizeClass::Expanded {
             return;
         }
@@ -1283,10 +1297,16 @@ impl App {
         let delay = self.cfg.current.island.hover_delay_ms;
         if self.size == SizeClass::Expanded {
             self.dwell.update(inside, now, delay);
+            if self.window_rect.contains(pt.x, pt.y) {
+                self.leave.entered();
+            }
             if inside {
                 self.held_until = None;
             }
-            if !inside && !self.collapse_pending && !held_open(self.held_until, now) && !self.panels[self.active].holds_open() {
+            // A file drop keeps its own wait for the pointer; every other
+            // opening stays open until the pointer has been inside.
+            let may_close = self.leave.closes_on_leave() || self.held_until.is_some();
+            if may_close && !inside && !self.collapse_pending && !held_open(self.held_until, now) && !self.panels[self.active].holds_open() {
                 self.schedule_collapse();
             }
             return;
@@ -1370,6 +1390,18 @@ impl App {
         };
         self.tracking_leave = unsafe { TrackMouseEvent(&mut tme).is_ok() };
     }
+    /// Arms auto-close once the pointer has been inside the open island's
+    /// window. Called for every mouse move, so a pointer that reaches the
+    /// island is armed before it can leave again.
+    fn note_pointer_inside(&mut self, lparam: LPARAM) {
+        if self.size != SizeClass::Expanded || self.leave.closes_on_leave() {
+            return;
+        }
+        let (x, y) = self.screen_px(lparam);
+        if self.window_rect.contains(x, y) {
+            self.leave.entered();
+        }
+    }
 
     /// The area that counts as "on the island" right now.
     fn hot_zone(&self) -> RectI {
@@ -1391,6 +1423,9 @@ impl App {
 
     /// Returns `Some` when the message was fully handled.
     pub fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        if msg == WM_MOUSEMOVE {
+            self.note_pointer_inside(lparam);
+        }
         match msg {
             WM_APP_EVENT => {
                 while let Ok(e) = self.rx.try_recv() {
@@ -1574,7 +1609,9 @@ impl App {
                 if self.panels[self.active].on_leave() {
                     self.redraw();
                 }
-                self.schedule_collapse();
+                if self.size == SizeClass::Expanded && self.leave.closes_on_leave() {
+                    self.schedule_collapse();
+                }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_COLLAPSE => {
