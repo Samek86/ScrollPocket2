@@ -6,12 +6,20 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_RETURN, VK_SHIFT,
+};
 
-use super::{Item, News, Shelf, look, same, show_in_folder, with, without_moved};
+use super::{
+    Item, News, Notice, Selection, Shelf, add, all_selection, click_selection, context_menu, look, open, same,
+    selected_label_in, show_in_folder, status_line_in, without_moved,
+};
 use crate::clipboard::dragout::{self, DragPayload};
+use crate::clipboard::watch::{self, Payload};
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::image::upload_pbgra;
@@ -21,6 +29,8 @@ use crate::ui::painter::{Align, Painter, TextStyle};
 use crate::{kept, log, tools};
 
 const HEAD: f32 = 26.0;
+const PICK_H: f32 = 28.0;
+const STATUS_H: f32 = 22.0;
 const TILE_H: f32 = 81.0;
 /// Tiles are at least this wide; they share what is left.
 const TILE_MIN: f32 = 80.0;
@@ -40,15 +50,29 @@ const GLYPH_FILE: char = '\u{E7C3}';
 const GLYPH_REMOVE: char = '\u{E711}';
 const GLYPH_ALL: char = '\u{E7C2}';
 
+const MENU_OPEN: u32 = 1;
+const MENU_FOLDER: u32 = 2;
+const MENU_COPY_FILE: u32 = 3;
+const MENU_COPY_PATH: u32 = 4;
+const MENU_REMOVE: u32 = 5;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShelfAction {
-    /// Show it in its folder; held and moved, it is dragged out.
+    /// A click selects it; without Ctrl/Shift it is shown in its folder.
+    /// Held and moved, it is dragged out.
     Show(String),
     Drag(String),
     Remove(String),
     /// Held and moved, all of them are dragged out.
     All,
     DragAll,
+    /// Held and moved, the selected ones are dragged out.
+    Selected,
+    DragSelected,
+    OpenSelected,
+    CopySelected,
+    RemoveSelected,
+    RemoveMissing,
     /// Move what is dragged out, or copy it.
     Moves(bool),
     Clear,
@@ -61,14 +85,23 @@ pub struct ShelfPanel {
     /// Where they are kept, once read.
     file: Option<PathBuf>,
     pictures: HashMap<String, ID2D1Bitmap1>,
+    sizes: HashMap<String, u64>,
     gone: HashSet<String>,
+    selection: Selection,
     /// Files are over the island (and can be converted).
     dragged: Option<bool>,
     /// Where the pointer is, and the tab as drawn last.
     at: (f32, f32),
     area: RectF,
+    /// The visible item rectangles, for the context menu.
+    tiles: Vec<(String, RectF)>,
     scroll: f32,
-    trouble: Option<&'static str>,
+    note: Option<Notice>,
+    menu_open: bool,
+}
+
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(i32::from(key.0)) < 0 }
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
@@ -112,6 +145,12 @@ impl ShelfPanel {
         }
         self.items = items;
         self.pictures.retain(|p, _| self.items.iter().any(|i| i.path == *p));
+        self.sizes.retain(|p, _| self.items.iter().any(|i| i.path == *p));
+        self.gone.retain(|p| self.items.iter().any(|i| same(&i.path, p)));
+        self.selection.paths.retain(|p| self.items.iter().any(|i| same(&i.path, p)));
+        if self.selection.anchor.as_ref().is_some_and(|p| !self.selection.paths.contains(p)) {
+            self.selection.anchor = None;
+        }
         self.save();
     }
 
@@ -131,26 +170,131 @@ impl ShelfPanel {
         look(all, bare, wait, tx.clone());
     }
 
+    fn paths(&self) -> Vec<String> {
+        self.items.iter().map(|i| i.path.clone()).collect()
+    }
+
+    /// Selected paths in shelf order, so dragging and copying are stable.
+    fn selected_paths(&self) -> Vec<String> {
+        self.items.iter().filter(|i| self.selection.contains(&i.path)).map(|i| i.path.clone()).collect()
+    }
+
+    fn missing_count(&self) -> usize {
+        self.items.iter().filter(|i| self.gone.contains(&i.path)).count()
+    }
+
+    fn total_size(&self) -> u64 {
+        self.items.iter().fold(0u64, |sum, i| sum.saturating_add(self.sizes.get(&i.path).copied().unwrap_or(0)))
+    }
+
     /// The pointer is where files are converted, not kept.
     fn for_tools(&self, convert: bool) -> bool {
         zones(self.area, convert).1.is_some_and(|z| z.contains(self.at.0, self.at.1))
     }
 
     fn take(&mut self, files: &[String]) {
-        let (items, all) = with(&self.items, files);
-        self.trouble = (!all).then_some("The shelf is full");
-        self.gone.retain(|g| !files.contains(g));
+        let added = add(&self.items, files);
+        self.note = Some(if added.full && added.added == 0 && added.duplicates == 0 {
+            Notice::Full
+        } else {
+            Notice::Dropped { added: added.added, duplicates: added.duplicates, full: added.full }
+        });
+        self.gone.retain(|g| !files.iter().any(|f| same(f, g)));
+        self.set(added.items);
+    }
+
+    fn open_paths(&mut self, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let (mut opened, mut missing, mut failed) = (0, 0, 0);
+        for path in paths {
+            if self.gone.contains(path) {
+                missing += 1;
+            } else if open(path) {
+                opened += 1;
+            } else {
+                failed += 1;
+                log::debug(&format!("opening a shelf item failed: {path}"));
+            }
+        }
+        self.note = Some(match (opened, missing, failed) {
+            (0, 0, _) => Notice::OpenFailed,
+            _ => Notice::Opened { opened, missing, failed },
+        });
+    }
+
+    fn remove_paths(&mut self, paths: &[String]) -> usize {
+        if paths.is_empty() {
+            return 0;
+        }
+        let before = self.items.len();
+        let items = self.items.iter().filter(|i| !paths.iter().any(|p| same(p, &i.path))).cloned().collect();
+        self.selection.paths.retain(|p| !paths.iter().any(|gone| same(gone, p)));
+        if self.selection.anchor.as_ref().is_some_and(|p| paths.iter().any(|gone| same(gone, p))) {
+            self.selection.anchor = None;
+        }
         self.set(items);
+        before - self.items.len()
+    }
+
+    fn remove_selected(&mut self) {
+        let paths = self.selected_paths();
+        let removed = self.remove_paths(&paths);
+        if removed > 0 {
+            self.note = Some(Notice::Removed(removed));
+        }
+    }
+
+    fn remove_missing(&mut self) {
+        let missing: Vec<String> = self.items.iter().filter(|i| self.gone.contains(&i.path)).map(|i| i.path.clone()).collect();
+        let removed = self.remove_paths(&missing);
+        if removed > 0 {
+            self.note = Some(Notice::RemovedMissing(removed));
+        }
+    }
+
+    fn copy_files(&mut self, paths: &[String], ctx: &Ctx) {
+        if paths.is_empty() {
+            return;
+        }
+        let missing = paths.iter().filter(|p| self.gone.contains(*p)).count();
+        let files: Vec<String> = paths.iter().filter(|p| !self.gone.contains(*p)).cloned().collect();
+        if files.is_empty() {
+            self.note = Some(Notice::Missing(missing));
+            return;
+        }
+        self.note = Some(match watch::write(ctx.hwnd, Payload::Files(&files)) {
+            Ok(()) => Notice::Copied { files: files.len(), missing },
+            Err(e) => {
+                log::debug(&format!("copying shelf files failed: {e}"));
+                Notice::CopyFailed
+            }
+        });
+    }
+
+    fn copy_path(&mut self, path: &str, ctx: &Ctx) {
+        self.note = Some(match watch::write(ctx.hwnd, Payload::Text(path)) {
+            Ok(()) => Notice::CopiedPath,
+            Err(e) => {
+                log::debug(&format!("copying a shelf path failed: {e}"));
+                Notice::CopyFailed
+            }
+        });
     }
 
     /// Drags files out. Copied ones stay for the next place; moved ones leave
-    /// the shelf.
+    /// the shelf when the drop target reports a move.
     fn drag(&mut self, files: Vec<String>, tx: &EventSender) {
-        let files: Vec<String> = files.into_iter().filter(|f| !self.gone.contains(f)).collect();
+        let files: Vec<String> = files
+            .into_iter()
+            .filter(|f| !self.gone.iter().any(|gone| same(gone, f)))
+            .collect();
         if files.is_empty() {
+            self.note = Some(Notice::NothingToDrag);
             return;
         }
-        self.trouble = None;
+        self.note = None;
         let ours = |i: &Item| files.iter().any(|f| same(f, &i.path));
         match dragout::drag(DragPayload::Files(&files), if self.moves { dragout::MOVE } else { DROPEFFECT_COPY }) {
             // Also when Explorer moves them itself: then they are gone soon.
@@ -159,12 +303,16 @@ impl ShelfPanel {
                 self.set(items);
                 self.look(MOVED_AFTER, tx);
             }
-            Ok(None) => {}
-            Ok(_) if !self.moves => {}
-            Ok(Some(_)) => {
+            Ok(Some(effect)) if effect.0 & DROPEFFECT_MOVE.0 != 0 => {
+                let before = self.items.len();
                 let items = self.items.iter().filter(|i| !ours(i)).cloned().collect();
                 self.set(items);
+                let moved = before - self.items.len();
+                if moved > 0 {
+                    self.note = Some(Notice::Moved(moved));
+                }
             }
+            Ok(_) => {}
             Err(e) => log::debug(&format!("drag out of the shelf failed: {e}")),
         }
     }
@@ -177,9 +325,21 @@ impl ShelfPanel {
             p.round_rect(r, RADIUS, if on { faint(theme.accent, 0x3A) } else { faint(theme.text, 0x12) });
             sign(p, r, glyph, if on { theme.accent } else { theme.subtext }, title, detail);
         };
-        zone(keep, GLYPH_SHELF, "Keep on the shelf", "To drag out again anywhere", !for_tools);
+        zone(
+            keep,
+            GLYPH_SHELF,
+            i18n::text(key::SHELF_KEEP_TITLE),
+            i18n::text(key::SHELF_KEEP_DETAIL),
+            !for_tools,
+        );
         if let Some(r) = to_tools {
-            zone(r, GLYPH_CONVERT, "Convert", "Into another format", for_tools);
+            zone(
+                r,
+                GLYPH_CONVERT,
+                i18n::text(key::SHELF_CONVERT_TITLE),
+                i18n::text(key::SHELF_CONVERT_DETAIL),
+                for_tools,
+            );
         }
     }
 
@@ -200,14 +360,16 @@ impl ShelfPanel {
             hits.push(HitRegion { rect: b, action: Action::Shelf(a), drag: false });
             right = b.x - GAP;
         };
-        pill(p, None, "Clear", ShelfAction::Clear);
-        if self.items.len() > 1 {
-            pill(p, Some(GLYPH_ALL), "Drag all", ShelfAction::All);
+        pill(p, None, i18n::text(key::SHELF_CLEAR_ALL), ShelfAction::Clear);
+        if self.selection.is_empty() {
+            if self.items.len() > 1 {
+                pill(p, Some(GLYPH_ALL), i18n::text(key::SHELF_DRAG_ALL), ShelfAction::All);
+            }
+        } else {
+            pill(p, Some(GLYPH_ALL), i18n::text(key::SHELF_DRAG_SELECTED), ShelfAction::Selected);
         }
-        self.draw_switch(p, RectF { w: right - r.x, ..r }, hits);
-        right -= SWITCH_W + GAP;
-        let words = format!("{} on the shelf", self.items.len());
-        p.text(self.trouble.unwrap_or(&words), RectF { x: r.x + 2.0, w: right - r.x - 4.0, ..r }, &st);
+        let room = (right - r.x).max(SWITCH_W);
+        self.draw_switch(p, RectF { w: room, ..r }, hits);
     }
 
     /// Copy or Move, at the right end of `r`.
@@ -216,7 +378,7 @@ impl ShelfPanel {
         let whole = RectF { x: r.x + r.w - SWITCH_W, w: SWITCH_W, ..r };
         p.round_rect(whole, whole.h / 2.0, faint(theme.text, 0x12));
         let w = SWITCH_W / 2.0;
-        for (i, (label, moves)) in [("Copy", false), ("Move", true)].into_iter().enumerate() {
+        for (i, (label, moves)) in [(i18n::text(key::SHELF_COPY), false), (i18n::text(key::SHELF_MOVE), true)].into_iter().enumerate() {
             let half = RectF { x: whole.x + i as f32 * w, w, ..whole };
             let on = self.moves == moves;
             if on {
@@ -228,10 +390,64 @@ impl ShelfPanel {
         }
     }
 
+    /// Batch actions for the selected files.
+    fn draw_pick(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        p.round_rect(r, r.h / 2.0, faint(theme.text, 0x10));
+        let st = TextStyle { size: 11.5, weight: 600, color: theme.text, ..TextStyle::default() };
+        let mut x = r.x + 4.0;
+        let mut button = |p: &mut Painter, label: &str, a: ShelfAction| {
+            let tw = p.text_width(label, &st).ceil() + 1.0;
+            let b = RectF { x, w: tw + 20.0, ..r };
+            p.round_rect(b, b.h / 2.0, faint(theme.text, 0x1C));
+            p.text(label, RectF { x: b.x + 10.0, w: tw, ..b }, &st);
+            hits.push(HitRegion { rect: b, action: Action::Shelf(a), drag: false });
+            x = b.x + b.w + GAP;
+        };
+        button(p, i18n::text(key::SHELF_OPEN_SELECTED), ShelfAction::OpenSelected);
+        button(p, i18n::text(key::SHELF_COPY_SELECTED), ShelfAction::CopySelected);
+        button(p, i18n::text(key::SHELF_REMOVE_SELECTED), ShelfAction::RemoveSelected);
+        let label = selected_label_in(i18n::language(), self.selection.len());
+        p.text(&label, RectF { x, w: (r.x + r.w - x - 10.0).max(0.0), ..r }, &TextStyle { color: theme.subtext, ..st });
+    }
+
+    fn draw_status(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let language = i18n::language();
+        let base = status_line_in(language, self.items.len(), self.total_size());
+        let text = match &self.note {
+            Some(note) => {
+                let message = note.text_in(language);
+                if message.is_empty() { base } else { format!("{base} · {message}") }
+            }
+            None if self.items.is_empty() => base,
+            None => format!("{base} · {}", i18n::text(key::SHELF_MENU_HINT)),
+        };
+        let missing = self.missing_count();
+        let mut right = r.x + r.w;
+        if missing > 0 {
+            let st = TextStyle { size: 11.0, weight: 600, color: theme.text, ..TextStyle::default() };
+            let label = format!("{} ({missing})", i18n::text(key::SHELF_REMOVE_MISSING));
+            let tw = p.text_width(&label, &st).ceil() + 1.0;
+            let b = RectF { x: right - tw - 20.0, w: tw + 20.0, ..r };
+            p.round_rect(b, b.h / 2.0, faint(theme.text, 0x1C));
+            p.text(&label, RectF { x: b.x + 10.0, w: tw, ..b }, &st);
+            hits.push(HitRegion { rect: b, action: Action::Shelf(ShelfAction::RemoveMissing), drag: false });
+            right = b.x - GAP;
+        }
+        let st = TextStyle { size: 11.5, color: theme.subtext, ..TextStyle::default() };
+        p.text(&text, RectF { x: r.x + 2.0, w: (right - r.x - 4.0).max(0.0), ..r }, &st);
+    }
+
     fn draw_tile(&self, p: &mut Painter, r: RectF, i: &Item, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let gone = self.gone.contains(&i.path);
-        p.round_rect(r, 10.0, faint(theme.text, if gone { 0x08 } else { 0x12 }));
+        let selected = self.selection.contains(&i.path);
+        let bg = if selected { faint(theme.accent, 0x38) } else { faint(theme.text, if gone { 0x08 } else { 0x12 }) };
+        p.round_rect(r, 10.0, bg);
+        if selected {
+            p.round_rect(RectF { x: r.x + 8.0, y: r.y + 2.0, w: r.w - 16.0, h: 3.0 }, 1.5, theme.accent);
+        }
         let place = RectF { x: r.x + (r.w - PICTURE) / 2.0, y: r.y + 9.0, w: PICTURE, h: PICTURE };
         match self.pictures.get(&i.path).filter(|_| !gone) {
             Some(b) => {
@@ -241,7 +457,7 @@ impl ShelfPanel {
             None => p.icon(GLYPH_FILE, place, 26.0, theme.subtext),
         }
         let st = TextStyle { size: 11.0, color: if gone { theme.subtext } else { theme.text }, align: Align::Center, ..TextStyle::default() };
-        let words = if gone { "Not there now".into() } else { i.name() };
+        let words = if gone { i18n::text(key::SHELF_NOT_THERE).to_string() } else { i.name() };
         p.text(&words, RectF { x: r.x + 6.0, y: r.y + r.h - 24.0, w: r.w - 12.0, h: 18.0 }, &st);
         hits.push(HitRegion { rect: r, action: Action::Shelf(ShelfAction::Show(i.path.clone())), drag: false });
         let x = RectF { x: r.x + r.w - 21.0, y: r.y + 1.0, w: 20.0, h: 20.0 };
@@ -265,11 +481,22 @@ impl ShelfPanel {
         }
         p.pop_clip();
         // Only what can be seen can be clicked.
-        hits.extend(mine.into_iter().filter_map(|h| {
-            let top = h.rect.y.max(r.y);
-            let low = (h.rect.y + h.rect.h).min(r.y + r.h);
-            (low > top).then_some(HitRegion { rect: RectF { y: top, h: low - top, ..h.rect }, ..h })
-        }));
+        let visible: Vec<HitRegion> = mine
+            .into_iter()
+            .filter_map(|h| {
+                let top = h.rect.y.max(r.y);
+                let low = (h.rect.y + h.rect.h).min(r.y + r.h);
+                (low > top).then_some(HitRegion { rect: RectF { y: top, h: low - top, ..h.rect }, ..h })
+            })
+            .collect();
+        self.tiles = visible
+            .iter()
+            .filter_map(|h| match &h.action {
+                Action::Shelf(ShelfAction::Show(path)) => Some((path.clone(), h.rect)),
+                _ => None,
+            })
+            .collect();
+        hits.extend(visible);
     }
 }
 
@@ -285,50 +512,89 @@ impl Panel for ShelfPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.dragged = None;
-        self.trouble = None;
+        self.note = None;
         self.scroll = 0.0;
+        self.menu_open = false;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.area = area;
         if let Some(convert) = self.dragged {
+            self.tiles.clear();
             self.draw_zones(p, area, convert);
             return;
         }
+        let status = RectF { y: area.y + area.h - STATUS_H, h: STATUS_H, ..area };
         if self.items.is_empty() {
+            self.tiles.clear();
             let theme = p.theme.clone();
-            p.round_rect(area, RADIUS, faint(theme.text, 0x0C));
-            sign(p, area, GLYPH_SHELF, theme.subtext, "Drop files here", "Then go to another folder or app and drag them out again");
+            let body = RectF { h: area.h - STATUS_H - 4.0, ..area };
+            p.round_rect(body, RADIUS, faint(theme.text, 0x0C));
+            sign(
+                p,
+                body,
+                GLYPH_SHELF,
+                theme.subtext,
+                i18n::text(key::SHELF_DROP_TITLE),
+                i18n::text(key::SHELF_DROP_DETAIL),
+            );
+            self.draw_status(p, status, hits);
             return;
         }
         self.draw_head(p, RectF { h: HEAD, ..area }, hits);
-        self.draw_tiles(p, RectF { y: area.y + HEAD + 8.0, h: area.h - HEAD - 8.0, ..area }, hits);
+        let mut top = area.y + HEAD + GAP;
+        if !self.selection.is_empty() {
+            self.draw_pick(p, RectF { y: top, h: PICK_H, ..area }, hits);
+            top += PICK_H + GAP;
+        }
+        let bottom = (status.y - GAP).max(top);
+        self.draw_tiles(p, RectF { y: top, h: bottom - top, ..area }, hits);
+        self.draw_status(p, status, hits);
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Shelf(a) = a else { return false };
         match a {
             ShelfAction::Show(path) => {
-                if !self.gone.contains(path) {
+                let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
+                let paths = self.paths();
+                self.selection = click_selection(&paths, &self.selection, path, ctrl, shift);
+                if !ctrl && !shift && !self.gone.contains(path) {
                     show_in_folder(path);
                 }
             }
-            ShelfAction::Drag(path) => self.drag(vec![path.clone()], ctx.tx),
-            ShelfAction::DragAll => self.drag(self.items.iter().map(|i| i.path.clone()).collect(), ctx.tx),
+            ShelfAction::Drag(path) => {
+                let files = if self.selection.contains(path) { self.selected_paths() } else { vec![path.clone()] };
+                self.drag(files, ctx.tx);
+            }
+            ShelfAction::DragAll => self.drag(self.paths(), ctx.tx),
+            ShelfAction::DragSelected => self.drag(self.selected_paths(), ctx.tx),
+            ShelfAction::OpenSelected => {
+                let paths = self.selected_paths();
+                self.open_paths(&paths);
+            }
+            ShelfAction::CopySelected => {
+                let paths = self.selected_paths();
+                self.copy_files(&paths, ctx);
+            }
+            ShelfAction::RemoveSelected => self.remove_selected(),
+            ShelfAction::RemoveMissing => self.remove_missing(),
             ShelfAction::Remove(path) => {
-                let items = self.items.iter().filter(|i| i.path != *path).cloned().collect();
-                self.trouble = None;
-                self.set(items);
+                if self.remove_paths(std::slice::from_ref(path)) > 0 {
+                    self.note = Some(Notice::Removed(1));
+                }
             }
             ShelfAction::Moves(on) => {
                 self.moves = *on;
-                self.trouble = None;
+                self.note = None;
                 self.save();
             }
-            ShelfAction::All => self.trouble = Some("Hold it down and drag"),
+            ShelfAction::All | ShelfAction::Selected => self.note = Some(Notice::HoldToDrag),
             ShelfAction::Clear => {
-                self.trouble = None;
+                let count = self.items.len();
+                self.selection.clear();
                 self.set(Vec::new());
+                self.note = Some(Notice::Cleared(count));
             }
         }
         true
@@ -350,8 +616,19 @@ impl Panel for ShelfPanel {
                 self.look(Duration::ZERO, ctx.tx);
             }
             News::Looked(looked) => {
-                self.gone = looked.iter().filter(|(_, there)| !there).map(|(p, _)| p.clone()).collect();
-                let items = without_moved(&self.items, looked);
+                for (path, there) in &looked.there {
+                    if *there {
+                        self.gone.remove(path);
+                    } else {
+                        self.gone.insert(path.clone());
+                    }
+                }
+                for (path, size) in &looked.sizes {
+                    self.sizes.insert(path.clone(), *size);
+                }
+                self.gone.retain(|p| self.items.iter().any(|i| same(&i.path, p)));
+                self.sizes.retain(|p, _| self.items.iter().any(|i| i.path == *p));
+                let items = without_moved(&self.items, &looked.there);
                 self.set(items);
             }
             News::Picture { of, size, pixels } => match upload_pbgra(ctx.dev, size.0, size.1, pixels) {
@@ -364,6 +641,63 @@ impl Panel for ShelfPanel {
         true
     }
 
+    fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        let ctrl = held(VK_CONTROL);
+        match key {
+            VK_DELETE => self.remove_selected(),
+            VK_RETURN if !self.selection.is_empty() => {
+                let paths = self.selected_paths();
+                self.open_paths(&paths);
+            }
+            _ if ctrl && key == VK_A => self.selection = all_selection(&self.paths()),
+            _ if ctrl && key == VK_C && !self.selection.is_empty() => {
+                let paths = self.selected_paths();
+                self.copy_files(&paths, ctx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn on_context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        let Some(path) = self.tiles.iter().find(|(_, r)| r.contains(x, y)).map(|(p, _)| p.clone()) else {
+            return false;
+        };
+        if !self.selection.contains(&path) {
+            let paths = self.paths();
+            self.selection = click_selection(&paths, &self.selection, &path, false, false);
+        }
+        let entries = [
+            (MENU_OPEN, i18n::text(key::SHELF_OPEN)),
+            (MENU_FOLDER, i18n::text(key::SHELF_OPEN_FOLDER)),
+            (MENU_COPY_FILE, i18n::text(key::SHELF_COPY_FILE)),
+            (MENU_COPY_PATH, i18n::text(key::SHELF_COPY_PATH)),
+            (MENU_REMOVE, i18n::text(key::SHELF_REMOVE)),
+        ];
+        self.menu_open = true;
+        let chosen = context_menu(ctx.hwnd, &entries);
+        self.menu_open = false;
+        match chosen {
+            Some(MENU_OPEN) => self.open_paths(std::slice::from_ref(&path)),
+            Some(MENU_FOLDER) => {
+                if self.gone.contains(&path) {
+                    self.note = Some(Notice::Missing(1));
+                } else {
+                    show_in_folder(&path);
+                }
+            }
+            Some(MENU_COPY_FILE) => self.copy_files(std::slice::from_ref(&path), ctx),
+            Some(MENU_COPY_PATH) => self.copy_path(&path, ctx),
+            Some(MENU_REMOVE) => {
+                if self.remove_paths(std::slice::from_ref(&path)) > 0 {
+                    self.note = Some(Notice::Removed(1));
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.at = (x, y);
         false
@@ -372,6 +706,10 @@ impl Panel for ShelfPanel {
     fn on_wheel(&mut self, delta: i32) -> bool {
         self.scroll -= delta as f32 / 120.0 * (TILE_H + GAP);
         true
+    }
+
+    fn holds_open(&self) -> bool {
+        self.menu_open
     }
 }
 

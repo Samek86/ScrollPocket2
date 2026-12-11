@@ -208,6 +208,10 @@ pub trait Panel {
     fn on_key(&mut self, _key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
         false
     }
+    /// The right mouse button was released at a point of the island.
+    fn on_context_menu(&mut self, _x: f32, _y: f32, _ctx: &mut Ctx) -> bool {
+        false
+    }
     /// The mouse button went down at a point of the island; true: the panel
     /// wants to know where it goes (`on_press_move`) until it is up.
     fn on_press(&mut self, _x: f32, _y: f32, _ctx: &mut Ctx) -> bool {

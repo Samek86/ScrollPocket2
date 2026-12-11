@@ -49,6 +49,7 @@ pub fn drag_out(a: &Action) -> Option<Action> {
         Action::Clip(ClipAction::Copy(id)) => Some(Action::Clip(ClipAction::DragStart(*id))),
         Action::Shelf(ShelfAction::Show(path)) => Some(Action::Shelf(ShelfAction::Drag(path.clone()))),
         Action::Shelf(ShelfAction::All) => Some(Action::Shelf(ShelfAction::DragAll)),
+        Action::Shelf(ShelfAction::Selected) => Some(Action::Shelf(ShelfAction::DragSelected)),
         _ => None,
     }
 }

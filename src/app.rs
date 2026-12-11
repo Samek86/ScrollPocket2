@@ -1649,6 +1649,13 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            WM_RBUTTONUP if self.size == SizeClass::Expanded => {
+                let (x, y) = self.dip_from_lparam(lparam);
+                if self.with_active(|p, ctx| p.on_context_menu(x, y, ctx)) {
+                    self.redraw();
+                }
+                Some(LRESULT(0))
+            }
             WM_APP_TRAY => {
                 let mouse = (lparam.0 as u32) & 0xFFFF;
                 if mouse == WM_RBUTTONUP || mouse == WM_LBUTTONUP {

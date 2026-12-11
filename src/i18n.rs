@@ -98,6 +98,67 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
+        key::SHELF_DROP_TITLE => ("ファイルをここにドロップ", "Drop files here", "여기에 파일을 놓으세요"),
+        key::SHELF_DROP_DETAIL => (
+            "別のフォルダーやアプリへドラッグして使えます",
+            "Then drag them into another folder or app",
+            "다른 폴더나 앱으로 끌어다 사용할 수 있습니다",
+        ),
+        key::SHELF_KEEP_TITLE => ("シェルフに置く", "Keep on the shelf", "선반에 보관"),
+        key::SHELF_KEEP_DETAIL => (
+            "あとでどこへでもドラッグできます",
+            "To drag out again anywhere",
+            "나중에 아무 곳으로나 끌어다 놓을 수 있습니다",
+        ),
+        key::SHELF_CONVERT_TITLE => ("変換", "Convert", "변환"),
+        key::SHELF_CONVERT_DETAIL => (
+            "別の形式へ変換します",
+            "Into another format",
+            "다른 형식으로 변환합니다",
+        ),
+        key::SHELF_CLEAR_ALL => ("すべてクリア", "Clear all", "모두 지우기"),
+        key::SHELF_DRAG_ALL => ("すべてドラッグ", "Drag all", "모두 끌기"),
+        key::SHELF_DRAG_SELECTED => ("選択項目をドラッグ", "Drag selected", "선택 항목 끌기"),
+        key::SHELF_COPY => ("コピー", "Copy", "복사"),
+        key::SHELF_MOVE => ("移動", "Move", "이동"),
+        key::SHELF_OPEN_SELECTED => ("選択項目を開く", "Open selected", "선택 항목 열기"),
+        key::SHELF_COPY_SELECTED => ("ファイルをコピー", "Copy files", "파일 복사"),
+        key::SHELF_REMOVE_SELECTED => ("選択項目を削除", "Remove selected", "선택 항목 제거"),
+        key::SHELF_REMOVE_MISSING => (
+            "見つからない項目を削除",
+            "Remove missing",
+            "없는 항목 제거",
+        ),
+        key::SHELF_OPEN => ("開く", "Open", "열기"),
+        key::SHELF_OPEN_FOLDER => ("フォルダーを開く", "Open containing folder", "파일 위치 열기"),
+        key::SHELF_COPY_FILE => ("ファイルをコピー", "Copy file", "파일 복사"),
+        key::SHELF_COPY_PATH => ("パスをコピー", "Copy path", "경로 복사"),
+        key::SHELF_REMOVE => ("シェルフから削除", "Remove from shelf", "선반에서 제거"),
+        key::SHELF_NOT_THERE => ("見つかりません", "Not there now", "지금은 없음"),
+        key::SHELF_HOLD_TO_DRAG => (
+            "押したままドラッグしてください",
+            "Hold it down and drag",
+            "누른 채로 끌어다 놓으세요",
+        ),
+        key::SHELF_MENU_HINT => (
+            "右クリックで操作メニュー",
+            "Right-click a file for actions",
+            "파일을 마우스 오른쪽 단추로 클릭하면 작업 메뉴",
+        ),
+        key::SHELF_FULL => ("シェルフがいっぱいです", "The shelf is full", "선반이 가득 찼습니다"),
+        key::SHELF_NOTHING_TO_DRAG => (
+            "ドラッグできる項目がありません",
+            "No files to drag",
+            "끌어올 파일이 없습니다",
+        ),
+        key::SHELF_NOTHING_TO_ADD => (
+            "追加できる項目がありません",
+            "Nothing to add",
+            "추가할 항목이 없습니다",
+        ),
+        key::SHELF_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::SHELF_OPEN_FAILED => ("開けませんでした", "Couldn't open", "열지 못했습니다"),
+        key::SHELF_PATHS_COPIED => ("パスをコピーしました", "Path copied", "경로를 복사했습니다"),
         key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
@@ -420,6 +481,35 @@ pub mod key {
     pub const TAB_WIDGETS: &str = "panel.widgets";
     pub const TAB_TOOLS: &str = "panel.tools";
     pub const TAB_SHELF: &str = "panel.shelf";
+    pub const SHELF_DROP_TITLE: &str = "shelf.drop_title";
+    pub const SHELF_DROP_DETAIL: &str = "shelf.drop_detail";
+    pub const SHELF_KEEP_TITLE: &str = "shelf.keep_title";
+    pub const SHELF_KEEP_DETAIL: &str = "shelf.keep_detail";
+    pub const SHELF_CONVERT_TITLE: &str = "shelf.convert_title";
+    pub const SHELF_CONVERT_DETAIL: &str = "shelf.convert_detail";
+    pub const SHELF_CLEAR_ALL: &str = "shelf.clear_all";
+    pub const SHELF_DRAG_ALL: &str = "shelf.drag_all";
+    pub const SHELF_DRAG_SELECTED: &str = "shelf.drag_selected";
+    pub const SHELF_COPY: &str = "shelf.copy";
+    pub const SHELF_MOVE: &str = "shelf.move";
+    pub const SHELF_OPEN_SELECTED: &str = "shelf.open_selected";
+    pub const SHELF_COPY_SELECTED: &str = "shelf.copy_selected";
+    pub const SHELF_REMOVE_SELECTED: &str = "shelf.remove_selected";
+    pub const SHELF_REMOVE_MISSING: &str = "shelf.remove_missing";
+    pub const SHELF_OPEN: &str = "shelf.open";
+    pub const SHELF_OPEN_FOLDER: &str = "shelf.open_folder";
+    pub const SHELF_COPY_FILE: &str = "shelf.copy_file";
+    pub const SHELF_COPY_PATH: &str = "shelf.copy_path";
+    pub const SHELF_REMOVE: &str = "shelf.remove";
+    pub const SHELF_NOT_THERE: &str = "shelf.not_there";
+    pub const SHELF_HOLD_TO_DRAG: &str = "shelf.hold_to_drag";
+    pub const SHELF_MENU_HINT: &str = "shelf.menu_hint";
+    pub const SHELF_FULL: &str = "shelf.full";
+    pub const SHELF_NOTHING_TO_DRAG: &str = "shelf.nothing_to_drag";
+    pub const SHELF_NOTHING_TO_ADD: &str = "shelf.nothing_to_add";
+    pub const SHELF_COPY_FAILED: &str = "shelf.copy_failed";
+    pub const SHELF_OPEN_FAILED: &str = "shelf.open_failed";
+    pub const SHELF_PATHS_COPIED: &str = "shelf.paths_copied";
     pub const TAB_TASKMGR: &str = "panel.taskmgr";
     pub const TAB_CLIPBOARD: &str = "panel.clipboard";
     pub const TAB_CONTROLS: &str = "panel.controls";
