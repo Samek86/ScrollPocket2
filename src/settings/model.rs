@@ -5,18 +5,6 @@ use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, Language, Shape, 
 use crate::i18n::{self, key};
 use crate::layout::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
 use crate::panels::PanelId;
-use crate::window::hotkeys::Hotkey;
-
-const SHOT_KEYS: &[(&str, &str)] = &[
-    ("ctrl+printscreen", "Ctrl+Print Screen"),
-    ("ctrl+shift+s", "Ctrl+Shift+S"),
-    ("off", ""),
-];
-
-/// Which of `options` is in use; none when config.toml has other keys.
-fn chosen_key(options: &'static [(&'static str, &'static str)], key: Hotkey) -> &'static str {
-    options.iter().find(|(v, _)| key.is(v)).map_or("", |(v, _)| v)
-}
 
 pub enum Control {
     Toggle { table: &'static str, key: &'static str, get: fn(&Config) -> bool },
@@ -81,17 +69,6 @@ fn slider(table: &'static str, key: &'static str, min: f32, max: f32, step: f32,
 /// 選択肢の値と、現在言語の表示名を組にする。
 fn localized_options(language: Language, options: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
     options.iter().map(|(value, key)| (*value, i18n::text_in(language, key))).collect()
-}
-
-/// スクリーンショットキーの選択肢。キー名以外は共通、Off だけ訳す。
-fn shot_options(language: Language) -> Vec<(&'static str, &'static str)> {
-    SHOT_KEYS
-        .iter()
-        .map(|(value, label)| {
-            let label = if *value == "off" { i18n::text_in(language, key::OPT_OFF) } else { *label };
-            (*value, label)
-        })
-        .collect()
 }
 
 /// 設定の `tabs` を先頭に、非表示タブを既定順で後に並べた行。
@@ -308,21 +285,6 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             rows: tab_rows(cfg)
                 .into_iter()
                 .chain([
-                    row(
-                        t(key::SCREENSHOT_KEY),
-                        t(key::DESC_SCREENSHOT_KEY),
-                        Control::Choice {
-                            table: "screenshots",
-                            key: "key",
-                            options: shot_options(language),
-                            get: |c| chosen_key(SHOT_KEYS, c.screenshots.key),
-                        },
-                    ),
-                    row(
-                        t(key::COPY_SCREENSHOTS),
-                        t(key::DESC_COPY_SCREENSHOTS),
-                        toggle("screenshots", "copy", |c| c.screenshots.copy),
-                    ),
                     row(
                         t(key::PREVIEW_FILES),
                         t(key::DESC_PREVIEW_FILES),

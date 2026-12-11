@@ -17,7 +17,7 @@ PC.
 | Notes and reminders you write | to show them and remind you | until you delete them; reminders until a week after their time |
 | The link of each calendar you follow | to show its events | until you remove it, always encrypted for your Windows account; the events are not saved |
 | Files you put on the shelf | to drag them out again | only where they are, not the files |
-| Screenshots you take, wallpapers you pick | to show and use them | until you delete them |
+| Wallpapers you pick | to show and use them | until you delete them |
 | The last things you opened from Search | to offer them again | the last 10 |
 
 All of it is under `%APPDATA%\ScrollPocket2` on your PC, and so are your

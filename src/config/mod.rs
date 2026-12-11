@@ -14,8 +14,6 @@ use serde::{Deserialize, Deserializer};
 pub use crate::i18n::Language;
 pub use crate::storage::{cache_dir, config_path, data_dir};
 
-use crate::window::hotkeys::Hotkey;
-
 /// An RGBA colour, written in the config as `"#RRGGBB"` or `"#RRGGBBAA"`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
@@ -414,18 +412,15 @@ impl Default for PreviewCfg {
 }
 
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ScreenshotsCfg {
-    /// Takes one from any app.
-    pub key: Hotkey,
-    /// Each one goes on the clipboard too, ready to paste.
-    pub copy: bool,
-}
+/// A removed config table: its contents are read and thrown away.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RemovedSection;
 
-impl Default for ScreenshotsCfg {
-    fn default() -> Self {
-        Self { key: Hotkey::parse("ctrl+printscreen").unwrap_or_default(), copy: true }
+impl<'de> Deserialize<'de> for RemovedSection {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d)?;
+        Ok(Self)
     }
 }
 
@@ -453,7 +448,9 @@ pub struct Config {
     pub taskmgr: TaskMgrCfg,
     pub widgets: WidgetsCfg,
     pub preview: PreviewCfg,
-    pub screenshots: ScreenshotsCfg,
+    /// The old `[screenshots]` table. It has no effect; old configs must load.
+    #[serde(default, rename = "screenshots")]
+    pub removed_screenshots: RemovedSection,
 }
 
 impl Default for Config {
@@ -475,7 +472,7 @@ impl Default for Config {
             taskmgr: TaskMgrCfg::default(),
             widgets: WidgetsCfg::default(),
             preview: PreviewCfg::default(),
-            screenshots: ScreenshotsCfg::default(),
+            removed_screenshots: RemovedSection,
         };
         c.add_builtin_themes();
         c
@@ -700,6 +697,12 @@ mod tests {
         assert_eq!((names[0], names[1], *names.last().unwrap()), ("glass", "black", "aqua"));
         assert_eq!(names.len(), c.themes.len());
         assert_eq!(parse("theme = \"ocean\"").unwrap().active_theme().accent, Rgba(0x66, 0xCC, 0xFF, 0xFF));
+    }
+
+    #[test]
+    fn the_removed_screenshots_table_is_ignored() {
+        let c = parse("[screenshots]\nkey = \"ctrl+printscreen\"\ncopy = false").unwrap();
+        assert_eq!(c, Config::default());
     }
 
     #[test]

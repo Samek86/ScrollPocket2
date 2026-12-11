@@ -60,7 +60,7 @@ Settings. Every tab can be switched on or off there.
 | **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, and reminders. Write "call mum 6pm", and the island tells you then.<br>![Calendar](docs/pictures/calendar.png) |
 | **Notes**: write something down. It is saved by itself.<br>![Notes](docs/pictures/notes.png) | **File shelf**: drop files on the island, go to another folder or app, and drag them out again.<br>![File shelf](docs/pictures/shelf.png) |
 | **Widgets**: weather, your drives and a timer.<br>![Widgets](docs/pictures/widgets.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
-| **Tools**: screenshots, and files into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
+| **Tools**: drop files on the island to convert them into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
 | **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
 | **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Snippets**: saved text, copied with one click; `{TODAY:yyyy/MM/dd}` fills in the date. It reads the first ScrollPocket's `SnippetSetting.yaml`. |
 | **Timer**: countdowns, presets and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | **Favorites**: the first ScrollPocket's `FavoriteData` tabs, folders and links. Search, and click one to open it. |
@@ -78,11 +78,10 @@ takes its colour from your desktop picture and changes with it.
 | Key | What it does |
 |---|---|
 | Alt+Space | Search. Enter opens, Ctrl+Enter shows the file's folder, Esc closes |
-| Ctrl+Print Screen | Screenshot: drag over an area or click a window; Enter takes the whole screen, Esc nothing |
 | Space on a file in Explorer | Preview |
 | Win+1 to Win+9 | The dock's apps, while the dock is on |
 
-Search and screenshots can have other keys, or none, in Settings. Alt+Space
+Search can have another key, or none, in Settings. Alt+Space
 normally opens a window's menu; that comes back when you pick another key.
 
 ### Reminders
@@ -181,8 +180,7 @@ they are.
 ## Uninstall
 
 Delete the exe. Settings and history stay in `%APPDATA%\ScrollPocket2`; delete
-that folder too if you no longer want it, after copying out screenshots you want
-to keep.
+that folder too if you no longer want it.
 
 ## What goes online
 
@@ -213,7 +211,6 @@ program: `data\` for settings and history, and `data\cache\` for work files.
 |---|---|
 | Settings | `config.toml` |
 | Clipboard history (at most 200 items; pictures at most 200 MB) | `clipboard\` |
-| Screenshots, until you delete them | `screenshots\` |
 | Wallpapers you picked, and a copy of your own one | `wallpapers\` |
 | The last things opened from Search | `search.json` |
 | Notes | `notes.json` |

@@ -25,7 +25,7 @@ use windows::core::{HSTRING, Result, w};
 
 use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode};
 use crate::events::{
-    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PICKER, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY,
+    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY,
 };
 use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip, position_for_island};
 use crate::log;
@@ -40,12 +40,12 @@ use crate::presence::{HoverDwell, Presence, hover_zone, presence, rest_size};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::calendar::dates::{clock_text, day_text, delay_now};
-use crate::tools::{self, News, capture, picker::{self, Picked, Picker}};
+use crate::tools::{self, News};
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::draw_tabs;
 use crate::window::tray::{Tray, TrayCommand};
-use crate::window::hotkeys::{Hotkey, Hotkeys, JOBS, Job, Refused};
+use crate::window::hotkeys::{Hotkey, Hotkeys, Job};
 use crate::window::mousehook::{MouseHook, WheelDir};
 use crate::window::{foreground, overlay};
 
@@ -66,14 +66,9 @@ const OSD_AWAY_MS: u64 = 2500;
 const TIMER_IDLE: usize = 6;
 /// The file preview follows the selection.
 const TIMER_PREVIEW: usize = 8;
-/// The island closes before a screenshot asked for in it.
-const TIMER_SHOT: usize = 9;
-const SHOT_WAIT_MS: u32 = 450;
 /// Windows have settled after another one came to the front.
 const TIMER_SETTLE: usize = 11;
 const SETTLE_MS: u32 = 400;
-/// Asks again for keys another program had.
-const TIMER_KEYS: usize = 10;
 /// The idle island while a timer runs.
 const COUNTDOWN_MS: u32 = 1000;
 /// The idle island's text (DIP), and the gap between time and day.
@@ -171,11 +166,7 @@ pub struct App {
     hotkeys: Hotkeys,
     /// 上端ホイールで開閉する低レベルマウスフック。
     wheel_hook: Option<MouseHook>,
-    refused: Refused,
     preview: Option<Preview>,
-    picker: Option<Picker>,
-    /// The screenshot waiting for the island to close is of the whole screen.
-    shot_whole: bool,
     tray: Tray,
     shell_restart: u32,
     /// Single-instance mutex; released early on Restart.
@@ -310,10 +301,7 @@ impl App {
             caps_registered: false,
             hotkeys: Hotkeys::default(),
             wheel_hook,
-            refused: Refused::default(),
             preview: None,
-            picker: None,
-            shot_whole: false,
             tray,
             shell_restart,
             mutex,
@@ -390,74 +378,13 @@ impl App {
         }
     }
 
-    /// Asks Windows for the keys in the settings.
+    /// Registers the key that opens the island from any app.
     fn update_hotkeys(&mut self) {
-        let hwnd = self.hwnd();
-        let mut refused = Vec::new();
-        for job in JOBS {
-            let has = |id| self.panels.iter().any(|p| p.id() == id);
-            let key = match job {
-                Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
-                Job::ToggleIsland => Hotkey::parse("ctrl+alt+s").unwrap_or_default(),
-                _ => Default::default(),
-            };
-            if !self.hotkeys.set(hwnd, job, key) {
-                if job == Job::ToggleIsland {
-                    // 設定項目がないので、取られていたらログだけにする。
-                    log::debug("Ctrl+Alt+S is taken by another app");
-                } else {
-                    refused.push(key);
-                }
-            }
+        let key = Hotkey::parse("ctrl+alt+s").unwrap_or_default();
+        if !self.hotkeys.set(self.hwnd(), Job::ToggleIsland, key) {
+            // 設定項目がないので、取られていたらログだけにする。
+            log::debug("Ctrl+Alt+S is taken by another app");
         }
-        for key in self.refused.note(&refused) {
-            self.push_popup(PopupKind::Error(format!("{key} is taken by another app. Pick other keys in Settings, Tabs.")));
-        }
-        unsafe {
-            match self.refused.wait() {
-                Some(ms) => {
-                    SetTimer(Some(hwnd), TIMER_KEYS, ms, None);
-                }
-                None => {
-                    let _ = KillTimer(Some(hwnd), TIMER_KEYS);
-                }
-            }
-        }
-    }
-
-
-    /// The screenshot key, or the Tools tab once the island has closed.
-    fn take_shot(&mut self, whole: bool) {
-        // Pressed again: never mind.
-        if self.picker.take().is_some() {
-            return;
-        }
-        let at = if whole { self.monitor.rect } else { capture::whole() };
-        let grabbed = capture::grab(at).and_then(|shot| {
-            if whole {
-                capture::save(shot, self.tx.clone());
-            } else {
-                self.picker = Some(Picker::open(shot, self.hwnd(), &self.dev, &self.text, self.cfg.current.active_theme())?);
-            }
-            Ok(())
-        });
-        if let Err(e) = grabbed {
-            log::debug(&format!("screenshot failed: {e}"));
-            self.note(tools::panel::GLYPH_TROUBLE, "No screenshot", "Windows didn't allow it just now");
-        }
-    }
-
-    fn on_picker(&mut self, s: picker::Signal, lparam: LPARAM) {
-        let Some(p) = &mut self.picker else { return };
-        let Some(end) = p.on_signal(s, lparam, &self.dev, &self.text, self.cfg.current.active_theme()) else { return };
-        self.picker = None;
-        if let Picked::Part(shot) = end {
-            capture::save(shot, self.tx.clone());
-        }
-    }
-
-    fn note(&mut self, glyph: char, title: &str, detail: &str) {
-        self.push_popup(PopupKind::Note { glyph, title: title.into(), detail: detail.into() });
     }
 
     /// News for the Tools tab: what the island itself does about it.
@@ -471,18 +398,7 @@ impl App {
                     self.held_until = Some(Self::now_ms() + DROP_HOLD_MS);
                 }
             }
-            News::Shot(Ok(s)) => {
-                use crate::clipboard::watch::{Payload, write};
-                let copied = self.cfg.current.screenshots.copy
-                    && write(self.hwnd(), Payload::Image { png: &s.png, dib: &s.dib }).inspect_err(|e| log::debug(&format!("screenshot copy failed: {e}"))).is_ok();
-                let detail = if copied { "Copied, and kept in the Tools tab" } else { "Kept in the Tools tab" };
-                self.note(tools::panel::GLYPH_SHOT, "Screenshot taken", detail);
-            }
-            News::Shot(Err(e)) => {
-                log::debug(&format!("screenshot not kept: {e}"));
-                self.note(tools::panel::GLYPH_TROUBLE, "No screenshot", "It couldn't be saved");
-            }
-            News::Shots(_) | News::Progress { .. } | News::Converted { .. } => {}
+            News::Progress { .. } | News::Converted { .. } => {}
         }
     }
 
@@ -1129,13 +1045,6 @@ impl App {
                 self.on_shelf(&n);
                 self.route_to_panels(&AppEvent::Shelf(n));
             }
-            AppEvent::Screenshot { whole } => {
-                self.collapse();
-                self.shot_whole = whole;
-                unsafe {
-                    SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
-                }
-            }
             AppEvent::Preview(n) => {
                 if let Some(p) = &mut self.preview {
                     p.on_news(n, &self.dev, self.cfg.current.active_theme());
@@ -1365,7 +1274,7 @@ impl App {
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
             return;
         }
-        if self.dragging.is_some() || self.pressed_in || self.pill_drag.is_some() || self.picker.is_some() {
+        if self.dragging.is_some() || self.pressed_in || self.pill_drag.is_some() {
             return;
         }
         let pill_hidden = self.pill_hidden();
@@ -1571,26 +1480,9 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
-            WM_APP_PICKER => {
-                if let Some(s) = picker::Signal::from_id(wparam.0) {
-                    self.on_picker(s, lparam);
-                }
-                Some(LRESULT(0))
-            }
             WM_CLOSE => {
                 // Alt+F4 while typing in the island.
                 self.collapse();
-                Some(LRESULT(0))
-            }
-            WM_TIMER if wparam.0 == TIMER_KEYS => {
-                self.update_hotkeys();
-                Some(LRESULT(0))
-            }
-            WM_TIMER if wparam.0 == TIMER_SHOT => {
-                unsafe {
-                    let _ = KillTimer(Some(self.hwnd()), TIMER_SHOT);
-                }
-                self.take_shot(self.shot_whole);
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
@@ -1600,10 +1492,8 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_HOTKEY => {
-                match Job::from_id(wparam.0) {
-                    Some(Job::Screenshot) => self.take_shot(false),
-                    Some(Job::ToggleIsland) => self.toggle_island(),
-                    _ => {}
+                if Job::from_id(wparam.0) == Some(Job::ToggleIsland) {
+                    self.toggle_island();
                 }
                 Some(LRESULT(0))
             }
@@ -1767,7 +1657,6 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
-                self.picker = None;
                 self.refresh_monitor();
                 self.on_foreground();
                 Some(LRESULT(0))

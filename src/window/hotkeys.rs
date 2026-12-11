@@ -1,24 +1,23 @@
-//! Keys that work in every app: the screenshot key in the settings,
-//! registered with Windows for the island's window.
+//! The key that works in every app: Ctrl+Alt+S, registered with Windows for
+//! the island's window.
 
 use std::fmt;
 
 use serde::{Deserialize, Deserializer};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey, VK_F1, VK_INSERT, VK_OEM_3, VK_SNAPSHOT,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey, VK_F1, VK_INSERT, VK_OEM_3,
     VK_SPACE,
 };
 
 /// What a key does; its number with Windows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Job {
-    Screenshot = 1,
     /// ピルの表示に関係なく、ポケットを開閉する。
-    ToggleIsland = 2,
+    ToggleIsland = 1,
 }
 
-pub const JOBS: [Job; 2] = [Job::Screenshot, Job::ToggleIsland];
+pub const JOBS: [Job; 1] = [Job::ToggleIsland];
 
 impl Job {
     pub fn from_id(id: usize) -> Option<Job> {
@@ -35,7 +34,6 @@ const MODS: [(&str, HOT_KEY_MODIFIERS); 4] = [("ctrl", MOD_CONTROL), ("alt", MOD
 fn key_code(name: &str) -> Option<u16> {
     match name {
         "space" => return Some(VK_SPACE.0),
-        "printscreen" => return Some(VK_SNAPSHOT.0),
         "insert" => return Some(VK_INSERT.0),
         "`" => return Some(VK_OEM_3.0),
         _ => {}
@@ -50,7 +48,6 @@ fn key_code(name: &str) -> Option<u16> {
 fn key_name(vk: u16) -> String {
     match vk {
         k if k == VK_SPACE.0 => "Space".into(),
-        k if k == VK_SNAPSHOT.0 => "Print Screen".into(),
         k if k == VK_INSERT.0 => "Insert".into(),
         k if k == VK_OEM_3.0 => "`".into(),
         k if (VK_F1.0..VK_F1.0 + 24).contains(&k) => format!("F{}", k - VK_F1.0 + 1),
@@ -73,11 +70,6 @@ impl Hotkey {
             mods |= MODS.iter().find(|(n, _)| *n == p)?.1.0;
         }
         (mods & !MOD_SHIFT.0 != 0).then_some(Hotkey(Some((mods, vk))))
-    }
-
-    /// As written in the settings file.
-    pub fn is(&self, s: &str) -> bool {
-        Hotkey::parse(s) == Some(*self)
     }
 }
 
@@ -128,45 +120,15 @@ impl Hotkeys {
     }
 }
 
-/// Keys another program had, and how often they were asked for.
-#[derive(Default)]
-pub struct Refused(Vec<(Hotkey, u32)>);
-
-impl Refused {
-    /// The keys refused this time. Gives those to tell the user about: the
-    /// second time only, as a copy of ours may just be closing.
-    pub fn note(&mut self, now: &[Hotkey]) -> Vec<Hotkey> {
-        let times = |k: &Hotkey| self.0.iter().find(|(o, _)| o == k).map_or(1, |(_, n)| n + 1);
-        self.0 = now.iter().map(|k| (*k, times(k))).collect();
-        self.0.iter().filter(|(_, n)| *n == 2).map(|(k, _)| *k).collect()
-    }
-
-    /// When to ask again (ms).
-    pub fn wait(&self) -> Option<u32> {
-        let least = self.0.iter().map(|(_, n)| *n).min()?;
-        Some(if least == 1 { 3_000 } else { 30_000 })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_key_is_asked_for_again_and_told_once() {
-        let key = Hotkey::parse("alt+space").unwrap();
-        let mut r = Refused::default();
-        assert!(r.note(&[key]).is_empty() && r.wait() == Some(3_000));
-        assert_eq!(r.note(&[key]), [key]);
-        assert!(r.note(&[key]).is_empty() && r.wait() == Some(30_000));
-        assert!(r.note(&[]).is_empty() && r.wait().is_none());
-    }
-
-    #[test]
     fn keys_are_read_as_people_write_them() {
         assert_eq!(Hotkey::parse("alt+space").unwrap().to_string(), "Alt+Space");
         assert_eq!(Hotkey::parse(" Ctrl + Shift + x ").unwrap().to_string(), "Ctrl+Shift+X");
-        assert_eq!(Hotkey::parse("ctrl+printscreen").unwrap().to_string(), "Ctrl+Print Screen");
+        assert_eq!(Hotkey::parse("ctrl+alt+s").unwrap().to_string(), "Ctrl+Alt+S");
         assert_eq!(Hotkey::parse("win+f12").unwrap().to_string(), "Win+F12");
         assert_eq!(Hotkey::parse("off").unwrap(), Hotkey::default());
     }

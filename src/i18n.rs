@@ -261,19 +261,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::BRIGHTNESS => ("明るさ", "Brightness", "밝기"),
         key::BLUETOOTH_DEVICES => ("Bluetooth デバイス", "Bluetooth devices", "Bluetooth 기기"),
 
-        key::SCREENSHOT_KEY => ("スクリーンショットキー", "Screenshot key", "스크린샷 키"),
-        key::DESC_SCREENSHOT_KEY => (
-            "どのアプリからでも範囲またはウィンドウを選べます",
-            "Pick an area or a window, from any app",
-            "어떤 앱에서든 영역이나 창을 선택합니다",
-        ),
-        key::OPT_OFF => ("オフ", "Off", "끄기"),
-        key::COPY_SCREENSHOTS => ("スクリーンショットをコピー", "Copy screenshots", "스크린샷 복사"),
-        key::DESC_COPY_SCREENSHOTS => (
-            "貼り付け可能にし、各画像をデータフォルダーにも保存します",
-            "Ready to paste; each one is kept in the data folder too",
-            "붙여넣을 수 있으며 각 이미지를 데이터 폴더에도 보관합니다",
-        ),
         key::PREVIEW_FILES => ("Space でファイルをプレビュー", "Preview files with Space", "스페이스바로 파일 미리 보기"),
         key::DESC_PREVIEW_FILES => (
             "Explorer とデスクトップで使えます。矢印キーで移動、Space または Esc で閉じます",
@@ -536,11 +523,6 @@ pub mod key {
     pub const BRIGHTNESS: &str = "settings.brightness";
     pub const BLUETOOTH_DEVICES: &str = "settings.bluetooth_devices";
 
-    pub const SCREENSHOT_KEY: &str = "settings.screenshot_key";
-    pub const DESC_SCREENSHOT_KEY: &str = "settings.screenshot_key.desc";
-    pub const OPT_OFF: &str = "settings.off";
-    pub const COPY_SCREENSHOTS: &str = "settings.copy_screenshots";
-    pub const DESC_COPY_SCREENSHOTS: &str = "settings.copy_screenshots.desc";
     pub const PREVIEW_FILES: &str = "settings.preview_files";
     pub const DESC_PREVIEW_FILES: &str = "settings.preview_files.desc";
     pub const TEMPERATURE: &str = "settings.temperature";
