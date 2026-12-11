@@ -1,7 +1,7 @@
 //! Memo tab: the vault's groups and memos on the left, the open memo's
 //! Markdown editor (or preview) on the right.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -11,7 +11,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
 use super::markdown::{self, Block};
 use super::settings::MemoSettings;
+use super::share::{self, FileStamp, MemoLock};
 use super::vault::{self, MemoNode, SearchHit};
+use super::watch::Watcher;
+use super::workfolder::{self, WorkFolder};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
@@ -68,6 +71,17 @@ pub enum NoteAction {
     SaveNow,
     /// Choose the personal vault or the team's shared Work folder.
     SetTeamScope(bool),
+    /// Choose one of the Work folders.
+    SelectWorkFolder(usize),
+    /// Reorder the Work folder tabs.
+    MoveWorkFolder { from: usize, delta: i32 },
+    /// Pick a Work folder that did not fit on the tab bar.
+    WorkFolderMenu,
+    /// Show a memo or folder in Explorer.
+    OpenExplorer(String),
+    /// Make a Todo / Calendar event from a memo.
+    SendToTodo(String),
+    SendToCalendar(String),
     /// A modal prompt is open; clicks outside its controls stop here.
     Block,
 }
@@ -90,6 +104,16 @@ struct Prompt {
     field_rect: RectF,
     ok_rect: RectF,
     cancel_rect: RectF,
+}
+
+#[derive(Clone, Debug)]
+struct TreeDrag {
+    path: String,
+    is_folder: bool,
+    start: (f32, f32),
+    dragging: bool,
+    /// The group a drop would move into; empty is the vault root.
+    over: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -130,7 +154,23 @@ pub struct NotesPanel {
     vault_root: PathBuf,
     team_enabled: bool,
     team_vault_root: Option<PathBuf>,
-    team_scope: bool,
+    work_folders: Vec<WorkFolder>,
+    work_index: usize,
+    work_read_only: bool,
+    work_status: String,
+    lock: Option<MemoLock>,
+    lock_blocked: bool,
+    lock_message: String,
+    loaded_stamp: Option<FileStamp>,
+    status_note: Option<String>,
+    last_shared_refresh: Instant,
+    last_edit_input: Option<Instant>,
+    watcher: Option<Watcher>,
+    tx: Option<crate::events::EventSender>,
+    work_selections: HashMap<PathBuf, String>,
+    scope_rect: RectF,
+    scope_rects: Vec<(usize, RectF)>,
+    tree_drag: Option<TreeDrag>,
     open: bool,
     nodes: Vec<MemoNode>,
     expanded: HashSet<String>,
@@ -177,7 +217,23 @@ impl Default for NotesPanel {
             vault_root: PathBuf::new(),
             team_enabled: false,
             team_vault_root: None,
-            team_scope: false,
+            work_folders: Vec::new(),
+            work_index: 0,
+            work_read_only: false,
+            work_status: String::new(),
+            lock: None,
+            lock_blocked: false,
+            lock_message: String::new(),
+            loaded_stamp: None,
+            status_note: None,
+            last_shared_refresh: Instant::now(),
+            last_edit_input: None,
+            watcher: None,
+            tx: None,
+            work_selections: HashMap::new(),
+            scope_rect: RectF::default(),
+            scope_rects: Vec::new(),
+            tree_drag: None,
             open: false,
             nodes: Vec::new(),
             expanded: HashSet::new(),
@@ -235,20 +291,76 @@ impl NotesPanel {
             return;
         }
         self.settings = MemoSettings::load_default();
-        self.vault_root = self.settings.vault_path();
-        if let Err(e) = vault::ensure_vault(&self.vault_root) {
-            log::debug(&format!("making the memo vault failed: {e}"));
+        let data = crate::config::data_dir();
+        if let Err(e) = super::migration::migrate(&mut self.settings, &data, &MemoSettings::file_path()) {
+            log::debug(&format!("migrating the first generation's memos failed: {e}"));
         }
-        self.reload_tree();
-        let wanted = self.canonical_memo_path(&self.settings.selected_memo_relative_path);
-        if let Some(wanted) = wanted {
-            self.settings.set_selected_memo_relative_path(&wanted);
-            self.load_selected(wanted);
-        } else if let Some(first) = self.first_memo() {
-            self.settings.set_selected_memo_relative_path(&first);
-            self.load_selected(first);
-        }
+        self.work_folders = workfolder::build(&self.settings, &data, None);
+        self.work_index = self.initial_work_index();
+        self.use_scope_root();
         self.loaded = true;
+    }
+
+    fn initial_work_index(&self) -> usize {
+        let stored = &self.settings.selected_work_folder_path;
+        if stored.trim().is_empty() {
+            return 0;
+        }
+        let wanted = workfolder::resolve_path_from(&crate::config::data_dir(), stored);
+        self.work_folders
+            .iter()
+            .position(|folder| workfolder::same_work_path(&folder.path, &wanted))
+            .unwrap_or(0)
+    }
+
+    fn current_folder(&self) -> Option<&WorkFolder> {
+        self.work_folders.get(self.work_index)
+    }
+
+    fn is_team(&self) -> bool {
+        self.current_folder().is_some_and(WorkFolder::is_team)
+    }
+
+    fn is_shared(&self) -> bool {
+        self.current_folder().is_some_and(WorkFolder::is_shared)
+    }
+
+    fn is_primary_work_folder(&self) -> bool {
+        self.current_folder().is_some_and(|folder| folder.primary)
+    }
+
+    fn can_write_folder(&self) -> bool {
+        !self.work_read_only && self.current_folder().is_some_and(|folder| folder.connected)
+    }
+
+    fn can_edit_memo(&self) -> bool {
+        self.can_write_folder() && !self.lock_blocked
+    }
+
+    fn rebuild_work_folders(&mut self) {
+        let current = self.current_folder().map(|folder| folder.path.clone());
+        let team = if self.team_enabled {
+            self.team_vault_root
+                .clone()
+                .map(|path| (path, String::new()))
+        } else {
+            None
+        };
+        self.work_folders =
+            workfolder::build(&self.settings, &crate::config::data_dir(), team);
+        let wanted = current.or_else(|| {
+            let stored = &self.settings.selected_work_folder_path;
+            (!stored.trim().is_empty()).then(|| {
+                workfolder::resolve_path_from(&crate::config::data_dir(), stored)
+            })
+        });
+        self.work_index = wanted
+            .and_then(|wanted| {
+                self.work_folders
+                    .iter()
+                    .position(|folder| workfolder::same_work_path(&folder.path, &wanted))
+            })
+            .unwrap_or(0);
     }
 
     /// Resolves the team work folder only while team mode is enabled.
@@ -262,27 +374,43 @@ impl NotesPanel {
         let changed = self.team_enabled != enabled || self.team_vault_root != root;
         self.team_enabled = enabled;
         self.team_vault_root = root;
-        if !self.team_enabled || self.team_vault_root.is_none() {
-            self.team_scope = false;
+        if !self.loaded {
+            return changed;
         }
-        if self.loaded && self.open {
+        // Save while the old Work folder is still selected.
+        self.flush_save();
+        if self.dirty {
+            return changed;
+        }
+        let old_path = self.current_folder().map(|folder| folder.path.clone());
+        let old_index = self.work_index;
+        self.rebuild_work_folders();
+        let new_path = self.current_folder().map(|folder| folder.path.clone());
+        if new_path != old_path || self.work_index != old_index {
             self.use_scope_root();
         }
+        self.sync_watcher();
         changed
     }
 
     fn use_scope_root(&mut self) {
-        let personal = self.settings.vault_path();
-        let wanted = if self.team_scope {
-            self.team_vault_root.clone().unwrap_or_else(|| personal.clone())
-        } else {
-            personal
-        };
-        if self.vault_root == wanted {
+        if self.dirty {
             return;
         }
-        self.flush_save();
-        self.vault_root = wanted;
+        self.release_lock();
+        if !self.vault_root.as_os_str().is_empty()
+            && let Some(selected) = self.selected.clone()
+        {
+            self.work_selections
+                .insert(self.vault_root.clone(), selected);
+        }
+        let Some(folder) = self.current_folder().cloned() else {
+            return;
+        };
+        self.vault_root = folder.path.clone();
+        self.work_read_only = false;
+        self.work_status.clear();
+        self.prepare_work_folder();
         self.expanded.clear();
         self.expanded_started = false;
         self.selected = None;
@@ -291,20 +419,94 @@ impl NotesPanel {
         self.saved_text.clear();
         self.dirty = false;
         self.save_failed = false;
+        self.lock_blocked = false;
+        self.lock_message.clear();
+        self.loaded_stamp = None;
+        self.status_note = None;
         self.search.text.clear();
         self.search_hits.clear();
         self.searching = false;
         self.search_dirty = false;
         self.search_due = None;
         self.reload_tree();
-        if let Some(first) = self.first_memo() {
-            self.load_selected(first);
+        let remembered = self
+            .work_selections
+            .get(&self.vault_root)
+            .cloned()
+            .or_else(|| {
+                (folder.primary && !self.settings.selected_memo_relative_path.is_empty())
+                    .then(|| self.settings.selected_memo_relative_path.clone())
+            });
+        let wanted = remembered
+            .and_then(|path| self.canonical_memo_path(&path))
+            .or_else(|| self.first_memo());
+        if let Some(wanted) = wanted {
+            self.load_selected(wanted);
         }
         self.preview_dirty = true;
+        self.last_shared_refresh = Instant::now();
+        self.sync_watcher();
+    }
+
+    fn prepare_work_folder(&mut self) {
+        self.work_read_only = false;
+        self.work_status.clear();
+        let Some(folder) = self.current_folder().cloned() else {
+            self.work_read_only = true;
+            return;
+        };
+        if folder.is_shared() {
+            if !folder.path.is_dir() {
+                self.work_read_only = true;
+                self.work_status = i18n::text(key::MEMO_DISCONNECTED).to_string();
+                return;
+            }
+            if let Err(e) = share::ensure_shared_dirs(&folder.path) {
+                log::debug(&format!("shared memo folder is read-only: {e}"));
+                self.work_read_only = true;
+                self.work_status = i18n::text(key::MEMO_READ_ONLY).to_string();
+            }
+        } else if let Err(e) = vault::ensure_vault(&folder.path) {
+            log::debug(&format!("making the memo vault failed: {e}"));
+            self.work_read_only = true;
+            self.work_status = i18n::text(key::MEMO_READ_ONLY).to_string();
+        }
+        if let Some(folder) = self.work_folders.get_mut(self.work_index) {
+            folder.connected = folder.path.is_dir();
+        }
+    }
+
+    fn sync_watcher(&mut self) {
+        if !self.open || self.is_shared() {
+            self.watcher = None;
+            return;
+        }
+        if self
+            .watcher
+            .as_ref()
+            .is_some_and(|watcher| watcher.root() == self.vault_root)
+        {
+            return;
+        }
+        self.watcher = self
+            .tx
+            .clone()
+            .and_then(|tx| Watcher::start(self.vault_root.clone(), tx));
+    }
+
+    fn release_lock(&mut self) {
+        if let Some(lock) = self.lock.take() {
+            lock.release();
+        }
     }
 
     fn reload_tree(&mut self) {
-        match vault::scan_vault(&self.vault_root) {
+        let scanned = if self.is_shared() {
+            vault::scan_existing(&self.vault_root)
+        } else {
+            vault::scan_vault(&self.vault_root)
+        };
+        match scanned {
             Ok(nodes) => self.nodes = nodes,
             Err(e) => {
                 log::debug(&format!("reading the memo vault failed: {e}"));
@@ -326,12 +528,20 @@ impl NotesPanel {
                 self.selected = Some(found.clone());
                 self.expand_ancestors(&found);
             } else {
+                // Keep an unsaved editor when a scan fails or a share is
+                // briefly unreachable; the next refresh can recover it.
+                if self.dirty {
+                    return;
+                }
                 self.selected = None;
                 self.current_group = None;
                 self.text.set("");
                 self.saved_text.clear();
                 self.dirty = false;
-                if !self.team_scope {
+                self.loaded_stamp = None;
+                self.release_lock();
+                self.lock_blocked = false;
+                if self.is_primary_work_folder() {
                     self.settings.set_selected_memo_relative_path("");
                 }
             }
@@ -345,7 +555,18 @@ impl NotesPanel {
     }
 
     fn load_selected(&mut self, path: String) {
+        self.load_selected_with_lock(path, true);
+    }
+
+    fn load_selected_with_lock(&mut self, path: String, manage_lock: bool) {
+        if manage_lock {
+            self.release_lock();
+            self.lock_blocked = false;
+            self.lock_message.clear();
+        }
         self.selected = Some(path.clone());
+        self.work_selections
+            .insert(self.vault_root.clone(), path.clone());
         self.current_group = parent_of(&path);
         let body = vault::read_memo(&self.vault_root, &path).unwrap_or_default();
         self.saved_text = body.clone();
@@ -354,15 +575,72 @@ impl NotesPanel {
         self.edited_at = None;
         self.save_failed = false;
         self.saved_at = None;
+        self.status_note = None;
+        self.loaded_stamp = share::file_stamp(
+            &vault::resolve_path(&self.vault_root, &path).unwrap_or_default(),
+        );
         self.preview_dirty = true;
         self.preview_scroll = 0.0;
         self.expand_ancestors(&path);
+        if manage_lock && self.is_shared() {
+            self.acquire_lock();
+        }
+    }
+
+    fn acquire_lock(&mut self) {
+        if !self.is_shared() {
+            return;
+        }
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if self.work_read_only {
+            self.lock_blocked = true;
+            self.lock_message = i18n::text(key::MEMO_READ_ONLY).to_string();
+            return;
+        }
+        match MemoLock::acquire(&self.vault_root, &path) {
+            Ok(lock) => {
+                self.lock = Some(lock);
+                self.lock_blocked = false;
+                self.lock_message.clear();
+            }
+            Err(owner) => {
+                let name = share::owner_name(&owner);
+                self.lock_blocked = true;
+                self.lock_message = if name.is_empty() {
+                    i18n::text(key::MEMO_LOCKED).to_string()
+                } else {
+                    format!("{}: {name}", i18n::text(key::MEMO_LOCKED))
+                };
+                self.text.keys.release();
+            }
+        }
+    }
+
+    fn ensure_lock(&mut self) -> bool {
+        if !self.is_shared() {
+            return true;
+        }
+        if self
+            .lock
+            .as_ref()
+            .is_some_and(|lock| lock.path().is_file())
+        {
+            return true;
+        }
+        self.lock = None;
+        self.acquire_lock();
+        self.lock.is_some()
     }
 
     fn open_memo(&mut self, path: String, focus: bool, ctx: &mut Ctx) {
         self.flush_save();
+        if self.dirty {
+            return;
+        }
         self.load_selected(path.clone());
-        if !self.team_scope {
+        if self.is_primary_work_folder() {
             self.settings.set_selected_memo_relative_path(&path);
             self.save_settings();
         }
@@ -456,6 +734,51 @@ impl NotesPanel {
         out
     }
 
+    fn drop_target_at(&self, x: f32, y: f32) -> Option<String> {
+        if !self.tree_rect.contains(x, y) {
+            return None;
+        }
+        let Some((_, row)) = self
+            .drawn_rows
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+        else {
+            return Some(String::new());
+        };
+        match row {
+            Row::Group { path, .. } => Some(path.clone()),
+            Row::Memo { path, .. } => Some(parent_of(path).unwrap_or_default()),
+            Row::Search { .. } => None,
+            Row::Message(_) => Some(String::new()),
+        }
+    }
+
+    fn can_drop(&self, source: &str, is_folder: bool, target: &str) -> bool {
+        if !self.can_write_folder() || !self.search.text.trim().is_empty() {
+            return false;
+        }
+        let parent = parent_of(source).unwrap_or_default();
+        if parent == target {
+            return false;
+        }
+        if is_folder
+            && (target == source
+                || target
+                    .strip_prefix(source)
+                    .is_some_and(|rest| rest.starts_with('/')))
+        {
+            return false;
+        }
+        true
+    }
+
+    fn drag_target_at(&self, x: f32, y: f32) -> Option<String> {
+        let drag = self.tree_drag.as_ref()?;
+        let target = self.drop_target_at(x, y)?;
+        self.can_drop(&drag.path, drag.is_folder, &target)
+            .then_some(target)
+    }
+
     fn flush_save(&mut self) {
         if !self.dirty {
             return;
@@ -464,10 +787,27 @@ impl NotesPanel {
             self.dirty = false;
             return;
         };
+        if !self.can_write_folder() {
+            self.save_failed = true;
+            self.status_note = Some(
+                if self.work_status.is_empty() {
+                    i18n::text(key::MEMO_READ_ONLY).to_string()
+                } else {
+                    self.work_status.clone()
+                },
+            );
+            self.edited_at = None;
+            return;
+        }
+        if self.is_shared() {
+            self.flush_shared_save(&path);
+            return;
+        }
         let exists = vault::resolve_path(&self.vault_root, &path).is_ok_and(|path| path.is_file());
         if !exists {
             self.dirty = false;
             self.save_failed = true;
+            self.status_note = Some(i18n::text(key::MEMO_TARGET_MISSING).to_string());
             return;
         }
         match vault::write_memo(&self.vault_root, &path, self.text.text()) {
@@ -475,10 +815,78 @@ impl NotesPanel {
                 self.saved_text = self.text.text().to_string();
                 self.dirty = false;
                 self.save_failed = false;
+                self.status_note = None;
                 self.saved_at = Some(Instant::now());
+                self.loaded_stamp = share::file_stamp(
+                    &vault::resolve_path(&self.vault_root, &path).unwrap_or_default(),
+                );
             }
             Err(e) => {
                 log::debug(&format!("saving memo {path} failed: {e}"));
+                self.save_failed = true;
+                self.edited_at = Some(Instant::now());
+            }
+        }
+    }
+
+    fn flush_shared_save(&mut self, path: &str) {
+        if !self.ensure_lock() {
+            self.save_failed = true;
+            self.status_note = Some(if self.lock_message.is_empty() {
+                i18n::text(key::MEMO_LOCKED).to_string()
+            } else {
+                self.lock_message.clone()
+            });
+            // The other editor may close it; try again with the next save.
+            self.edited_at = Some(Instant::now());
+            return;
+        }
+        let text = self.text.text().to_string();
+        let machine = share::machine_name();
+        match share::save_shared(
+            &self.vault_root,
+            path,
+            &text,
+            self.loaded_stamp.as_ref(),
+            &machine,
+            chrono::Local::now(),
+        ) {
+            Ok(share::SharedSave::Saved) => {
+                self.saved_text = text;
+                self.dirty = false;
+                self.save_failed = false;
+                self.status_note = None;
+                self.saved_at = Some(Instant::now());
+                self.loaded_stamp = share::file_stamp(
+                    &vault::resolve_path(&self.vault_root, path).unwrap_or_default(),
+                );
+                if let Some(lock) = &mut self.lock {
+                    lock.refresh();
+                }
+            }
+            Ok(share::SharedSave::Conflict(conflict)) => {
+                let name = conflict
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let relative = vault::relative_path(&self.vault_root, &conflict)
+                    .unwrap_or_else(|_| name.clone());
+                self.reload_tree();
+                self.load_selected(relative);
+                self.dirty = false;
+                self.save_failed = false;
+                self.status_note = Some(format!(
+                    "{}: {name}",
+                    i18n::text(key::MEMO_CONFLICT_SAVED)
+                ));
+            }
+            Ok(share::SharedSave::Missing) => {
+                self.save_failed = true;
+                self.status_note = Some(i18n::text(key::MEMO_TARGET_MISSING).to_string());
+                self.edited_at = None;
+            }
+            Err(e) => {
+                log::debug(&format!("saving shared memo {path} failed: {e}"));
                 self.save_failed = true;
                 self.edited_at = Some(Instant::now());
             }
@@ -501,7 +909,9 @@ impl NotesPanel {
         if self.text.text() != self.saved_text {
             self.dirty = true;
             self.edited_at = Some(Instant::now());
+            self.last_edit_input = Some(Instant::now());
             self.save_failed = false;
+            self.status_note = None;
             self.preview_dirty = true;
         } else {
             self.dirty = false;
@@ -521,6 +931,10 @@ impl NotesPanel {
     }
 
     fn focus_editor(&mut self, hwnd: HWND) {
+        if !self.can_edit_memo() {
+            self.text.keys.release();
+            return;
+        }
         if self.text.keys.has_keyboard() {
             return;
         }
@@ -545,6 +959,10 @@ impl NotesPanel {
     }
 
     fn open_prompt(&mut self, kind: PromptKind, hwnd: HWND) {
+        if !self.can_write_folder() {
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            return;
+        }
         self.search.release();
         self.text.keys.release();
         let mut field = Field::default();
@@ -572,6 +990,14 @@ impl NotesPanel {
     }
 
     fn commit_prompt(&mut self, hwnd: HWND) {
+        if !self.can_write_folder() {
+            if let Some(prompt) = &mut self.prompt {
+                prompt.field.release();
+            }
+            self.prompt = None;
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            return;
+        }
         let Some(mut prompt) = self.prompt.take() else {
             return;
         };
@@ -596,6 +1022,7 @@ impl NotesPanel {
         };
         match result {
             Ok((new_path, is_folder)) => {
+                let old_selected = self.selected.clone();
                 if let PromptKind::Rename { path, .. } = &prompt.kind {
                     self.remap_after_rename(path, &new_path);
                 }
@@ -603,14 +1030,19 @@ impl NotesPanel {
                 if is_folder {
                     self.expanded.insert(new_path.clone());
                     self.current_group = Some(new_path);
+                    if self.selected != old_selected {
+                        if let Some(selected) = self.selected.clone() {
+                            self.load_selected(selected);
+                        }
+                    }
                 } else {
                     self.load_selected(new_path.clone());
-                    if !self.team_scope {
+                    if self.is_primary_work_folder() {
                         self.settings.set_selected_memo_relative_path(&new_path);
                     }
                     self.focus_editor(hwnd);
                 }
-                if !self.team_scope {
+                if self.is_primary_work_folder() {
                     self.save_settings();
                 }
             }
@@ -631,7 +1063,7 @@ impl NotesPanel {
             let moved = replace_prefix(&selected, old, new);
             if moved != selected {
                 self.selected = Some(moved.clone());
-                if !self.team_scope {
+                if self.is_primary_work_folder() {
                     self.settings.set_selected_memo_relative_path(&moved);
                 }
             }
@@ -642,9 +1074,21 @@ impl NotesPanel {
     }
 
     fn delete_path(&mut self, path: &str) {
+        if !self.can_write_folder() {
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            return;
+        }
         self.flush_save();
+        if self.dirty {
+            return;
+        }
         let is_folder = Self::find_node(&self.nodes, path).is_some_and(|n| n.is_folder);
-        if let Err(e) = vault::move_to_trash(&self.vault_root, path) {
+        let result = if self.is_shared() {
+            share::move_to_trash(&self.vault_root, path)
+        } else {
+            vault::move_to_trash(&self.vault_root, path)
+        };
+        if let Err(e) = result {
             log::debug(&format!("moving memo to trash failed: {e}"));
             self.save_failed = true;
             return;
@@ -662,25 +1106,34 @@ impl NotesPanel {
             self.text.set("");
             self.saved_text.clear();
             self.dirty = false;
-            if !self.team_scope {
+            self.loaded_stamp = None;
+            self.release_lock();
+            self.lock_blocked = false;
+            self.lock_message.clear();
+            if self.is_primary_work_folder() {
                 self.settings.set_selected_memo_relative_path("");
             }
         }
         self.reload_tree();
-        if !self.team_scope {
+        if self.is_primary_work_folder() {
             self.save_settings();
         }
     }
 
     fn duplicate(&mut self, path: &str) {
-        if self.selected.as_deref() == Some(path) {
-            self.flush_save();
+        if !self.can_write_folder() {
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            return;
+        }
+        self.flush_save();
+        if self.dirty {
+            return;
         }
         match vault::duplicate_memo(&self.vault_root, path) {
             Ok(new_path) => {
                 self.reload_tree();
                 self.load_selected(new_path.clone());
-                if !self.team_scope {
+                if self.is_primary_work_folder() {
                     self.settings.set_selected_memo_relative_path(&new_path);
                     self.save_settings();
                 }
@@ -693,20 +1146,26 @@ impl NotesPanel {
     }
 
     fn move_to_group(&mut self, path: &str, target_group: &str) {
-        if self.selected.as_deref() == Some(path) {
-            self.flush_save();
+        if !self.can_write_folder() {
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            return;
+        }
+        self.flush_save();
+        if self.dirty {
+            return;
         }
         match vault::move_to_group(&self.vault_root, path, target_group) {
             Ok(new_path) => {
-                if self.selected.as_deref() == Some(path) {
-                    self.load_selected(new_path.clone());
-                    if !self.team_scope {
-                        self.settings.set_selected_memo_relative_path(&new_path);
-                    }
-                }
+                let old_selected = self.selected.clone();
+                self.remap_after_rename(path, &new_path);
                 self.expand_ancestors(&new_path);
                 self.reload_tree();
-                if !self.team_scope {
+                if self.selected != old_selected {
+                    if let Some(selected) = self.selected.clone() {
+                        self.load_selected(selected);
+                    }
+                }
+                if self.is_primary_work_folder() {
                     self.save_settings();
                 }
             }
@@ -715,6 +1174,170 @@ impl NotesPanel {
                 self.save_failed = true;
             }
         }
+    }
+
+    fn select_work_folder(&mut self, index: usize) {
+        if index >= self.work_folders.len() || index == self.work_index {
+            return;
+        }
+        self.flush_save();
+        if self.dirty {
+            return;
+        }
+        self.work_index = index;
+        let selected = self
+            .current_folder()
+            .map(|folder| folder.path.to_string_lossy().to_string());
+        if let Some(path) = selected {
+            self.settings.set_selected_work_folder_path(&path);
+            self.save_settings();
+        }
+        self.use_scope_root();
+    }
+
+    fn move_work_folder(&mut self, from: usize, delta: i32) {
+        if from >= self.work_folders.len() {
+            return;
+        }
+        let to = from as i32 + delta;
+        if to < 0 || to as usize >= self.work_folders.len() {
+            return;
+        }
+        let to = to as usize;
+        self.work_folders.swap(from, to);
+        if self.work_index == from {
+            self.work_index = to;
+        } else if self.work_index == to {
+            self.work_index = from;
+        }
+        self.settings
+            .set_work_folder_order_paths(workfolder::order_paths(&self.work_folders));
+        self.save_settings();
+    }
+
+    fn open_in_explorer(&mut self, relative: &str) {
+        let Ok(path) = vault::resolve_path(&self.vault_root, relative) else {
+            return;
+        };
+        if !path.exists() {
+            self.status_note = Some(i18n::text(key::MEMO_TARGET_MISSING).to_string());
+            return;
+        }
+        let mut command = std::process::Command::new("explorer.exe");
+        if path.is_dir() {
+            command.arg(&path);
+        } else {
+            command.arg("/select,").arg(&path);
+        }
+        if let Err(e) = command.spawn() {
+            log::debug(&format!("opening Explorer for the memo failed: {e}"));
+        }
+    }
+
+    fn transfer_payload(&mut self, path: &str) -> Option<(String, String)> {
+        let node = Self::find_node(&self.nodes, path)?.clone();
+        if node.is_folder {
+            return None;
+        }
+        if self.selected.as_deref() == Some(path) {
+            self.flush_save();
+        }
+        let title = if node.title.trim().is_empty() {
+            i18n::text(key::MEMO_UNTITLED).to_string()
+        } else {
+            node.title.trim().to_string()
+        };
+        let body = if self.selected.as_deref() == Some(path) {
+            self.text.text().to_string()
+        } else {
+            vault::read_memo(&self.vault_root, path).unwrap_or_default()
+        };
+        let shown_path = if path.is_empty() {
+            self.vault_root.to_string_lossy().to_string()
+        } else {
+            path.to_string()
+        };
+        let mut memo = format!(
+            "{}: {}",
+            i18n::text(key::MEMO_TRANSFER_FROM),
+            shown_path
+        );
+        let body = body.trim();
+        if !body.is_empty() {
+            let mut limited: String = body.chars().take(500).collect();
+            if body.chars().count() > 500 {
+                limited.push_str("...");
+            }
+            memo.push_str("\n\n");
+            memo.push_str(&limited);
+        }
+        Some((title, memo))
+    }
+
+    fn send_to_todo(&mut self, path: &str, ctx: &mut Ctx) {
+        let Some((title, _)) = self.transfer_payload(path) else {
+            self.status_note = Some(i18n::text(key::MEMO_SEND_FAILED).to_string());
+            return;
+        };
+        ctx.tx.send(crate::events::AppEvent::AddTodoFromMemo { title });
+        self.status_note = Some(i18n::text(key::MEMO_SENT_TODO).to_string());
+    }
+
+    fn send_to_calendar(&mut self, path: &str, ctx: &mut Ctx) {
+        let Some((title, memo)) = self.transfer_payload(path) else {
+            self.status_note = Some(i18n::text(key::MEMO_SEND_FAILED).to_string());
+            return;
+        };
+        ctx.tx
+            .send(crate::events::AppEvent::AddCalendarFromMemo { title, memo });
+        self.status_note = Some(i18n::text(key::MEMO_SENT_CALENDAR).to_string());
+    }
+
+    fn external_refresh(&mut self) {
+        let selected = self.selected.clone();
+        self.reload_tree();
+        let Some(path) = selected else {
+            return;
+        };
+        let Some(found) = self.canonical_memo_path(&path) else {
+            return;
+        };
+        if self.dirty || self.text.keys.has_keyboard() {
+            return;
+        }
+        let stamp = share::file_stamp(
+            &vault::resolve_path(&self.vault_root, &found).unwrap_or_default(),
+        );
+        if stamp != self.loaded_stamp {
+            self.load_selected_with_lock(found, self.lock.is_none());
+        }
+    }
+
+    fn poll_shared_if_due(&mut self) {
+        if !self.is_shared()
+            || self.last_shared_refresh.elapsed() < Duration::from_secs(45)
+        {
+            return;
+        }
+        self.last_shared_refresh = Instant::now();
+        if let Some(lock) = &mut self.lock {
+            lock.refresh();
+        }
+        if self.work_read_only {
+            self.prepare_work_folder();
+        }
+        let editing = self.dirty
+            || self.text.keys.has_keyboard()
+            || self
+                .last_edit_input
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
+        if editing {
+            return;
+        }
+        if self.lock.is_none() && !self.work_read_only {
+            self.acquire_lock();
+        }
+        self.external_refresh();
     }
 
     fn choose_group_menu(&mut self, hwnd: HWND, path: &str) {
@@ -761,6 +1384,52 @@ impl NotesPanel {
                 hwnd,
             ),
             _ => {}
+        }
+    }
+
+    fn work_folder_menu(&mut self, index: usize, ctx: &mut Ctx) -> bool {
+        if index >= self.work_folders.len() {
+            return false;
+        }
+        let entries = [
+            (1, i18n::text(key::MEMO_MOVE_LEFT).to_string()),
+            (2, i18n::text(key::MEMO_MOVE_RIGHT).to_string()),
+            (3, i18n::text(key::MEMO_WORK_FOLDER_OPEN).to_string()),
+        ];
+        self.menu_open = true;
+        let chosen = show_menu(ctx.hwnd, &entries);
+        self.menu_open = false;
+        match chosen {
+            Some(1) => self.move_work_folder(index, -1),
+            Some(2) => self.move_work_folder(index, 1),
+            Some(3) => {
+                self.select_work_folder(index);
+                self.open_in_explorer("");
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn choose_work_folder_menu(&mut self, hwnd: HWND) {
+        let labels: Vec<String> = self
+            .work_folders
+            .iter()
+            .map(|folder| self.work_folder_label(folder))
+            .collect();
+        let entries: Vec<(u32, String)> = labels
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| (index as u32 + 1, label))
+            .collect();
+        self.menu_open = true;
+        let chosen = show_menu(hwnd, &entries);
+        self.menu_open = false;
+        if let Some(id) = chosen
+            && id > 0
+            && (id as usize) <= self.work_folders.len()
+        {
+            self.select_work_folder(id as usize - 1);
         }
     }
 
@@ -858,61 +1527,124 @@ impl NotesPanel {
         out
     }
 
-    fn draw_scope(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn work_folder_label(&self, folder: &WorkFolder) -> String {
+        if folder.primary {
+            i18n::text(key::PERSONAL).to_string()
+        } else if folder.is_team() {
+            i18n::text(key::TEAM_WORK_FOLDER).to_string()
+        } else if folder.is_shared() {
+            format!("{} · {}", folder.name, i18n::text(key::MEMO_SHARED))
+        } else {
+            folder.name.clone()
+        }
+    }
+
+    fn draw_scope(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
+        self.scope_rect = r;
+        self.scope_rects.clear();
         let mut x = r.x;
-        for (team, label) in [
-            (false, i18n::text(key::PERSONAL)),
-            (true, i18n::text(key::TEAM_WORK_FOLDER)),
-        ] {
-            let enabled = !team || self.team_vault_root.is_some();
-            let on = self.team_scope == team;
+        let mut overflow = false;
+        for (index, folder) in self.work_folders.iter().enumerate() {
+            let label = self.work_folder_label(folder);
+            let on = self.work_index == index;
             let style = TextStyle {
                 size: 11.0,
                 weight: if on { 600 } else { 400 },
-                color: if !enabled {
+                color: if !folder.connected {
                     faint(theme.subtext, 0x66)
                 } else if on {
                     theme.text
                 } else {
                     theme.subtext
                 },
+                ellipsis: true,
                 ..TextStyle::default()
             };
-            let w = p.text_width(label, &style) + 20.0;
+            let w = (p.text_width(&label, &style) + 20.0).min(170.0);
+            if x + w > r.x + r.w {
+                overflow = true;
+                break;
+            }
             let chip = RectF { x, y: r.y, w, h: r.h };
             p.round_rect(
                 chip,
                 chip.h / 2.0,
                 faint(theme.text, if on { 0x28 } else { 0x10 }),
             );
-            p.text(label, chip, &TextStyle { align: Align::Center, ..style });
-            if enabled {
-                hits.push(HitRegion {
-                    rect: chip,
-                    action: Action::Note(NoteAction::SetTeamScope(team)),
-                    drag: false,
-                });
-            }
+            p.text(
+                &label,
+                RectF {
+                    x: chip.x + 8.0,
+                    w: (chip.w - 16.0).max(0.0),
+                    ..chip
+                },
+                &TextStyle {
+                    align: Align::Center,
+                    ..style
+                },
+            );
+            hits.push(HitRegion {
+                rect: chip,
+                action: Action::Note(NoteAction::SelectWorkFolder(index)),
+                drag: false,
+            });
+            self.scope_rects.push((index, chip));
             x += w + 6.0;
         }
-        if self.team_scope {
-            if let Some(root) = &self.team_vault_root {
-                p.text(
-                    &root.to_string_lossy(),
-                    RectF {
-                        x: x + 4.0,
-                        w: (r.x + r.w - x - 4.0).max(0.0),
-                        ..r
+        if overflow && x + 28.0 <= r.x + r.w {
+            let more = RectF {
+                x,
+                y: r.y,
+                w: 28.0,
+                h: r.h,
+            };
+            p.round_rect(more, more.h / 2.0, faint(theme.text, 0x10));
+            p.text(
+                "…",
+                more,
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            hits.push(HitRegion {
+                rect: more,
+                action: Action::Note(NoteAction::WorkFolderMenu),
+                drag: false,
+            });
+            x += 34.0;
+        }
+        let status = if !self.work_status.is_empty() {
+            self.work_status.clone()
+        } else if self.is_shared() {
+            self.current_folder()
+                .map(|folder| folder.path.to_string_lossy().to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if !status.is_empty() && x < r.x + r.w {
+            p.text(
+                &status,
+                RectF {
+                    x: x + 4.0,
+                    w: (r.x + r.w - x - 4.0).max(0.0),
+                    ..r
+                },
+                &TextStyle {
+                    size: 10.0,
+                    color: if self.work_read_only {
+                        DANGER
+                    } else {
+                        theme.subtext
                     },
-                    &TextStyle {
-                        size: 10.0,
-                        color: theme.subtext,
-                        ellipsis: true,
-                        ..TextStyle::default()
-                    },
-                );
-            }
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
         }
     }
 
@@ -935,6 +1667,18 @@ impl NotesPanel {
                     h,
                 };
                 let visible = clip_rect(rect, r);
+                if let Some(drag) = &self.tree_drag
+                    && drag.dragging
+                    && drag.over.as_ref().is_some_and(|over| match &row {
+                        Row::Group { path, .. } => path == over,
+                        Row::Memo { path, .. } => {
+                            parent_of(path).unwrap_or_default() == *over
+                        }
+                        _ => false,
+                    })
+                {
+                    p.round_rect(rect, 8.0, faint(theme.accent, 0x26));
+                }
                 match &row {
                     Row::Group {
                         path,
@@ -1254,11 +1998,13 @@ impl NotesPanel {
                     .max(0.0);
             } else {
                 self.text.draw(p, inner, "", self.settings.font_size);
-                hits.push(HitRegion {
-                    rect: inner,
-                    action: Action::Note(NoteAction::FocusEditor),
-                    drag: false,
-                });
+                if self.can_edit_memo() {
+                    hits.push(HitRegion {
+                        rect: inner,
+                        action: Action::Note(NoteAction::FocusEditor),
+                        drag: false,
+                    });
+                }
             }
         } else {
             p.text(
@@ -1284,10 +2030,16 @@ impl NotesPanel {
             ..TextStyle::default()
         };
         if self.selected.is_some() {
-            let (status, color) = if self.save_failed {
+            let (status, color) = if let Some(note) = &self.status_note {
+                (note.as_str(), if self.save_failed { DANGER } else { theme.subtext })
+            } else if self.save_failed {
                 (i18n::text(key::MEMO_SAVE_FAILED), DANGER)
             } else if self.dirty {
                 (i18n::text(key::MEMO_UNSAVED), theme.subtext)
+            } else if !self.lock_message.is_empty() {
+                (self.lock_message.as_str(), DANGER)
+            } else if self.work_read_only {
+                (i18n::text(key::MEMO_READ_ONLY), DANGER)
             } else if self.saved_at.is_some() {
                 (i18n::text(key::MEMO_SAVED), theme.accent)
             } else {
@@ -1301,7 +2053,11 @@ impl NotesPanel {
                     w: foot.w - 112.0,
                     h: foot.h,
                 },
-                &TextStyle { color, ..small },
+                &TextStyle {
+                    color,
+                    ellipsis: true,
+                    ..small
+                },
             );
         }
         let font_small = RectF {
@@ -1564,6 +2320,7 @@ impl Panel for NotesPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.open = true;
+        self.tx = Some(ctx.tx.clone());
         self.ensure_loaded();
         self.configure_team(ctx.cfg);
         self.reload_tree();
@@ -1571,17 +2328,23 @@ impl Panel for NotesPanel {
             let current = self.selected.clone().unwrap_or_default();
             if let Some(selected) = self.canonical_memo_path(&current) {
                 self.load_selected(selected);
+            } else if let Some(first) = self.first_memo() {
+                self.load_selected(first);
             }
         }
         if self.settings.force_edit_mode_on_activate {
             self.preview = false;
         }
+        self.sync_watcher();
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
         self.flush_save();
         self.save_settings();
+        self.release_lock();
+        self.watcher = None;
+        self.tx = None;
         self.text.keys.release();
         self.search.release();
         if let Some(prompt) = &mut self.prompt {
@@ -1590,12 +2353,14 @@ impl Panel for NotesPanel {
         self.prompt = None;
         self.editor_pressed = false;
         self.menu_open = false;
+        self.tree_drag = None;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.poll_search();
         self.save_if_due();
-        let area = if self.team_enabled {
+        self.poll_shared_if_due();
+        let area = if self.work_folders.len() > 1 {
             self.draw_scope(
                 p,
                 RectF {
@@ -1610,6 +2375,8 @@ impl Panel for NotesPanel {
                 ..area
             }
         } else {
+            self.scope_rect = RectF::default();
+            self.scope_rects.clear();
             area
         };
         let tree_w = self
@@ -1795,12 +2562,23 @@ impl Panel for NotesPanel {
                 self.save_settings();
             }
             NoteAction::SetTeamScope(team) => {
-                if *team && self.team_vault_root.is_none() {
-                    return true;
+                let target = if *team {
+                    self.work_folders.iter().position(WorkFolder::is_team)
+                } else {
+                    self.work_folders.iter().position(|folder| folder.primary)
+                };
+                if let Some(index) = target {
+                    self.select_work_folder(index);
                 }
-                self.team_scope = *team;
-                self.use_scope_root();
             }
+            NoteAction::SelectWorkFolder(index) => self.select_work_folder(*index),
+            NoteAction::MoveWorkFolder { from, delta } => {
+                self.move_work_folder(*from, *delta)
+            }
+            NoteAction::WorkFolderMenu => self.choose_work_folder_menu(ctx.hwnd),
+            NoteAction::OpenExplorer(path) => self.open_in_explorer(path),
+            NoteAction::SendToTodo(path) => self.send_to_todo(path, ctx),
+            NoteAction::SendToCalendar(path) => self.send_to_calendar(path, ctx),
             NoteAction::SaveNow => self.flush_save(),
             NoteAction::Block => {}
         }
@@ -1810,15 +2588,30 @@ impl Panel for NotesPanel {
     fn on_event(&mut self, event: &crate::events::AppEvent, ctx: &mut Ctx) -> bool {
         match event {
             crate::events::AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
+            crate::events::AppEvent::MemoFilesChanged { root }
+                if self.open
+                    && !self.is_shared()
+                    && super::workfolder::same_work_path(root, &self.vault_root) =>
+            {
+                self.external_refresh();
+                true
+            }
             _ => false,
         }
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        if self.search_dirty || self.search_rx.is_some() {
-            return Some(50);
+        let mut ms = if self.search_dirty || self.search_rx.is_some() {
+            Some(50)
+        } else if self.dirty {
+            Some(100)
+        } else {
+            None
+        };
+        if self.open && self.is_shared() {
+            ms = Some(ms.map_or(5000, |ms| ms.min(5000)));
         }
-        self.dirty.then_some(100)
+        ms
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
@@ -1857,6 +2650,10 @@ impl Panel for NotesPanel {
         if !self.text.keys.active() {
             return false;
         }
+        if !self.can_edit_memo() {
+            self.text.keys.release();
+            return true;
+        }
         if c == '\u{1b}' {
             self.text.keys.release();
             return true;
@@ -1876,6 +2673,10 @@ impl Panel for NotesPanel {
         if !self.text.keys.active() {
             return false;
         }
+        if !self.can_edit_memo() {
+            self.text.keys.release();
+            return true;
+        }
         let handled = self.text.on_key(key);
         if handled {
             self.mark_edited();
@@ -1884,7 +2685,21 @@ impl Panel for NotesPanel {
     }
 
     fn on_context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if self.prompt.is_some() || !self.tree_rect.contains(x, y) {
+        if self.prompt.is_some() {
+            return false;
+        }
+        if self.scope_rect.contains(x, y) {
+            let hit = self
+                .scope_rects
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+                .map(|(index, _)| *index);
+            return match hit {
+                Some(index) => self.work_folder_menu(index, ctx),
+                None => false,
+            };
+        }
+        if !self.tree_rect.contains(x, y) {
             return false;
         }
         let row = self
@@ -1904,6 +2719,7 @@ impl Panel for NotesPanel {
                     (2, i18n::text(key::MEMO_NEW_SUBGROUP).to_string()),
                     (3, i18n::text(key::MEMO_RENAME).to_string()),
                     (4, i18n::text(key::MEMO_DELETE_GROUP).to_string()),
+                    (5, i18n::text(key::MEMO_SHOW_IN_EXPLORER).to_string()),
                 ];
                 self.menu_open = true;
                 let chosen = show_menu(ctx.hwnd, &entries);
@@ -1919,6 +2735,7 @@ impl Panel for NotesPanel {
                         ctx.hwnd,
                     ),
                     Some(4) => self.delete_path(&path),
+                    Some(5) => self.open_in_explorer(&path),
                     _ => {}
                 }
                 true
@@ -1930,6 +2747,9 @@ impl Panel for NotesPanel {
                     (3, i18n::text(key::MEMO_DUPLICATE).to_string()),
                     (4, i18n::text(key::MEMO_MOVE_TO_GROUP).to_string()),
                     (5, i18n::text(key::MEMO_DELETE_TO_TRASH).to_string()),
+                    (6, i18n::text(key::MEMO_SHOW_IN_EXPLORER).to_string()),
+                    (7, i18n::text(key::MEMO_SEND_TODO).to_string()),
+                    (8, i18n::text(key::MEMO_SEND_CALENDAR).to_string()),
                 ];
                 self.menu_open = true;
                 let chosen = show_menu(ctx.hwnd, &entries);
@@ -1946,6 +2766,9 @@ impl Panel for NotesPanel {
                     Some(3) => self.duplicate(&path),
                     Some(4) => self.choose_group_menu(ctx.hwnd, &path),
                     Some(5) => self.delete_path(&path),
+                    Some(6) => self.open_in_explorer(&path),
+                    Some(7) => self.send_to_todo(&path, ctx),
+                    Some(8) => self.send_to_calendar(&path, ctx),
                     _ => {}
                 }
                 true
@@ -1972,6 +2795,31 @@ impl Panel for NotesPanel {
         if self.clear_search_rect.contains(x, y) {
             return false;
         }
+        if self.tree_drag.is_none()
+            && self.can_write_folder()
+            && self.search.text.trim().is_empty()
+            && self.tree_rect.contains(x, y)
+            && let Some((_, row)) = self
+                .drawn_rows
+                .iter()
+                .find(|(rect, _)| rect.contains(x, y))
+        {
+            let (path, is_folder) = match row {
+                Row::Group { path, .. } => (path.clone(), true),
+                Row::Memo { path, .. } => (path.clone(), false),
+                _ => (String::new(), false),
+            };
+            if !path.is_empty() {
+                self.tree_drag = Some(TreeDrag {
+                    path,
+                    is_folder,
+                    start: (x, y),
+                    dragging: false,
+                    over: None,
+                });
+                return true;
+            }
+        }
         if self.search_rect.contains(x, y) {
             self.focus_search(ctx.hwnd);
             return true;
@@ -1988,9 +2836,50 @@ impl Panel for NotesPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if let Some(mut drag) = self.tree_drag.take() {
+            if !drag.dragging {
+                let dx = x - drag.start.0;
+                let dy = y - drag.start.1;
+                if dx * dx + dy * dy >= 25.0 {
+                    drag.dragging = true;
+                }
+            }
+            if drag.dragging {
+                drag.over = self
+                    .drop_target_at(x, y)
+                    .filter(|target| self.can_drop(&drag.path, drag.is_folder, target));
+            }
+            self.tree_drag = Some(drag);
+            return;
+        }
         if self.editor_pressed {
             self.text.drag(x, y);
         }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.tree_drag.take() else {
+            return false;
+        };
+        if drag.dragging {
+            if let Some(target) = self.drop_target_at(x, y)
+                && self.can_drop(&drag.path, drag.is_folder, &target)
+            {
+                self.move_to_group(&drag.path, &target);
+            }
+            return true;
+        }
+        if self.tree_rect.contains(x, y) {
+            if drag.is_folder {
+                if !self.expanded.remove(&drag.path) {
+                    self.expanded.insert(drag.path.clone());
+                }
+                self.current_group = Some(drag.path);
+            } else {
+                self.open_memo(drag.path, true, ctx);
+            }
+        }
+        true
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -2026,6 +2915,7 @@ impl Panel for NotesPanel {
 impl Drop for NotesPanel {
     fn drop(&mut self) {
         self.flush_save();
+        self.release_lock();
         if self.loaded {
             self.save_settings();
         }

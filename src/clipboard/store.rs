@@ -197,6 +197,19 @@ pub fn accept_text(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= MAX_TEXT_BYTES
 }
 
+/// The text a clipboard item can be pasted as. Files become one path per
+/// line; pictures have no text form.
+pub fn plain_text(item: &ClipItem) -> Option<String> {
+    match item.kind {
+        ClipKind::Text | ClipKind::Link => item
+            .text
+            .clone()
+            .filter(|text| !text.is_empty()),
+        ClipKind::Files if !item.files.is_empty() => Some(item.files.join("\r\n")),
+        ClipKind::Files | ClipKind::Image => None,
+    }
+}
+
 /// Image files to delete, oldest unpinned first, until the rest fit `cap`.
 /// Each entry is (file, bytes, pinned, copied at).
 pub fn prune_images(sizes: &[(String, u64, bool, i64)], cap: u64) -> Vec<String> {
@@ -411,6 +424,24 @@ mod tests {
         assert!(back.items.iter().find(|i| i.id == 1).is_some_and(|i| i.pinned));
         assert_eq!(back.search("", None).first().map(|i| i.id), Some(1));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn plain_text_keeps_text_and_turns_files_into_paths() {
+        assert_eq!(plain_text(&text(1, "hello")).as_deref(), Some("hello"));
+        assert_eq!(plain_text(&text(2, "  spaced  ")).as_deref(), Some("  spaced  "));
+        let files = ClipItem {
+            id: 3,
+            kind: ClipKind::Files,
+            text: None,
+            files: vec![r"C:\Work\a.txt".into(), r"D:\b.txt".into()],
+            image_file: None,
+            pinned: false,
+            at_ms: 3,
+            private: false,
+        };
+        assert_eq!(plain_text(&files).as_deref(), Some("C:\\Work\\a.txt\r\nD:\\b.txt"));
+        assert_eq!(plain_text(&image(4, "x.png")), None);
     }
 
     #[test]

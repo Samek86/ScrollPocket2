@@ -13,13 +13,17 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_RETURN, VK_UP,
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2,
+    VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 
 use super::dragout::{self, DragPayload};
 use super::imaging;
 use super::preview::{self, ImageInfo};
-use super::store::{ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, accept_text, classify_text, prune_images};
+use super::store::{
+    ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, accept_text,
+    classify_text, plain_text, prune_images,
+};
 use super::watch::{self, Captured, Payload};
 use crate::config::Rgba;
 use crate::events::AppEvent;
@@ -32,6 +36,7 @@ use crate::render::image::decode_art;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::textbox::TextBox;
 
 const HEAD_H: f32 = 26.0;
 const ROW_H: f32 = 42.0;
@@ -76,12 +81,27 @@ pub enum ClipAction {
     Tab(Option<ClipKind>),
     FocusSearch,
     Copy(u64),
+    PastePlain(u64),
+    Edit(u64),
+    EditSave,
+    EditCancel,
+    EditFocus,
     Pin(u64, bool),
     Delete(u64),
     ClearUnpinned,
     TogglePause,
     DragStart(u64),
     DismissPreview,
+    /// The edit overlay is open; clicks outside it stop here.
+    Block,
+}
+
+struct ClipEdit {
+    id: u64,
+    text: TextBox,
+    field_rect: RectF,
+    ok_rect: RectF,
+    cancel_rect: RectF,
 }
 
 /// Short "how long ago" for a row.
@@ -130,6 +150,10 @@ pub fn tick_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
+fn key_held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(i32::from(key.0)) < 0 }
+}
+
 fn faint(c: Rgba, a: u8) -> Rgba {
     Rgba(c.0, c.1, c.2, a)
 }
@@ -172,11 +196,16 @@ pub struct ClipPanel {
     preview_scroll: f32,
     preview_scroll_max: f32,
     preview_suppressed: bool,
+    edit: Option<ClipEdit>,
+    edit_pressed: bool,
 }
 
 impl ClipPanel {
     pub fn new() -> Self {
-        let max = crate::config::ClipboardCfg::default().max_items;
+        Self::with_max(crate::config::ClipboardCfg::default().max_items)
+    }
+
+    pub fn with_max(max: usize) -> Self {
         let store = ClipStore::load(&dir().join("history.json"), max);
         let next_id = store.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
         ClipPanel {
@@ -204,6 +233,8 @@ impl ClipPanel {
             preview_scroll: 0.0,
             preview_scroll_max: 0.0,
             preview_suppressed: false,
+            edit: None,
+            edit_pressed: false,
         }
     }
 
@@ -376,6 +407,90 @@ impl ClipPanel {
             self.save(false);
         }
         true
+    }
+
+    fn set_pin(&mut self, id: u64, on: bool) {
+        let dropped = self.store.pin(id, on);
+        self.delete_files(dropped);
+        self.thumbs
+            .retain(|tid, _| self.store.items.iter().any(|i| i.id == *tid));
+        self.image_info
+            .retain(|iid, _| self.store.items.iter().any(|i| i.id == *iid));
+        if on {
+            self.scroll = 0.0;
+        }
+        self.dirty = true;
+        self.save(false);
+    }
+
+    fn open_edit(&mut self, id: u64, hwnd: HWND) {
+        let Some(item) = self.store.items.iter().find(|i| i.id == id) else {
+            return;
+        };
+        if !matches!(item.kind, ClipKind::Text | ClipKind::Link) {
+            return;
+        }
+        let mut text = TextBox::default();
+        text.set(item.text.as_deref().unwrap_or(""));
+        text.keys.focus(hwnd);
+        self.search.release();
+        self.dismiss_preview();
+        self.edit = Some(ClipEdit {
+            id,
+            text,
+            field_rect: RectF::default(),
+            ok_rect: RectF::default(),
+            cancel_rect: RectF::default(),
+        });
+        self.edit_pressed = false;
+    }
+
+    fn save_edit(&mut self) {
+        let Some(mut edit) = self.edit.take() else {
+            return;
+        };
+        edit.text.keys.release();
+        let text = edit.text.text().to_string();
+        if let Some(item) = self.store.items.iter_mut().find(|i| i.id == edit.id) {
+            if matches!(item.kind, ClipKind::Text | ClipKind::Link) {
+                item.kind = classify_text(&text);
+                item.text = Some(text);
+                self.dirty = true;
+            }
+        }
+        if self.dirty {
+            let dropped = self.store.set_max(self.max_items);
+            self.delete_files(dropped);
+        }
+        self.save(true);
+    }
+
+    fn cancel_edit(&mut self) {
+        if let Some(mut edit) = self.edit.take() {
+            edit.text.keys.release();
+        }
+        self.edit_pressed = false;
+    }
+
+    fn paste_plain(&mut self, id: u64, ctx: &mut Ctx) {
+        let Some(item) = self.store.items.iter().find(|i| i.id == id).cloned() else {
+            return;
+        };
+        let Some(text) = plain_text(&item) else {
+            log::debug("clipboard item has no plain text");
+            return;
+        };
+        self.selected = Some(id);
+        self.search.release();
+        self.dismiss_preview();
+        if let Err(e) = watch::write(ctx.hwnd, Payload::Text(&text)) {
+            log::debug(&format!("plain text copy failed: {e}"));
+            return;
+        }
+        let (fg, class) = watch::foreground();
+        if watch::should_paste(true, class.as_deref(), fg == ctx.hwnd) {
+            watch::send_paste();
+        }
     }
 
     fn drag_out(&mut self, id: u64) {
@@ -630,6 +745,130 @@ impl ClipPanel {
         hits.push(HitRegion { rect, action: Action::Clip(ClipAction::DismissPreview), drag: false });
     }
 
+    fn draw_edit(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        let Some(edit) = &mut self.edit else {
+            return;
+        };
+        let theme = p.theme.clone();
+        hits.push(HitRegion {
+            rect: area,
+            action: Action::Clip(ClipAction::Block),
+            drag: false,
+        });
+        p.round_rect(area, 0.0, Rgba(0x00, 0x00, 0x00, 0x99));
+        let w = 560.0f32.min(area.w - 24.0).max(260.0);
+        let h = 340.0f32.min(area.h - 24.0).max(200.0);
+        let r = RectF {
+            x: area.x + (area.w - w) / 2.0,
+            y: area.y + (area.h - h) / 2.0,
+            w,
+            h,
+        };
+        p.round_rect(r, 14.0, theme.tint);
+        p.round_rect(r, 14.0, faint(theme.text, 0x12));
+        p.text(
+            i18n::text(key::CLIP_EDIT_TITLE),
+            RectF {
+                x: r.x + 14.0,
+                y: r.y + 10.0,
+                w: r.w - 28.0,
+                h: 22.0,
+            },
+            &TextStyle {
+                size: 13.0,
+                weight: 600,
+                color: theme.text,
+                ..TextStyle::default()
+            },
+        );
+        let field = RectF {
+            x: r.x + 14.0,
+            y: r.y + 40.0,
+            w: r.w - 28.0,
+            h: (r.h - 112.0).max(60.0),
+        };
+        edit.field_rect = field;
+        p.round_rect(field, 8.0, faint(theme.text, 0x1C));
+        edit.text.draw(
+            p,
+            RectF {
+                x: field.x + 9.0,
+                y: field.y + 6.0,
+                w: field.w - 18.0,
+                h: field.h - 12.0,
+            },
+            "",
+            12.5,
+        );
+        hits.push(HitRegion {
+            rect: field,
+            action: Action::Clip(ClipAction::EditFocus),
+            drag: false,
+        });
+        let cancel = RectF {
+            x: r.x + r.w - 14.0 - 86.0,
+            y: r.y + r.h - 40.0,
+            w: 86.0,
+            h: 26.0,
+        };
+        let ok = RectF {
+            x: cancel.x - 94.0,
+            y: cancel.y,
+            w: 86.0,
+            h: 26.0,
+        };
+        edit.ok_rect = ok;
+        edit.cancel_rect = cancel;
+        p.round_rect(ok, 8.0, faint(theme.accent, 0x33));
+        p.round_rect(cancel, 8.0, faint(theme.text, 0x18));
+        p.text(
+            i18n::text(key::CALENDAR_SAVE),
+            ok,
+            &TextStyle {
+                size: 11.5,
+                weight: 600,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        p.text(
+            i18n::text(key::MEMO_CANCEL),
+            cancel,
+            &TextStyle {
+                size: 11.5,
+                color: theme.subtext,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        p.text(
+            i18n::text(key::CLIP_EDIT_HINT),
+            RectF {
+                x: r.x + 14.0,
+                y: r.y + r.h - 36.0,
+                w: (ok.x - r.x - 22.0).max(0.0),
+                h: 18.0,
+            },
+            &TextStyle {
+                size: 10.0,
+                color: theme.subtext,
+                ellipsis: true,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect: ok,
+            action: Action::Clip(ClipAction::EditSave),
+            drag: false,
+        });
+        hits.push(HitRegion {
+            rect: cancel,
+            action: Action::Clip(ClipAction::EditCancel),
+            drag: false,
+        });
+    }
+
     fn draw_empty(&self, p: &mut Painter, r: RectF) {
         let theme = p.theme.clone();
         let mid = r.y + r.h / 2.0;
@@ -672,6 +911,20 @@ impl ClipPanel {
         if self.copy_back(id, ctx.hwnd) {
             let (fg, class) = watch::foreground();
             if watch::should_paste(ctx.cfg.clipboard.paste_on_click, class.as_deref(), fg == ctx.hwnd) {
+                watch::send_paste();
+            }
+        }
+    }
+
+    /// Enter: put the item on the clipboard and paste it into the app that
+    /// had the keyboard, even when a click only copies.
+    fn paste_entry(&mut self, id: u64, ctx: &mut Ctx) {
+        self.selected = Some(id);
+        self.search.release();
+        self.dismiss_preview();
+        if self.copy_back(id, ctx.hwnd) {
+            let (fg, class) = watch::foreground();
+            if watch::should_paste(true, class.as_deref(), fg == ctx.hwnd) {
                 watch::send_paste();
             }
         }
@@ -720,6 +973,7 @@ impl Panel for ClipPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.search.release();
+        self.cancel_edit();
         self.clear_armed = None;
         self.clear_hover();
         self.save(true);
@@ -741,6 +995,7 @@ impl Panel for ClipPanel {
         if shown.is_empty() {
             self.reset_preview();
             self.draw_empty(p, strip);
+            self.draw_edit(p, area, hits);
             return;
         }
         for it in &shown {
@@ -761,6 +1016,7 @@ impl Panel for ClipPanel {
         p.push_clip(strip);
         self.draw_preview(p, strip, &shown, hits);
         p.pop_clip();
+        self.draw_edit(p, area, hits);
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -776,17 +1032,19 @@ impl Panel for ClipPanel {
                 self.search.focus(ctx.hwnd);
             }
             ClipAction::Copy(id) => self.copy_entry(*id, ctx),
+            ClipAction::PastePlain(id) => self.paste_plain(*id, ctx),
+            ClipAction::Edit(id) => self.open_edit(*id, ctx.hwnd),
+            ClipAction::EditSave => self.save_edit(),
+            ClipAction::EditCancel => self.cancel_edit(),
+            ClipAction::EditFocus => {
+                if let Some(edit) = &mut self.edit {
+                    edit.text.keys.focus(ctx.hwnd);
+                    self.edit_pressed = true;
+                }
+            }
             ClipAction::Pin(id, on) => {
                 self.dismiss_preview();
-                let dropped = self.store.pin(*id, *on);
-                self.delete_files(dropped);
-                self.thumbs.retain(|tid, _| self.store.items.iter().any(|i| i.id == *tid));
-                self.image_info.retain(|iid, _| self.store.items.iter().any(|i| i.id == *iid));
-                if *on {
-                    self.scroll = 0.0;
-                }
-                self.dirty = true;
-                self.save(false);
+                self.set_pin(*id, *on);
             }
             ClipAction::Delete(id) => self.remove_entry(*id),
             ClipAction::ClearUnpinned => {
@@ -816,37 +1074,90 @@ impl Panel for ClipPanel {
                 self.drag_out(*id);
             }
             ClipAction::DismissPreview => self.dismiss_preview(),
+            ClipAction::Block => {}
         }
         true
     }
 
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
-        if !matches!(e, AppEvent::ClipboardChanged) || !ctx.cfg.clipboard.enabled {
-            return false;
-        }
-        if self.max_items != ctx.cfg.clipboard.max_items {
-            self.max_items = ctx.cfg.clipboard.max_items;
-            self.store.set_max(self.max_items);
-        }
-        match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private) {
-            Some((c, private)) => {
-                self.capture(c, private, ctx.dev);
+        match e {
+            AppEvent::ConfigChanged => {
+                let max = ctx.cfg.clipboard.max_items;
+                if self.max_items == max {
+                    return false;
+                }
+                self.max_items = max;
+                let dropped = self.store.set_max(max);
+                self.delete_files(dropped);
+                self.thumbs
+                    .retain(|id, _| self.store.items.iter().any(|i| i.id == *id));
+                self.image_info
+                    .retain(|id, _| self.store.items.iter().any(|i| i.id == *id));
+                if self.selected.is_some_and(|id| !self.store.items.iter().any(|i| i.id == id)) {
+                    self.selected = self.store.items.first().map(|i| i.id);
+                }
+                self.keep_selection_visible();
+                self.dirty = true;
+                self.save(true);
                 true
             }
-            None => {
-                self.save(false);
-                false
+            AppEvent::ClipboardChanged if ctx.cfg.clipboard.enabled => {
+                if self.max_items != ctx.cfg.clipboard.max_items {
+                    self.max_items = ctx.cfg.clipboard.max_items;
+                    let dropped = self.store.set_max(self.max_items);
+                    self.delete_files(dropped);
+                }
+                match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private) {
+                    Some((c, private)) => {
+                        self.capture(c, private, ctx.dev);
+                        true
+                    }
+                    None => {
+                        self.save(false);
+                        false
+                    }
+                }
             }
+            _ => false,
         }
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        if self.edit.is_some() {
+            if key == VK_ESCAPE {
+                self.cancel_edit();
+                return true;
+            }
+            if key == VK_RETURN && key_held(VK_CONTROL) {
+                self.save_edit();
+                return true;
+            }
+            return self
+                .edit
+                .as_mut()
+                .is_some_and(|edit| edit.text.on_key(key));
+        }
+        let typing = self.search.has_keyboard();
         match key {
             VK_UP => self.move_selection(false),
             VK_DOWN => self.move_selection(true),
+            VK_LEFT if !typing => self.move_selection(false),
+            VK_RIGHT if !typing => self.move_selection(true),
+            VK_HOME if !typing => {
+                self.selected = self.shown_ids().first().copied();
+                self.keep_selection_visible();
+            }
+            VK_END if !typing => {
+                self.selected = self.shown_ids().last().copied();
+                self.keep_selection_visible();
+            }
             VK_RETURN => {
                 if let Some(id) = self.selected {
-                    self.copy_entry(id, ctx);
+                    if key_held(VK_CONTROL) {
+                        self.paste_plain(id, ctx);
+                    } else {
+                        self.paste_entry(id, ctx);
+                    }
                 }
             }
             VK_DELETE => {
@@ -854,12 +1165,39 @@ impl Panel for ClipPanel {
                     self.remove_entry(id);
                 }
             }
+            VK_SPACE if !typing => {
+                self.dismiss_preview();
+                if let Some(id) = self.selected {
+                    let on = self
+                        .store
+                        .items
+                        .iter()
+                        .find(|item| item.id == id)
+                        .is_some_and(|item| !item.pinned);
+                    self.set_pin(id, on);
+                }
+            }
+            VK_F2 => {
+                if let Some(id) = self.selected {
+                    self.open_edit(id, ctx.hwnd);
+                }
+            }
             _ => return false,
         }
         true
     }
 
-    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+    fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
+        if self.edit.is_some() {
+            if c == '\u{1b}' {
+                self.cancel_edit();
+                return true;
+            }
+            if let Some(edit) = &mut self.edit {
+                edit.text.on_char(c, ctx.hwnd);
+            }
+            return true;
+        }
         if !self.search.active() {
             return false;
         }
@@ -873,8 +1211,87 @@ impl Panel for ClipPanel {
         true
     }
 
+    fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        let Some(edit) = &mut self.edit else {
+            return false;
+        };
+        if edit.field_rect.contains(x, y) {
+            edit.text.keys.focus(ctx.hwnd);
+            self.edit_pressed = edit.text.press(x, y);
+            return true;
+        }
+        self.edit_pressed = false;
+        false
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.edit_pressed
+            && let Some(edit) = &mut self.edit
+        {
+            edit.text.drag(x, y);
+        }
+    }
+
+    fn on_context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.edit.is_some() {
+            return false;
+        }
+        let Some(id) = self
+            .row_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(id, _)| *id)
+        else {
+            return false;
+        };
+        let Some(item) = self.store.items.iter().find(|item| item.id == id) else {
+            return false;
+        };
+        let mut entries = vec![(1, i18n::text(key::CLIP_PASTE).to_string())];
+        if plain_text(item).is_some() {
+            entries.push((2, i18n::text(key::CLIP_PASTE_PLAIN).to_string()));
+        }
+        if matches!(item.kind, ClipKind::Text | ClipKind::Link) {
+            entries.push((3, i18n::text(key::CLIP_EDIT).to_string()));
+        }
+        entries.push((
+            4,
+            i18n::text(if item.pinned {
+                key::CLIP_UNPIN
+            } else {
+                key::CLIP_PIN
+            })
+            .to_string(),
+        ));
+        entries.push((5, i18n::text(key::MEMO_DELETE).to_string()));
+        let refs: Vec<(u32, &str)> = entries
+            .iter()
+            .map(|(id, label)| (*id, label.as_str()))
+            .collect();
+        match crate::shelf::context_menu(ctx.hwnd, &refs) {
+            Some(1) => self.paste_entry(id, ctx),
+            Some(2) => self.paste_plain(id, ctx),
+            Some(3) => self.open_edit(id, ctx.hwnd),
+            Some(4) => {
+                let on = self
+                    .store
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .is_some_and(|item| !item.pinned);
+                self.set_pin(id, on);
+            }
+            Some(5) => self.remove_entry(id),
+            _ => {}
+        }
+        true
+    }
+
     fn on_hover(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
         self.pointer = (x, y);
+        if self.edit.is_some() {
+            return false;
+        }
         if self.hovered.is_some() && self.preview_rect.is_some_and(|r| r.contains(x, y)) {
             return false;
         }
@@ -903,6 +1320,10 @@ impl Panel for ClipPanel {
 
     fn holds_open(&self) -> bool {
         self.search.has_keyboard()
+            || self
+                .edit
+                .as_ref()
+                .is_some_and(|edit| edit.text.keys.has_keyboard())
     }
 
     fn tick_ms(&self) -> Option<u32> {
@@ -910,6 +1331,12 @@ impl Panel for ClipPanel {
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
+        if let Some(edit) = &mut self.edit {
+            if edit.field_rect.contains(self.pointer.0, self.pointer.1) {
+                edit.text.on_wheel(delta);
+            }
+            return true;
+        }
         if self.preview_rect.is_some_and(|r| r.contains(self.pointer.0, self.pointer.1)) {
             if self.preview_scroll_max > 0.0 {
                 self.preview_scroll = (self.preview_scroll - delta as f32 / 120.0 * PREVIEW_WHEEL_STEP).clamp(0.0, self.preview_scroll_max);

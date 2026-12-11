@@ -92,6 +92,12 @@ pub enum AppEvent {
     CloseIsland,
     /// A capture was added, pinned, archived or removed.
     CaptureChanged,
+    /// Files in the open local memo Work folder changed on disk.
+    MemoFilesChanged { root: std::path::PathBuf },
+    /// Memo: make a Todo from the memo's title.
+    AddTodoFromMemo { title: String },
+    /// Memo: make an all-day event today from the memo's title and body.
+    AddCalendarFromMemo { title: String, memo: String },
 }
 
 /// Cloneable, thread-safe handle for sending events to the UI thread.

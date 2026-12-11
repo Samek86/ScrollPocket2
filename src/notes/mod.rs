@@ -6,9 +6,13 @@
 //! reader, and `panel` the tree/editor UI.
 
 pub mod markdown;
+pub mod migration;
 pub mod panel;
 pub mod settings;
+pub mod share;
 pub mod vault;
+pub mod watch;
+pub mod workfolder;
 
 #[allow(unused_imports)]
 pub use panel::{MemoPanel, NoteAction, NotesPanel};

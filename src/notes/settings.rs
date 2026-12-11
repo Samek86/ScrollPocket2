@@ -66,6 +66,26 @@ fn string_setting(map: &Mapping, name: &str) -> String {
     }
 }
 
+fn string_list(map: &Mapping, name: &str) -> Vec<String> {
+    match field(map, name) {
+        Some(Value::Sequence(values)) => values
+            .iter()
+            .filter_map(|value| match value {
+                Value::String(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// One memo of the time before memos were Markdown files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyMemo {
+    pub title: String,
+    pub memo: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoSettings {
     file: PathBuf,
@@ -78,6 +98,15 @@ pub struct MemoSettings {
     pub preview_delay_ms: u32,
     pub large_document_preview_disabled: bool,
     pub force_edit_mode_on_activate: bool,
+    pub memo_storage_version: u32,
+    pub memo_list_width: f32,
+    pub local_work_folder_paths: Vec<String>,
+    pub shared_work_folder_paths: Vec<String>,
+    pub work_folder_order_paths: Vec<String>,
+    pub selected_work_folder_path: String,
+    /// Whether `MemoTreeWidth` was a positive value in the file, for the
+    /// first-generation migration's "tree width, else list width" rule.
+    pub has_memo_tree_width: bool,
 }
 /// The file is named `MemoSetting.yaml`; both spellings are accepted in code.
 pub type MemoSetting = MemoSettings;
@@ -94,6 +123,13 @@ impl Default for MemoSettings {
             preview_delay_ms: DEFAULT_PREVIEW_DELAY_MS,
             large_document_preview_disabled: true,
             force_edit_mode_on_activate: true,
+            memo_storage_version: 0,
+            memo_list_width: 150.0,
+            local_work_folder_paths: Vec::new(),
+            shared_work_folder_paths: Vec::new(),
+            work_folder_order_paths: Vec::new(),
+            selected_work_folder_path: String::new(),
+            has_memo_tree_width: false,
         }
     }
 }
@@ -182,6 +218,14 @@ impl MemoSettings {
                 true,
             ),
             force_edit_mode_on_activate: bool_setting(&root, "MemoForceEditModeOnActivate", true),
+            memo_storage_version: u32_setting(&root, "MemoStorageVersion", 0, 0, u32::MAX),
+            memo_list_width: f32_setting(&root, "MemoListWidth", 150.0, 0.0, 600.0),
+            local_work_folder_paths: string_list(&root, "LocalMemoWorkFolderPaths"),
+            shared_work_folder_paths: string_list(&root, "SharedMemoWorkFolderPaths"),
+            work_folder_order_paths: string_list(&root, "MemoWorkFolderOrderPaths"),
+            selected_work_folder_path: string_setting(&root, "SelectedMemoTabPath"),
+            has_memo_tree_width: number(field(&root, "MemoTreeWidth"))
+                .is_some_and(|width| width > 0.0),
             root,
         })
     }
@@ -220,6 +264,44 @@ impl MemoSettings {
             key("MemoForceEditModeOnActivate"),
             Value::Bool(self.force_edit_mode_on_activate),
         );
+        root.insert(
+            key("MemoStorageVersion"),
+            Value::Number(serde_yaml::Number::from(self.memo_storage_version)),
+        );
+        root.insert(
+            key("LocalMemoWorkFolderPaths"),
+            Value::Sequence(
+                self.local_work_folder_paths
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            key("SharedMemoWorkFolderPaths"),
+            Value::Sequence(
+                self.shared_work_folder_paths
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            key("MemoWorkFolderOrderPaths"),
+            Value::Sequence(
+                self.work_folder_order_paths
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
+        root.insert(
+            key("SelectedMemoTabPath"),
+            Value::String(self.selected_work_folder_path.clone()),
+        );
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
@@ -257,6 +339,51 @@ impl MemoSettings {
         } else {
             DEFAULT_TREE_WIDTH
         };
+    }
+
+    pub fn set_memo_vault_path(&mut self, path: &str) {
+        self.memo_vault_path.clear();
+        self.memo_vault_path.push_str(path);
+    }
+
+    pub fn set_selected_work_folder_path(&mut self, path: &str) {
+        self.selected_work_folder_path.clear();
+        self.selected_work_folder_path.push_str(path);
+    }
+
+    pub fn set_work_folder_order_paths(&mut self, paths: Vec<String>) {
+        self.work_folder_order_paths = paths;
+    }
+
+    /// The old `MemoDataList` entries, in the order YAML keeps them.
+    pub fn legacy_memos(&self) -> Vec<LegacyMemo> {
+        let Some(Value::Mapping(map)) = field(&self.root, "MemoDataList") else {
+            return Vec::new();
+        };
+        map.values()
+            .filter_map(|value| {
+                let Value::Mapping(memo) = value else {
+                    return None;
+                };
+                let title = match memo.get(key("Title")) {
+                    Some(Value::String(title)) => title.clone(),
+                    _ => String::new(),
+                };
+                let body = match memo.get(key("Memo")) {
+                    Some(Value::String(body)) => body.clone(),
+                    _ => String::new(),
+                };
+                Some(LegacyMemo { title, memo: body })
+            })
+            .collect()
+    }
+
+    /// `MemoDataList` exists and has entries, even if they are null.
+    pub fn has_legacy_memo_data(&self) -> bool {
+        matches!(
+            field(&self.root, "MemoDataList"),
+            Some(Value::Mapping(map)) if !map.is_empty()
+        )
     }
 
     pub fn selected_path_matches(&self, path: &str) -> bool {

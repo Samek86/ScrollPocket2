@@ -87,6 +87,18 @@ pub fn scan(root: &Path) -> io::Result<Vec<MemoNode>> {
     scan_vault(root)
 }
 
+/// Reads an existing vault without creating it. Shared Work folders use
+/// this: a missing share must stay disconnected, not be made locally.
+pub fn scan_existing(root: &Path) -> io::Result<Vec<MemoNode>> {
+    if !root.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "memo folder is not connected",
+        ));
+    }
+    scan_dir(root, root)
+}
+
 fn scan_dir(root: &Path, dir: &Path) -> io::Result<Vec<MemoNode>> {
     let mut folders = Vec::new();
     let mut memos = Vec::new();
@@ -604,9 +616,20 @@ pub fn move_to_trash(root: &Path, relative: &str) -> io::Result<PathBuf> {
 
 pub fn move_to_trash_at(root: &Path, relative: &str, now: DateTime<Local>) -> io::Result<PathBuf> {
     ensure_vault(root)?;
+    move_to_trash_into(root, relative, &trash_path(root), now)
+}
+
+/// Moves into a chosen trash folder. Shared Work folders keep theirs in
+/// `.scrollpocket/trash`, local ones in `.trash`.
+pub fn move_to_trash_into(
+    root: &Path,
+    relative: &str,
+    trash: &Path,
+    now: DateTime<Local>,
+) -> io::Result<PathBuf> {
+    fs::create_dir_all(trash)?;
     let source = resolve_path(root, relative)?;
-    let trash = trash_path(root);
-    if same_path(&source, root) || source.starts_with(&trash) {
+    if same_path(&source, root) || source.starts_with(trash) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the vault or trash cannot be trashed",

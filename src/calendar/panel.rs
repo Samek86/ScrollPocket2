@@ -270,6 +270,30 @@ impl CalendarPanel {
         self.save_setting();
     }
 
+    /// The memo tab's "send to Calendar": an all-day event today, the same
+    /// as the first generation's AddEventFromMemo.
+    fn add_memo_event(&mut self, title: &str, memo: &str) -> bool {
+        let title = title.trim();
+        if title.is_empty() {
+            return false;
+        }
+        let today = Day::today();
+        let mut event = CalendarEvent::new(today);
+        event.title = title.to_string();
+        event.is_all_day = true;
+        event.start_time.clear();
+        event.end_time.clear();
+        event.memo = memo.to_string();
+        self.setting.upsert(event);
+        self.picked = today;
+        self.month = Month::of(today);
+        self.first = 0;
+        self.feed_range = None;
+        self.save_setting();
+        self.save_view();
+        true
+    }
+
     fn week_starts(&self) -> u8 {
         if self.setting.week_starts_sunday {
             6
@@ -1519,6 +1543,7 @@ impl Panel for CalendarPanel {
                 });
                 true
             }
+            AppEvent::AddCalendarFromMemo { title, memo } => self.add_memo_event(title, memo),
             AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
             _ => false,
         }

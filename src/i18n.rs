@@ -221,6 +221,54 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::MEMO_DEFAULT_NAME => ("新しいメモ", "New Memo", "새 메모"),
         key::MEMO_DEFAULT_GROUP => ("新しいグループ", "New Group", "새 그룹"),
         key::MEMO_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
+        key::MEMO_SHOW_IN_EXPLORER => (
+            "エクスプローラーで開く",
+            "Show in Explorer",
+            "파일 탐색기에서 열기",
+        ),
+        key::MEMO_SEND_TODO => ("Todo へ送る", "Send to Todo", "Todo로 보내기"),
+        key::MEMO_SEND_CALENDAR => (
+            "カレンダーへ送る",
+            "Send to Calendar",
+            "캘린더로 보내기",
+        ),
+        key::MEMO_SENT_TODO => ("Todo に追加しました", "Added to Todo", "Todo에 추가했습니다"),
+        key::MEMO_SENT_CALENDAR => (
+            "今日の予定に追加しました",
+            "Added to today's events",
+            "오늘 일정에 추가했습니다",
+        ),
+        key::MEMO_SEND_FAILED => (
+            "メモを送れませんでした",
+            "Could not send the memo",
+            "메모를 보내지 못했습니다",
+        ),
+        key::MEMO_TRANSFER_FROM => ("Memo から作成", "From memo", "메모에서 작성"),
+        key::MEMO_READ_ONLY => ("読み取り専用", "Read-only", "읽기 전용"),
+        key::MEMO_DISCONNECTED => ("未接続", "Not connected", "연결 안 됨"),
+        key::MEMO_LOCKED => (
+            "他ユーザーが編集中です",
+            "Another user is editing this memo",
+            "다른 사용자가 이 메모를 편집 중입니다",
+        ),
+        key::MEMO_CONFLICT_SAVED => (
+            "外部更新を検出したため、編集中の内容を競合ファイルへ保存しました",
+            "The memo changed elsewhere; your text was saved as a conflict file",
+            "다른 곳에서 메모가 변경되어 편집 내용을 충돌 파일로 저장했습니다",
+        ),
+        key::MEMO_TARGET_MISSING => (
+            "保存先のメモが見つかりません",
+            "The memo to save is missing",
+            "저장할 메모를 찾을 수 없습니다",
+        ),
+        key::MEMO_MOVE_LEFT => ("左へ移動", "Move left", "왼쪽으로 이동"),
+        key::MEMO_MOVE_RIGHT => ("右へ移動", "Move right", "오른쪽으로 이동"),
+        key::MEMO_SHARED => ("共有", "Shared", "공유"),
+        key::MEMO_WORK_FOLDER_OPEN => (
+            "フォルダーを開く",
+            "Open folder",
+            "폴더 열기",
+        ),
         key::TAB_SNIPPET => ("定型文", "Snippets", "상용구"),
         key::TAB_TEXT_TEMPLATE => ("テンプレート", "Templates", "템플릿"),
         key::TAB_CAPTURE => ("キャプチャ", "Capture", "캡처"),
@@ -1033,6 +1081,28 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "비밀번호 등 비공개 항목입니다. 클릭하면 다시 복사합니다.",
         ),
         key::CLIP_IMAGE => ("画像", "Image", "이미지"),
+        key::CLIP_EDIT => ("編集", "Edit", "편집"),
+        key::CLIP_PASTE => ("貼り付け", "Paste", "붙여넣기"),
+        key::CLIP_PASTE_PLAIN => (
+            "プレーンテキストとして貼り付け",
+            "Paste as plain text",
+            "일반 텍스트로 붙여넣기",
+        ),
+        key::CLIP_EDIT_TITLE => (
+            "クリップボードの項目を編集",
+            "Edit clipboard item",
+            "클립보드 항목 편집",
+        ),
+        key::CLIP_EDIT_HINT => (
+            "Ctrl+Enter で保存、Esc でキャンセル",
+            "Ctrl+Enter saves, Esc cancels",
+            "Ctrl+Enter로 저장, Esc로 취소",
+        ),
+        key::CLIP_NO_TEXT => (
+            "テキストとして貼り付けられません",
+            "There is no text to paste",
+            "붙여넣을 텍스트가 없습니다",
+        ),
 
         key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
         key::DESC_DATA_FOLDER => (
@@ -1187,6 +1257,22 @@ pub mod key {
     pub const MEMO_DEFAULT_NAME: &str = "memo.default_name";
     pub const MEMO_DEFAULT_GROUP: &str = "memo.default_group";
     pub const MEMO_UNTITLED: &str = "memo.untitled";
+    pub const MEMO_SHOW_IN_EXPLORER: &str = "memo.show_in_explorer";
+    pub const MEMO_SEND_TODO: &str = "memo.send_todo";
+    pub const MEMO_SEND_CALENDAR: &str = "memo.send_calendar";
+    pub const MEMO_SENT_TODO: &str = "memo.sent_todo";
+    pub const MEMO_SENT_CALENDAR: &str = "memo.sent_calendar";
+    pub const MEMO_SEND_FAILED: &str = "memo.send_failed";
+    pub const MEMO_TRANSFER_FROM: &str = "memo.transfer_from";
+    pub const MEMO_READ_ONLY: &str = "memo.read_only";
+    pub const MEMO_DISCONNECTED: &str = "memo.disconnected";
+    pub const MEMO_LOCKED: &str = "memo.locked";
+    pub const MEMO_CONFLICT_SAVED: &str = "memo.conflict_saved";
+    pub const MEMO_TARGET_MISSING: &str = "memo.target_missing";
+    pub const MEMO_MOVE_LEFT: &str = "memo.move_left";
+    pub const MEMO_MOVE_RIGHT: &str = "memo.move_right";
+    pub const MEMO_SHARED: &str = "memo.shared";
+    pub const MEMO_WORK_FOLDER_OPEN: &str = "memo.work_folder_open";
     pub const TAB_SNIPPET: &str = "panel.snippet";
     pub const TAB_TEXT_TEMPLATE: &str = "panel.texttemplate";
     pub const TAB_CAPTURE: &str = "panel.capture";
@@ -1692,6 +1778,12 @@ pub mod key {
     pub const CLIP_PAUSED: &str = "clipboard.paused";
     pub const CLIP_PRIVATE_HINT: &str = "clipboard.private_hint";
     pub const CLIP_IMAGE: &str = "clipboard.image";
+    pub const CLIP_EDIT: &str = "clipboard.edit";
+    pub const CLIP_PASTE: &str = "clipboard.paste";
+    pub const CLIP_PASTE_PLAIN: &str = "clipboard.paste_plain";
+    pub const CLIP_EDIT_TITLE: &str = "clipboard.edit_title";
+    pub const CLIP_EDIT_HINT: &str = "clipboard.edit_hint";
+    pub const CLIP_NO_TEXT: &str = "clipboard.no_text";
 
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
@@ -2000,6 +2092,43 @@ mod tests {
                 key::MEMO_DEFAULT_NAME,
                 key::MEMO_DEFAULT_GROUP,
                 key::MEMO_UNTITLED,
+                key::MEMO_SHOW_IN_EXPLORER,
+                key::MEMO_SEND_TODO,
+                key::MEMO_SEND_CALENDAR,
+                key::MEMO_SENT_TODO,
+                key::MEMO_SENT_CALENDAR,
+                key::MEMO_SEND_FAILED,
+                key::MEMO_TRANSFER_FROM,
+                key::MEMO_READ_ONLY,
+                key::MEMO_DISCONNECTED,
+                key::MEMO_LOCKED,
+                key::MEMO_CONFLICT_SAVED,
+                key::MEMO_TARGET_MISSING,
+                key::MEMO_MOVE_LEFT,
+                key::MEMO_MOVE_RIGHT,
+                key::MEMO_SHARED,
+                key::MEMO_WORK_FOLDER_OPEN,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_edit_and_plain_text_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::CLIP_PASTE_PLAIN), "プレーンテキストとして貼り付け");
+        assert_eq!(text_in(Language::En, key::CLIP_PASTE_PLAIN), "Paste as plain text");
+        assert_eq!(text_in(Language::Ko, key::CLIP_PASTE_PLAIN), "일반 텍스트로 붙여넣기");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::CLIP_EDIT,
+                key::CLIP_PASTE,
+                key::CLIP_PASTE_PLAIN,
+                key::CLIP_EDIT_TITLE,
+                key::CLIP_EDIT_HINT,
+                key::CLIP_NO_TEXT,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

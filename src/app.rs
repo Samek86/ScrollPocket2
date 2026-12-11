@@ -211,7 +211,7 @@ fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Op
     }
 }
 
-fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
+fn make_panel(id: PanelId, tx: &EventSender, clipboard_max: usize) -> Box<dyn Panel> {
     match id {
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
@@ -226,7 +226,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Train => Box::new(crate::train::panel::TrainPanel::new()),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
-        PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
+        PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::with_max(clipboard_max)),
         PanelId::Capture => Box::new(crate::capture::CapturePanel::new()),
         PanelId::Controls => Box::new(crate::controls::panel::ControlsPanel::new()),
         PanelId::Favorites => Box::new(crate::favorites::panel::FavoritesPanel::new()),
@@ -240,11 +240,16 @@ fn panel_ids(cfg: &Config) -> Vec<PanelId> {
 
 /// Builds panels in config order, reusing existing ones (they keep their
 /// state and background services).
-fn arrange_panels(ids: &[PanelId], mut old: Vec<Box<dyn Panel>>, tx: &EventSender) -> Vec<Box<dyn Panel>> {
+fn arrange_panels(
+    ids: &[PanelId],
+    mut old: Vec<Box<dyn Panel>>,
+    tx: &EventSender,
+    clipboard_max: usize,
+) -> Vec<Box<dyn Panel>> {
     ids.iter()
         .map(|id| match old.iter().position(|p| p.id() == *id) {
             Some(i) => old.swap_remove(i),
-            None => make_panel(*id, tx),
+            None => make_panel(*id, tx, clipboard_max),
         })
         .collect()
 }
@@ -270,7 +275,7 @@ impl App {
         let tray = Tray::add(hwnd);
         let shell_restart = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
-        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
+        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx, cfg.clipboard.max_items);
         config::watch::spawn(config::data_dir(), tx.clone());
         let wheel_hook = MouseHook::start("top-wheel", tx.clone()).inspect_err(|e| log::debug(e)).ok();
         let mut app = App {
@@ -1150,7 +1155,10 @@ impl App {
             | AppEvent::ClipboardChanged
             | AppEvent::Controls(_)
             | AppEvent::AudioMeter(_)
-            | AppEvent::AudioTest(_) => self.route_to_panels(&e),
+            | AppEvent::AudioTest(_)
+            | AppEvent::MemoFilesChanged { .. }
+            | AppEvent::AddTodoFromMemo { .. }
+            | AppEvent::AddCalendarFromMemo { .. } => self.route_to_panels(&e),
             AppEvent::CaptureChanged => self.route_to_panels(&e),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)
@@ -1234,7 +1242,8 @@ impl App {
                 self.with_active(|p, ctx| p.on_close(ctx));
             }
             let old = std::mem::take(&mut self.panels);
-            self.panels = arrange_panels(&new_order, old, &self.tx);
+            let clipboard_max = self.cfg.current.clipboard.max_items;
+            self.panels = arrange_panels(&new_order, old, &self.tx, clipboard_max);
             self.active = next_active;
             if active_changed && self.size == SizeClass::Expanded {
                 self.with_active(|p, ctx| p.on_open(ctx));

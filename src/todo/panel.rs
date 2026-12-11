@@ -689,6 +689,27 @@ impl Panel for TodoPanel {
     fn on_event(&mut self, event: &crate::events::AppEvent, ctx: &mut Ctx) -> bool {
         match event {
             crate::events::AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
+            crate::events::AppEvent::AddTodoFromMemo { title } => {
+                if !self.loaded {
+                    self.personal = TodoSetting::load(TodoSetting::file_path());
+                    self.store = self.personal.clone();
+                    self.loaded = true;
+                    self.mode = EditMode::AddItem;
+                }
+                let title = title.trim();
+                if title.is_empty() {
+                    return false;
+                }
+                let group = self.store.selected_group().to_string();
+                let Some(id) = self.store.add_item(title, &group) else {
+                    return false;
+                };
+                let shown = self.store.shown_items(&group, self.store.show_completed());
+                let at = shown.iter().position(|item| item.id() == id).unwrap_or(0);
+                self.scroll = at as f32 * (ROW_H + ROW_GAP);
+                self.save();
+                true
+            }
             _ => false,
         }
     }
