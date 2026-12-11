@@ -27,7 +27,8 @@ pub enum Control {
         get: fn(&Config) -> &'static str,
     },
     Slider { table: &'static str, key: &'static str, min: f32, max: f32, step: f32, unit: &'static str, get: fn(&Config) -> f32 },
-    /// 1枚のタブの表示切り替えと並べ替え（トップレベルの `tabs`）。
+    /// Restores the island's horizontal position to the centre of the monitor.
+    ResetPosition,
     Panel(&'static str),
     /// Theme cards with colour swatches (top-level `theme`).
     Themes,
@@ -238,6 +239,16 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         },
                     },
                 ),
+                row(
+                    t(key::POSITION),
+                    t(key::DESC_POSITION),
+                    slider("island", "position", 0.0, 1.0, 0.01, "", |c| c.island.position),
+                ),
+                row(
+                    t(key::RESET_POSITION),
+                    t(key::DESC_RESET_POSITION),
+                    Control::ResetPosition,
+                ),
                 row(t(key::CLOSED_WIDTH), "", slider("island", "collapsed_w", 140.0, 320.0, 2.0, "", |c| c.island.collapsed_w)),
                 row(t(key::CLOSED_HEIGHT), "", slider("island", "collapsed_h", 26.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
                 row(t(key::OPEN_WIDTH), "", slider("island", "expanded_w", OPEN_WIDTH_MIN, OPEN_WIDTH_MAX, 10.0, "", |c| c.island.expanded_w)),
@@ -436,7 +447,12 @@ pub fn slider_value(frac: f32, min: f32, max: f32, step: f32) -> f32 {
 /// A slider value as TOML: whole numbers without a decimal point where the
 /// config field is an integer.
 pub fn slider_toml(v: f32, step: f32) -> String {
-    if step >= 1.0 && v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v:.1}") }
+    if step >= 1.0 && v.fract() == 0.0 {
+        format!("{}", v as i64)
+    } else {
+        let decimals = if step >= 0.1 { 1 } else if step >= 0.01 { 2 } else { 3 };
+        format!("{v:.decimals$}")
+    }
 }
 
 /// Is this theme a glass (see-through) one, for its preview card.
@@ -550,6 +566,8 @@ mod tests {
         assert_eq!(slider_value(0.26, 0.0, 1000.0, 50.0), 250.0);
         assert_eq!(slider_value(2.0, 4.0, 12.0, 1.0), 12.0);
         assert_eq!(slider_toml(250.0, 50.0), "250");
+        assert_eq!(slider_toml(0.5, 0.01), "0.50");
+        assert_eq!(slider_toml(0.25, 0.01), "0.25");
     }
     #[test]
     fn open_size_sliders_cover_the_default_and_the_supported_limits() {

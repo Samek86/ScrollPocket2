@@ -1,6 +1,6 @@
 //! Pure island geometry: where the island sits on a monitor and its size per state.
 
-use crate::config::{IslandCfg, Shape};
+use crate::config::{IslandCfg, Shape, clamp_position, DEFAULT_ISLAND_POSITION};
 
 pub use crate::config::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
 
@@ -102,7 +102,46 @@ pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
     }
 }
 
-/// The island's screen rectangle: horizontally centred on the monitor, at the top.
+/// Left edge for an island `width` physical pixels wide whose requested
+/// centre is `position` of the way across the monitor. The centre is clamped
+/// so the island stays fully on the monitor.
+pub fn anchored_left(monitor: RectI, width: i32, position: f32) -> i32 {
+    let width = width.max(0);
+    if monitor.width() <= 0 {
+        return monitor.left;
+    }
+    let rightmost = (monitor.right - width).max(monitor.left);
+    // At the default 0.5 this is exactly the old integer-centred layout.
+    let centred = monitor.left + (monitor.width() - width) / 2;
+    let from_centre = (clamp_position(position) - DEFAULT_ISLAND_POSITION) * monitor.width() as f32;
+    ((centred as f32 + from_centre).round() as i32).clamp(monitor.left, rightmost)
+}
+
+/// The position fraction for an island centre at physical screen x `center`.
+/// Values outside the monitor are clamped to 0.0 or 1.0.
+pub fn position_from_center(monitor: RectI, center: f32) -> f32 {
+    if monitor.width() <= 0 {
+        return DEFAULT_ISLAND_POSITION;
+    }
+    clamp_position((center - monitor.left as f32) / monitor.width() as f32)
+}
+
+/// The position fraction that puts an island of `width` physical pixels
+/// back under a centre at `center`. Unlike `position_from_center`, this is
+/// the exact inverse of `anchored_left` (up to whole-pixel rounding), which
+/// keeps a dragged pill from creeping by a pixel per mouse message.
+pub fn position_for_island(monitor: RectI, center: f32, width: i32) -> f32 {
+    if monitor.width() <= 0 {
+        return DEFAULT_ISLAND_POSITION;
+    }
+    let width = width.max(0);
+    let centred = monitor.left + (monitor.width() - width) / 2;
+    let left = center - width as f32 / 2.0;
+    clamp_position(DEFAULT_ISLAND_POSITION + (left - centred as f32) / monitor.width() as f32)
+}
+
+/// The island's screen rectangle at its configured horizontal position, at
+/// the top of the monitor.
 pub fn island_rect(monitor: RectI, scale: f32, cfg: &IslandCfg, size: SizeClass) -> RectI {
     let (w_dip, h_dip) = island_size_dip(cfg, size);
     let w = (w_dip * scale).round() as i32;
@@ -111,7 +150,7 @@ pub fn island_rect(monitor: RectI, scale: f32, cfg: &IslandCfg, size: SizeClass)
         (_, SizeClass::Slim) | (Shape::Hanging, _) => monitor.top,
         (Shape::Floating | Shape::None, _) => monitor.top + (cfg.top_offset * scale).round() as i32,
     };
-    let left = monitor.left + (monitor.width() - w) / 2;
+    let left = anchored_left(monitor, w, cfg.position);
     RectI { left, top, right: left + w, bottom: top + h }
 }
 
@@ -291,5 +330,73 @@ mod tests {
         assert_eq!(size(560.0, 500.0), (560.0, 500.0));
         assert_eq!(size(800.0, 500.0), (800.0, 500.0));
         assert_eq!(size(5000.0, 5000.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
+    }
+
+    #[test]
+    fn the_position_is_a_fraction_of_the_monitor_width_and_clamped() {
+        let m = RectI { left: 0, top: 0, right: 2000, bottom: 1000 };
+        assert_eq!(anchored_left(m, 200, 0.5), 900);
+        assert_eq!(anchored_left(m, 200, 0.25), 400);
+        assert_eq!(anchored_left(m, 200, 0.0), 0);
+        assert_eq!(anchored_left(m, 200, 1.0), 1800);
+        // Out-of-range positions are the same as the nearest edge.
+        assert_eq!(anchored_left(m, 200, -3.0), 0);
+        assert_eq!(anchored_left(m, 200, 3.0), 1800);
+    }
+
+    #[test]
+    fn every_size_stays_on_its_monitor_at_every_position() {
+        let m = RectI { left: -1920, top: -200, right: 0, bottom: 880 };
+        for shape in [Shape::Hanging, Shape::Floating, Shape::None] {
+            for position in [0.0, 0.1, 0.5, 0.9, 1.0] {
+                let cfg = IslandCfg { shape, position, ..IslandCfg::default() };
+                for scale in [1.0, 1.25, 1.5] {
+                    let frame = frame_rect(m, scale, &cfg);
+                    for size in SizeClass::ALL {
+                        let r = island_rect(m, scale, &cfg, size);
+                        assert!(r.left >= m.left && r.right <= m.right, "{shape:?} {position} {scale} {size:?}: {r:?}");
+                        assert!(r.top >= m.top, "{shape:?} {position} {scale} {size:?}: {r:?}");
+                        assert_eq!(frame.union(&r), frame, "{shape:?} {position} {scale} {size:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_open_island_centres_on_the_pill_position() {
+        let m = RectI { left: 0, top: 0, right: 2560, bottom: 1600 };
+        let cfg = IslandCfg { position: 0.75, ..IslandCfg::default() };
+        let pill = island_rect(m, 1.0, &cfg, SizeClass::Collapsed);
+        let open = island_rect(m, 1.0, &cfg, SizeClass::Expanded);
+        let centre = |r: RectI| r.left + r.width() / 2;
+        assert_eq!(centre(pill), 1920);
+        assert_eq!(centre(open), centre(pill));
+        assert_eq!(centre(pill), m.left + (m.width() as f32 * 0.75) as i32);
+    }
+
+    #[test]
+    fn a_dragged_centre_becomes_a_monitor_fraction() {
+        let m = RectI { left: -1920, top: -200, right: 0, bottom: 880 };
+        assert_eq!(position_from_center(m, -1920.0), 0.0);
+        assert_eq!(position_from_center(m, -960.0), 0.5);
+        assert_eq!(position_from_center(m, 0.0), 1.0);
+        assert_eq!(position_from_center(m, -4000.0), 0.0);
+        assert_eq!(position_from_center(m, 100.0), 1.0);
+        // Reading the centre back and placing the same size is stable, even
+        // when the clamp moved the requested centre inwards or the width is
+        // an odd number of physical pixels.
+        for scale in [1.0, 1.25, 1.5] {
+            for size in SizeClass::ALL {
+                for position in [0.0, 0.2, 0.5, 0.8, 1.0] {
+                    let cfg = IslandCfg { position, ..IslandCfg::default() };
+                    let r = island_rect(m, scale, &cfg, size);
+                    let centre = r.left as f32 + r.width() as f32 / 2.0;
+                    let p = position_for_island(m, centre, r.width());
+                    let again = island_rect(m, scale, &IslandCfg { position: p, ..cfg }, size);
+                    assert_eq!(again, r, "{scale} {size:?} {position} became {p}");
+                }
+            }
+        }
     }
 }

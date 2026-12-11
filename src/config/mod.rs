@@ -53,6 +53,14 @@ pub enum FollowMode {
     Fixed,
 }
 
+pub const DEFAULT_ISLAND_POSITION: f32 = 0.5;
+
+/// The island's horizontal anchor as a fraction of the monitor width:
+/// 0.0 is the left edge, 0.5 the centre and 1.0 the right edge.
+pub fn clamp_position(position: f32) -> f32 {
+    if position.is_finite() { position.clamp(0.0, 1.0) } else { DEFAULT_ISLAND_POSITION }
+}
+
 /// Limits for the open island (DIPs). A saved size inside them is kept.
 pub const OPEN_WIDTH_MIN: f32 = 520.0;
 pub const OPEN_WIDTH_MAX: f32 = 1200.0;
@@ -129,6 +137,9 @@ impl Default for General {
 #[serde(default, deny_unknown_fields)]
 pub struct IslandCfg {
     pub shape: Shape,
+    /// Horizontal centre of the island on the current monitor, as a fraction
+    /// of its width. The layout clamps it so the island stays on screen.
+    pub position: f32,
     pub collapsed_w: f32,
     pub collapsed_h: f32,
     pub expanded_w: f32,
@@ -172,12 +183,17 @@ impl IslandCfg {
         self.expanded_w = w;
         self.expanded_h = h;
     }
+
+    fn clamp_position(&mut self) {
+        self.position = clamp_position(self.position);
+    }
 }
 
 impl Default for IslandCfg {
     fn default() -> Self {
         Self {
             shape: Shape::Hanging,
+            position: DEFAULT_ISLAND_POSITION,
             collapsed_w: 200.0,
             collapsed_h: 34.0,
             expanded_w: 900.0,
@@ -526,6 +542,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     })?;
     cfg.tabs = normalize_tabs(&cfg.tabs);
     cfg.island.clamp_open_size();
+    cfg.island.clamp_position();
     cfg.add_builtin_themes();
     cfg.add_later_panels();
     Ok(cfg)
@@ -583,6 +600,17 @@ mod tests {
         assert_eq!(size(100.0, 100.0), (OPEN_WIDTH_MIN, OPEN_HEIGHT_MIN));
         assert_eq!(size(5000.0, 5000.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
         assert_eq!(size(800.0, 400.0), (800.0, 400.0));
+    }
+
+    #[test]
+    fn the_island_position_is_a_fraction_and_is_clamped() {
+        assert_eq!(parse("").unwrap().island.position, DEFAULT_ISLAND_POSITION);
+        let position = |p: &str| parse(&format!("[island]\nposition = {p}")).unwrap().island.position;
+        assert_eq!(position("0.25"), 0.25);
+        assert_eq!(position("-1.0"), 0.0);
+        assert_eq!(position("2.0"), 1.0);
+        assert_eq!(clamp_position(f32::NAN), DEFAULT_ISLAND_POSITION);
+        assert_eq!(clamp_position(f32::INFINITY), DEFAULT_ISLAND_POSITION);
     }
 
     #[test]

@@ -42,7 +42,7 @@ use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
 use super::model::{Control, Page, PageId, Row, move_tab, pages_for, slider_toml, slider_value, toggle_panel};
-use crate::config::{self, Config, Rgba, Theme};
+use crate::config::{self, Config, Rgba, Theme, DEFAULT_ISLAND_POSITION};
 use crate::i18n::{self, key};
 use crate::import::{ImportReport, SourceKind};
 use crate::layout::RectF;
@@ -78,6 +78,7 @@ enum Hit {
     Choice(&'static str, &'static str, &'static str),
     Slider(usize, RectF),
     Panel(&'static str, bool),
+    ResetPosition,
     MoveTab(&'static str, isize),
     Theme(String),
     OpenData,
@@ -548,6 +549,11 @@ impl Win {
                 p.text(&format!("{}{unit}", slider_toml(v, *step)), RectF { x: track.x - 92.0, y: cy - 9.0, w: 80.0, h: 18.0 }, &st);
                 hits.push((RectF { x: track.x - 8.0, w: track.w + 16.0, ..track }, Hit::Slider(i, track)));
             }
+            Control::ResetPosition => {
+                let label = i18n::text_in(self.cfg.language, key::RESET_POSITION_BUTTON);
+                let b = button(p, right - button_width(label), cy - 15.0, label);
+                hits.push((b, Hit::ResetPosition));
+            }
             Control::Themes => self.draw_themes(p, r, hits),
             Control::DataFolder => draw_data(p, r, hits),
             Control::ImportBackup => self.draw_import_backup(p, r, hits),
@@ -699,6 +705,7 @@ impl Win {
                 }
             }
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
+            Hit::ResetPosition => self.write("island", "position", &slider_toml(DEFAULT_ISLAND_POSITION, 0.01)),
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
             Hit::ImportBackup(pick) => self.start_import(pick),
@@ -914,11 +921,16 @@ fn draw_buttons<const N: usize>(p: &mut Painter, mut x: f32, y: f32, all: [(&str
     }
 }
 
-/// A pill button at (`x`, `y`); returns where it is.
-fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
+/// The width `button` needs for `label`.
+fn button_width(label: &str) -> f32 {
     // 日本語は 1 文字が英字より広いので、文字種で幅を見積もる。
     let text_w: f32 = label.chars().map(|c| if c.is_ascii() { 6.9 } else { 12.0 }).sum();
-    let b = RectF { x, y, w: 26.0 + text_w, h: 30.0 };
+    26.0 + text_w
+}
+
+/// A pill button at (`x`, `y`); returns where it is.
+fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
+    let b = RectF { x, y, w: button_width(label), h: 30.0 };
     p.round_rect(b, 15.0, faint(0x1C));
     let st = TextStyle { size: 12.0, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
     p.text(label, b, &st);

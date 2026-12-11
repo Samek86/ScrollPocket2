@@ -27,7 +27,7 @@ use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode};
 use crate::events::{
     AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PICKER, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY,
 };
-use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip};
+use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip, position_for_island};
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
 
@@ -81,11 +81,25 @@ const IDLE_TEXT: f32 = 12.5;
 const IDLE_GAP: f32 = 8.0;
 /// Pointer travel (DIP) with the button down that turns a click into a drag.
 const DRAG_START_DIP: f32 = 6.0;
+
+/// Pointer travel (DIP) before the closed pill starts moving. A shorter
+/// press and release is still a click.
+const PILL_DRAG_START_DIP: f32 = 4.0;
 /// Live activity on the closed island: art at the left, bars at the right (DIP).
 const LIVE_ART: f32 = 22.0;
 const LIVE_BARS_W: f32 = 19.5;
 const LIVE_BARS_H: f32 = 14.0;
 const LIVE_PAD: f32 = 7.0;
+
+/// A press on the closed pill: where it started and the position it has
+/// been dragged to. Kept until the button comes up so a click is not a drag.
+#[derive(Clone, Copy, Debug)]
+struct PillDrag {
+    start_x: i32,
+    last_x: i32,
+    position: f32,
+    moved: bool,
+}
 const WM_INPUT: u32 = 0x00FF;
 const WM_POWERBROADCAST: u32 = 0x0218;
 /// Cursor poll while the island is visible: hover dwell and monitor follow.
@@ -136,6 +150,8 @@ pub struct App {
     press: Option<(f32, f32, Action)>,
     /// The active panel follows the pointer until the button is up.
     pressed_in: bool,
+    /// A press on the closed pill, until the button comes up.
+    pill_drag: Option<PillDrag>,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
     popups: PopupQueue,
@@ -281,6 +297,7 @@ impl App {
             dragging: None,
             press: None,
             pressed_in: false,
+            pill_drag: None,
             half_char: None,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
@@ -590,14 +607,25 @@ impl App {
             && matches!(self.size, SizeClass::Collapsed | SizeClass::Idle | SizeClass::Slim)
     }
 
-    /// With hovering off, the visible closed pill is a click target. It is
-    /// made clickable with a window region so the rest stays click-through.
-    fn click_opens_pill(&self) -> bool {
-        !self.cfg.current.island.open_on_hover
-            && !self.paused
+    /// A visible closed pill on a usable monitor: a click target when hover
+    /// opening is off, and always a place a horizontal drag can start.
+    fn closed_pill_interactive(&self) -> bool {
+        !self.paused
             && self.presence != Presence::Hidden
             && !self.pill_hidden()
             && matches!(self.size, SizeClass::Collapsed | SizeClass::Idle | SizeClass::Slim)
+    }
+
+    /// With hovering off, the visible closed pill is a click target. It is
+    /// made clickable with a window region so the rest stays click-through.
+    fn click_opens_pill(&self) -> bool {
+        self.closed_pill_interactive() && !self.cfg.current.island.open_on_hover
+    }
+
+    /// The closed pill can be dragged along the top edge, even when hovering
+    /// is what opens it. Shape None has nothing to drag.
+    fn drag_moves_pill(&self) -> bool {
+        self.closed_pill_interactive()
     }
 
     /// Matches mouse input to what is visible: the open island, the clickable
@@ -606,11 +634,11 @@ impl App {
     /// underneath.
     fn sync_window_input(&mut self) {
         let open = self.size == SizeClass::Expanded;
-        let click_pill = self.click_opens_pill();
-        overlay::set_click_through(self.hwnd(), !(open || click_pill));
+        let catch_pill = self.click_opens_pill() || self.drag_moves_pill();
+        overlay::set_click_through(self.hwnd(), !(open || catch_pill));
         let region = if open || self.size.is_popup() {
             None
-        } else if click_pill {
+        } else if catch_pill {
             Some(RectI {
                 left: self.target_rect.left - self.window_rect.left,
                 top: self.target_rect.top - self.window_rect.top,
@@ -972,6 +1000,88 @@ impl App {
         (x as f32 / self.monitor.scale, y as f32 / self.monitor.scale)
     }
 
+    /// A mouse message's point in physical screen coordinates.
+    fn screen_px(&self, lparam: LPARAM) -> (i32, i32) {
+        (
+            (lparam.0 & 0xFFFF) as i16 as i32 + self.window_rect.left,
+            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 + self.window_rect.top,
+        )
+    }
+
+    /// Starts watching a press on the closed pill. Moving beyond
+    /// `PILL_DRAG_START_DIP` makes it a drag; releasing before that is the
+    /// usual click.
+    fn begin_pill_drag(&mut self, lparam: LPARAM) {
+        if !self.drag_moves_pill() {
+            return;
+        }
+        let (x, _) = self.screen_px(lparam);
+        unsafe {
+            SetCapture(self.hwnd());
+        }
+        self.pill_drag = Some(PillDrag {
+            start_x: x,
+            last_x: x,
+            position: self.cfg.current.island.position,
+            moved: false,
+        });
+        self.collapse_pending = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
+        }
+    }
+
+    /// Moves the closed pill with the pointer. It starts after a small
+    /// threshold and follows incrementally, so pushing it against a monitor
+    /// edge doesn't build up a dead zone when the pointer comes back.
+    fn drag_pill_to(&mut self, x: i32) {
+        let Some(mut drag) = self.pill_drag else { return };
+        let dx = x - drag.last_x;
+        drag.last_x = x;
+        let threshold = (PILL_DRAG_START_DIP * self.monitor.scale).round().max(1.0) as i32;
+        if !drag.moved && (x - drag.start_x).abs() < threshold {
+            self.pill_drag = Some(drag);
+            return;
+        }
+        if dx == 0 {
+            self.pill_drag = Some(drag);
+            return;
+        }
+        drag.moved = true;
+        let centre = self.target_rect.left as f32 + self.target_rect.width() as f32 / 2.0;
+        drag.position = position_for_island(self.monitor.rect, centre + dx as f32, self.target_rect.width());
+        self.pill_drag = Some(drag);
+        if self.cfg.current.island.position != drag.position {
+            self.cfg.current.island.position = drag.position;
+            if let Err(e) = self.place(self.size, false) {
+                log::debug(&format!("pill drag failed: {e}"));
+            }
+        }
+    }
+
+    /// Finishes a press on the closed pill. Returns true when it was a drag,
+    /// in which case the click must not open the island.
+    fn finish_pill_drag(&mut self) -> bool {
+        let Some(drag) = self.pill_drag.take() else { return false };
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        if !drag.moved {
+            return false;
+        }
+        // The pointer is still on the pill: don't let hover open it now.
+        self.dwell.block_until_leave();
+        self.save_pill_position(drag.position);
+        true
+    }
+
+    fn save_pill_position(&self, position: f32) {
+        let value = format!("{:.4}", crate::config::clamp_position(position));
+        if let Err(e) = crate::settings::edit::save_key("island", "position", &value) {
+            log::debug(&format!("pill position not saved: {e}"));
+        }
+    }
+
     fn drag_to(&mut self, x: f32, done: bool) {
         let Some((r, base)) = &self.dragging else { return };
         let f = ((x - r.x) / r.w).clamp(0.0, 1.0);
@@ -1255,7 +1365,7 @@ impl App {
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
             return;
         }
-        if self.dragging.is_some() || self.pressed_in || self.picker.is_some() {
+        if self.dragging.is_some() || self.pressed_in || self.pill_drag.is_some() || self.picker.is_some() {
             return;
         }
         let pill_hidden = self.pill_hidden();
@@ -1404,6 +1514,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
+                self.begin_pill_drag(lparam);
                 let (x, y) = self.dip_from_lparam(lparam);
                 if let Some(h) = hit_test(&self.hits, x, y).filter(|h| h.drag).cloned() {
                     unsafe {
@@ -1525,6 +1636,11 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            WM_MOUSEMOVE if self.pill_drag.is_some() => {
+                let (x, _) = self.screen_px(lparam);
+                self.drag_pill_to(x);
+                Some(LRESULT(0))
+            }
             WM_MOUSEMOVE if self.press.is_some() => {
                 let (x, y) = self.dip_from_lparam(lparam);
                 if let Some((_, _, a)) = self.press.take_if(|(px, py, _)| (x - *px).hypot(y - *py) >= DRAG_START_DIP) {
@@ -1535,6 +1651,9 @@ impl App {
             // Taken away (another window came up): no button-up follows.
             WM_CAPTURECHANGED => {
                 self.pressed_in = false;
+                if let Some(drag) = self.pill_drag.take().filter(|d| d.moved) {
+                    self.save_pill_position(drag.position);
+                }
                 None
             }
             WM_MOUSEMOVE if self.pressed_in => {
@@ -1596,6 +1715,9 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_LBUTTONUP => {
+                if self.finish_pill_drag() {
+                    return Some(LRESULT(0));
+                }
                 if self.click_opens_pill() {
                     self.expand();
                     return Some(LRESULT(0));

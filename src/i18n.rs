@@ -220,6 +220,20 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::OPEN_CORNERS => ("開いたときの角丸", "Open corners", "열린 모서리"),
         key::GAP_FROM_TOP => ("上端からの間隔", "Gap from top", "상단에서 간격"),
         key::DESC_GAP_FROM_TOP => ("フローティング／なしの形状のみ", "Floating and none shapes only", "떠 있음/없음 모양에서만"),
+        key::POSITION => ("アイランドの位置", "Island position", "아일랜드 위치"),
+        key::DESC_POSITION => (
+            "閉じたピルを上端に沿ってドラッグできます。形状「なし」ではこのスライダーで開く位置を決めます",
+            "Drag the closed pill along the top edge. With shape None, this slider sets where the island opens",
+            "닫힌 알약을 상단을 따라 끌어 옮깁니다. 모양 '없음'에서는 이 슬라이더로 열 위치를 정합니다",
+        ),
+        key::RESET_POSITION => ("位置をリセット", "Reset position", "위치 재설정"),
+        key::DESC_RESET_POSITION => (
+            "ピルと開いたアイランドをモニターの中央へ戻します",
+            "Put the pill and the opened island back in the middle of the monitor",
+            "알약과 열린 아일랜드를 모니터 가운데로 되돌립니다",
+        ),
+        key::RESET_POSITION_BUTTON => ("中央へ", "Centre", "가운데로"),
+
 
         key::OPEN_ON_HOVER => ("ホバーで開く", "Open on hover", "가리켜서 열기"),
         key::DESC_OPEN_ON_HOVER => (
@@ -493,6 +507,11 @@ pub mod key {
     pub const OPEN_CORNERS: &str = "settings.open_corners";
     pub const GAP_FROM_TOP: &str = "settings.gap_from_top";
     pub const DESC_GAP_FROM_TOP: &str = "settings.gap_from_top.desc";
+    pub const POSITION: &str = "settings.position";
+    pub const DESC_POSITION: &str = "settings.position.desc";
+    pub const RESET_POSITION: &str = "settings.reset_position";
+    pub const DESC_RESET_POSITION: &str = "settings.reset_position.desc";
+    pub const RESET_POSITION_BUTTON: &str = "settings.reset_position.button";
 
     pub const OPEN_ON_HOVER: &str = "settings.open_on_hover";
     pub const DESC_OPEN_ON_HOVER: &str = "settings.open_on_hover.desc";
@@ -702,6 +721,22 @@ mod tests {
             }
             for key in [key::FIRST_GEN_IMPORT_TITLE, key::FIRST_GEN_IMPORT_MESSAGE] {
                 assert!(text_in(language, key).contains("ScrollPocket"), "{language:?} {key}");
+            }
+        }
+    }
+    #[test]
+    fn position_settings_are_translated() {
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::POSITION,
+                key::DESC_POSITION,
+                key::RESET_POSITION,
+                key::DESC_RESET_POSITION,
+                key::RESET_POSITION_BUTTON,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
             }
         }
     }
