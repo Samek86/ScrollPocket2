@@ -1,0 +1,973 @@
+//! The calendar's event editor, drawn inside the open island. It edits the
+//! same fields as the first generation's event window; the storage layer keeps
+//! fields it does not know.
+
+use chrono::{Datelike, Local, NaiveDateTime, Timelike};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+
+use super::dates::Day;
+use super::panel::{CalAction, category_colour, on_accent};
+use super::store::{self, CalendarEvent, ReminderKind};
+use super::text;
+use crate::i18n::{self, key};
+use crate::layout::RectF;
+use crate::panels::Ctx;
+use crate::ui::field::Field;
+use crate::ui::hit::{Action, HitRegion};
+use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::textbox::TextBox;
+
+const PAD: f32 = 16.0;
+const LABEL_W: f32 = 74.0;
+const ROW: f32 = 30.0;
+const HEAD_H: f32 = 32.0;
+const BUTTON_H: f32 = 30.0;
+const SMALL: f32 = 26.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorAction {
+    Block,
+    Close,
+    Save,
+    FocusTitle,
+    FocusStart,
+    FocusEnd,
+    FocusCustomTime,
+    FocusMemo,
+    ToggleAllDay,
+    NextCategory,
+    NextReminder,
+    DateBy(i64),
+    Today,
+    Tomorrow,
+    CustomDateBy(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    None,
+    Title,
+    Start,
+    End,
+    CustomTime,
+    Memo,
+}
+
+pub enum EditorOutcome {
+    None,
+    Changed,
+    Close,
+    Save(CalendarEvent),
+}
+
+pub struct Editor {
+    event: CalendarEvent,
+    is_new: bool,
+    title: Field,
+    start: Field,
+    end: Field,
+    custom_time: Field,
+    memo: TextBox,
+    focus: Focus,
+    custom_date: Day,
+    error: Option<String>,
+    memo_rect: RectF,
+    original_schedule: (Day, bool, String, ReminderKind, Option<NaiveDateTime>),
+}
+
+impl Editor {
+    pub fn new_event(date: Day) -> Editor {
+        let event = CalendarEvent::new(date);
+        Editor::of(event, true)
+    }
+
+    pub fn edit(event: &CalendarEvent) -> Editor {
+        Editor::of(event.clone(), false)
+    }
+
+    fn of(event: CalendarEvent, is_new: bool) -> Editor {
+        let mut title = Field::default();
+        title.text = event.title.clone();
+        let mut start = Field::default();
+        start.text = event.start_time.clone();
+        let mut end = Field::default();
+        end.text = event.end_time.clone();
+        let mut custom_time = Field::default();
+        let custom_date = event
+            .reminder_time
+            .map(|t| Day {
+                year: t.year(),
+                month: t.month() as u8,
+                day: t.day() as u8,
+            })
+            .unwrap_or(event.date);
+        if let Some(t) = event.reminder_time {
+            custom_time.text = format!("{:02}:{:02}", t.hour(), t.minute());
+        } else {
+            custom_time.text = if event.is_all_day {
+                "09:00".into()
+            } else {
+                event.start_time.clone()
+            };
+        }
+        let mut memo = TextBox::default();
+        memo.set(&event.memo);
+        let original_schedule = (
+            event.date,
+            event.is_all_day,
+            event.start_time.clone(),
+            event.reminder_kind,
+            event.reminder_time,
+        );
+        Editor {
+            event,
+            is_new,
+            title,
+            start,
+            end,
+            custom_time,
+            memo,
+            focus: Focus::None,
+            custom_date,
+            error: None,
+            memo_rect: RectF::default(),
+            original_schedule,
+        }
+    }
+
+    pub fn is_new(&self) -> bool {
+        self.is_new
+    }
+
+    pub fn release(&mut self) {
+        self.title.release();
+        self.start.release();
+        self.end.release();
+        self.custom_time.release();
+        self.memo.keys.release();
+        self.focus = Focus::None;
+    }
+
+    pub fn has_keyboard(&self) -> bool {
+        self.title.has_keyboard()
+            || self.start.has_keyboard()
+            || self.end.has_keyboard()
+            || self.custom_time.has_keyboard()
+            || self.memo.keys.has_keyboard()
+    }
+
+    /// The field a newly opened editor starts in.
+    pub fn focus_default(&mut self, hwnd: HWND) {
+        self.focus_title(hwnd);
+    }
+
+    fn focus_title(&mut self, hwnd: HWND) {
+        self.release();
+        self.title.focus(hwnd);
+        self.focus = Focus::Title;
+    }
+
+    fn focus_start(&mut self, hwnd: HWND) {
+        self.release();
+        self.start.focus(hwnd);
+        self.focus = Focus::Start;
+    }
+
+    fn focus_end(&mut self, hwnd: HWND) {
+        self.release();
+        self.end.focus(hwnd);
+        self.focus = Focus::End;
+    }
+
+    fn focus_custom_time(&mut self, hwnd: HWND) {
+        self.release();
+        self.custom_time.focus(hwnd);
+        self.focus = Focus::CustomTime;
+    }
+
+    fn focus_memo(&mut self, hwnd: HWND) {
+        self.release();
+        self.memo.keys.focus(hwnd);
+        self.focus = Focus::Memo;
+    }
+
+    fn cycle_category(&mut self) {
+        const CANONICAL: [&str; 3] = ["個人", "仕事", "重要"];
+        let next = match CANONICAL.iter().position(|c| *c == self.event.category) {
+            Some(at) => CANONICAL[(at + 1) % CANONICAL.len()],
+            None => CANONICAL[0],
+        };
+        self.event.category = next.to_string();
+    }
+
+    fn cycle_reminder(&mut self) {
+        let choices = self.event.reminder_kind.available(self.event.is_all_day);
+        let at = choices
+            .iter()
+            .position(|k| *k == self.event.reminder_kind)
+            .unwrap_or(0);
+        self.event.reminder_kind = choices[(at + 1) % choices.len()];
+        if self.event.reminder_kind == ReminderKind::Custom && self.event.reminder_time.is_none() {
+            self.event.reminder_time = Some(self.default_reminder_time());
+            self.custom_date = self.event.date;
+            self.custom_time.text = text::time(self.default_reminder_time());
+        }
+        self.error = None;
+    }
+
+    fn default_reminder_time(&self) -> NaiveDateTime {
+        let time = if self.event.is_all_day {
+            "09:00"
+        } else {
+            self.start.text.as_str()
+        };
+        let (h, m) = store::parse_hhmm(time).unwrap_or((9, 0));
+        chrono::NaiveDate::from_ymd_opt(
+            self.event.date.year,
+            self.event.date.month.into(),
+            self.event.date.day.into(),
+        )
+        .and_then(|d| d.and_hms_opt(h, m, 0))
+        .unwrap_or_else(|| Local::now().naive_local())
+    }
+
+    fn set_all_day(&mut self, all_day: bool) {
+        if self.event.is_all_day == all_day {
+            return;
+        }
+        self.event.is_all_day = all_day;
+        if all_day {
+            self.start.text.clear();
+            self.end.text.clear();
+        } else if self.start.text.trim().is_empty() && self.end.text.trim().is_empty() {
+            let now = Local::now();
+            let start = now.hour();
+            let end = (start + 1).min(23);
+            self.start.text = format!("{start:02}:00");
+            self.end.text = format!("{end:02}:{}", if start == 23 { "59" } else { "00" });
+        }
+        if !self
+            .event
+            .reminder_kind
+            .available(all_day)
+            .contains(&self.event.reminder_kind)
+        {
+            self.event.reminder_kind = ReminderKind::None;
+            self.event.reminder_time = None;
+        }
+        self.error = None;
+    }
+
+    fn save(&mut self) -> EditorOutcome {
+        self.error = None;
+        let title = self.title.text.trim().to_string();
+        if title.is_empty() {
+            self.error = Some(i18n::text(key::CALENDAR_TITLE_REQUIRED).to_string());
+            return EditorOutcome::Changed;
+        }
+        let mut start = String::new();
+        let mut end = String::new();
+        if !self.event.is_all_day {
+            let Some(s) = store::normalize_time(&self.start.text) else {
+                self.error = Some(i18n::text(key::CALENDAR_TIME_INVALID).to_string());
+                return EditorOutcome::Changed;
+            };
+            start = s;
+            if !self.end.text.trim().is_empty() {
+                let Some(e) = store::normalize_time(&self.end.text) else {
+                    self.error = Some(i18n::text(key::CALENDAR_TIME_INVALID).to_string());
+                    return EditorOutcome::Changed;
+                };
+                if e < start {
+                    self.error = Some(i18n::text(key::CALENDAR_END_BEFORE_START).to_string());
+                    return EditorOutcome::Changed;
+                }
+                end = e;
+            }
+        }
+        if self.event.reminder_kind == ReminderKind::Custom {
+            if self.event.reminder_time.is_none() {
+                self.event.reminder_time = Some(self.default_reminder_time());
+            }
+            let Some((h, m)) = store::parse_hhmm(&self.custom_time.text) else {
+                self.error = Some(i18n::text(key::CALENDAR_TIME_INVALID).to_string());
+                return EditorOutcome::Changed;
+            };
+            self.event.reminder_time = chrono::NaiveDate::from_ymd_opt(
+                self.custom_date.year,
+                self.custom_date.month.into(),
+                self.custom_date.day.into(),
+            )
+            .and_then(|d| d.and_hms_opt(h, m, 0));
+        } else {
+            self.event.reminder_time = None;
+        }
+        self.event.title = title;
+        self.event.start_time = start;
+        self.event.end_time = end;
+        self.event.memo = self.memo.text().to_string();
+        self.event.update_time = Some(Local::now().naive_local());
+        if !self.is_new {
+            let now_schedule = (
+                self.event.date,
+                self.event.is_all_day,
+                self.event.start_time.clone(),
+                self.event.reminder_kind,
+                self.event.reminder_time,
+            );
+            if now_schedule != self.original_schedule {
+                self.event.last_reminder_key.clear();
+            }
+        }
+        EditorOutcome::Save(self.event.clone())
+    }
+
+    pub fn on_action(&mut self, action: &EditorAction, ctx: &mut Ctx) -> EditorOutcome {
+        match action {
+            EditorAction::Block => EditorOutcome::None,
+            EditorAction::Close => EditorOutcome::Close,
+            EditorAction::Save => self.save(),
+            EditorAction::FocusTitle => {
+                self.focus_title(ctx.hwnd);
+                EditorOutcome::Changed
+            }
+            EditorAction::FocusStart if !self.event.is_all_day => {
+                self.focus_start(ctx.hwnd);
+                EditorOutcome::Changed
+            }
+            EditorAction::FocusEnd if !self.event.is_all_day => {
+                self.focus_end(ctx.hwnd);
+                EditorOutcome::Changed
+            }
+            EditorAction::FocusCustomTime if self.event.reminder_kind == ReminderKind::Custom => {
+                self.focus_custom_time(ctx.hwnd);
+                EditorOutcome::Changed
+            }
+            EditorAction::FocusMemo => {
+                self.focus_memo(ctx.hwnd);
+                EditorOutcome::Changed
+            }
+            EditorAction::ToggleAllDay => {
+                self.release();
+                self.set_all_day(!self.event.is_all_day);
+                EditorOutcome::Changed
+            }
+            EditorAction::NextCategory => {
+                self.release();
+                self.cycle_category();
+                EditorOutcome::Changed
+            }
+            EditorAction::NextReminder => {
+                self.release();
+                self.cycle_reminder();
+                EditorOutcome::Changed
+            }
+            EditorAction::DateBy(days) => {
+                self.release();
+                self.event.date = Day::from_number(self.event.date.number() + days);
+                EditorOutcome::Changed
+            }
+            EditorAction::Today => {
+                self.release();
+                self.event.date = Day::today();
+                EditorOutcome::Changed
+            }
+            EditorAction::Tomorrow => {
+                self.release();
+                self.event.date = Day::from_number(Day::today().number() + 1);
+                EditorOutcome::Changed
+            }
+            EditorAction::CustomDateBy(days) => {
+                self.release();
+                self.custom_date = Day::from_number(self.custom_date.number() + days);
+                self.event.reminder_time = None;
+                EditorOutcome::Changed
+            }
+            _ => EditorOutcome::None,
+        }
+    }
+
+    /// True when a key or character was for the editor.
+    pub fn on_char(&mut self, c: char, ctx: &mut Ctx) -> EditorOutcome {
+        if self.focus == Focus::None {
+            return EditorOutcome::None;
+        }
+        if c == '\u{1b}' {
+            return EditorOutcome::Close;
+        }
+        if self.focus == Focus::Memo {
+            self.memo.on_char(c, ctx.hwnd);
+            return EditorOutcome::Changed;
+        }
+        if c == '\r' {
+            return self.save();
+        }
+        match self.focus {
+            Focus::Title => self.title.type_char(c),
+            Focus::Start => self.start.type_char(c),
+            Focus::End => self.end.type_char(c),
+            Focus::CustomTime => self.custom_time.type_char(c),
+            _ => return EditorOutcome::None,
+        }
+        self.error = None;
+        EditorOutcome::Changed
+    }
+
+    pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        self.focus == Focus::Memo && self.memo.on_key(key)
+    }
+
+    pub fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if !self.memo_rect.contains(x, y) {
+            return false;
+        }
+        self.focus_memo(ctx.hwnd);
+        self.memo.press(x, y)
+    }
+
+    pub fn on_press_move(&mut self, x: f32, y: f32) {
+        self.memo.drag(x, y);
+    }
+
+    fn label(&self, p: &mut Painter, r: RectF, text: &str) {
+        let theme = p.theme.clone();
+        p.text(
+            text,
+            r,
+            &TextStyle {
+                size: 11.5,
+                color: theme.subtext,
+                align: Align::Right,
+                ..TextStyle::default()
+            },
+        );
+    }
+
+    fn value_box(&self, p: &mut Painter, r: RectF, active: bool) {
+        let t = p.theme.text;
+        p.round_rect(
+            r,
+            6.0,
+            crate::config::Rgba(t.0, t.1, t.2, if active { 0x28 } else { 0x12 }),
+        );
+        if active {
+            let a = p.theme.accent;
+            p.round_rect(
+                RectF {
+                    y: r.y + r.h - 2.0,
+                    h: 2.0,
+                    ..r
+                },
+                1.0,
+                crate::config::Rgba(a.0, a.1, a.2, 0xB0),
+            );
+        }
+    }
+
+    fn button(&self, p: &mut Painter, r: RectF, label: &str, accent: bool) {
+        let theme = p.theme.clone();
+        let (fill, text) = if accent {
+            (theme.accent, on_accent(theme.accent))
+        } else {
+            let t = theme.text;
+            (crate::config::Rgba(t.0, t.1, t.2, 0x18), theme.text)
+        };
+        p.round_rect(r, 7.0, fill);
+        p.text(
+            label,
+            r,
+            &TextStyle {
+                size: 12.0,
+                weight: 600,
+                color: text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+    }
+
+    fn hit(hits: &mut Vec<HitRegion>, rect: RectF, action: EditorAction) {
+        hits.push(HitRegion {
+            rect,
+            action: Action::Cal(CalAction::Editor(action)),
+            drag: false,
+        });
+    }
+
+    pub fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        // The editor is modal: clicks beside it must not reach the month.
+        p.round_rect(area, 0.0, crate::config::Rgba(0, 0, 0, 0x99));
+        Self::hit(hits, area, EditorAction::Block);
+        let w = (area.w - 24.0).clamp(300.0, 520.0).min(area.w);
+        let h = (area.h - 16.0).clamp(260.0, 450.0).min(area.h);
+        let r = RectF {
+            x: area.x + (area.w - w) / 2.0,
+            y: area.y + (area.h - h) / 2.0,
+            w,
+            h,
+        };
+        p.round_rect(
+            r,
+            14.0,
+            crate::config::Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4),
+        );
+        p.round_rect(
+            RectF { h: 1.0, ..r },
+            0.5,
+            crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x20),
+        );
+
+        let title = if self.is_new {
+            key::CALENDAR_ADD_EVENT
+        } else {
+            key::CALENDAR_EDIT_EVENT
+        };
+        p.text(
+            i18n::text(title),
+            RectF {
+                x: r.x + PAD,
+                y: r.y + 5.0,
+                w: r.w - 56.0,
+                h: HEAD_H - 6.0,
+            },
+            &TextStyle {
+                size: 14.0,
+                weight: 600,
+                color: theme.text,
+                ..TextStyle::default()
+            },
+        );
+        let close = RectF {
+            x: r.x + r.w - 36.0,
+            y: r.y + 6.0,
+            w: 26.0,
+            h: 24.0,
+        };
+        p.icon('\u{E711}', close, 11.0, theme.subtext);
+        Self::hit(hits, close, EditorAction::Close);
+
+        let mut y = r.y + HEAD_H + 7.0;
+        let label_x = r.x + PAD;
+        let value_x = r.x + PAD + LABEL_W;
+        let value_w = r.w - PAD * 2.0 - LABEL_W;
+        let label = |p: &mut Painter, y: f32, text: &str| {
+            self.label(
+                p,
+                RectF {
+                    x: label_x,
+                    y,
+                    w: LABEL_W - 10.0,
+                    h: ROW,
+                },
+                text,
+            );
+        };
+        let row = |y: f32| RectF {
+            x: value_x,
+            y,
+            w: value_w,
+            h: ROW - 3.0,
+        };
+
+        // Date, with first generation's Today and Tomorrow shortcuts.
+        label(p, y, i18n::text(key::CALENDAR_DATE));
+        let date = row(y);
+        let shortcuts_w = 110.0;
+        let main = RectF {
+            w: date.w - shortcuts_w - 6.0,
+            ..date
+        };
+        self.value_box(p, main, false);
+        let minus = RectF {
+            x: main.x + 4.0,
+            y: main.y + 2.0,
+            w: SMALL,
+            h: main.h - 4.0,
+        };
+        let plus = RectF {
+            x: main.x + main.w - SMALL - 4.0,
+            y: main.y + 2.0,
+            w: SMALL,
+            h: main.h - 4.0,
+        };
+        p.text(
+            "−",
+            minus,
+            &TextStyle {
+                size: 15.0,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        p.text(
+            "+",
+            plus,
+            &TextStyle {
+                size: 15.0,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        Self::hit(hits, minus, EditorAction::DateBy(-1));
+        Self::hit(hits, plus, EditorAction::DateBy(1));
+        p.text(
+            &text::date_long(self.event.date),
+            RectF {
+                x: minus.x + minus.w + 3.0,
+                w: plus.x - minus.x - minus.w - 6.0,
+                ..main
+            },
+            &TextStyle {
+                size: 11.0,
+                color: theme.text,
+                align: Align::Center,
+                ellipsis: true,
+                ..TextStyle::default()
+            },
+        );
+        let mut shortcut = RectF {
+            x: main.x + main.w + 6.0,
+            y: date.y,
+            w: 52.0,
+            h: date.h,
+        };
+        self.button(p, shortcut, i18n::text(key::CALENDAR_TODAY), false);
+        Self::hit(hits, shortcut, EditorAction::Today);
+        shortcut.x += 56.0;
+        self.button(p, shortcut, i18n::text(key::CALENDAR_TOMORROW), false);
+        Self::hit(hits, shortcut, EditorAction::Tomorrow);
+        y += ROW;
+
+        label(p, y, i18n::text(key::CALENDAR_TITLE));
+        let title_r = row(y);
+        self.value_box(p, title_r, self.focus == Focus::Title);
+        self.title.draw(p, title_r.inset(8.0), "", 12.5);
+        Self::hit(hits, title_r, EditorAction::FocusTitle);
+        y += ROW;
+
+        label(p, y, i18n::text(key::CALENDAR_ALL_DAY));
+        let all = RectF { w: 120.0, ..row(y) };
+        let on = self.event.is_all_day;
+        let t = theme.text;
+        p.round_rect(all, 6.0, crate::config::Rgba(t.0, t.1, t.2, 0x12));
+        p.round_rect(
+            RectF {
+                x: all.x + 7.0,
+                y: all.y + 6.0,
+                w: 16.0,
+                h: 16.0,
+            },
+            4.0,
+            if on {
+                theme.accent
+            } else {
+                crate::config::Rgba(t.0, t.1, t.2, 0x28)
+            },
+        );
+        if on {
+            p.icon(
+                '\u{E73E}',
+                RectF {
+                    x: all.x + 7.0,
+                    y: all.y + 6.0,
+                    w: 16.0,
+                    h: 16.0,
+                },
+                9.0,
+                on_accent(theme.accent),
+            );
+        }
+        p.text(
+            i18n::text(key::CALENDAR_ALL_DAY),
+            RectF {
+                x: all.x + 30.0,
+                w: all.w - 34.0,
+                ..all
+            },
+            &TextStyle {
+                size: 12.0,
+                color: theme.text,
+                ..TextStyle::default()
+            },
+        );
+        Self::hit(hits, all, EditorAction::ToggleAllDay);
+        y += ROW;
+
+        let time_label = format!(
+            "{} / {}",
+            i18n::text(key::CALENDAR_START),
+            i18n::text(key::CALENDAR_END)
+        );
+        label(p, y, &time_label);
+        let time_row = row(y);
+        let half = (time_row.w - 8.0) / 2.0;
+        let start_r = RectF {
+            w: half,
+            ..time_row
+        };
+        let end_r = RectF {
+            x: time_row.x + half + 8.0,
+            w: half,
+            ..time_row
+        };
+        for (r, focused) in [
+            (start_r, self.focus == Focus::Start),
+            (end_r, self.focus == Focus::End),
+        ] {
+            self.value_box(p, r, focused && !self.event.is_all_day);
+        }
+        let hint = if self.event.is_all_day {
+            i18n::text(key::CALENDAR_ALL_DAY)
+        } else {
+            "HH:mm"
+        };
+        let time_style = TextStyle {
+            size: 12.0,
+            color: if self.event.is_all_day {
+                theme.subtext
+            } else {
+                theme.text
+            },
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        p.text(
+            if self.start.text.is_empty() {
+                hint
+            } else {
+                &self.start.text
+            },
+            start_r,
+            &time_style,
+        );
+        p.text(
+            if self.end.text.is_empty() {
+                hint
+            } else {
+                &self.end.text
+            },
+            end_r,
+            &time_style,
+        );
+        if self.event.is_all_day {
+            p.text(
+                "−",
+                RectF {
+                    x: start_r.x + start_r.w - 4.0,
+                    w: 12.0,
+                    ..start_r
+                },
+                &time_style,
+            );
+        } else {
+            Self::hit(hits, start_r, EditorAction::FocusStart);
+            Self::hit(hits, end_r, EditorAction::FocusEnd);
+        }
+        y += ROW;
+
+        label(p, y, i18n::text(key::CALENDAR_CATEGORY));
+        let cat = row(y);
+        self.value_box(p, cat, false);
+        let colour = category_colour(&self.event.category);
+        p.round_rect(
+            RectF {
+                x: cat.x + 9.0,
+                y: cat.y + 8.0,
+                w: 12.0,
+                h: 12.0,
+            },
+            6.0,
+            colour,
+        );
+        p.text(
+            text::category(&self.event.category),
+            RectF {
+                x: cat.x + 29.0,
+                w: cat.w - 52.0,
+                ..cat
+            },
+            &TextStyle {
+                size: 12.0,
+                color: theme.text,
+                ..TextStyle::default()
+            },
+        );
+        p.icon(
+            '\u{E70D}',
+            RectF {
+                x: cat.x + cat.w - 28.0,
+                w: 20.0,
+                ..cat
+            },
+            10.0,
+            theme.subtext,
+        );
+        Self::hit(hits, cat, EditorAction::NextCategory);
+        y += ROW;
+
+        label(p, y, i18n::text(key::CALENDAR_REMINDER));
+        let rem = row(y);
+        self.value_box(p, rem, false);
+        p.text(
+            text::reminder(self.event.reminder_kind),
+            RectF {
+                x: rem.x + 9.0,
+                w: rem.w - 38.0,
+                ..rem
+            },
+            &TextStyle {
+                size: 12.0,
+                color: theme.text,
+                ..TextStyle::default()
+            },
+        );
+        p.icon(
+            '\u{E70D}',
+            RectF {
+                x: rem.x + rem.w - 28.0,
+                w: 20.0,
+                ..rem
+            },
+            10.0,
+            theme.subtext,
+        );
+        Self::hit(hits, rem, EditorAction::NextReminder);
+        y += ROW;
+
+        if self.event.reminder_kind == ReminderKind::Custom {
+            label(p, y, i18n::text(key::CALENDAR_REMINDER_TIME));
+            let custom = row(y);
+            self.value_box(p, custom, self.focus == Focus::CustomTime);
+            let cm = RectF {
+                x: custom.x + 3.0,
+                y: custom.y + 2.0,
+                w: SMALL,
+                h: custom.h - 4.0,
+            };
+            let cp = RectF {
+                x: custom.x + custom.w - SMALL - 3.0,
+                y: custom.y + 2.0,
+                w: SMALL,
+                h: custom.h - 4.0,
+            };
+            p.text(
+                "−",
+                cm,
+                &TextStyle {
+                    size: 14.0,
+                    color: theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            p.text(
+                "+",
+                cp,
+                &TextStyle {
+                    size: 14.0,
+                    color: theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            Self::hit(hits, cm, EditorAction::CustomDateBy(-1));
+            Self::hit(hits, cp, EditorAction::CustomDateBy(1));
+            let time_w = 62.0;
+            p.text(
+                &text::date_long(self.custom_date),
+                RectF {
+                    x: custom.x + SMALL + 6.0,
+                    w: custom.w - SMALL * 2.0 - time_w - 22.0,
+                    ..custom
+                },
+                &TextStyle {
+                    size: 11.5,
+                    color: theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            let time_r = RectF {
+                x: custom.x + custom.w - time_w - SMALL - 6.0,
+                w: time_w,
+                ..custom
+            };
+            p.text(
+                if self.custom_time.text.is_empty() {
+                    "HH:mm"
+                } else {
+                    &self.custom_time.text
+                },
+                time_r,
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            Self::hit(hits, time_r, EditorAction::FocusCustomTime);
+            y += ROW;
+        }
+
+        label(p, y, i18n::text(key::CALENDAR_MEMO));
+        let footer = 42.0;
+        let error_h = if self.error.is_some() { 18.0 } else { 0.0 };
+        let memo_h = (r.y + r.h - footer - error_h - y - 6.0).max(44.0);
+        let memo = RectF {
+            x: value_x,
+            y,
+            w: value_w,
+            h: memo_h,
+        };
+        self.value_box(p, memo, self.focus == Focus::Memo);
+        self.memo_rect = memo.inset(5.0);
+        self.memo
+            .draw(p, self.memo_rect, i18n::text(key::CALENDAR_MEMO), 12.0);
+        Self::hit(hits, self.memo_rect, EditorAction::FocusMemo);
+        y += memo_h + 5.0;
+
+        if let Some(error) = &self.error {
+            p.text(
+                error,
+                RectF {
+                    x: value_x,
+                    y,
+                    w: value_w,
+                    h: error_h,
+                },
+                &TextStyle {
+                    size: 11.0,
+                    color: crate::config::Rgba(0xFF, 0x80, 0x78, 0xFF),
+                    ..TextStyle::default()
+                },
+            );
+        }
+
+        let button_w = 96.0;
+        let gap = 10.0;
+        let buttons = RectF {
+            x: r.x + (r.w - button_w * 2.0 - gap) / 2.0,
+            y: r.y + r.h - BUTTON_H - 10.0,
+            w: button_w * 2.0 + gap,
+            h: BUTTON_H,
+        };
+        let cancel = RectF {
+            w: button_w,
+            ..buttons
+        };
+        let save = RectF {
+            x: buttons.x + button_w + gap,
+            w: button_w,
+            ..buttons
+        };
+        self.button(p, cancel, i18n::text(key::CALENDAR_CANCEL), false);
+        self.button(p, save, i18n::text(key::CALENDAR_SAVE), true);
+        Self::hit(hits, cancel, EditorAction::Close);
+        Self::hit(hits, save, EditorAction::Save);
+    }
+}

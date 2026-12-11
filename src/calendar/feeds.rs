@@ -4,8 +4,8 @@
 //! 取得し、メモリ上にだけ保持する。
 
 use std::collections::HashSet;
-use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -69,7 +69,12 @@ pub struct Feed {
 /// Without the link: it is secret.
 impl std::fmt::Debug for Feed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Feed").field("id", &self.id).field("name", &self.name).field("colour_index", &self.colour_index).field("count", &self.count).finish()
+        f.debug_struct("Feed")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("colour_index", &self.colour_index)
+            .field("count", &self.count)
+            .finish()
     }
 }
 
@@ -85,7 +90,10 @@ pub enum Check {
     #[default]
     Idle,
     Checking,
-    Found { name: String, events: usize },
+    Found {
+        name: String,
+        events: usize,
+    },
     /// Not a web link that starts with https:// or webcal://.
     NotALink,
     /// The page answered, but with something else (often a sign-in page:
@@ -106,7 +114,12 @@ struct State {
     check: Check,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { loaded: false, feeds: Vec::new(), events: Vec::new(), check: Check::Idle });
+static STATE: Mutex<State> = Mutex::new(State {
+    loaded: false,
+    feeds: Vec::new(),
+    events: Vec::new(),
+    check: Check::Idle,
+});
 /// Whether a note comes before events (`[calendar] notes`).
 static NOTES: AtomicBool = AtomicBool::new(true);
 
@@ -149,7 +162,14 @@ fn load() -> Vec<Feed> {
     kept.into_iter()
         .filter_map(|k| {
             let link = secret::unseal(&k.link)?;
-            Some(Feed { id: new_id(), name: k.name, link, colour: COLOURS[k.colour % COLOURS.len()], colour_index: k.colour, count: None })
+            Some(Feed {
+                id: new_id(),
+                name: k.name,
+                link,
+                colour: COLOURS[k.colour % COLOURS.len()],
+                colour_index: k.colour,
+                count: None,
+            })
         })
         .collect()
 }
@@ -161,9 +181,16 @@ fn save(feeds: &[Feed]) {
             let link = secret::seal(&f.link);
             if link.is_none() {
                 // Never the link itself.
-                log::debug(&format!("sealing the link of calendar {} failed: it isn't kept", f.id));
+                log::debug(&format!(
+                    "sealing the link of calendar {} failed: it isn't kept",
+                    f.id
+                ));
             }
-            Some(Kept { name: f.name.clone(), link: link?, colour: f.colour_index })
+            Some(Kept {
+                name: f.name.clone(),
+                link: link?,
+                colour: f.colour_index,
+            })
         })
         .collect();
     if let Err(e) = kept::save(&file(), &kept) {
@@ -190,7 +217,10 @@ fn run(tx: &EventSender, woken: &Receiver<()>) {
             let events: Vec<Event> = state().events.iter().map(|(_, e)| e.clone()).collect();
             for e in due(&events, remind::now(), &noted) {
                 noted.insert((e.start, e.title.clone()));
-                tx.send(AppEvent::EventSoon { what: e.title.clone(), at: e.start });
+                tx.send(AppEvent::EventSoon {
+                    what: e.title.clone(),
+                    at: e.start,
+                });
             }
         }
         match woken.recv_timeout(LOOK) {
@@ -204,7 +234,15 @@ fn run(tx: &EventSender, woken: &Receiver<()>) {
 /// Events that start within the next `NOTE_BEFORE` minutes and were not
 /// noted yet (all-day ones never are).
 fn due<'a>(events: &'a [Event], now: i64, noted: &HashSet<(i64, String)>) -> Vec<&'a Event> {
-    events.iter().filter(|e| !e.all_day && e.start > now && e.start - now <= NOTE_BEFORE && !noted.contains(&(e.start, e.title.clone()))).collect()
+    events
+        .iter()
+        .filter(|e| {
+            !e.all_day
+                && e.start > now
+                && e.start - now <= NOTE_BEFORE
+                && !noted.contains(&(e.start, e.title.clone()))
+        })
+        .collect()
 }
 
 /// The window of events kept: local minutes around today.
@@ -220,7 +258,10 @@ fn local(t: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDateTime {
 /// The calendar behind `link`: `Err` with why not.
 fn fetch(link: &str) -> Result<(Option<String>, Vec<Event>), Check> {
     let net = Net::new().map_err(|_| Check::NoAnswer)?;
-    let bytes = net.bytes_up_to(link, MOST_BYTES).map_err(|_| Check::NoAnswer)?.ok_or(Check::NoAnswer)?;
+    let bytes = net
+        .bytes_up_to(link, MOST_BYTES)
+        .map_err(|_| Check::NoAnswer)?
+        .ok_or(Check::NoAnswer)?;
     let text = String::from_utf8_lossy(&bytes);
     let (from, to) = window();
     let events = ics::read(&text, from, to, &local).ok_or(Check::NotCalendar)?;
@@ -228,7 +269,11 @@ fn fetch(link: &str) -> Result<(Option<String>, Vec<Event>), Check> {
 }
 
 fn fetch_all() {
-    let feeds: Vec<(u64, String)> = state().feeds.iter().map(|f| (f.id, f.link.clone())).collect();
+    let feeds: Vec<(u64, String)> = state()
+        .feeds
+        .iter()
+        .map(|f| (f.id, f.link.clone()))
+        .collect();
     let fetched = feeds
         .into_iter()
         .map(|(id, link)| {
@@ -249,7 +294,9 @@ fn fetch_all() {
 fn apply(s: &mut State, fetched: Vec<(u64, Result<Vec<Event>, Check>)>) {
     for (id, found) in fetched {
         let Ok(list) = found else { continue };
-        let Some(feed) = s.feeds.iter_mut().find(|f| f.id == id) else { continue };
+        let Some(feed) = s.feeds.iter_mut().find(|f| f.id == id) else {
+            continue;
+        };
         feed.count = Some(list.len());
         s.events.retain(|(of, _)| *of != id);
         s.events.extend(list.into_iter().map(|e| (id, e)));
@@ -284,16 +331,26 @@ pub fn normal_link(text: &str) -> Option<String> {
         return None;
     }
     let lower = t.to_ascii_lowercase();
-    let rest = ["https://", "webcal://", "webcals://"].iter().find_map(|p| lower.starts_with(p).then(|| &t[p.len()..]))?;
+    let rest = ["https://", "webcal://", "webcals://"]
+        .iter()
+        .find_map(|p| lower.starts_with(p).then(|| &t[p.len()..]))?;
     (rest.contains('.') && !rest.starts_with('/')).then(|| format!("https://{rest}"))
 }
 
 /// A name for a calendar without one of its own, from where it comes.
 pub fn name_from_link(link: &str) -> String {
-    let host = link.trim_start_matches("https://").split(['/', '?']).next().unwrap_or("").to_ascii_lowercase();
+    let host = link
+        .trim_start_matches("https://")
+        .split(['/', '?'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let name = if host.ends_with("google.com") {
         "Google Calendar"
-    } else if host.contains("outlook") || host.ends_with("office365.com") || host.ends_with("live.com") {
+    } else if host.contains("outlook")
+        || host.ends_with("office365.com")
+        || host.ends_with("live.com")
+    {
         "Outlook"
     } else if host.ends_with("todoist.com") {
         "Todoist"
@@ -305,7 +362,9 @@ pub fn name_from_link(link: &str) -> String {
 
 /// The first colour not taken yet (or the next in turn).
 fn free_colour(feeds: &[Feed]) -> usize {
-    (0..COLOURS.len()).find(|c| feeds.iter().all(|f| f.colour_index != *c)).unwrap_or(feeds.len() % COLOURS.len())
+    (0..COLOURS.len())
+        .find(|c| feeds.iter().all(|f| f.colour_index != *c))
+        .unwrap_or(feeds.len() % COLOURS.len())
 }
 
 /// Follows the calendar behind the link on the clipboard: checked first,
@@ -339,10 +398,20 @@ pub fn add(text: &str) {
                 let colour_index = free_colour(&s.feeds);
                 let count = events.len();
                 let id = new_id();
-                s.feeds.push(Feed { id, name: name.clone(), link, colour: COLOURS[colour_index], colour_index, count: Some(count) });
+                s.feeds.push(Feed {
+                    id,
+                    name: name.clone(),
+                    link,
+                    colour: COLOURS[colour_index],
+                    colour_index,
+                    count: Some(count),
+                });
                 s.events.extend(events.into_iter().map(|e| (id, e)));
                 save(&s.feeds);
-                Check::Found { name, events: count }
+                Check::Found {
+                    name,
+                    events: count,
+                }
             }
             Err(why) => why,
         };
@@ -381,8 +450,40 @@ fn touches(start: i64, end: i64, d: Day) -> bool {
 /// The events on day `d`, in their calendar's colour: all-day ones first.
 pub fn on(d: Day) -> Vec<(Rgba, Event)> {
     let s = state();
-    let colour = |id: u64| s.feeds.iter().find(|f| f.id == id).map_or(COLOURS[0], |f| f.colour);
-    let mut out: Vec<(Rgba, Event)> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(id, e)| (colour(*id), e.clone())).collect();
+    let colour = |id: u64| {
+        s.feeds
+            .iter()
+            .find(|f| f.id == id)
+            .map_or(COLOURS[0], |f| f.colour)
+    };
+    let mut out: Vec<(Rgba, Event)> = s
+        .events
+        .iter()
+        .filter(|(_, e)| touches(e.start, e.end, d))
+        .map(|(id, e)| (colour(*id), e.clone()))
+        .collect();
+    out.sort_by_key(|(_, e)| (!e.all_day, e.start));
+    out
+}
+
+/// The events touching any day from `from` through `to`, once each, for a
+/// month grid that must not clone every event once per cell.
+pub fn range(from: Day, to: Day) -> Vec<(Rgba, Event)> {
+    let s = state();
+    let start = from.number() * DAY_MIN;
+    let end = (to.number() + 1) * DAY_MIN;
+    let colour = |id: u64| {
+        s.feeds
+            .iter()
+            .find(|f| f.id == id)
+            .map_or(COLOURS[0], |f| f.colour)
+    };
+    let mut out: Vec<(Rgba, Event)> = s
+        .events
+        .iter()
+        .filter(|(_, e)| e.start < end && e.end.max(e.start + 1) > start)
+        .map(|(id, e)| (colour(*id), e.clone()))
+        .collect();
     out.sort_by_key(|(_, e)| (!e.all_day, e.start));
     out
 }
@@ -390,8 +491,17 @@ pub fn on(d: Day) -> Vec<(Rgba, Event)> {
 /// The colours of the calendars with events on day `d`, once each.
 pub fn colours_on(d: Day) -> Vec<Rgba> {
     let s = state();
-    let seen: HashSet<u64> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(id, _)| *id).collect();
-    s.feeds.iter().filter(|f| seen.contains(&f.id)).map(|f| f.colour).collect()
+    let seen: HashSet<u64> = s
+        .events
+        .iter()
+        .filter(|(_, e)| touches(e.start, e.end, d))
+        .map(|(id, _)| *id)
+        .collect();
+    s.feeds
+        .iter()
+        .filter(|f| seen.contains(&f.id))
+        .map(|f| f.colour)
+        .collect()
 }
 
 /// Calendars and events as if fetched, for pictures.
@@ -399,7 +509,18 @@ pub fn colours_on(d: Day) -> Vec<Rgba> {
 pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.loaded = true;
-    s.feeds = names.iter().enumerate().map(|(i, n)| Feed { id: i as u64, name: (*n).into(), link: String::new(), colour: COLOURS[i], colour_index: i, count: Some(events.iter().filter(|(f, _)| *f == i).count()) }).collect();
+    s.feeds = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Feed {
+            id: i as u64,
+            name: (*n).into(),
+            link: String::new(),
+            colour: COLOURS[i],
+            colour_index: i,
+            count: Some(events.iter().filter(|(f, _)| *f == i).count()),
+        })
+        .collect();
     s.events = events.into_iter().map(|(i, e)| (i as u64, e)).collect();
 }
 
@@ -413,41 +534,99 @@ mod tests {
         let link = normal_link("https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics").unwrap();
         let t = Instant::now();
         let (name, events) = fetch(&link).expect("read");
-        println!("name given: {}, events: {}, all day: {}, took {} ms", name.is_some(), events.len(), events.iter().filter(|e| e.all_day).count(), t.elapsed().as_millis());
+        println!(
+            "name given: {}, events: {}, all day: {}, took {} ms",
+            name.is_some(),
+            events.len(),
+            events.iter().filter(|e| e.all_day).count(),
+            t.elapsed().as_millis()
+        );
         assert!(!events.is_empty() && events.iter().all(|e| e.all_day && e.end > e.start));
-        assert!(matches!(fetch("https://calendar.google.com/"), Err(Check::NotCalendar | Check::NoAnswer)));
+        assert!(matches!(
+            fetch("https://calendar.google.com/"),
+            Err(Check::NotCalendar | Check::NoAnswer)
+        ));
     }
 
     #[test]
     fn only_web_links_are_taken_and_webcal_is_https() {
-        assert_eq!(normal_link("  webcal://p01.calendar.example.com/a.ics "), Some("https://p01.calendar.example.com/a.ics".into()));
-        assert_eq!(normal_link("https://calendar.google.com/calendar/ical/x/private-y/basic.ics").as_deref(), Some("https://calendar.google.com/calendar/ical/x/private-y/basic.ics"));
-        assert_eq!(normal_link("HTTPS://Example.com/x").as_deref(), Some("https://Example.com/x"));
-        for bad in ["", "http://example.com/a.ics", "file:///C:/x.ics", "https://", "https:///x", "call mum at 6", "https://a b.com", "javascript:alert(1)"] {
+        assert_eq!(
+            normal_link("  webcal://p01.calendar.example.com/a.ics "),
+            Some("https://p01.calendar.example.com/a.ics".into())
+        );
+        assert_eq!(
+            normal_link("https://calendar.google.com/calendar/ical/x/private-y/basic.ics")
+                .as_deref(),
+            Some("https://calendar.google.com/calendar/ical/x/private-y/basic.ics")
+        );
+        assert_eq!(
+            normal_link("HTTPS://Example.com/x").as_deref(),
+            Some("https://Example.com/x")
+        );
+        for bad in [
+            "",
+            "http://example.com/a.ics",
+            "file:///C:/x.ics",
+            "https://",
+            "https:///x",
+            "call mum at 6",
+            "https://a b.com",
+            "javascript:alert(1)",
+        ] {
             assert_eq!(normal_link(bad), None, "{bad}");
         }
-        assert_eq!(normal_link(&format!("https://e.com/{}", "a".repeat(LONGEST_LINK))), None);
+        assert_eq!(
+            normal_link(&format!("https://e.com/{}", "a".repeat(LONGEST_LINK))),
+            None
+        );
     }
 
     #[test]
     fn a_calendar_without_a_name_is_named_after_where_it_comes_from() {
-        assert_eq!(name_from_link("https://calendar.google.com/calendar/ical/x/basic.ics"), "Google Calendar");
-        assert_eq!(name_from_link("https://outlook.live.com/owa/calendar/x/calendar.ics"), "Outlook");
-        assert_eq!(name_from_link("https://outlook.office365.com/owa/calendar/x/calendar.ics"), "Outlook");
-        assert_eq!(name_from_link("https://ext.todoist.com/export/ical/todoist?user_id=1"), "Todoist");
+        assert_eq!(
+            name_from_link("https://calendar.google.com/calendar/ical/x/basic.ics"),
+            "Google Calendar"
+        );
+        assert_eq!(
+            name_from_link("https://outlook.live.com/owa/calendar/x/calendar.ics"),
+            "Outlook"
+        );
+        assert_eq!(
+            name_from_link("https://outlook.office365.com/owa/calendar/x/calendar.ics"),
+            "Outlook"
+        );
+        assert_eq!(
+            name_from_link("https://ext.todoist.com/export/ical/todoist?user_id=1"),
+            "Todoist"
+        );
         assert_eq!(name_from_link("https://example.org/cal.ics"), "Calendar");
     }
 
     fn ev(start: i64, all_day: bool) -> Event {
-        Event { title: format!("e{start}"), start, end: start + 30, all_day }
+        Event {
+            title: format!("e{start}"),
+            start,
+            end: start + 30,
+            all_day,
+        }
     }
 
     #[test]
     fn the_note_comes_within_ten_minutes_of_the_start_and_only_once() {
-        let events = [ev(1000, false), ev(1005, false), ev(1011, false), ev(990, false), ev(1003, true)];
+        let events = [
+            ev(1000, false),
+            ev(1005, false),
+            ev(1011, false),
+            ev(990, false),
+            ev(1003, true),
+        ];
         let mut noted = HashSet::new();
         let first: Vec<i64> = due(&events, 1000, &noted).iter().map(|e| e.start).collect();
-        assert_eq!(first, [1005], "not one already begun, too far off or all day");
+        assert_eq!(
+            first,
+            [1005],
+            "not one already begun, too far off or all day"
+        );
         noted.insert((1005, "e1005".to_string()));
         assert!(due(&events, 1000, &noted).is_empty(), "noted once");
         let later: Vec<i64> = due(&events, 1001, &noted).iter().map(|e| e.start).collect();
@@ -456,21 +635,47 @@ mod tests {
 
     #[test]
     fn an_event_is_on_every_day_it_touches() {
-        let d = Day { year: 2026, month: 12, day: 10 };
+        let d = Day {
+            year: 2026,
+            month: 12,
+            day: 10,
+        };
         let midnight = d.number() * DAY_MIN;
         assert!(touches(midnight + 600, midnight + 660, d));
-        assert!(!touches(midnight + DAY_MIN, midnight + DAY_MIN + 60, d), "the next day's");
-        assert!(!touches(midnight - DAY_MIN, midnight, d), "yesterday's all-day event ends at midnight");
+        assert!(
+            !touches(midnight + DAY_MIN, midnight + DAY_MIN + 60, d),
+            "the next day's"
+        );
+        assert!(
+            !touches(midnight - DAY_MIN, midnight, d),
+            "yesterday's all-day event ends at midnight"
+        );
         assert!(touches(midnight - 60, midnight + 60, d), "over midnight");
         assert!(touches(midnight, midnight, d), "no length at all");
     }
 
     fn followed(id: u64, link: &str) -> Feed {
-        Feed { id, name: format!("f{id}"), link: link.into(), colour: COLOURS[id as usize % COLOURS.len()], colour_index: id as usize, count: None }
+        Feed {
+            id,
+            name: format!("f{id}"),
+            link: link.into(),
+            colour: COLOURS[id as usize % COLOURS.len()],
+            colour_index: id as usize,
+            count: None,
+        }
     }
 
     fn three() -> State {
-        State { loaded: true, feeds: vec![followed(1, "https://a.com/1"), followed(2, "https://a.com/2"), followed(3, "https://a.com/3")], events: Vec::new(), check: Check::Idle }
+        State {
+            loaded: true,
+            feeds: vec![
+                followed(1, "https://a.com/1"),
+                followed(2, "https://a.com/2"),
+                followed(3, "https://a.com/3"),
+            ],
+            events: Vec::new(),
+            check: Check::Idle,
+        }
     }
 
     fn ids_of(s: &State) -> Vec<(u64, i64)> {
@@ -480,18 +685,34 @@ mod tests {
     #[test]
     fn a_calendar_removed_while_fetching_takes_no_one_elses_events() {
         let mut s = three();
-        let fetched = vec![(1, Ok(vec![ev(10, false)])), (2, Ok(vec![ev(20, false)])), (3, Ok(vec![ev(30, false)]))];
+        let fetched = vec![
+            (1, Ok(vec![ev(10, false)])),
+            (2, Ok(vec![ev(20, false)])),
+            (3, Ok(vec![ev(30, false)])),
+        ];
         drop_feed(&mut s, 1);
         apply(&mut s, fetched);
         assert_eq!(ids_of(&s), [(1, 10), (3, 30)]);
-        assert_eq!(s.feeds.iter().map(|f| f.count).collect::<Vec<_>>(), [Some(1), Some(1)]);
+        assert_eq!(
+            s.feeds.iter().map(|f| f.count).collect::<Vec<_>>(),
+            [Some(1), Some(1)]
+        );
     }
 
     #[test]
     fn a_calendar_that_cant_be_read_keeps_its_last_events() {
         let mut s = three();
-        apply(&mut s, vec![(1, Ok(vec![ev(10, false)])), (2, Ok(vec![ev(20, false), ev(21, false)]))]);
-        apply(&mut s, vec![(1, Err(Check::NoAnswer)), (2, Ok(vec![ev(22, false)]))]);
+        apply(
+            &mut s,
+            vec![
+                (1, Ok(vec![ev(10, false)])),
+                (2, Ok(vec![ev(20, false), ev(21, false)])),
+            ],
+        );
+        apply(
+            &mut s,
+            vec![(1, Err(Check::NoAnswer)), (2, Ok(vec![ev(22, false)]))],
+        );
         assert_eq!(ids_of(&s), [(1, 10), (2, 22)]);
         assert_eq!(s.feeds[0].count, Some(1), "still the last count");
     }
@@ -499,7 +720,14 @@ mod tests {
     #[test]
     fn removing_a_calendar_leaves_the_others_events() {
         let mut s = three();
-        apply(&mut s, vec![(1, Ok(vec![ev(10, false)])), (2, Ok(vec![ev(20, false)])), (3, Ok(vec![ev(30, false)]))]);
+        apply(
+            &mut s,
+            vec![
+                (1, Ok(vec![ev(10, false)])),
+                (2, Ok(vec![ev(20, false)])),
+                (3, Ok(vec![ev(30, false)])),
+            ],
+        );
         drop_feed(&mut s, 0);
         assert_eq!(ids_of(&s), [(2, 20), (3, 30)]);
         drop_feed(&mut s, 9);
@@ -511,7 +739,9 @@ mod tests {
         let s = three();
         assert_eq!(room_for(&s.feeds, "https://a.com/2"), Err(Check::Already));
         assert_eq!(room_for(&s.feeds, "https://a.com/4"), Ok(()));
-        let full: Vec<Feed> = (0..MOST_FEEDS as u64).map(|i| followed(i, &format!("https://b.com/{i}"))).collect();
+        let full: Vec<Feed> = (0..MOST_FEEDS as u64)
+            .map(|i| followed(i, &format!("https://b.com/{i}")))
+            .collect();
         assert_eq!(room_for(&full, "https://a.com/4"), Err(Check::TooMany));
     }
 
@@ -519,12 +749,22 @@ mod tests {
     fn a_calendars_secret_link_is_never_printed() {
         let f = followed(1, "https://calendar.google.com/private-secret123/basic.ics");
         let shown = format!("{f:?}");
-        assert!(!shown.contains("secret123") && shown.contains("f1"), "{shown}");
+        assert!(
+            !shown.contains("secret123") && shown.contains("f1"),
+            "{shown}"
+        );
     }
 
     #[test]
     fn each_calendar_gets_a_colour_of_its_own() {
-        let feed = |c: usize| Feed { id: c as u64, name: String::new(), link: String::new(), colour: COLOURS[c], colour_index: c, count: None };
+        let feed = |c: usize| Feed {
+            id: c as u64,
+            name: String::new(),
+            link: String::new(),
+            colour: COLOURS[c],
+            colour_index: c,
+            count: None,
+        };
         assert_eq!(free_colour(&[]), 0);
         assert_eq!(free_colour(&[feed(0), feed(2)]), 1);
         let all: Vec<Feed> = (0..COLOURS.len()).map(feed).collect();

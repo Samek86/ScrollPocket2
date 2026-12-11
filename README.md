@@ -12,12 +12,12 @@
 
 
 ### [⬇ Download the latest release](https://github.com/Samek86/ScrollPocket2/releases/latest)
-![The island opens with music, a reminder is typed, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
+![The island opens with music, an event is added to the calendar, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
 
 </div>
 
 ScrollPocket2 sits at the top of your screen as a small pill with the time. Point
-at it and it opens: music, search, clipboard history, notes, reminders, quick
+at it and it opens: music, search, clipboard history, notes, events, quick
 settings and more. If you like, it also replaces the taskbar with a glass dock.
 
 - **Light.** The download is about 2 MB. It usually takes 15 to 40 MB of memory
@@ -57,7 +57,7 @@ Settings. Every tab can be switched on or off there.
 | | |
 |---|---|
 | **Music**: whatever plays on your PC, with a seek bar, volume and, if you like, synced lyrics.<br>![Music](docs/pictures/music.png) | **Search** (Alt+Space): apps, settings and files. With nothing typed, the last 10 things you opened.<br>![Search](docs/pictures/search.png) |
-| **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, and reminders. Write "call mum 6pm", and the island tells you then.<br>![Calendar](docs/pictures/calendar.png) |
+| **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, holidays and your events. Right-click a day to add one.<br>![Calendar](docs/pictures/calendar.png) |
 | **Notes**: write something down. It is saved by itself.<br>![Notes](docs/pictures/notes.png) | **File shelf**: drop files on the island, go to another folder or app, and drag them out again.<br>![File shelf](docs/pictures/shelf.png) |
 | **Widgets**: weather, your drives and a timer.<br>![Widgets](docs/pictures/widgets.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
 | **Tools**: drop files on the island to convert them into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
@@ -84,21 +84,22 @@ takes its colour from your desktop picture and changes with it.
 Search can have another key, or none, in Settings. Alt+Space
 normally opens a window's menu; that comes back when you pick another key.
 
-### Reminders
+### Calendar events and reminders
 
-Type what and when into the box in the Calendar tab, and press Enter. While you
-type, the line above says what was understood.
+Right-click a day in the Calendar tab and choose **Add event**. The editor has
+the title, date, start and end times (or all day), a category, a memo and a
+reminder. Click an event in the day's list to edit it, or its ✕ to delete it.
+Hover a day to see what is on. Days with events have a dot, and a title when
+there is room.
 
-| You write | You are told |
-|---|---|
-| call mum 6pm | today at 18:00, or on the day you picked in the calendar |
-| dentist tomorrow 9:30 | tomorrow at 9:30 |
-| report friday 10am | next Friday at 10:00 |
-| tea in 5 min | five minutes from now |
+Reminders can be at the start, 5, 15 or 30 minutes before, at 9:00, noon or the
+evening before an all-day event, or at a time you pick. If the island is hidden
+at that time, for example behind a game, you hear the sound and see the
+reminder afterwards. If the PC was off, you see it at the next start.
 
-Days with a reminder have a dot. If the island is hidden at that time, for
-example behind a game, you hear the sound and see the reminder afterwards. If
-the PC was off, you see it at the next start.
+The Calendar tab reads and writes the first ScrollPocket's
+`Config\CalendarSetting.yaml`, and reads `Config\CalendarHolidayCache.yaml`
+for Japanese holidays. Unknown keys in those files are kept.
 
 ### Your calendars
 
@@ -216,8 +217,9 @@ program: `data\` for settings and history, and `data\cache\` for work files.
 | Notes | `notes.json` |
 | Snippets, in the first ScrollPocket's format | `Config\SnippetSetting.yaml` |
 | Favorites, read as they are (the first ScrollPocket's files are never changed) | `FavoriteData\` |
-| Reminders, until a week after their time | `reminders.json` |
-| The links of the calendars you follow, always encrypted (their events are not kept) | `calendars.json` |
+| Events and the calendar's own settings, in the first ScrollPocket's format | `Config\CalendarSetting.yaml` |
+| Japanese holidays, in the first ScrollPocket's format | `Config\CalendarHolidayCache.yaml` |
+| Reminders made by earlier versions, until a week after their time | `reminders.json` |
 | Where the files on the shelf are, not the files themselves | `shelf.json` |
 | How long each app was in front and in the background, for at most 14 days | `screentime.json` |
 

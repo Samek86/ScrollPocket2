@@ -57,7 +57,11 @@ pub struct Reminders {
 impl Reminders {
     /// Those kept in `file`; `ReminderDue` comes when one's time has come.
     pub fn load(file: PathBuf, tx: Option<EventSender>) -> Reminders {
-        let r = Reminders { list: without_old(&kept::load::<Vec<Reminder>>(&file), now()), file: Some(file), tx };
+        let r = Reminders {
+            list: without_old(&kept::load::<Vec<Reminder>>(&file), now()),
+            file: Some(file),
+            tx,
+        };
         r.wait();
         r
     }
@@ -82,7 +86,12 @@ impl Reminders {
         if self.list.len() >= MOST {
             return false;
         }
-        let new = Reminder { what: what.into(), at, said: false, seen: false };
+        let new = Reminder {
+            what: what.into(),
+            at,
+            said: false,
+            seen: false,
+        };
         let place = self.list.partition_point(|r| r.at <= at);
         self.list.insert(place, new);
         self.changed();
@@ -98,17 +107,28 @@ impl Reminders {
 
     pub fn see(&mut self) {
         if self.unseen() {
-            self.list.iter_mut().filter(|r| r.said).for_each(|r| r.seen = true);
+            self.list
+                .iter_mut()
+                .filter(|r| r.said)
+                .for_each(|r| r.seen = true);
             self.save();
         }
     }
 
     /// Those whose time has come, each only once.
     pub fn take_due(&mut self, now: i64) -> Vec<Reminder> {
-        let due: Vec<Reminder> = self.list.iter().filter(|r| !r.said && r.at <= now).cloned().collect();
+        let due: Vec<Reminder> = self
+            .list
+            .iter()
+            .filter(|r| !r.said && r.at <= now)
+            .cloned()
+            .collect();
         self.list = without_old(&self.list, now);
         if !due.is_empty() {
-            self.list.iter_mut().filter(|r| r.at <= now).for_each(|r| r.said = true);
+            self.list
+                .iter_mut()
+                .filter(|r| r.at <= now)
+                .for_each(|r| r.said = true);
             self.save();
         }
         self.wait();
@@ -130,7 +150,9 @@ impl Reminders {
     /// Waits for the next one in the background, and only for that.
     fn wait(&self) {
         let run = WAIT.fetch_add(1, Ordering::Relaxed) + 1;
-        let (Some(tx), Some(next)) = (self.tx.clone(), self.next().next()) else { return };
+        let (Some(tx), Some(next)) = (self.tx.clone(), self.next().next()) else {
+            return;
+        };
         let at = next.at;
         net::spawn("reminder", move || {
             while WAIT.load(Ordering::Relaxed) == run {
@@ -140,7 +162,8 @@ impl Reminders {
                     return;
                 }
                 let t = unsafe { GetLocalTime() };
-                let to_minute = Duration::from_millis(ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
+                let to_minute =
+                    Duration::from_millis(ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
                 std::thread::sleep(to_minute.min(LOOK));
             }
         });
@@ -156,14 +179,21 @@ impl Drop for Reminders {
 }
 
 fn without_old(list: &[Reminder], now: i64) -> Vec<Reminder> {
-    let mut out: Vec<Reminder> = list.iter().filter(|r| !r.said || r.at > now - KEEP).cloned().collect();
+    let mut out: Vec<Reminder> = list
+        .iter()
+        .filter(|r| !r.said || r.at > now - KEEP)
+        .cloned()
+        .collect();
     out.sort_by_key(|r| r.at);
     out
 }
 
 /// "Today, 18:00", "Friday 11 Dec, 18:00".
 pub fn when_text(at: i64, now: i64) -> String {
-    let (d, today) = (Day::from_number(at.div_euclid(DAY_MIN)), Day::from_number(now.div_euclid(DAY_MIN)));
+    let (d, today) = (
+        Day::from_number(at.div_euclid(DAY_MIN)),
+        Day::from_number(now.div_euclid(DAY_MIN)),
+    );
     let day = match d.number() - today.number() {
         -1..=1 => distance(d, today),
         _ => d.text("dddd d MMM"),
@@ -196,16 +226,35 @@ mod tests {
         assert!(r.take_due(NOW + 60).is_empty() && r.unseen());
         r.see();
         assert!(!r.unseen());
-        assert_eq!(r.next().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["late"]);
+        assert_eq!(
+            r.next().map(|r| r.what.as_str()).collect::<Vec<_>>(),
+            ["late"]
+        );
         std::fs::remove_file(file).unwrap();
     }
 
     #[test]
     fn those_said_go_after_a_week_the_others_never() {
-        let old = Reminder { what: "old".into(), at: NOW - KEEP - 1, said: true, seen: true };
-        let missed = Reminder { said: false, what: "missed".into(), ..old.clone() };
-        let last = Reminder { at: NOW - KEEP + 1, what: "last".into(), ..old.clone() };
-        assert_eq!(what(&without_old(&[last, old, missed], NOW)), ["missed", "last"]);
+        let old = Reminder {
+            what: "old".into(),
+            at: NOW - KEEP - 1,
+            said: true,
+            seen: true,
+        };
+        let missed = Reminder {
+            said: false,
+            what: "missed".into(),
+            ..old.clone()
+        };
+        let last = Reminder {
+            at: NOW - KEEP + 1,
+            what: "last".into(),
+            ..old.clone()
+        };
+        assert_eq!(
+            what(&without_old(&[last, old, missed], NOW)),
+            ["missed", "last"]
+        );
     }
 
     #[test]
@@ -213,7 +262,13 @@ mod tests {
         let mut r = Reminders::default();
         r.add("a", NOW + DAY_MIN);
         r.add("b", NOW + 5);
-        assert_eq!(r.on(Day::from_number(20_795)).iter().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(
+            r.on(Day::from_number(20_795))
+                .iter()
+                .map(|r| r.what.as_str())
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
         r.remove(NOW + DAY_MIN, "a");
         r.remove(NOW + DAY_MIN, "b");
         assert_eq!(what(&r.list), ["b"]);

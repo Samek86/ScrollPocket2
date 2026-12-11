@@ -98,7 +98,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
-        key::SHELF_DROP_TITLE => ("ファイルをここにドロップ", "Drop files here", "여기에 파일을 놓으세요"),
+        key::SHELF_DROP_TITLE => (
+            "ファイルをここにドロップ",
+            "Drop files here",
+            "여기에 파일을 놓으세요",
+        ),
         key::SHELF_DROP_DETAIL => (
             "別のフォルダーやアプリへドラッグして使えます",
             "Then drag them into another folder or app",
@@ -124,13 +128,13 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::SHELF_OPEN_SELECTED => ("選択項目を開く", "Open selected", "선택 항목 열기"),
         key::SHELF_COPY_SELECTED => ("ファイルをコピー", "Copy files", "파일 복사"),
         key::SHELF_REMOVE_SELECTED => ("選択項目を削除", "Remove selected", "선택 항목 제거"),
-        key::SHELF_REMOVE_MISSING => (
-            "見つからない項目を削除",
-            "Remove missing",
-            "없는 항목 제거",
-        ),
+        key::SHELF_REMOVE_MISSING => ("見つからない項目を削除", "Remove missing", "없는 항목 제거"),
         key::SHELF_OPEN => ("開く", "Open", "열기"),
-        key::SHELF_OPEN_FOLDER => ("フォルダーを開く", "Open containing folder", "파일 위치 열기"),
+        key::SHELF_OPEN_FOLDER => (
+            "フォルダーを開く",
+            "Open containing folder",
+            "파일 위치 열기",
+        ),
         key::SHELF_COPY_FILE => ("ファイルをコピー", "Copy file", "파일 복사"),
         key::SHELF_COPY_PATH => ("パスをコピー", "Copy path", "경로 복사"),
         key::SHELF_REMOVE => ("シェルフから削除", "Remove from shelf", "선반에서 제거"),
@@ -145,7 +149,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Right-click a file for actions",
             "파일을 마우스 오른쪽 단추로 클릭하면 작업 메뉴",
         ),
-        key::SHELF_FULL => ("シェルフがいっぱいです", "The shelf is full", "선반이 가득 찼습니다"),
+        key::SHELF_FULL => (
+            "シェルフがいっぱいです",
+            "The shelf is full",
+            "선반이 가득 찼습니다",
+        ),
         key::SHELF_NOTHING_TO_DRAG => (
             "ドラッグできる項目がありません",
             "No files to drag",
@@ -156,7 +164,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Nothing to add",
             "추가할 항목이 없습니다",
         ),
-        key::SHELF_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::SHELF_COPY_FAILED => (
+            "コピーできませんでした",
+            "Couldn't copy",
+            "복사하지 못했습니다",
+        ),
         key::SHELF_OPEN_FAILED => ("開けませんでした", "Couldn't open", "열지 못했습니다"),
         key::SHELF_PATHS_COPIED => ("パスをコピーしました", "Path copied", "경로를 복사했습니다"),
         key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
@@ -188,10 +200,18 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "본문 ({TODAY:yyyy/MM/dd}로 날짜 삽입)",
         ),
         key::SNIPPET_EMPTY => ("定型文がありません", "No snippets yet", "스니펫이 없습니다"),
-        key::SNIPPET_NO_MATCH => ("一致する定型文がありません", "No matching snippets", "일치하는 스니펫이 없습니다"),
+        key::SNIPPET_NO_MATCH => (
+            "一致する定型文がありません",
+            "No matching snippets",
+            "일치하는 스니펫이 없습니다",
+        ),
         key::SNIPPET_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::SNIPPET_COPIED => ("コピーしました", "Copied", "복사됨"),
-        key::SNIPPET_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::SNIPPET_COPY_FAILED => (
+            "コピーできませんでした",
+            "Couldn't copy",
+            "복사하지 못했습니다",
+        ),
         key::SNIPPET_DELETE => ("削除", "Delete", "삭제"),
         key::SNIPPET_DELETE_SURE => ("削除する？", "Delete?", "삭제할까요?"),
         key::SNIPPET_UPDATED => ("更新", "Updated", "업데이트"),
@@ -219,7 +239,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TODO_PRIORITY_LOW => ("優先度: 低", "Priority: low", "우선순위: 낮음"),
         key::TODO_DUE => ("期限", "Due", "기한"),
         key::TODO_OVERDUE => ("期限切れ", "Overdue", "기한 지남"),
-        key::START_WITH_WINDOWS => ("Windows と同時に起動", "Start with Windows", "Windows 시작 시 실행"),
+        key::START_WITH_WINDOWS => (
+            "Windows と同時に起動",
+            "Start with Windows",
+            "Windows 시작 시 실행",
+        ),
         key::DESC_START_WITH_WINDOWS => (
             "サインイン時に ScrollPocket2 を開く",
             "Open ScrollPocket2 when you sign in",
@@ -233,19 +257,31 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::OPT_FOLLOW_MOUSE => ("マウスに従う", "Follow mouse", "마우스 따라가기"),
         key::OPT_MAIN_SCREEN => ("メイン画面", "Main screen", "주 화면"),
-        key::HIDE_IN_FULLSCREEN => ("全画面表示中は隠す", "Hide in fullscreen", "전체 화면에서 숨기기"),
+        key::HIDE_IN_FULLSCREEN => (
+            "全画面表示中は隠す",
+            "Hide in fullscreen",
+            "전체 화면에서 숨기기",
+        ),
         key::DESC_HIDE_IN_FULLSCREEN => (
             "ゲームや動画を画面いっぱいに表示します",
             "Games and videos get the whole screen",
             "게임과 동영상을 전체 화면으로 표시합니다",
         ),
-        key::SHOW_PILL => ("上端のピルを表示", "Show the top-edge pill", "상단 알약 표시"),
+        key::SHOW_PILL => (
+            "上端のピルを表示",
+            "Show the top-edge pill",
+            "상단 알약 표시",
+        ),
         key::DESC_SHOW_PILL => (
             "非表示は形状「なし」と同じ。上端ホイールと Ctrl+Alt+S で開けます",
             "Hiding it is the same as shape None; open with the top-edge wheel or Ctrl+Alt+S",
             "숨김은 모양 '없음'과 같습니다. 상단 휠과 Ctrl+Alt+S로 열 수 있습니다",
         ),
-        key::OVER_MAXIMISED => ("最大化ウィンドウ上では", "Over maximised windows", "최대화된 창 위에서"),
+        key::OVER_MAXIMISED => (
+            "最大化ウィンドウ上では",
+            "Over maximised windows",
+            "최대화된 창 위에서",
+        ),
         key::DESC_OVER_MAXIMISED => (
             "細い線にしてタブに重ならないようにします",
             "Shrink to a thin line so it never covers tabs",
@@ -253,7 +289,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::OPT_THIN_LINE => ("細い線", "Thin line", "얇은 선"),
         key::OPT_KEEP_PILL => ("ピルを維持", "Keep pill", "알약 유지"),
-        key::WHEN_NOTHING_PLAYING => ("何も再生していないとき", "When nothing is playing", "재생 중인 항목이 없을 때"),
+        key::WHEN_NOTHING_PLAYING => (
+            "何も再生していないとき",
+            "When nothing is playing",
+            "재생 중인 항목이 없을 때",
+        ),
         key::DESC_WHEN_NOTHING_PLAYING => (
             "閉じたアイランドの表示内容",
             "What the closed island shows",
@@ -280,7 +320,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CLOSED_CORNERS => ("閉じたときの角丸", "Closed corners", "닫힌 모서리"),
         key::OPEN_CORNERS => ("開いたときの角丸", "Open corners", "열린 모서리"),
         key::GAP_FROM_TOP => ("上端からの間隔", "Gap from top", "상단에서 간격"),
-        key::DESC_GAP_FROM_TOP => ("フローティング／なしの形状のみ", "Floating and none shapes only", "떠 있음/없음 모양에서만"),
+        key::DESC_GAP_FROM_TOP => (
+            "フローティング／なしの形状のみ",
+            "Floating and none shapes only",
+            "떠 있음/없음 모양에서만",
+        ),
         key::POSITION => ("アイランドの位置", "Island position", "아일랜드 위치"),
         key::DESC_POSITION => (
             "閉じたピルを上端に沿ってドラッグできます。形状「なし」ではこのスライダーで開く位置を決めます",
@@ -294,7 +338,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "알약과 열린 아일랜드를 모니터 가운데로 되돌립니다",
         ),
         key::RESET_POSITION_BUTTON => ("中央へ", "Centre", "가운데로"),
-
 
         key::OPEN_ON_HOVER => ("ホバーで開く", "Open on hover", "가리켜서 열기"),
         key::DESC_OPEN_ON_HOVER => (
@@ -322,7 +365,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::BRIGHTNESS => ("明るさ", "Brightness", "밝기"),
         key::BLUETOOTH_DEVICES => ("Bluetooth デバイス", "Bluetooth devices", "Bluetooth 기기"),
 
-        key::PREVIEW_FILES => ("Space でファイルをプレビュー", "Preview files with Space", "스페이스바로 파일 미리 보기"),
+        key::PREVIEW_FILES => (
+            "Space でファイルをプレビュー",
+            "Preview files with Space",
+            "스페이스바로 파일 미리 보기",
+        ),
         key::DESC_PREVIEW_FILES => (
             "Explorer とデスクトップで使えます。矢印キーで移動、Space または Esc で閉じます",
             "In Explorer and on the desktop; arrow keys go on, Space or Esc closes",
@@ -335,13 +382,21 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "위젯 탭의 날씨에 사용합니다",
         ),
         key::OPT_AUTO => ("自動", "Auto", "자동"),
-        key::TASK_MANAGER_ROWS => ("タスクマネージャーの行数", "Task Manager rows", "작업 관리자 행 수"),
+        key::TASK_MANAGER_ROWS => (
+            "タスクマネージャーの行数",
+            "Task Manager rows",
+            "작업 관리자 행 수",
+        ),
         key::DESC_TASK_MANAGER_ROWS => (
             "タスクマネージャータブに表示するアプリ数",
             "Apps listed in the Task Manager tab",
             "작업 관리자 탭에 표시할 앱 수",
         ),
-        key::TASK_MANAGER_ORDER => ("タスクマネージャーの並び順", "Task Manager order", "작업 관리자 정렬"),
+        key::TASK_MANAGER_ORDER => (
+            "タスクマネージャーの並び順",
+            "Task Manager order",
+            "작업 관리자 정렬",
+        ),
         key::OPT_CPU => ("CPU", "CPU", "CPU"),
         key::OPT_MEMORY => ("メモリ", "Memory", "메모리"),
 
@@ -357,16 +412,92 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "On the island, 10 minutes before each one starts",
             "각 일정이 시작되기 10분 전에 아일랜드에 표시합니다",
         ),
+        key::CALENDAR_ADD_EVENT => ("予定を追加", "Add event", "일정 추가"),
+        key::CALENDAR_EDIT_EVENT => ("予定を編集", "Edit event", "일정 편집"),
+        key::CALENDAR_TITLE => ("タイトル", "Title", "제목"),
+        key::CALENDAR_DATE => ("日付", "Date", "날짜"),
+        key::CALENDAR_ALL_DAY => ("終日", "All day", "종일"),
+        key::CALENDAR_START => ("開始", "Start", "시작"),
+        key::CALENDAR_END => ("終了", "End", "종료"),
+        key::CALENDAR_CATEGORY => ("カテゴリ", "Category", "카테고리"),
+        key::CALENDAR_REMINDER => ("通知", "Reminder", "알림"),
+        key::CALENDAR_MEMO => ("メモ", "Memo", "메모"),
+        key::CALENDAR_SAVE => ("保存", "Save", "저장"),
+        key::CALENDAR_CANCEL => ("キャンセル", "Cancel", "취소"),
+        key::CALENDAR_DELETE => ("削除", "Delete", "삭제"),
+        key::CALENDAR_TODAY => ("今日", "Today", "오늘"),
+        key::CALENDAR_TOMORROW => ("明日", "Tomorrow", "내일"),
+        key::CALENDAR_NO_EVENTS => ("予定はありません", "No events", "일정이 없습니다"),
+        key::CALENDAR_HOLIDAY => ("祝日", "Holiday", "공휴일"),
+        key::CALENDAR_WEEK_START => ("週の始まり", "Week start", "주 시작"),
+        key::CALENDAR_WEEK_STARTS_SUNDAY => ("日曜日始まり", "Starts Sunday", "일요일부터"),
+        key::CALENDAR_WEEK_STARTS_MONDAY => ("月曜日始まり", "Starts Monday", "월요일부터"),
+        key::CALENDAR_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
+        key::CALENDAR_REMINDER_NONE => ("通知なし", "No reminder", "알림 없음"),
+        key::CALENDAR_REMINDER_AT_START => ("開始時", "At start", "시작 시"),
+        key::CALENDAR_REMINDER_BEFORE_5 => ("5 分前", "5 minutes before", "5분 전"),
+        key::CALENDAR_REMINDER_BEFORE_15 => ("15 分前", "15 minutes before", "15분 전"),
+        key::CALENDAR_REMINDER_BEFORE_30 => ("30 分前", "30 minutes before", "30분 전"),
+        key::CALENDAR_REMINDER_ALL_DAY_MORNING => {
+            ("当日の 9:00", "On the day at 09:00", "당일 09:00")
+        }
+        key::CALENDAR_REMINDER_ALL_DAY_NOON => {
+            ("当日の 12:00", "On the day at 12:00", "당일 12:00")
+        }
+        key::CALENDAR_REMINDER_DAY_BEFORE => {
+            ("前日の 18:00", "The day before at 18:00", "전날 18:00")
+        }
+        key::CALENDAR_REMINDER_CUSTOM => ("時刻を指定", "At a chosen time", "시간 지정"),
+        key::CALENDAR_REMINDER_TIME => ("通知時刻", "Reminder time", "알림 시간"),
+        key::CALENDAR_CATEGORY_PERSONAL => ("個人", "Personal", "개인"),
+        key::CALENDAR_CATEGORY_WORK => ("仕事", "Work", "업무"),
+        key::CALENDAR_CATEGORY_IMPORTANT => ("重要", "Important", "중요"),
+        key::CALENDAR_TITLE_REQUIRED => (
+            "イベントのタイトルを入力してください。",
+            "Enter a title for the event.",
+            "일정의 제목을 입력하세요.",
+        ),
+        key::CALENDAR_TIME_INVALID => (
+            "時刻は HH:mm 形式で入力してください。",
+            "Times must be HH:mm.",
+            "시간은 HH:mm 형식이어야 합니다.",
+        ),
+        key::CALENDAR_END_BEFORE_START => (
+            "終了時刻は開始時刻より前にできません。",
+            "The end must not be before the start.",
+            "종료는 시작보다 빠를 수 없습니다.",
+        ),
+        key::CALENDAR_DELETE_SURE => (
+            "この予定を削除しますか？",
+            "Delete this event?",
+            "이 일정을 삭제할까요?",
+        ),
+        key::CALENDAR_MORE => ("その他", "more", "더 보기"),
+        key::CALENDAR_NOTHING_ON_DAY => (
+            "この日の予定はありません",
+            "Nothing on this day",
+            "이 날은 일정이 없습니다",
+        ),
+        key::CALENDAR_NEXT => ("次へ", "Next", "다음"),
+        key::CALENDAR_EVENTS => ("イベント", "Events", "일정"),
 
         key::CLIPBOARD_HISTORY => ("クリップボード履歴", "Clipboard history", "클립보드 기록"),
-        key::DESC_CLIPBOARD_HISTORY => ("コピーした内容を保存します", "Keep what you copy", "복사한 내용을 보관합니다"),
+        key::DESC_CLIPBOARD_HISTORY => (
+            "コピーした内容を保存します",
+            "Keep what you copy",
+            "복사한 내용을 보관합니다",
+        ),
         key::PASTE_ON_CLICK => ("クリックで貼り付け", "Paste on click", "클릭하여 붙여넣기"),
         key::DESC_PASTE_ON_CLICK => (
             "クリックした項目を、入力していた場所へ貼り付けます",
             "Clicking an item also pastes it where you were typing",
             "항목을 클릭하면 입력 중이던 위치에 붙여넣습니다",
         ),
-        key::KEEP_PASSWORD_COPIES => ("パスワードのコピーを保存", "Keep password copies", "암호 복사본 보관"),
+        key::KEEP_PASSWORD_COPIES => (
+            "パスワードのコピーを保存",
+            "Keep password copies",
+            "암호 복사본 보관",
+        ),
         key::DESC_KEEP_PASSWORD_COPIES => (
             "画面上では隠し、Windows アカウント用に暗号化します",
             "Hidden on screen and encrypted for your Windows account",
@@ -380,11 +511,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::CLIP_PIN => ("ピン留め", "Pin", "고정"),
         key::CLIP_UNPIN => ("解除", "Unpin", "해제"),
-        key::CLIP_CLEAR_UNPINNED => (
-            "ピン以外を消去",
-            "Clear unpinned?",
-            "고정만 남기기",
-        ),
+        key::CLIP_CLEAR_UNPINNED => ("ピン以外を消去", "Clear unpinned?", "고정만 남기기"),
         key::CLIP_SEARCH => ("検索", "Search", "검색"),
         key::CLIP_PAUSED => ("一時停止中", "Paused", "일시 중지됨"),
         key::CLIP_PRIVATE_HINT => (
@@ -393,7 +520,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "비밀번호 등 비공개 항목입니다. 클릭하면 다시 복사합니다.",
         ),
         key::CLIP_IMAGE => ("画像", "Image", "이미지"),
-
 
         key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
         key::DESC_DATA_FOLDER => (
@@ -629,6 +755,49 @@ pub mod key {
     pub const NOTE_BEFORE_EVENTS: &str = "settings.note_before_events";
     pub const DESC_NOTE_BEFORE_EVENTS: &str = "settings.note_before_events.desc";
 
+    pub const CALENDAR_ADD_EVENT: &str = "calendar.add_event";
+    pub const CALENDAR_EDIT_EVENT: &str = "calendar.edit_event";
+    pub const CALENDAR_TITLE: &str = "calendar.title";
+    pub const CALENDAR_DATE: &str = "calendar.date";
+    pub const CALENDAR_ALL_DAY: &str = "calendar.all_day";
+    pub const CALENDAR_START: &str = "calendar.start";
+    pub const CALENDAR_END: &str = "calendar.end";
+    pub const CALENDAR_CATEGORY: &str = "calendar.category";
+    pub const CALENDAR_REMINDER: &str = "calendar.reminder";
+    pub const CALENDAR_MEMO: &str = "calendar.memo";
+    pub const CALENDAR_SAVE: &str = "calendar.save";
+    pub const CALENDAR_CANCEL: &str = "calendar.cancel";
+    pub const CALENDAR_DELETE: &str = "calendar.delete";
+    pub const CALENDAR_TODAY: &str = "calendar.today";
+    pub const CALENDAR_TOMORROW: &str = "calendar.tomorrow";
+    pub const CALENDAR_NO_EVENTS: &str = "calendar.no_events";
+    pub const CALENDAR_HOLIDAY: &str = "calendar.holiday";
+    pub const CALENDAR_WEEK_START: &str = "calendar.week_start";
+    pub const CALENDAR_WEEK_STARTS_SUNDAY: &str = "calendar.week_starts_sunday";
+    pub const CALENDAR_WEEK_STARTS_MONDAY: &str = "calendar.week_starts_monday";
+    pub const CALENDAR_UNTITLED: &str = "calendar.untitled";
+    pub const CALENDAR_REMINDER_NONE: &str = "calendar.reminder_none";
+    pub const CALENDAR_REMINDER_AT_START: &str = "calendar.reminder_at_start";
+    pub const CALENDAR_REMINDER_BEFORE_5: &str = "calendar.reminder_before_5";
+    pub const CALENDAR_REMINDER_BEFORE_15: &str = "calendar.reminder_before_15";
+    pub const CALENDAR_REMINDER_BEFORE_30: &str = "calendar.reminder_before_30";
+    pub const CALENDAR_REMINDER_ALL_DAY_MORNING: &str = "calendar.reminder_all_day_morning";
+    pub const CALENDAR_REMINDER_ALL_DAY_NOON: &str = "calendar.reminder_all_day_noon";
+    pub const CALENDAR_REMINDER_DAY_BEFORE: &str = "calendar.reminder_day_before";
+    pub const CALENDAR_REMINDER_CUSTOM: &str = "calendar.reminder_custom";
+    pub const CALENDAR_REMINDER_TIME: &str = "calendar.reminder_time";
+    pub const CALENDAR_CATEGORY_PERSONAL: &str = "calendar.category_personal";
+    pub const CALENDAR_CATEGORY_WORK: &str = "calendar.category_work";
+    pub const CALENDAR_CATEGORY_IMPORTANT: &str = "calendar.category_important";
+    pub const CALENDAR_TITLE_REQUIRED: &str = "calendar.title_required";
+    pub const CALENDAR_TIME_INVALID: &str = "calendar.time_invalid";
+    pub const CALENDAR_END_BEFORE_START: &str = "calendar.end_before_start";
+    pub const CALENDAR_DELETE_SURE: &str = "calendar.delete_sure";
+    pub const CALENDAR_MORE: &str = "calendar.more";
+    pub const CALENDAR_NOTHING_ON_DAY: &str = "calendar.nothing_on_day";
+    pub const CALENDAR_NEXT: &str = "calendar.next";
+    pub const CALENDAR_EVENTS: &str = "calendar.events";
+
     pub const CLIPBOARD_HISTORY: &str = "settings.clipboard_history";
     pub const DESC_CLIPBOARD_HISTORY: &str = "settings.clipboard_history.desc";
     pub const PASTE_ON_CLICK: &str = "settings.paste_on_click";
@@ -645,7 +814,6 @@ pub mod key {
     pub const CLIP_PAUSED: &str = "clipboard.paused";
     pub const CLIP_PRIVATE_HINT: &str = "clipboard.private_hint";
     pub const CLIP_IMAGE: &str = "clipboard.image";
-
 
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
@@ -805,7 +973,10 @@ mod tests {
                 assert!(!text.is_empty(), "{language:?} {key}");
             }
             for key in [key::FIRST_GEN_IMPORT_TITLE, key::FIRST_GEN_IMPORT_MESSAGE] {
-                assert!(text_in(language, key).contains("ScrollPocket"), "{language:?} {key}");
+                assert!(
+                    text_in(language, key).contains("ScrollPocket"),
+                    "{language:?} {key}"
+                );
             }
         }
     }
@@ -829,11 +1000,84 @@ mod tests {
     #[test]
     fn clipboard_preview_strings_are_translated() {
         for language in [Language::Ja, Language::En, Language::Ko] {
-            for key in [key::CLIP_SEARCH, key::CLIP_PAUSED, key::CLIP_PRIVATE_HINT, key::CLIP_IMAGE] {
+            for key in [
+                key::CLIP_SEARCH,
+                key::CLIP_PAUSED,
+                key::CLIP_PRIVATE_HINT,
+                key::CLIP_IMAGE,
+            ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
                 assert!(!text.is_empty(), "{language:?} {key}");
             }
+        }
+    }
+
+    #[test]
+    fn calendar_strings_are_translated() {
+        let keys = [
+            key::CALENDAR_ADD_EVENT,
+            key::CALENDAR_EDIT_EVENT,
+            key::CALENDAR_TITLE,
+            key::CALENDAR_DATE,
+            key::CALENDAR_ALL_DAY,
+            key::CALENDAR_START,
+            key::CALENDAR_END,
+            key::CALENDAR_CATEGORY,
+            key::CALENDAR_REMINDER,
+            key::CALENDAR_MEMO,
+            key::CALENDAR_SAVE,
+            key::CALENDAR_CANCEL,
+            key::CALENDAR_DELETE,
+            key::CALENDAR_TODAY,
+            key::CALENDAR_TOMORROW,
+            key::CALENDAR_NO_EVENTS,
+            key::CALENDAR_HOLIDAY,
+            key::CALENDAR_WEEK_START,
+            key::CALENDAR_WEEK_STARTS_SUNDAY,
+            key::CALENDAR_WEEK_STARTS_MONDAY,
+            key::CALENDAR_UNTITLED,
+            key::CALENDAR_REMINDER_NONE,
+            key::CALENDAR_REMINDER_AT_START,
+            key::CALENDAR_REMINDER_BEFORE_5,
+            key::CALENDAR_REMINDER_BEFORE_15,
+            key::CALENDAR_REMINDER_BEFORE_30,
+            key::CALENDAR_REMINDER_ALL_DAY_MORNING,
+            key::CALENDAR_REMINDER_ALL_DAY_NOON,
+            key::CALENDAR_REMINDER_DAY_BEFORE,
+            key::CALENDAR_REMINDER_CUSTOM,
+            key::CALENDAR_REMINDER_TIME,
+            key::CALENDAR_CATEGORY_PERSONAL,
+            key::CALENDAR_CATEGORY_WORK,
+            key::CALENDAR_CATEGORY_IMPORTANT,
+            key::CALENDAR_TITLE_REQUIRED,
+            key::CALENDAR_TIME_INVALID,
+            key::CALENDAR_END_BEFORE_START,
+            key::CALENDAR_DELETE_SURE,
+            key::CALENDAR_MORE,
+            key::CALENDAR_NOTHING_ON_DAY,
+            key::CALENDAR_NEXT,
+            key::CALENDAR_EVENTS,
+        ];
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in keys {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+        for key in [
+            key::CALENDAR_ADD_EVENT,
+            key::CALENDAR_TODAY,
+            key::CALENDAR_REMINDER_BEFORE_5,
+            key::CALENDAR_CATEGORY_PERSONAL,
+        ] {
+            let ja = text_in(Language::Ja, key);
+            let en = text_in(Language::En, key);
+            let ko = text_in(Language::Ko, key);
+            assert_ne!(ja, en, "{key}");
+            assert_ne!(ja, ko, "{key}");
+            assert_ne!(en, ko, "{key}");
         }
     }
 }
