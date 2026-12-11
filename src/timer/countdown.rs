@@ -1,16 +1,9 @@
 //! A countdown: runs, pauses, ends. Times are in ms on Windows' uptime
 //! clock, which also runs while the PC sleeps.
 
-use std::time::Duration;
-
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
-use crate::events::{AppEvent, EventSender};
-
 const MINUTE_MS: u64 = 60_000;
-/// The waiting thread looks at the clock at least this often, so a timer
-/// that ran out while the PC slept is noticed soon after it wakes.
-const LOOK_MS: u64 = 20_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum State {
@@ -80,20 +73,6 @@ pub fn now_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// Sends `TimerEnded` when the running `t` runs out.
-pub fn wait(t: Timer, tx: EventSender) {
-    let State::Running { end } = t.state else { return };
-    crate::net::spawn("timer", move || {
-        loop {
-            let left = end.saturating_sub(now_ms());
-            if left == 0 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(left.min(LOOK_MS)));
-        }
-        tx.send(AppEvent::TimerEnded(t.run));
-    });
-}
 
 #[cfg(test)]
 mod tests {

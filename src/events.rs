@@ -44,9 +44,7 @@ pub enum AppEvent {
     /// The default audio device changed; re-bind volume watchers.
     AudioDeviceChanged,
     /// The weather at `place` (as the user typed it), or why there is none.
-    Weather { place: String, answer: Result<crate::widgets::weather::Report, crate::widgets::weather::Trouble> },
-    /// The wait for this run of the Widgets timer is over.
-    TimerEnded(u64),
+    Weather { place: String, answer: Result<crate::weather::Report, crate::weather::Trouble> },
     /// The app's background tick for panels with something running.
     TimerTick,
     /// A reminder's time has come.

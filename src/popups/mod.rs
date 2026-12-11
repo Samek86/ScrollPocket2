@@ -22,7 +22,7 @@ pub enum PopupKind {
     Brightness(u8),
     Bluetooth { name: String, battery: Option<u8> },
     Error(String),
-    /// A timer (Widgets or the Timer tab) ran out.
+    /// A timer ran out.
     Timer { minutes: u32 },
     /// A wall-clock alarm set in the Timer tab.
     TimerAlarm { label: String, time: String },

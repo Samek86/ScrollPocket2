@@ -243,22 +243,45 @@ impl Default for Theme {
 
 /// Every tab, in the usual order.
 pub const PANELS: [&str; 12] = [
-    "calendar", "notes", "snippet", "todo", "timer", "widgets", "tools", "shelf", "taskmgr", "clipboard",
+    "calendar", "notes", "snippet", "todo", "timer", "weather", "tools", "shelf", "taskmgr", "clipboard",
     "controls", "favorites",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 5;
+pub const PANELS_VERSION: u32 = 6;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 6] = [
+const LATER_PANELS: [(&str, u32); 7] = [
     ("notes", 1),
     ("shelf", 1),
     ("todo", 2),
     ("timer", 3),
     ("snippet", 4),
     ("favorites", 5),
+    ("weather", 6),
 ];
+
+/// The old Widgets tab is now Weather and the Timer tab. Both are put where
+/// Widgets was, unless the list already had the Timer tab.
+fn without_widgets(names: &[String]) -> Vec<String> {
+    let has = |name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+    let has_timer = has("timer");
+    let has_weather = has("weather");
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        if !name.eq_ignore_ascii_case("widgets") {
+            out.push(name.clone());
+            continue;
+        }
+        if !has_weather && !out.iter().any(|n| n.eq_ignore_ascii_case("weather")) {
+            out.push("weather".to_string());
+        }
+        if !has_timer && !out.iter().any(|n| n.eq_ignore_ascii_case("timer")) {
+            out.push("timer".to_string());
+        }
+    }
+    out
+}
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
 pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
@@ -272,6 +295,7 @@ pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
 /// `tabs` の値を正規化する。名前は `PanelId::config_name` にそろえ、
 /// 未知の名前と重複（先頭だけ残す）を除く。空なら全タブの既定順に戻す。
 pub fn normalize_tabs(names: &[String]) -> Vec<String> {
+    let names = without_widgets(names);
     let mut out: Vec<String> = Vec::new();
     for id in names.iter().filter_map(|name| crate::panels::PanelId::from_config_name(name)) {
         let name = id.config_name();
@@ -390,12 +414,45 @@ impl TempUnit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
+/// Settings writes choice values as TOML strings, while a hand-written
+/// config may use a number.
+fn number_or_string<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Number(u32),
+        Text(String),
+    }
+    match Value::deserialize(d)? {
+        Value::Number(n) => Ok(n),
+        Value::Text(s) => s.parse().map_err(serde::de::Error::custom),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct WidgetsCfg {
-    /// The town whose weather to show; none is asked for while empty.
+pub struct WeatherCfg {
+    /// The selected town, as typed; none is asked for while empty.
     pub place: String,
+    /// Saved towns, in the order the arrows walk them.
+    pub places: Vec<String>,
     pub units: TempUnit,
+    /// Hours between the hourly forecasts: 1 or 3.
+    #[serde(deserialize_with = "number_or_string")]
+    pub interval: u32,
+}
+
+impl Default for WeatherCfg {
+    fn default() -> Self {
+        WeatherCfg { place: String::new(), places: Vec::new(), units: TempUnit::Auto, interval: 3 }
+    }
+}
+
+impl WeatherCfg {
+    /// The value of `interval` as a settings choice.
+    pub fn interval_name(&self) -> &'static str {
+        if self.interval == 1 { "1" } else { "3" }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -446,7 +503,11 @@ pub struct Config {
     pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
     pub taskmgr: TaskMgrCfg,
-    pub widgets: WidgetsCfg,
+    pub weather: WeatherCfg,
+    /// The old `[widgets]` table. Read once, so its place and units move
+    /// to `[weather]`; then ignored.
+    #[serde(default, rename = "widgets")]
+    pub legacy_widgets: Option<WeatherCfg>,
     pub preview: PreviewCfg,
     /// The old `[screenshots]` table. It has no effect; old configs must load.
     #[serde(default, rename = "screenshots")]
@@ -470,7 +531,8 @@ impl Default for Config {
             calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
             taskmgr: TaskMgrCfg::default(),
-            widgets: WidgetsCfg::default(),
+            weather: WeatherCfg::default(),
+            legacy_widgets: None,
             preview: PreviewCfg::default(),
             removed_screenshots: RemovedSection,
         };
@@ -533,10 +595,24 @@ impl fmt::Display for ConfigError {
 
 /// Parses config text. Missing keys take defaults; built-in themes are always present.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
+    // `[weather]` wins over the old `[widgets]` table as soon as it exists.
+    let has_weather_table = text.lines().any(|l| l.trim_start().starts_with("[weather]"));
     let mut cfg: Config = toml::from_str(text).map_err(|e| ConfigError {
         line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1),
         message: e.message().to_string(),
     })?;
+    if let Some(old) = cfg.legacy_widgets.take()
+        && !has_weather_table
+    {
+        cfg.weather = old;
+    }
+    if cfg.weather.places.is_empty() && !cfg.weather.place.trim().is_empty() {
+        cfg.weather.places.push(cfg.weather.place.trim().to_string());
+    }
+    if cfg.weather.interval != 1 {
+        cfg.weather.interval = 3;
+    }
+    cfg.panels = without_widgets(&cfg.panels);
     cfg.tabs = normalize_tabs(&cfg.tabs);
     cfg.island.clamp_open_size();
     cfg.island.clamp_position();
@@ -659,28 +735,65 @@ mod tests {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"),
-            ["controls", "favorites", "calendar", "notes", "snippet", "todo", "timer", "shelf", "clipboard"]
+            ["controls", "favorites", "calendar", "notes", "snippet", "todo", "timer", "weather", "shelf", "clipboard"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]"),
-            ["calendar", "notes", "snippet", "todo", "timer", "tools", "shelf", "favorites"]
+            ["calendar", "notes", "snippet", "todo", "timer", "weather", "tools", "shelf", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"),
-            ["calendar", "snippet", "todo", "timer", "tools", "favorites"]
+            ["calendar", "snippet", "todo", "timer", "weather", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"),
-            ["calendar", "snippet", "timer", "tools", "favorites"]
+            ["calendar", "snippet", "timer", "weather", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 3"),
-            ["calendar", "snippet", "tools", "favorites"]
+            ["calendar", "snippet", "weather", "tools", "favorites"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 4"),
-            ["calendar", "tools", "favorites"]
+            ["calendar", "weather", "tools", "favorites"]
         );
+        assert_eq!(
+            panels("panels = [\"calendar\", \"tools\"]\npanels_version = 5"),
+            ["calendar", "weather", "tools"]
+        );
+    }
+
+    #[test]
+    fn a_saved_widgets_tab_becomes_weather_and_timer() {
+        let tabs = |text: &str| parse(text).unwrap().tabs;
+        assert_eq!(
+            tabs("tabs = [\"calendar\", \"widgets\", \"clipboard\"]"),
+            ["calendar", "weather", "timer", "clipboard"]
+        );
+        // The Timer tab was already there: only Weather is added.
+        assert_eq!(
+            tabs("tabs = [\"calendar\", \"timer\", \"widgets\"]"),
+            ["calendar", "timer", "weather"]
+        );
+        assert_eq!(tabs("tabs = [\"widgets\"]"), ["weather", "timer"]);
+        assert_eq!(
+            parse("panels = [\"calendar\", \"widgets\"]\npanels_version = 6").unwrap().panels,
+            ["calendar", "weather", "timer"]
+        );
+        // The old table's place and units move to the Weather tab.
+        let c = parse("[widgets]\nplace = \"Lisbon\"\nunits = \"celsius\"").unwrap();
+        assert_eq!((c.weather.place.as_str(), c.weather.places, c.weather.units), ("Lisbon", vec!["Lisbon".to_string()], TempUnit::Celsius));
+        assert_eq!(c.legacy_widgets, None);
+        // Once [weather] exists it wins.
+        let c = parse("[widgets]\nplace = \"Lisbon\"\n[weather]\nplace = \"Porto\"").unwrap();
+        assert_eq!(c.weather.place, "Porto");
+    }
+
+    #[test]
+    fn the_hourly_interval_accepts_the_settings_spelling() {
+        assert_eq!(parse("[weather]\ninterval = \"1\"").unwrap().weather.interval, 1);
+        assert_eq!(parse("[weather]\ninterval = 3").unwrap().weather.interval, 3);
+        assert_eq!(parse("[weather]\ninterval = 2").unwrap().weather.interval, 3);
     }
 
     #[test]

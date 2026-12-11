@@ -294,13 +294,26 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         t(key::TEMPERATURE),
                         t(key::DESC_TEMPERATURE),
                         Control::Choice {
-                            table: "widgets",
+                            table: "weather",
                             key: "units",
                             options: localized_options(
                                 language,
                                 &[("auto", key::OPT_AUTO), ("celsius", "°C"), ("fahrenheit", "°F")],
                             ),
-                            get: |c| c.widgets.units.name(),
+                            get: |c| c.weather.units.name(),
+                        },
+                    ),
+                    row(
+                        t(key::WEATHER_INTERVAL),
+                        t(key::DESC_WEATHER_INTERVAL),
+                        Control::Choice {
+                            table: "weather",
+                            key: "interval",
+                            options: localized_options(
+                                language,
+                                &[("1", key::WEATHER_INTERVAL_1H), ("3", key::WEATHER_INTERVAL_3H)],
+                            ),
+                            get: |c| c.weather.interval_name(),
                         },
                     ),
                     row(
@@ -499,7 +512,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["clipboard", "calendar", "notes", "snippet", "todo", "timer", "widgets", "tools", "shelf", "taskmgr", "controls", "favorites"]
+            ["clipboard", "calendar", "notes", "snippet", "todo", "timer", "weather", "tools", "shelf", "taskmgr", "controls", "favorites"]
         );
         assert_eq!(tabs.rows[0].label, "クリップボード");
     }

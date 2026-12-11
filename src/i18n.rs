@@ -150,7 +150,51 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::MEMO_DEFAULT_GROUP => ("新しいグループ", "New Group", "새 그룹"),
         key::MEMO_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::TAB_SNIPPET => ("定型文", "Snippets", "상용구"),
-        key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
+        key::TAB_WEATHER => ("天気", "Weather", "날씨"),
+        key::WEATHER_TITLE => ("天気", "Weather", "날씨"),
+        key::WEATHER_ADD_PLACE => ("場所を追加", "Add place", "장소 추가"),
+        key::WEATHER_EDIT_PLACE => ("場所を編集", "Edit place", "장소 편집"),
+        key::WEATHER_PLACE_HINT => ("都市名", "Town or city", "도시 이름"),
+        key::WEATHER_TYPE_PLACE => (
+            "都市名を入力すると天気を表示します",
+            "Add a town to see its weather",
+            "도시를 추가하면 날씨를 표시합니다",
+        ),
+        key::WEATHER_LOOKING => ("調べています…", "Looking outside…", "날씨를 확인하는 중…"),
+        key::WEATHER_NO_PLACE => (
+            "その名前の場所はありません",
+            "No place by that name",
+            "해당 이름의 장소가 없습니다",
+        ),
+        key::WEATHER_OFFLINE => (
+            "天気サービスが応答しません",
+            "The weather service didn't answer",
+            "날씨 서비스가 응답하지 않습니다",
+        ),
+        key::WEATHER_FEELS => ("体感", "feels like", "체감"),
+        key::WEATHER_TODAY => ("今日", "Today", "오늘"),
+        key::WEATHER_NOW => ("現在", "Now", "현재"),
+        key::WEATHER_HOURLY => ("時間別", "Hourly", "시간별"),
+        key::WEATHER_UPDATED => ("更新", "Updated", "업데이트"),
+        key::WEATHER_INTERVAL => ("時間別の間隔", "Hourly interval", "시간별 간격"),
+        key::DESC_WEATHER_INTERVAL => (
+            "1時間または3時間ごとに表示します",
+            "Show one hour or three hours apart",
+            "1시간 또는 3시간 간격으로 표시합니다",
+        ),
+        key::WEATHER_INTERVAL_1H => ("1時間", "1 hour", "1시간"),
+        key::WEATHER_INTERVAL_3H => ("3時間", "3 hours", "3시간"),
+        key::WEATHER_CLEAR => ("快晴", "Clear", "맑음"),
+        key::WEATHER_MOSTLY_CLEAR => ("晴れ", "Mostly clear", "대체로 맑음"),
+        key::WEATHER_PARTLY_CLOUDY => ("晴れ時々曇り", "Partly cloudy", "구름 조금"),
+        key::WEATHER_CLOUDY => ("曇り", "Cloudy", "흐림"),
+        key::WEATHER_FOG => ("霧", "Fog", "안개"),
+        key::WEATHER_DRIZZLE => ("霧雨", "Drizzle", "이슬비"),
+        key::WEATHER_RAIN => ("雨", "Rain", "비"),
+        key::WEATHER_HEAVY_RAIN => ("大雨", "Heavy rain", "폭우"),
+        key::WEATHER_SHOWERS => ("にわか雨", "Showers", "소나기"),
+        key::WEATHER_SNOW => ("雪", "Snow", "눈"),
+        key::WEATHER_THUNDERSTORM => ("雷雨", "Thunderstorm", "뇌우"),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
         key::TAB_SHELF => ("ファイルシェルフ", "File shelf", "파일 선반"),
         key::SHELF_DROP_TITLE => (
@@ -545,9 +589,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::TEMPERATURE => ("気温", "Temperature", "온도"),
         key::DESC_TEMPERATURE => (
-            "ウィジェットの天気に使います",
-            "For the weather in the Widgets tab",
-            "위젯 탭의 날씨에 사용합니다",
+            "天気タブの気温に使います",
+            "For the weather in the Weather tab",
+            "날씨 탭의 기온에 사용합니다",
         ),
         key::OPT_AUTO => ("自動", "Auto", "자동"),
         key::TASK_MANAGER_ROWS => (
@@ -807,7 +851,35 @@ pub mod key {
     pub const MEMO_DEFAULT_GROUP: &str = "memo.default_group";
     pub const MEMO_UNTITLED: &str = "memo.untitled";
     pub const TAB_SNIPPET: &str = "panel.snippet";
-    pub const TAB_WIDGETS: &str = "panel.widgets";
+    pub const TAB_WEATHER: &str = "panel.weather";
+    pub const WEATHER_TITLE: &str = "weather.title";
+    pub const WEATHER_ADD_PLACE: &str = "weather.add_place";
+    pub const WEATHER_EDIT_PLACE: &str = "weather.edit_place";
+    pub const WEATHER_PLACE_HINT: &str = "weather.place_hint";
+    pub const WEATHER_TYPE_PLACE: &str = "weather.type_place";
+    pub const WEATHER_LOOKING: &str = "weather.looking";
+    pub const WEATHER_NO_PLACE: &str = "weather.no_place";
+    pub const WEATHER_OFFLINE: &str = "weather.offline";
+    pub const WEATHER_FEELS: &str = "weather.feels";
+    pub const WEATHER_TODAY: &str = "weather.today";
+    pub const WEATHER_NOW: &str = "weather.now";
+    pub const WEATHER_HOURLY: &str = "weather.hourly";
+    pub const WEATHER_UPDATED: &str = "weather.updated";
+    pub const WEATHER_INTERVAL: &str = "weather.interval";
+    pub const DESC_WEATHER_INTERVAL: &str = "weather.interval.desc";
+    pub const WEATHER_INTERVAL_1H: &str = "weather.interval.1h";
+    pub const WEATHER_INTERVAL_3H: &str = "weather.interval.3h";
+    pub const WEATHER_CLEAR: &str = "weather.clear";
+    pub const WEATHER_MOSTLY_CLEAR: &str = "weather.mostly_clear";
+    pub const WEATHER_PARTLY_CLOUDY: &str = "weather.partly_cloudy";
+    pub const WEATHER_CLOUDY: &str = "weather.cloudy";
+    pub const WEATHER_FOG: &str = "weather.fog";
+    pub const WEATHER_DRIZZLE: &str = "weather.drizzle";
+    pub const WEATHER_RAIN: &str = "weather.rain";
+    pub const WEATHER_HEAVY_RAIN: &str = "weather.heavy_rain";
+    pub const WEATHER_SHOWERS: &str = "weather.showers";
+    pub const WEATHER_SNOW: &str = "weather.snow";
+    pub const WEATHER_THUNDERSTORM: &str = "weather.thunderstorm";
     pub const TAB_TOOLS: &str = "panel.tools";
     pub const TAB_SHELF: &str = "panel.shelf";
     pub const SHELF_DROP_TITLE: &str = "shelf.drop_title";
@@ -1230,6 +1302,50 @@ mod tests {
                 key::TIMER_SAVE,
                 key::TIMER_ALARM_NOTIFY,
                 key::CLIP_SAVED_AT,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn weather_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_WEATHER), "天気");
+        assert_eq!(text_in(Language::En, key::WEATHER_TODAY), "Today");
+        assert_eq!(text_in(Language::Ko, key::WEATHER_RAIN), "비");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TAB_WEATHER,
+                key::WEATHER_TITLE,
+                key::WEATHER_ADD_PLACE,
+                key::WEATHER_EDIT_PLACE,
+                key::WEATHER_PLACE_HINT,
+                key::WEATHER_TYPE_PLACE,
+                key::WEATHER_LOOKING,
+                key::WEATHER_NO_PLACE,
+                key::WEATHER_OFFLINE,
+                key::WEATHER_FEELS,
+                key::WEATHER_TODAY,
+                key::WEATHER_NOW,
+                key::WEATHER_HOURLY,
+                key::WEATHER_UPDATED,
+                key::WEATHER_INTERVAL,
+                key::DESC_WEATHER_INTERVAL,
+                key::WEATHER_INTERVAL_1H,
+                key::WEATHER_INTERVAL_3H,
+                key::WEATHER_CLEAR,
+                key::WEATHER_MOSTLY_CLEAR,
+                key::WEATHER_PARTLY_CLOUDY,
+                key::WEATHER_CLOUDY,
+                key::WEATHER_FOG,
+                key::WEATHER_DRIZZLE,
+                key::WEATHER_RAIN,
+                key::WEATHER_HEAVY_RAIN,
+                key::WEATHER_SHOWERS,
+                key::WEATHER_SNOW,
+                key::WEATHER_THUNDERSTORM,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

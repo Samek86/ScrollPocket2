@@ -218,7 +218,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
         PanelId::Timer => Box::new(crate::timer::panel::TimerPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
-        PanelId::Widgets => Box::new(crate::widgets::panel::WidgetsPanel::new()),
+        PanelId::Weather => Box::new(crate::weather::panel::WeatherPanel::new()),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
@@ -1125,7 +1125,6 @@ impl App {
                 self.push_popup(PopupKind::Bluetooth { name, battery });
             }
             AppEvent::Weather { .. }
-            | AppEvent::TimerEnded(_)
             | AppEvent::TimerTick
             | AppEvent::ReminderDue
             | AppEvent::CalendarsChanged

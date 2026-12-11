@@ -5,7 +5,10 @@
 //! App の背景 tick が `TimerTick` を届けるので、UI スレッドを止めずに
 //! 終了と壁時計のアラームを検知できる。
 
+use std::f32::consts::TAU;
+
 use chrono::{Local, NaiveDateTime};
+use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_ESCAPE, VIRTUAL_KEY};
@@ -24,6 +27,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 const TICK_MS: u32 = 250;
+const RING_W: f32 = 8.0;
 /// The closed island only needs to notice the end, not every second.
 const BACKGROUND_TICK_MS: u32 = 500;
 const WARNING: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
@@ -96,7 +100,6 @@ pub struct TimerPanel {
 
 struct Rows {
     time: RectF,
-    progress: RectF,
     presets: RectF,
     adjust: RectF,
     controls: RectF,
@@ -376,7 +379,7 @@ impl TimerPanel {
         let start = RectF { x: row.x, w: (reset.x - gap - row.x).max(0.0), ..row };
         let label = if self.state.is_running() {
             i18n::text(key::TIMER_PAUSE)
-        } else if matches!(self.state.timer.state, crate::widgets::timer::State::Paused { .. }) {
+        } else if matches!(self.state.timer.state, super::State::Paused { .. }) {
             i18n::text(key::TIMER_RESUME)
         } else {
             i18n::text(key::TIMER_START)
@@ -510,6 +513,22 @@ fn button(p: &mut Painter, r: RectF, label: &str, action: TimerAction, hits: &mu
     );
     hits.push(HitRegion { rect: r, action: Action::Timer(action), drag: false });
 }
+fn faint(c: Rgba, a: u8) -> Rgba {
+    Rgba(c.0, c.1, c.2, a)
+}
+
+/// Points round a circle from the top, clockwise, for `part` (0..=1) of it.
+fn arc(cx: f32, cy: f32, r: f32, part: f32) -> Vec<Vector2> {
+    const STEPS: f32 = 96.0;
+    let part = part.clamp(0.0, 1.0);
+    let n = (STEPS * part).ceil().max(1.0) as usize;
+    (0..=n)
+        .map(|i| {
+            let (sin, cos) = (TAU * part * i as f32 / n as f32).sin_cos();
+            Vector2 { x: cx + r * sin, y: cy - r * cos }
+        })
+        .collect()
+}
 
 /// 5 -> 5分 / 5m, 60 -> 1時間 / 1h, 90 -> 1時間30分 / 1h30m.
 pub fn minutes_label(minutes: u32) -> String {
@@ -533,20 +552,14 @@ fn rows(area: RectF) -> Rows {
     let controls = RectF { y: area.y + area.h - 32.0, h: 32.0, ..area };
     let adjust = RectF { y: controls.y - 6.0 - 24.0, h: 24.0, ..area };
     let presets = RectF { y: adjust.y - 6.0 - 26.0, h: 26.0, ..area };
-    let progress = RectF {
-        x: area.x + 20.0,
-        y: presets.y - 8.0 - 5.0,
-        w: (area.w - 40.0).max(0.0),
-        h: 5.0,
-    };
     let time_y = modes.y + modes.h + 2.0;
     let time = RectF {
         x: area.x,
         y: time_y,
         w: area.w,
-        h: (progress.y - 2.0 - time_y).max(0.0),
+        h: (presets.y - 8.0 - time_y).max(0.0),
     };
-    Rows { time, progress, presets, adjust, controls, modes }
+    Rows { time, presets, adjust, controls, modes }
 }
 
 impl Panel for TimerPanel {
@@ -582,10 +595,16 @@ impl Panel for TimerPanel {
         let warning = self.state.warning(&self.store, now);
         let flashing = self.state.flashing(now);
         let flash_on = self.state.flash_on(now);
-        let done = matches!(self.state.timer.state, crate::widgets::timer::State::Done);
+        let done = matches!(self.state.timer.state, super::State::Done);
 
-        let mut size = (rows.time.h * 0.62).clamp(12.0, 58.0);
         let text = remaining_text(remaining);
+        let ring_d = (rows.time.h - 8.0).min(rows.time.w - 16.0).min(220.0);
+        let ringed = ring_d >= 60.0;
+        let mut size = if ringed {
+            (ring_d * 0.20).clamp(18.0, 46.0)
+        } else {
+            (rows.time.h * 0.62).clamp(12.0, 58.0)
+        };
         let mut style = TextStyle {
             size,
             weight: 600,
@@ -594,24 +613,42 @@ impl Panel for TimerPanel {
             mono: true,
             ..TextStyle::default()
         };
+        let room = if ringed { ring_d * 0.72 } else { rows.time.w - 16.0 };
         let width = p.text_width(&text, &style);
-        if width > rows.time.w - 16.0 && width > 0.0 {
-            size = (size * (rows.time.w - 16.0) / width).max(10.0);
+        if width > room && width > 0.0 {
+            size = (size * room / width).max(10.0);
             style.size = size;
         }
         style.color = if done {
             if flashing && !flash_on { Rgba(WARNING.0, WARNING.1, WARNING.2, 0x55) } else { WARNING }
         } else if warning {
             WARNING
-        } else if matches!(self.state.timer.state, crate::widgets::timer::State::Paused { .. }) {
+        } else if matches!(self.state.timer.state, super::State::Paused { .. }) {
             PAUSED
         } else {
             theme.text
         };
-        p.text(&text, rows.time, &style);
-
         let color = if warning || done { WARNING } else { theme.accent };
-        p.progress(rows.progress, self.state.elapsed_fraction(now), color);
+        if ringed {
+            let (cx, cy) = (rows.time.x + rows.time.w / 2.0, rows.time.y + rows.time.h / 2.0);
+            let radius = (ring_d - RING_W) / 2.0;
+            // The old Widgets timer's ring: a faint whole circle and the
+            // part that is left, draining clockwise from the top.
+            p.stroke(&arc(cx, cy, radius, 1.0), RING_W, faint(color, 0x30));
+            let left = if done { 1.0 } else { 1.0 - self.state.elapsed_fraction(now) };
+            if left > 0.0 {
+                p.stroke(&arc(cx, cy, radius, left), RING_W, color);
+            }
+            let face = RectF {
+                x: cx - ring_d / 2.0,
+                y: cy - ring_d * 0.22,
+                w: ring_d,
+                h: ring_d * 0.44,
+            };
+            p.text(&text, face, &style);
+        } else {
+            p.text(&text, rows.time, &style);
+        }
         if self.view == TimerView::Countdown {
             self.preset_row = rows.presets;
             self.draw_presets(p, rows.presets, hits);
@@ -639,7 +676,7 @@ impl Panel for TimerPanel {
                 // After a Pomodoro phase the next phase is already shown, so
                 // adjust that phase's length, not the one that just ended.
                 if self.view == TimerView::Pomodoro
-                    && matches!(self.state.timer.state, crate::widgets::timer::State::Done)
+                    && matches!(self.state.timer.state, super::State::Done)
                 {
                     self.state.timer.minutes = self.state.pomodoro.minutes(&self.store);
                 }
@@ -844,11 +881,11 @@ impl Panel for TimerPanel {
 
     fn strip_indicator(&self) -> Option<StripIndicator> {
         let now = now_ms();
-        let color = if matches!(self.state.timer.state, crate::widgets::timer::State::Done) {
+        let color = if matches!(self.state.timer.state, super::State::Done) {
             if self.state.flash_on(now) { WARNING } else { WHITE_DIM }
         } else if self.state.is_running() {
             ACCENT
-        } else if matches!(self.state.timer.state, crate::widgets::timer::State::Paused { .. }) {
+        } else if matches!(self.state.timer.state, super::State::Paused { .. }) {
             PAUSED
         } else if self.store.alarm_enabled && self.alarm_clock.next.is_some() {
             return Some(StripIndicator { glyph: GLYPH_TIMER, color: ACCENT });
@@ -877,6 +914,14 @@ mod tests {
         assert_eq!(minutes_label_in(Language::En, 5), "5m");
         assert_eq!(minutes_label_in(Language::En, 60), "1h");
         assert_eq!(minutes_label_in(Language::En, 90), "1h30m");
+    }
+
+    #[test]
+    fn the_ring_starts_at_the_top_and_drains_clockwise() {
+        let near = |p: Vector2, x: f32, y: f32| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01;
+        let quarter = arc(0.0, 0.0, 10.0, 0.25);
+        assert!(near(quarter[0], 0.0, -10.0) && near(*quarter.last().unwrap(), 10.0, 0.0));
+        assert!(near(*arc(0.0, 0.0, 10.0, 1.0).last().unwrap(), 0.0, -10.0));
     }
 
     #[test]

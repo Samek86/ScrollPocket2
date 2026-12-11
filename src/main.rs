@@ -33,7 +33,7 @@ mod timer;
 mod todo;
 mod tools;
 mod ui;
-mod widgets;
+mod weather;
 mod window;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};

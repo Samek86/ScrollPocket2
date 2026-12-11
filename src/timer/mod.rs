@@ -5,6 +5,7 @@
 //! まま持ち、保存時に書き戻す。保存は同じフォルダーの一時ファイルへの
 //! 書き込みと rename で行う。
 
+pub mod countdown;
 pub mod panel;
 
 use chrono::{Days, NaiveDateTime, NaiveTime};
@@ -13,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use serde_yaml::{Mapping, Value};
 
-pub use crate::widgets::timer::now_ms;
-use crate::widgets::timer::{State, Timer};
+pub use countdown::now_ms;
+use countdown::{State, Timer};
 use crate::{kept, log};
 
 pub const FILE_NAME: &str = "TimerSetting.yaml";
