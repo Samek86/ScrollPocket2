@@ -142,6 +142,10 @@ pub struct TextTemplatePanel {
     copy_body_rect: RectF,
     over_list: bool,
     over_body: bool,
+    fields_scroll: f32,
+    fields_max: f32,
+    fields_area: RectF,
+    over_fields: bool,
     dirty: bool,
     saved_at: u64,
     copied_at: Option<u64>,
@@ -180,6 +184,10 @@ impl TextTemplatePanel {
             copy_body_rect: RectF::default(),
             over_list: false,
             over_body: false,
+            fields_scroll: 0.0,
+            fields_max: 0.0,
+            fields_area: RectF::default(),
+            over_fields: false,
             dirty: false,
             saved_at: 0,
             copied_at: None,
@@ -199,6 +207,7 @@ impl TextTemplatePanel {
     fn select(&mut self, id: Option<String>) {
         self.selected = id;
         self.delete_armed = None;
+        self.fields_scroll = 0.0;
         let Some(template) = self.selected.as_deref().and_then(|id| self.store.template(id)) else {
             self.kind = TemplateKind::General;
             self.name.text.clear();
@@ -672,49 +681,149 @@ impl TextTemplatePanel {
         });
 
         let foot_y = area.y + area.h - FOOT_H - 6.0;
-        let mut y = kind_y + FILTER_H + 8.0;
-        if self.kind == TemplateKind::Mail {
+        let compact = area.h < 230.0;
+        let middle_top = kind_y + FILTER_H + 8.0;
+        let middle_bottom = foot_y - 6.0;
+        let middle_h = (middle_bottom - middle_top).max(0.0);
+        self.fields_area = RectF {
+            x: area.x + PAD,
+            y: middle_top,
+            w: area.w - 2.0 * PAD,
+            h: middle_h,
+        };
+        let mail = self.kind == TemplateKind::Mail;
+        let mail_h = 4.0 * (FIELD_H + 5.0);
+        let body_h = if mail {
+            if compact {
+                80.0
+            } else {
+                (middle_bottom - middle_top - mail_h).max(30.0)
+            }
+        } else {
+            middle_h.max(20.0)
+        };
+        let total_h = if mail { mail_h + body_h } else { middle_h };
+        self.fields_max = if mail { (total_h - middle_h).max(0.0) } else { 0.0 };
+        if !mail {
+            self.fields_scroll = 0.0;
+        }
+        self.fields_scroll = self.fields_scroll.clamp(0.0, self.fields_max);
+        let scroll = if mail { self.fields_scroll } else { 0.0 };
+        if mail {
+            p.push_clip(self.fields_area);
+        }
+        let mut y = middle_top - scroll;
+        if mail {
             for (slot, rect_field) in [
                 (Slot::To, &mut self.to_rect),
                 (Slot::Cc, &mut self.cc_rect),
                 (Slot::Bcc, &mut self.bcc_rect),
                 (Slot::Subject, &mut self.subject_rect),
             ] {
-                let row = RectF { x: area.x + PAD, y, w: area.w - 2.0 * PAD, h: FIELD_H };
+                let row = RectF {
+                    x: area.x + PAD,
+                    y,
+                    w: area.w - 2.0 * PAD,
+                    h: FIELD_H,
+                };
                 let copy_w = 52.0;
                 let label_w = 52.0;
-                let input = RectF { x: row.x + label_w, y, w: (row.w - label_w - copy_w - 6.0).max(30.0), h: row.h };
+                let input = RectF {
+                    x: row.x + label_w,
+                    y,
+                    w: (row.w - label_w - copy_w - 6.0).max(30.0),
+                    h: row.h,
+                };
                 *rect_field = input;
                 p.text(
                     slot.label(),
-                    RectF { x: row.x, y, w: label_w - 4.0, h: row.h },
-                    &TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() },
+                    RectF {
+                        x: row.x,
+                        y,
+                        w: label_w - 4.0,
+                        h: row.h,
+                    },
+                    &TextStyle {
+                        size: 11.0,
+                        color: theme.subtext,
+                        ..TextStyle::default()
+                    },
                 );
                 p.round_rect(input, 7.0, faint(theme.text, 0x12));
                 match slot {
-                    Slot::To => self.to.draw(p, RectF { x: input.x + 7.0, w: input.w - 14.0, ..input }, "", 11.5),
-                    Slot::Cc => self.cc.draw(p, RectF { x: input.x + 7.0, w: input.w - 14.0, ..input }, "", 11.5),
-                    Slot::Bcc => self.bcc.draw(p, RectF { x: input.x + 7.0, w: input.w - 14.0, ..input }, "", 11.5),
-                    Slot::Subject => self.subject.draw(p, RectF { x: input.x + 7.0, w: input.w - 14.0, ..input }, "", 11.5),
+                    Slot::To => self.to.draw(
+                        p,
+                        RectF {
+                            x: input.x + 7.0,
+                            w: (input.w - 14.0).max(0.0),
+                            ..input
+                        },
+                        "",
+                        11.5,
+                    ),
+                    Slot::Cc => self.cc.draw(
+                        p,
+                        RectF {
+                            x: input.x + 7.0,
+                            w: (input.w - 14.0).max(0.0),
+                            ..input
+                        },
+                        "",
+                        11.5,
+                    ),
+                    Slot::Bcc => self.bcc.draw(
+                        p,
+                        RectF {
+                            x: input.x + 7.0,
+                            w: (input.w - 14.0).max(0.0),
+                            ..input
+                        },
+                        "",
+                        11.5,
+                    ),
+                    Slot::Subject => self.subject.draw(
+                        p,
+                        RectF {
+                            x: input.x + 7.0,
+                            w: (input.w - 14.0).max(0.0),
+                            ..input
+                        },
+                        "",
+                        11.5,
+                    ),
                     Slot::Body => {}
                 }
-                hits.push(HitRegion {
-                    rect: input,
-                    action: Action::TextTemplate(TextTemplateAction::Focus(slot)),
-                    drag: false,
-                });
-                let copy = RectF { x: input.x + input.w + 6.0, y, w: copy_w, h: row.h };
+                if let Some(rect) = clip_rect(input, self.fields_area) {
+                    hits.push(HitRegion {
+                        rect,
+                        action: Action::TextTemplate(TextTemplateAction::Focus(slot)),
+                        drag: false,
+                    });
+                }
+                let copy = RectF {
+                    x: input.x + input.w + 6.0,
+                    y,
+                    w: copy_w,
+                    h: row.h,
+                };
                 p.round_rect(copy, copy.h / 2.0, faint(theme.text, 0x12));
                 p.text(
                     i18n::text(key::TEXT_TEMPLATE_COPY),
                     copy,
-                    &TextStyle { size: 10.0, color: theme.text, align: Align::Center, ..TextStyle::default() },
+                    &TextStyle {
+                        size: 10.0,
+                        color: theme.text,
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
                 );
-                hits.push(HitRegion {
-                    rect: copy,
-                    action: Action::TextTemplate(TextTemplateAction::CopyField(slot)),
-                    drag: false,
-                });
+                if let Some(rect) = clip_rect(copy, self.fields_area) {
+                    hits.push(HitRegion {
+                        rect,
+                        action: Action::TextTemplate(TextTemplateAction::CopyField(slot)),
+                        drag: false,
+                    });
+                }
                 y += FIELD_H + 5.0;
             }
         }
@@ -722,26 +831,50 @@ impl TextTemplatePanel {
             x: area.x + PAD,
             y,
             w: area.w - 2.0 * PAD,
-            h: (foot_y - y - 6.0).max(30.0),
+            h: body_h,
         };
-        self.body_rect = body;
-        p.round_rect(body, 9.0, faint(theme.text, if self.body.keys.active() { 0x1C } else { 0x10 }));
-        let inner = RectF { x: body.x + 8.0, y: body.y + 6.0, w: body.w - 16.0, h: body.h - 12.0 };
-        self.body.draw(p, inner, i18n::text(key::TEXT_TEMPLATE_BODY), TEXT);
-        hits.push(HitRegion {
-            rect: body,
-            action: Action::TextTemplate(TextTemplateAction::Focus(Slot::Body)),
-            drag: false,
-        });
-        let copy_body = RectF { x: body.x + body.w - 62.0, y: body.y + 5.0, w: 54.0, h: 22.0 };
-        self.copy_body_rect = copy_body;
+        self.body_rect = clip_rect(body, self.fields_area).unwrap_or_default();
+        p.round_rect(
+            body,
+            9.0,
+            faint(
+                theme.text,
+                if self.body.keys.active() { 0x1C } else { 0x10 },
+            ),
+        );
+        let inner = RectF {
+            x: body.x + 8.0,
+            y: body.y + 6.0,
+            w: (body.w - 78.0).max(0.0),
+            h: (body.h - 12.0).max(0.0),
+        };
+        self.body
+            .draw(p, inner, i18n::text(key::TEXT_TEMPLATE_BODY), TEXT);
+        if let Some(rect) = clip_rect(body, self.fields_area) {
+            hits.push(HitRegion {
+                rect,
+                action: Action::TextTemplate(TextTemplateAction::Focus(Slot::Body)),
+                drag: false,
+            });
+        }
+        let copy_body = RectF {
+            x: body.x + body.w - 62.0,
+            y: body.y + 5.0,
+            w: 54.0,
+            h: 22.0,
+        };
+        self.copy_body_rect = clip_rect(copy_body, self.fields_area).unwrap_or_default();
         small_button(p, copy_body, i18n::text(key::TEXT_TEMPLATE_COPY));
-        hits.push(HitRegion {
-            rect: copy_body,
-            action: Action::TextTemplate(TextTemplateAction::CopyField(Slot::Body)),
-            drag: false,
-        });
-
+        if let Some(rect) = clip_rect(copy_body, self.fields_area) {
+            hits.push(HitRegion {
+                rect,
+                action: Action::TextTemplate(TextTemplateAction::CopyField(Slot::Body)),
+                drag: false,
+            });
+        }
+        if mail {
+            p.pop_clip();
+        }
         let copied = self.copied_at.is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS);
         let status = if copied && !self.status.is_empty() {
             self.status.clone()
@@ -755,7 +888,7 @@ impl TextTemplatePanel {
         };
         p.text(
             &status,
-            RectF { x: area.x + PAD, y: foot_y, w: (area.w - 2.0 * PAD - 210.0).max(0.0), h: FOOT_H },
+            RectF { x: area.x + PAD, y: foot_y, w: (area.w - 2.0 * PAD - 230.0).max(0.0), h: FOOT_H },
             &TextStyle {
                 size: 10.5,
                 color: if copied && !self.copied_ok { DANGER } else { theme.subtext },
@@ -1030,12 +1163,16 @@ impl Panel for TextTemplatePanel {
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
         self.over_body = self.body_rect.contains(x, y);
+        self.over_fields = self.kind == TemplateKind::Mail && self.fields_area.contains(x, y);
         false
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
         if self.over_list {
             self.scroll -= delta as f32 / 120.0 * (ROW_H + ROW_GAP);
+        } else if self.over_fields && self.fields_max > 0.0 {
+            self.fields_scroll = (self.fields_scroll - delta as f32 / 120.0 * (FIELD_H + 5.0))
+                .clamp(0.0, self.fields_max);
         } else if self.over_body {
             self.body.on_wheel(delta);
         } else {
@@ -1043,6 +1180,7 @@ impl Panel for TextTemplatePanel {
         }
         true
     }
+
 
     fn holds_open(&self) -> bool {
         self.search.has_keyboard()

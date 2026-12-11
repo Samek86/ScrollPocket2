@@ -147,6 +147,10 @@ pub struct TaskPanel {
     view: TaskView,
     rows: usize,
     startup: Vec<StartupEntry>,
+    scroll: f32,
+    scroll_max: usize,
+    list: RectF,
+    over_list: bool,
 }
 
 impl TaskPanel {
@@ -163,6 +167,10 @@ impl TaskPanel {
             view: TaskView::Apps,
             rows: 8,
             startup: Vec::new(),
+            scroll: 0.0,
+            scroll_max: 0,
+            list: RectF::default(),
+            over_list: false,
         }
     }
 
@@ -213,6 +221,7 @@ impl TaskPanel {
             }
             TaskAction::SetView(view) => {
                 self.view = *view;
+                self.scroll = 0.0;
                 if *view == TaskView::Startup {
                     self.reload_startup();
                 }
@@ -526,11 +535,21 @@ impl Panel for TaskPanel {
         self.draw_list_head(p, head, &s, hits);
         let top = head.y + LIST_HEAD_H + 2.0;
         let height = area.y + area.h - top;
+        self.list = RectF {
+            x: area.x,
+            y: top,
+            w: area.w,
+            h: height.max(0.0),
+        };
         let empty = match self.view {
             TaskView::Apps => {
                 let filtered = filter_rows(&s.apps, &self.search.text);
-                let n = rows_that_fit(height, filtered.len().min(self.rows));
-                for (i, row) in filtered.into_iter().take(n).enumerate() {
+                let total = filtered.len().min(self.rows);
+                let n = rows_that_fit(height, total);
+                self.scroll_max = total.saturating_sub(n);
+                self.scroll = self.scroll.clamp(0.0, self.scroll_max as f32);
+                let skip = self.scroll.round() as usize;
+                for (i, row) in filtered.into_iter().skip(skip).take(n).enumerate() {
                     let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
                     self.draw_row(p, r, row, hits);
                 }
@@ -539,7 +558,10 @@ impl Panel for TaskPanel {
             TaskView::Processes => {
                 let filtered = filter_rows(&s.processes, &self.search.text);
                 let n = rows_that_fit(height, filtered.len());
-                for (i, row) in filtered.into_iter().take(n).enumerate() {
+                self.scroll_max = filtered.len().saturating_sub(n);
+                self.scroll = self.scroll.clamp(0.0, self.scroll_max as f32);
+                let skip = self.scroll.round() as usize;
+                for (i, row) in filtered.into_iter().skip(skip).take(n).enumerate() {
                     let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
                     self.draw_row(p, r, row, hits);
                 }
@@ -558,7 +580,10 @@ impl Panel for TaskPanel {
                     })
                     .collect();
                 let n = rows_that_fit(height, filtered.len());
-                for (row_i, (i, entry)) in filtered.into_iter().take(n).enumerate() {
+                self.scroll_max = filtered.len().saturating_sub(n);
+                self.scroll = self.scroll.clamp(0.0, self.scroll_max as f32);
+                let skip = self.scroll.round() as usize;
+                for (row_i, (i, entry)) in filtered.into_iter().skip(skip).take(n).enumerate() {
                     let r = RectF { x: area.x - 4.0, y: top + row_i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
                     self.draw_startup_row(p, r, entry, i, hits);
                 }
@@ -631,6 +656,21 @@ impl Panel for TaskPanel {
             _ => return false,
         }
         true
+    }
+
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        self.over_list = self.list.contains(x, y);
+        false
+    }
+
+    fn on_wheel(&mut self, delta: i32) -> bool {
+        if !self.over_list || self.scroll_max == 0 {
+            return false;
+        }
+        let old = self.scroll;
+        self.scroll = (self.scroll - delta as f32 / 120.0 * 3.0)
+            .clamp(0.0, self.scroll_max as f32);
+        self.scroll != old
     }
 
     fn holds_open(&self) -> bool {

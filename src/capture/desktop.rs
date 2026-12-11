@@ -26,13 +26,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
-    WM_LBUTTONUP, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SIZE,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP, WS_THICKFRAME,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCRBUTTONUP,
+    WM_RBUTTONUP, WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
 
 use super::data::CaptureItem;
+use super::ink;
 use super::{CaptureStatus, CaptureStore};
 use crate::config::{Backdrop, Rgba, Theme};
 use crate::events::{EventSender, WM_APP_CAPTURE};
@@ -62,6 +63,7 @@ pub enum WindowMsg {
     Opacity = 6,
     Compare = 7,
     Menu = 8,
+    Pen = 9,
 }
 
 impl WindowMsg {
@@ -75,6 +77,7 @@ impl WindowMsg {
             6 => Some(WindowMsg::Opacity),
             7 => Some(WindowMsg::Compare),
             8 => Some(WindowMsg::Menu),
+            9 => Some(WindowMsg::Pen),
             _ => None,
         }
     }
@@ -123,6 +126,7 @@ fn buttons(w: f32) -> Vec<(WindowMsg, RectF)> {
         WindowMsg::Topmost,
         WindowMsg::Copy,
         WindowMsg::Compare,
+        WindowMsg::Pen,
     ] {
         out.push((msg, RectF { x, y: BAR_Y + (BAR_H - BUTTON) / 2.0, w: BUTTON, h: BUTTON }));
         x -= BUTTON + 2.0;
@@ -166,6 +170,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     (_, _, true, _) => HTTOP,
                     (_, _, _, true) => HTBOTTOM,
                     _ if y < BAR_Y + BAR_H && button_at(w, x, y).is_some() => HTCLIENT,
+                    _ if ink::is_on(hwnd) && y >= BAR_Y + BAR_H => HTCLIENT,
                     _ => HTCAPTION,
                 };
                 LRESULT(hit as isize)
@@ -179,7 +184,40 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 LRESULT(0)
             }
+            WM_LBUTTONDOWN => {
+                let s = scale_of(hwnd);
+                let x = ((lp.0 & 0xFFFF) as i16) as f32 / s;
+                let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s;
+                if ink::is_on(hwnd) && y >= BAR_Y + BAR_H {
+                    if let Some(at) = ink::point_at(hwnd, x, y) {
+                        ink::start(hwnd, at);
+                        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+                        post(hwnd, WindowMsg::Redraw);
+                    }
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_MOUSEMOVE => {
+                if ink::drawing(hwnd) {
+                    let s = scale_of(hwnd);
+                    let x = ((lp.0 & 0xFFFF) as i16) as f32 / s;
+                    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s;
+                    if let Some(at) = ink::point_at(hwnd, x, y) {
+                        ink::push(hwnd, at);
+                        post(hwnd, WindowMsg::Redraw);
+                    }
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
             WM_LBUTTONUP => {
+                if ink::drawing(hwnd) {
+                    ink::end(hwnd);
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                    post(hwnd, WindowMsg::Redraw);
+                    return LRESULT(0);
+                }
                 let s = scale_of(hwnd);
                 let x = ((lp.0 & 0xFFFF) as i16) as f32 / s;
                 let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s;
@@ -396,6 +434,7 @@ impl Desktop {
                 }
             }
             WindowMsg::Archive => {
+                self.bake_ink(store, &id);
                 if let Some(item) = store.item_mut(&id) {
                     item.set_status(CaptureStatus::Archived);
                     item.touch();
@@ -428,7 +467,91 @@ impl Desktop {
             WindowMsg::Compare => {
                 self.compare(store);
             }
+            WindowMsg::Pen => self.toggle_pen(store, &id),
             WindowMsg::Menu => {}
+        }
+    }
+    fn toggle_pen(&mut self, store: &mut CaptureStore, id: &str) {
+        let Some(window) = self.windows.get(id) else {
+            return;
+        };
+        let hwnd = window.hwnd;
+        let on = !ink::is_on(hwnd);
+        ink::set_on(hwnd, on);
+        if !on {
+            self.bake_ink(store, id);
+        }
+        if let Some(window) = self.windows.get_mut(id) {
+            let _ = window.draw();
+        }
+    }
+
+    /// Writes the strokes into the capture's PNG (and its thumbnail), as
+    /// the first generation did when the pen was put down.
+    pub(crate) fn bake_ink(&mut self, store: &mut CaptureStore, id: &str) {
+        let Some(window) = self.windows.get(id) else {
+            return;
+        };
+        let hwnd = window.hwnd;
+        ink::end(hwnd);
+        let strokes = ink::committed(hwnd);
+        if strokes.is_empty() {
+            ink::clear(hwnd);
+            return;
+        }
+        let Some(item) = store.item(id).cloned() else {
+            return;
+        };
+        let view = window.image_rect();
+        if view.w < 1.0 || view.h < 1.0 {
+            return;
+        }
+        let path = super::item_image(&item);
+        let Ok(bytes) = std::fs::read(&path) else {
+            return;
+        };
+        let Ok((w, h, mut pixels)) = crate::render::image::decode_pixels(&bytes, u32::MAX) else {
+            return;
+        };
+        let stroke_width = (3.0 * w as f32 / view.w).clamp(1.0, 96.0);
+        ink::rasterize(&mut pixels, w, h, &strokes, stroke_width, [0, 0, 255, 255]);
+        let Some(png) = super::encode_png(w, h, &pixels) else {
+            return;
+        };
+        if crate::kept::write(&path, png.clone()).is_err() {
+            return;
+        }
+        let thumb = super::item_thumbnail(&item);
+        if !thumb.as_os_str().is_empty() {
+            if let Ok((tw, th, tpx)) =
+                crate::render::image::decode_pixels(&png, store.thumbnail_size())
+            {
+                if let Some(encoded) = super::encode_png(tw, th, &tpx) {
+                    let _ = crate::kept::write(&thumb, encoded);
+                }
+            }
+        }
+        ink::clear(hwnd);
+        if let Some(item) = store.item_mut(id) {
+            item.touch();
+        }
+        let _ = store.save();
+        if let Some(window) = self.windows.get_mut(id) {
+            window.bitmap = load_bitmap(&self.dev, &item);
+            let _ = window.draw();
+        }
+    }
+
+    pub fn bake_all(&mut self, store: &mut CaptureStore) {
+        let ids: Vec<String> = self.windows.keys().cloned().collect();
+        for id in ids {
+            if self
+                .windows
+                .get(&id)
+                .is_some_and(|window| ink::has_strokes(window.hwnd))
+            {
+                self.bake_ink(store, &id);
+            }
         }
     }
 
@@ -476,6 +599,7 @@ impl Desktop {
             (6, crate::i18n::key::CAPTURE_ARCHIVE),
             (7, crate::i18n::key::CAPTURE_DELETE),
             (8, crate::i18n::key::CAPTURE_OPACITY),
+            (9, crate::i18n::key::CAPTURE_INK),
         ];
         unsafe {
             for (id, key) in entries {
@@ -528,6 +652,7 @@ impl Desktop {
                 self.compare(store);
             }
             6 => {
+                self.bake_ink(store, id);
                 if let Some(item) = store.item_mut(id) {
                     item.set_status(CaptureStatus::Archived);
                     item.touch();
@@ -539,6 +664,7 @@ impl Desktop {
                 if ask && !confirm_delete(self.island) {
                     return;
                 }
+                self.bake_ink(store, id);
                 if let Some(item) = store.remove(id) {
                     let _ = store.save();
                     self.windows.remove(id);
@@ -555,6 +681,7 @@ impl Desktop {
                 }
                 self.sync(store, id);
             }
+            9 => self.toggle_pen(store, id),
             _ => {}
         }
     }
@@ -586,6 +713,7 @@ pub(crate) fn show_menu_for(id: String) {
         (6, crate::i18n::key::CAPTURE_ARCHIVE),
         (7, crate::i18n::key::CAPTURE_DELETE),
         (8, crate::i18n::key::CAPTURE_OPACITY),
+        (9, crate::i18n::key::CAPTURE_INK),
     ];
     unsafe {
         for (id, key) in entries {
@@ -788,6 +916,14 @@ impl PinWindow {
         let _ = self.apply(false);
     }
 
+    fn image_rect(&self) -> RectF {
+        let Some(bitmap) = &self.bitmap else {
+            return RectF::default();
+        };
+        let size = unsafe { bitmap.GetPixelSize() };
+        bitmap_rect(self.size.0, self.size.1, size.width, size.height)
+    }
+
     fn draw(&self) -> windows::core::Result<()> {
         let theme = Theme {
             backdrop: Backdrop::Solid,
@@ -799,9 +935,47 @@ impl PinWindow {
         let (w, h) = self.size;
         let bitmap = self.bitmap.clone();
         let item = self.item.clone();
+        let view = self.image_rect();
+        let inking = ink::is_on(self.hwnd);
+        let strokes = ink::strokes(self.hwnd);
+        if let Some(bitmap) = &bitmap {
+            let size = unsafe { bitmap.GetPixelSize() };
+            ink::set_view(self.hwnd, view, (size.width, size.height));
+        }
         draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
-            draw_pin(p, w, h, bitmap.as_ref(), &item);
+            draw_pin(p, w, h, bitmap.as_ref(), &item, inking);
+            draw_ink(p, view, &strokes);
         })
+    }
+}
+
+fn bitmap_rect(w: f32, h: f32, pixels_w: u32, pixels_h: u32) -> RectF {
+    let (bw, bh) = (pixels_w.max(1) as f32, pixels_h.max(1) as f32);
+    let scale = (w / bw).min(h / bh);
+    RectF {
+        x: (w - bw * scale) / 2.0,
+        y: (h - bh * scale) / 2.0,
+        w: bw * scale,
+        h: bh * scale,
+    }
+}
+
+fn draw_ink(p: &mut Painter, view: RectF, strokes: &[ink::Stroke]) {
+    let colour = Rgba(0xFF, 0x30, 0x30, 0xFF);
+    for stroke in strokes {
+        let points: Vec<Vector2> = stroke
+            .points
+            .iter()
+            .map(|(u, v)| Vector2 {
+                x: view.x + u * view.w,
+                y: view.y + v * view.h,
+            })
+            .collect();
+        match points.as_slice() {
+            [] => {}
+            [one] => p.circle(one.x, one.y, 1.5, colour),
+            _ => p.stroke(&points, 3.0, colour),
+        }
     }
 }
 
@@ -811,18 +985,18 @@ fn load_bitmap(dev: &RenderDevice, item: &CaptureItem) -> Option<windows::Win32:
     crate::render::image::decode_art(dev, &bytes, 4096).ok().map(|art| art.bitmap)
 }
 
-fn draw_pin(p: &mut Painter, w: f32, h: f32, bitmap: Option<&windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>, item: &CaptureItem) {
+fn draw_pin(
+    p: &mut Painter,
+    w: f32,
+    h: f32,
+    bitmap: Option<&windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
+    item: &CaptureItem,
+    inking: bool,
+) {
     p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, 6.0, Rgba(0, 0, 0, 0xFF));
     if let Some(bitmap) = bitmap {
         let size = unsafe { bitmap.GetPixelSize() };
-        let (bw, bh) = (size.width.max(1) as f32, size.height.max(1) as f32);
-        let scale = (w / bw).min(h / bh);
-        let rect = RectF {
-            x: (w - bw * scale) / 2.0,
-            y: (h - bh * scale) / 2.0,
-            w: bw * scale,
-            h: bh * scale,
-        };
+        let rect = bitmap_rect(w, h, size.width, size.height);
         p.scaled_image(bitmap, rect);
     } else {
         p.text(
@@ -852,6 +1026,8 @@ fn draw_pin(p: &mut Painter, w: f32, h: f32, bitmap: Option<&windows::Win32::Gra
             WindowMsg::Topmost => ('\u{E718}', Rgba(0xFF, 0xFF, 0xFF, 0x99)),
             WindowMsg::Copy => ('\u{E8C8}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
             WindowMsg::Compare => ('\u{E7C5}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
+            WindowMsg::Pen if inking => ('\u{E70F}', Rgba(0x2B, 0xE4, 0xEA, 0xFF)),
+            WindowMsg::Pen => ('\u{E70F}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
             _ => ('\u{E712}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
         };
         p.icon(glyph, rect, 12.0, color);
@@ -871,6 +1047,7 @@ fn monitor_scale_for(item: &CaptureItem) -> f32 {
 
 impl Drop for PinWindow {
     fn drop(&mut self) {
+        ink::remove(self.hwnd);
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }

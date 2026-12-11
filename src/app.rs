@@ -142,6 +142,7 @@ pub struct App {
     collapse_pending: bool,
     panels: Vec<Box<dyn Panel>>,
     active: usize,
+    tab_bar: crate::ui::tabs::TabBar,
     hits: Vec<HitRegion>,
     /// The seek bar being dragged (DIP rect), while the button is down.
     /// A slider or seek bar being dragged: its rect and its action.
@@ -301,6 +302,7 @@ impl App {
             collapse_pending: false,
             panels,
             active: 0,
+            tab_bar: crate::ui::tabs::TabBar::default(),
             hits: Vec::new(),
             dragging: None,
             press: None,
@@ -742,14 +744,18 @@ impl App {
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.current(Self::now_ms()).cloned();
         let live = self.panels.iter().find_map(|p| p.live());
+        let tab_bar = &mut self.tab_bar;
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
             match size {
                 SizeClass::Expanded => {
-                    let area = draw_tabs(p, full, &order, order[active], &mut hits);
+                    let area = draw_tabs(p, full, &order, order[active], tab_bar, &mut hits);
+                    p.push_clip(area);
                     panels[active].draw(p, area, &mut hits);
+                    p.pop_clip();
                 }
+
                 SizeClass::Slim => {
                     // No room for art here: the line glows in the live colour.
                     if let Some(l) = &live {
@@ -956,6 +962,7 @@ impl App {
 
     fn select_tab(&mut self, id: PanelId) {
         let Some(idx) = self.panels.iter().position(|p| p.id() == id) else { return };
+        self.tab_bar.ensure_active = true;
         if idx == self.active {
             return;
         }
@@ -1091,6 +1098,11 @@ impl App {
                 self.select_tab(*id);
                 false
             }
+            Action::ScrollTabs(dir) => {
+                self.tab_bar.offset = (self.tab_bar.offset + *dir as f32 * 72.0)
+                    .clamp(0.0, self.tab_bar.max);
+                true
+            }
             #[allow(unreachable_patterns)]
             a => self.with_active(|p, ctx| p.on_action(a, ctx)),
         };
@@ -1107,6 +1119,11 @@ impl App {
         match e {
             AppEvent::ConfigChanged => self.reload_config(),
             AppEvent::TopEdgeWheel(dir) => self.on_top_edge_wheel(dir),
+            AppEvent::PathDragged { x, y } => {
+                if !crate::capture::captured_recently(1500) {
+                    let _ = crate::capture::path::from_selection(self.hwnd(), x, y);
+                }
+            },
             AppEvent::Run(cmd) => self.run_tray(cmd),
             AppEvent::CloseIsland => self.collapse(),
             AppEvent::Tool(n) => {
@@ -1151,6 +1168,7 @@ impl App {
             | AppEvent::TimerTick
             | AppEvent::ReminderDue
             | AppEvent::CalendarsChanged
+            | AppEvent::HolidaysUpdated
             | AppEvent::EventSoon { .. }
             | AppEvent::TaskSample(_)
             | AppEvent::ClipboardChanged
@@ -1246,6 +1264,7 @@ impl App {
             let clipboard_max = self.cfg.current.clipboard.max_items;
             self.panels = arrange_panels(&new_order, old, &self.tx, clipboard_max);
             self.active = next_active;
+            self.tab_bar.ensure_active = true;
             if active_changed && self.size == SizeClass::Expanded {
                 self.with_active(|p, ctx| p.on_open(ctx));
             }
@@ -1634,6 +1653,12 @@ impl App {
                 let (sx, sy) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
                 let s = self.monitor.scale;
                 let (x, y) = ((sx - self.target_rect.left) as f32 / s, (sy - self.target_rect.top) as f32 / s);
+                if y >= 0.0 && y < crate::ui::tabs::TAB_ROW_HEIGHT && self.tab_bar.max > 0.0 {
+                    self.tab_bar.offset = (self.tab_bar.offset - delta as f32 / 120.0 * 72.0)
+                        .clamp(0.0, self.tab_bar.max);
+                    self.redraw();
+                    return Some(LRESULT(0));
+                }
                 self.with_active(|p, ctx| p.on_hover(x, y, ctx));
                 if self.panels[self.active].on_wheel(delta) {
                     self.redraw();

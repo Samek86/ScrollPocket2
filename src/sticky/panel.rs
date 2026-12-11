@@ -46,6 +46,7 @@ pub enum StickyAction {
     Purge,
     SetColor(String),
     SetOpacity(f32),
+    CycleOpacity,
     FocusTitle,
     FocusBody,
     Filter(StickyFilter),
@@ -376,23 +377,50 @@ impl StickyPanel {
         p.pop_clip();
     }
 
-    fn draw_colors(&mut self, p: &mut Painter, r: RectF, selected: &str, hits: &mut Vec<HitRegion>) {
+    fn draw_colors(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        selected: &str,
+        compact: bool,
+        hits: &mut Vec<HitRegion>,
+    ) {
         let theme = p.theme.clone();
+        let (side, step) = if compact { (20.0, 24.0) } else { (24.0, 30.0) };
         let mut x = r.x;
         for color in palette::COLORS {
-            let swatch = RectF { x, y: r.y, w: 24.0, h: 24.0 };
+            let swatch = RectF {
+                x,
+                y: r.y,
+                w: side,
+                h: side,
+            };
             p.round_rect(swatch, 6.0, color.background);
             if color.key.eq_ignore_ascii_case(selected) {
                 let border = theme.accent;
-                p.round_rect(RectF { x: swatch.x - 2.0, y: swatch.y - 2.0, w: 28.0, h: 28.0 }, 8.0, border);
+                p.round_rect(
+                    RectF {
+                        x: swatch.x - 2.0,
+                        y: swatch.y - 2.0,
+                        w: side + 4.0,
+                        h: side + 4.0,
+                    },
+                    8.0,
+                    border,
+                );
                 p.round_rect(swatch, 6.0, color.background);
             }
             hits.push(HitRegion {
-                rect: RectF { x: swatch.x - 2.0, y: swatch.y - 2.0, w: 28.0, h: 28.0 },
+                rect: RectF {
+                    x: swatch.x - 2.0,
+                    y: swatch.y - 2.0,
+                    w: side + 4.0,
+                    h: side + 4.0,
+                },
                 action: Action::Sticky(StickyAction::SetColor(color.key.to_string())),
                 drag: false,
             });
-            x += 30.0;
+            x += step;
         }
     }
 
@@ -411,7 +439,14 @@ impl StickyPanel {
         };
         let Some(note) = with_store(|store| store.note(&id).cloned()) else { return };
 
-        let title = RectF { x: r.x + PAD, y: r.y + 10.0, w: r.w - 2.0 * PAD, h: TITLE_H };
+        let compact = r.h < 190.0;
+        let title_h = if compact { 26.0 } else { TITLE_H };
+        let title = RectF {
+            x: r.x + PAD,
+            y: r.y + if compact { 6.0 } else { 10.0 },
+            w: r.w - 2.0 * PAD,
+            h: title_h,
+        };
         self.title_rect = title;
         p.round_rect(title, 8.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if self.title.active() { 0x1C } else { 0x12 }));
         self.title.draw(
@@ -422,11 +457,22 @@ impl StickyPanel {
         );
         hits.push(HitRegion { rect: title, action: Action::Sticky(StickyAction::FocusTitle), drag: false });
 
-        let foot_y = r.y + r.h - FOOT_H - 6.0;
-        // Narrow islands put the opacity buttons on their own row.
-        let two_rows = r.w < 390.0;
-        let opacity_y = foot_y - 32.0;
-        let color_y = if two_rows { opacity_y - 30.0 } else { opacity_y };
+        // Short islands put the colour and one opacity button on the bottom
+        // row; the note body gets everything above it.
+        let foot_y = if compact {
+            r.y + r.h - 28.0
+        } else {
+            r.y + r.h - FOOT_H - 6.0
+        };
+        let two_rows = !compact && r.w < 390.0;
+        let opacity_y = if compact { foot_y } else { foot_y - 32.0 };
+        let color_y = if compact {
+            foot_y
+        } else if two_rows {
+            opacity_y - 30.0
+        } else {
+            opacity_y
+        };
         let body_box = RectF {
             x: r.x + PAD,
             y: title.y + title.h + 8.0,
@@ -444,46 +490,111 @@ impl StickyPanel {
         self.body.draw(p, body_inner, i18n::text(key::STICKY_BODY_HINT), TEXT);
         hits.push(HitRegion { rect: body_box, action: Action::Sticky(StickyAction::FocusBody), drag: false });
 
-        self.draw_colors(p, RectF { x: r.x + PAD, y: color_y, w: r.w - 2.0 * PAD, h: 24.0 }, &note.color_key, hits);
+        self.draw_colors(
+            p,
+            RectF {
+                x: r.x + PAD,
+                y: color_y,
+                w: r.w - 2.0 * PAD,
+                h: 24.0,
+            },
+            &note.color_key,
+            compact,
+            hits,
+        );
 
-        // Opacity choices, as the first generation stored them per note.
-        let mut x = if two_rows { r.x + PAD } else { r.x + PAD + 6.0 * 30.0 + 8.0 };
-        for (label, opacity) in [("100%", 1.0f32), ("70%", 0.7), ("40%", 0.4)] {
-            let w = 44.0;
-            let or = RectF { x, y: opacity_y, w, h: 24.0 };
-            let on = (note.opacity as f32 - opacity).abs() < 0.05;
-            p.round_rect(or, 7.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x10 }));
+        if compact {
+            let label = format!("{}%", (note.opacity * 100.0).round() as i32);
+            let or = RectF {
+                x: r.x + r.w - PAD - 50.0,
+                y: foot_y,
+                w: 50.0,
+                h: 24.0,
+            };
+            p.round_rect(
+                or,
+                7.0,
+                crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+            );
             p.text(
-                label,
+                &label,
                 or,
                 &TextStyle {
                     size: 10.5,
-                    color: if on { theme.accent } else { theme.subtext },
+                    color: theme.subtext,
                     align: Align::Center,
                     ..TextStyle::default()
                 },
             );
             hits.push(HitRegion {
                 rect: or,
-                action: Action::Sticky(StickyAction::SetOpacity(opacity)),
+                action: Action::Sticky(StickyAction::CycleOpacity),
                 drag: false,
             });
-            x += w + 4.0;
+        } else {
+            // Opacity choices, as the first generation stored them per note.
+            let mut x = if two_rows {
+                r.x + PAD
+            } else {
+                r.x + PAD + 6.0 * 30.0 + 8.0
+            };
+            for (label, opacity) in [("100%", 1.0f32), ("70%", 0.7), ("40%", 0.4)] {
+                let w = 44.0;
+                let or = RectF {
+                    x,
+                    y: opacity_y,
+                    w,
+                    h: 24.0,
+                };
+                let on = (note.opacity as f32 - opacity).abs() < 0.05;
+                p.round_rect(or, 7.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x10 }));
+                p.text(
+                    label,
+                    or,
+                    &TextStyle {
+                        size: 10.5,
+                        color: if on { theme.accent } else { theme.subtext },
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
+                );
+                hits.push(HitRegion {
+                    rect: or,
+                    action: Action::Sticky(StickyAction::SetOpacity(opacity)),
+                    drag: false,
+                });
+                x += w + 4.0;
+            }
         }
 
-        let small = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
-        let state = if note.is_deleted {
-            i18n::text(key::STICKY_TRASH)
-        } else if desktop_is_open(&id) {
-            i18n::text(key::STICKY_VISIBLE)
-        } else {
-            i18n::text(key::STICKY_HIDDEN)
-        };
-        p.text(
-            &format!("{} · {}", state, note.update_time.get(..16).unwrap_or("").replace('T', " ")),
-            RectF { x: r.x + PAD, y: foot_y, w: r.w - 2.0 * PAD, h: FOOT_H },
-            &small,
-        );
+        if !compact {
+            let small = TextStyle {
+                size: 10.5,
+                color: theme.subtext,
+                ..TextStyle::default()
+            };
+            let state = if note.is_deleted {
+                i18n::text(key::STICKY_TRASH)
+            } else if desktop_is_open(&id) {
+                i18n::text(key::STICKY_VISIBLE)
+            } else {
+                i18n::text(key::STICKY_HIDDEN)
+            };
+            p.text(
+                &format!(
+                    "{} · {}",
+                    state,
+                    note.update_time.get(..16).unwrap_or("").replace('T', " ")
+                ),
+                RectF {
+                    x: r.x + PAD,
+                    y: foot_y,
+                    w: r.w - 2.0 * PAD,
+                    h: FOOT_H,
+                },
+                &small,
+            );
+        }
     }
 }
 
@@ -591,6 +702,27 @@ impl Panel for StickyPanel {
                 if let Some(id) = self.selected.clone() {
                     with_store(|store| {
                         store.set_note_opacity(&id, *opacity as f64);
+                        let _ = store.save();
+                    });
+                    if desktop_is_open(&id) {
+                        sync_note(&id);
+                    }
+                }
+            }
+            StickyAction::CycleOpacity => {
+                if let Some(id) = self.selected.clone() {
+                    let current = with_store(|store| {
+                        store.note(&id).map(|note| note.opacity).unwrap_or(1.0)
+                    });
+                    let next = if current > 0.95 {
+                        0.7
+                    } else if current > 0.55 {
+                        0.4
+                    } else {
+                        1.0
+                    };
+                    with_store(|store| {
+                        store.set_note_opacity(&id, next);
                         let _ = store.save();
                     });
                     if desktop_is_open(&id) {

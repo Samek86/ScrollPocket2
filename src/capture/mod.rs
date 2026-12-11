@@ -8,10 +8,14 @@
 pub mod data;
 pub mod desktop;
 pub mod grab;
+pub mod ink;
 pub mod panel;
+pub mod path;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -21,6 +25,25 @@ use crate::config::Theme;
 use crate::events::EventSender;
 use crate::render::device::RenderDevice;
 
+static LAST_CAPTURE_END_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Called when the selection overlay closes, so a Ctrl-drag inside it does
+/// not open a path menu afterwards.
+pub fn note_capture_finished() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    LAST_CAPTURE_END_MS.store(now, Ordering::Relaxed);
+}
+
+pub fn captured_recently(ms: u64) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    now.saturating_sub(LAST_CAPTURE_END_MS.load(Ordering::Relaxed)) < ms
+}
 pub use data::{CaptureItem, CaptureStatus, CaptureStore};
 pub use panel::CapturePanel;
 
@@ -124,7 +147,11 @@ pub fn on_window_message(raw: usize, hwnd: isize) {
 pub fn shutdown() {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        if let Some(store) = state.store.as_ref() {
+        let State { store, desktop, .. } = &mut *state;
+        if let (Some(store), Some(desktop)) = (store.as_mut(), desktop.as_mut()) {
+            desktop.bake_all(store);
+        }
+        if let Some(store) = store.as_ref() {
             let _ = store.save();
         }
         state.desktop = None;
@@ -150,6 +177,7 @@ pub fn pin(id: &str) -> bool {
 /// Hides a pin and marks it archived.
 pub fn archive(id: &str) -> bool {
     with_desktop(|store, desktop| {
+        desktop.bake_ink(store, id);
         let Some(item) = store.item_mut(id) else {
             return false;
         };
@@ -204,6 +232,7 @@ pub fn toggle_opacity(id: &str) -> bool {
 /// Removes the history entry and its files.
 pub fn delete_item(id: &str) -> bool {
     with_desktop(|store, desktop| {
+        desktop.bake_ink(store, id);
         let Some(item) = store.remove(id) else {
             return false;
         };

@@ -1052,10 +1052,25 @@ impl FavoritesPanel {
             (i18n::text(key::FAV_ADD_URL), FavAction::AddUrl),
             (i18n::text(key::FAV_ADD_RDP), FavAction::AddRdp),
         ];
+        let count = labels.len() as f32;
+        let max_w = ((r.w - (count - 1.0) * 4.0) / count).max(30.0);
         let mut right = r.x + r.w;
         for (label, action) in labels.iter().rev() {
-            let w = (p.text_width(label, &TextStyle { size: 10.5, ..TextStyle::default() }) + 16.0).max(38.0);
-            let button = RectF { x: right - w, y: r.y, w, h: r.h };
+            let natural = (p.text_width(
+                label,
+                &TextStyle {
+                    size: 10.5,
+                    ..TextStyle::default()
+                },
+            ) + 16.0)
+                .max(38.0);
+            let w = natural.min(max_w);
+            let button = RectF {
+                x: right - w,
+                y: r.y,
+                w,
+                h: r.h,
+            };
             p.round_rect(button, 7.0, faint(theme.text, 0x14));
             p.text(
                 label,
@@ -1074,34 +1089,99 @@ impl FavoritesPanel {
             });
             right = button.x - 4.0;
         }
-        let search = RectF { x: r.x, y: r.y, w: (right - r.x - GAP).max(40.0), h: r.h };
-        self.search_rect = search;
-        p.round_rect(search, search.h / 2.0, faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }));
-        p.icon(GLYPH_SEARCH, RectF { x: search.x + 8.0, w: 18.0, ..search }, 11.0, theme.subtext);
-        self.search.draw(
-            p,
-            RectF { x: search.x + 30.0, w: search.w - 38.0, ..search },
-            i18n::text(key::FAVORITES_SEARCH),
-            12.0,
-        );
-        if !self.search.text.is_empty() {
-            let clear = RectF { x: search.x + search.w - 24.0, y: search.y, w: 24.0, h: search.h };
-            p.text(
-                "×",
-                clear,
-                &TextStyle { size: 14.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() },
+        let available = (right - r.x - GAP).max(0.0);
+        if available >= 80.0 {
+            let search = RectF {
+                x: r.x,
+                y: r.y,
+                w: available,
+                h: r.h,
+            };
+            self.search_rect = search;
+            p.round_rect(
+                search,
+                search.h / 2.0,
+                faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }),
             );
+            p.icon(
+                GLYPH_SEARCH,
+                RectF {
+                    x: search.x + 8.0,
+                    w: 18.0,
+                    ..search
+                },
+                11.0,
+                theme.subtext,
+            );
+            self.search.draw(
+                p,
+                RectF {
+                    x: search.x + 30.0,
+                    w: (search.w - 38.0).max(0.0),
+                    ..search
+                },
+                i18n::text(key::FAVORITES_SEARCH),
+                12.0,
+            );
+            if !self.search.text.is_empty() {
+                let clear = RectF {
+                    x: search.x + search.w - 24.0,
+                    y: search.y,
+                    w: 24.0,
+                    h: search.h,
+                };
+                p.text(
+                    "×",
+                    clear,
+                    &TextStyle {
+                        size: 14.0,
+                        color: theme.subtext,
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
+                );
+                hits.push(HitRegion {
+                    rect: clear,
+                    action: Action::Fav(FavAction::ClearSearch),
+                    drag: false,
+                });
+            }
             hits.push(HitRegion {
-                rect: clear,
-                action: Action::Fav(FavAction::ClearSearch),
+                rect: search,
+                action: Action::Fav(FavAction::FocusSearch),
                 drag: false,
             });
+        } else if available >= 28.0 {
+            let search = RectF {
+                x: r.x,
+                y: r.y,
+                w: available,
+                h: r.h,
+            };
+            self.search_rect = search;
+            p.round_rect(
+                search,
+                search.h / 2.0,
+                faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }),
+            );
+            p.icon(
+                GLYPH_SEARCH,
+                RectF {
+                    x: search.x + (search.w - 18.0) / 2.0,
+                    w: 18.0,
+                    ..search
+                },
+                11.0,
+                theme.subtext,
+            );
+            hits.push(HitRegion {
+                rect: search,
+                action: Action::Fav(FavAction::FocusSearch),
+                drag: false,
+            });
+        } else {
+            self.search_rect = RectF::default();
         }
-        hits.push(HitRegion {
-            rect: search,
-            action: Action::Fav(FavAction::FocusSearch),
-            drag: false,
-        });
     }
 
     fn draw_tree(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -1417,11 +1497,12 @@ impl Panel for FavoritesPanel {
         let tools = RectF { x: area.x, y: area.y + TAB_H + GAP, w: area.w, h: SEARCH_H };
         self.draw_search_and_tools(p, tools, hits);
 
+        let status_h = if self.status.is_empty() { 0.0 } else { 18.0 };
         let body = RectF {
             x: area.x,
             y: tools.y + tools.h + GAP,
             w: area.w,
-            h: (area.y + area.h - tools.y - tools.h - GAP).max(0.0),
+            h: (area.y + area.h - tools.y - tools.h - GAP - status_h).max(0.0),
         };
         let tree_w = (body.w * 0.36).clamp(120.0, 230.0).min(body.w * 0.5);
         let tree = RectF { w: tree_w, ..body };
@@ -1436,7 +1517,7 @@ impl Panel for FavoritesPanel {
         if !self.status.is_empty() {
             p.text(
                 &self.status,
-                RectF { x: body.x + 4.0, y: body.y + body.h - 16.0, w: body.w - 8.0, h: 14.0 },
+                RectF { x: body.x + 4.0, y: body.y + body.h + 2.0, w: body.w - 8.0, h: 14.0 },
                 &TextStyle { size: 9.5, color: Rgba(0xFF, 0x8A, 0x80, 0xFF), ..TextStyle::default() },
             );
         }

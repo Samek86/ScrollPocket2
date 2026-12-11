@@ -864,8 +864,11 @@ pub mod shot {
                 w,
                 h,
             };
-            let area = crate::ui::tabs::draw_tabs(p, full, &order, id, &mut hits);
+            let mut bar = crate::ui::tabs::TabBar::default();
+            let area = crate::ui::tabs::draw_tabs(p, full, &order, id, &mut bar, &mut hits);
+            p.push_clip(area);
             f(p, area, &mut hits);
+            p.pop_clip();
         });
     }
 

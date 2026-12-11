@@ -1,6 +1,7 @@
 //! Reading and writing the Windows clipboard (UI thread only).
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
@@ -26,6 +27,26 @@ const OPEN_RETRY_MS: u64 = 50;
 const DIB_HEADER: usize = 40;
 const BMP_FILE_HEADER: usize = 14;
 const BI_BITFIELDS: u32 = 3;
+
+/// A Ctrl-drag path lookup briefly borrows the clipboard. Don't record the
+/// copy or the restore that follows it.
+static SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+pub fn suppress_for(ms: u64) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    SUPPRESS_UNTIL_MS.store(now.saturating_add(ms), Ordering::Relaxed);
+}
+
+fn suppressed() -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    now < SUPPRESS_UNTIL_MS.load(Ordering::Relaxed)
+}
 
 /// What to do with a clipboard change: `None` to ignore it, otherwise
 /// whether it is private (a password manager or an app that opted out of
@@ -186,6 +207,9 @@ fn text() -> Option<String> {
 }
 
 fn read_open(paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
+    if suppressed() {
+        return None;
+    }
     let can = format("CanIncludeInClipboardHistory");
     let can_include = unsafe { IsClipboardFormatAvailable(can) }
         .is_ok()

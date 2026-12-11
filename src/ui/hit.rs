@@ -7,6 +7,8 @@ use crate::panels::PanelId;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     SelectTab(PanelId),
+    /// The tab strip's arrows: -1 left, +1 right.
+    ScrollTabs(i32),
     Task(crate::taskmgr::panel::TaskAction),
     Clip(crate::clipboard::panel::ClipAction),
     Ctl(crate::controls::panel::CtlAction),

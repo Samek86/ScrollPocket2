@@ -31,6 +31,7 @@ pub enum EditorAction {
     Close,
     Save,
     FocusTitle,
+    FocusDate,
     FocusStart,
     FocusEnd,
     FocusCustomTime,
@@ -48,6 +49,7 @@ pub enum EditorAction {
 enum Focus {
     None,
     Title,
+    Date,
     Start,
     End,
     CustomTime,
@@ -65,6 +67,7 @@ pub struct Editor {
     event: CalendarEvent,
     is_new: bool,
     title: Field,
+    date: Field,
     start: Field,
     end: Field,
     custom_time: Field,
@@ -73,6 +76,9 @@ pub struct Editor {
     custom_date: Day,
     error: Option<String>,
     memo_rect: RectF,
+    scroll: f32,
+    scroll_max: f32,
+    body_area: RectF,
     original_schedule: (Day, bool, String, ReminderKind, Option<NaiveDateTime>),
 }
 
@@ -89,6 +95,8 @@ impl Editor {
     fn of(event: CalendarEvent, is_new: bool) -> Editor {
         let mut title = Field::default();
         title.text = event.title.clone();
+        let mut date = Field::default();
+        date.text = date_text(event.date);
         let mut start = Field::default();
         start.text = event.start_time.clone();
         let mut end = Field::default();
@@ -124,6 +132,7 @@ impl Editor {
             event,
             is_new,
             title,
+            date,
             start,
             end,
             custom_time,
@@ -132,6 +141,9 @@ impl Editor {
             custom_date,
             error: None,
             memo_rect: RectF::default(),
+            scroll: 0.0,
+            scroll_max: 0.0,
+            body_area: RectF::default(),
             original_schedule,
         }
     }
@@ -142,6 +154,7 @@ impl Editor {
 
     pub fn release(&mut self) {
         self.title.release();
+        self.date.release();
         self.start.release();
         self.end.release();
         self.custom_time.release();
@@ -151,6 +164,7 @@ impl Editor {
 
     pub fn has_keyboard(&self) -> bool {
         self.title.has_keyboard()
+            || self.date.has_keyboard()
             || self.start.has_keyboard()
             || self.end.has_keyboard()
             || self.custom_time.has_keyboard()
@@ -166,6 +180,12 @@ impl Editor {
         self.release();
         self.title.focus(hwnd);
         self.focus = Focus::Title;
+    }
+
+    fn focus_date(&mut self, hwnd: HWND) {
+        self.release();
+        self.date.focus(hwnd);
+        self.focus = Focus::Date;
     }
 
     fn focus_start(&mut self, hwnd: HWND) {
@@ -266,6 +286,10 @@ impl Editor {
             self.error = Some(i18n::text(key::CALENDAR_TITLE_REQUIRED).to_string());
             return EditorOutcome::Changed;
         }
+        let Some(date) = parse_date_text(&self.date.text) else {
+            self.error = Some(i18n::text(key::CALENDAR_BAD_DATE).to_string());
+            return EditorOutcome::Changed;
+        };
         let mut start = String::new();
         let mut end = String::new();
         if !self.event.is_all_day {
@@ -304,6 +328,7 @@ impl Editor {
             self.event.reminder_time = None;
         }
         self.event.title = title;
+        self.event.date = date;
         self.event.start_time = start;
         self.event.end_time = end;
         self.event.memo = self.memo.text().to_string();
@@ -330,6 +355,10 @@ impl Editor {
             EditorAction::Save => self.save(),
             EditorAction::FocusTitle => {
                 self.focus_title(ctx.hwnd);
+                EditorOutcome::Changed
+            }
+            EditorAction::FocusDate => {
+                self.focus_date(ctx.hwnd);
                 EditorOutcome::Changed
             }
             EditorAction::FocusStart if !self.event.is_all_day => {
@@ -366,16 +395,19 @@ impl Editor {
             EditorAction::DateBy(days) => {
                 self.release();
                 self.event.date = Day::from_number(self.event.date.number() + days);
+                self.date.text = date_text(self.event.date);
                 EditorOutcome::Changed
             }
             EditorAction::Today => {
                 self.release();
                 self.event.date = Day::today();
+                self.date.text = date_text(self.event.date);
                 EditorOutcome::Changed
             }
             EditorAction::Tomorrow => {
                 self.release();
                 self.event.date = Day::from_number(Day::today().number() + 1);
+                self.date.text = date_text(self.event.date);
                 EditorOutcome::Changed
             }
             EditorAction::CustomDateBy(days) => {
@@ -389,6 +421,16 @@ impl Editor {
     }
 
     /// True when a key or character was for the editor.
+    pub fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.scroll_max <= 0.0 {
+            return false;
+        }
+        let old = self.scroll;
+        self.scroll =
+            (self.scroll - delta as f32 / 120.0 * ROW).clamp(0.0, self.scroll_max);
+        self.scroll != old
+    }
+
     pub fn on_char(&mut self, c: char, ctx: &mut Ctx) -> EditorOutcome {
         if self.focus == Focus::None {
             return EditorOutcome::None;
@@ -405,6 +447,7 @@ impl Editor {
         }
         match self.focus {
             Focus::Title => self.title.type_char(c),
+            Focus::Date => self.date.type_char(c),
             Focus::Start => self.start.type_char(c),
             Focus::End => self.end.type_char(c),
             Focus::CustomTime => self.custom_time.type_char(c),
@@ -548,7 +591,31 @@ impl Editor {
         p.icon('\u{E711}', close, 11.0, theme.subtext);
         Self::hit(hits, close, EditorAction::Close);
 
-        let mut y = r.y + HEAD_H + 7.0;
+        let compact = r.h < 260.0;
+        let error_h = if self.error.is_some() { 18.0 } else { 0.0 };
+        let custom_h = if self.event.reminder_kind == ReminderKind::Custom {
+            ROW
+        } else {
+            0.0
+        };
+        let y0 = r.y + HEAD_H + 7.0;
+        let memo_h = if compact {
+            60.0
+        } else {
+            (r.y + r.h - 42.0 - error_h - (y0 + 6.0 * ROW + custom_h) - 6.0).max(44.0)
+        };
+        let content_h = 6.0 * ROW + custom_h + memo_h + error_h + 5.0;
+        let viewport = RectF {
+            x: r.x,
+            y: r.y + HEAD_H,
+            w: r.w,
+            h: (r.y + r.h - BUTTON_H - 10.0 - 6.0 - r.y - HEAD_H).max(0.0),
+        };
+        self.body_area = viewport;
+        self.scroll_max = (content_h - viewport.h).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, self.scroll_max);
+        p.push_clip(viewport);
+        let mut y = y0 - self.scroll;
         let label_x = r.x + PAD;
         let value_x = r.x + PAD + LABEL_W;
         let value_w = r.w - PAD * 2.0 - LABEL_W;
@@ -579,7 +646,7 @@ impl Editor {
             w: date.w - shortcuts_w - 6.0,
             ..date
         };
-        self.value_box(p, main, false);
+        self.value_box(p, main, self.focus == Focus::Date);
         let minus = RectF {
             x: main.x + 4.0,
             y: main.y + 2.0,
@@ -614,21 +681,13 @@ impl Editor {
         );
         Self::hit(hits, minus, EditorAction::DateBy(-1));
         Self::hit(hits, plus, EditorAction::DateBy(1));
-        p.text(
-            &text::date_long(self.event.date),
-            RectF {
-                x: minus.x + minus.w + 3.0,
-                w: plus.x - minus.x - minus.w - 6.0,
-                ..main
-            },
-            &TextStyle {
-                size: 11.0,
-                color: theme.text,
-                align: Align::Center,
-                ellipsis: true,
-                ..TextStyle::default()
-            },
-        );
+        let date_text_r = RectF {
+            x: minus.x + minus.w + 3.0,
+            w: plus.x - minus.x - minus.w - 6.0,
+            ..main
+        };
+        self.date.draw(p, date_text_r, "YYYY-MM-DD", 11.0);
+        Self::hit(hits, date_text_r, EditorAction::FocusDate);
         let mut shortcut = RectF {
             x: main.x + main.w + 6.0,
             y: date.y,
@@ -915,9 +974,6 @@ impl Editor {
         }
 
         label(p, y, i18n::text(key::CALENDAR_MEMO));
-        let footer = 42.0;
-        let error_h = if self.error.is_some() { 18.0 } else { 0.0 };
-        let memo_h = (r.y + r.h - footer - error_h - y - 6.0).max(44.0);
         let memo = RectF {
             x: value_x,
             y,
@@ -925,10 +981,12 @@ impl Editor {
             h: memo_h,
         };
         self.value_box(p, memo, self.focus == Focus::Memo);
-        self.memo_rect = memo.inset(5.0);
-        self.memo
-            .draw(p, self.memo_rect, i18n::text(key::CALENDAR_MEMO), 12.0);
-        Self::hit(hits, self.memo_rect, EditorAction::FocusMemo);
+        self.memo_rect = clip_rect(memo.inset(5.0), viewport);
+        if self.memo_rect.w > 0.0 && self.memo_rect.h > 0.0 {
+            self.memo
+                .draw(p, self.memo_rect, i18n::text(key::CALENDAR_MEMO), 12.0);
+            Self::hit(hits, self.memo_rect, EditorAction::FocusMemo);
+        }
         y += memo_h + 5.0;
 
         if let Some(error) = &self.error {
@@ -947,6 +1005,31 @@ impl Editor {
                 },
             );
         }
+
+        p.pop_clip();
+        // Fields scrolled out of the body must not take clicks.
+        Self::hit(
+            hits,
+            RectF {
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: HEAD_H,
+            },
+            EditorAction::Block,
+        );
+        let below = viewport.y + viewport.h;
+        Self::hit(
+            hits,
+            RectF {
+                x: r.x,
+                y: below,
+                w: r.w,
+                h: (r.y + r.h - below).max(0.0),
+            },
+            EditorAction::Block,
+        );
+        Self::hit(hits, close, EditorAction::Close);
 
         let button_w = 96.0;
         let gap = 10.0;
@@ -969,5 +1052,77 @@ impl Editor {
         self.button(p, save, i18n::text(key::CALENDAR_SAVE), true);
         Self::hit(hits, cancel, EditorAction::Close);
         Self::hit(hits, save, EditorAction::Save);
+    }
+}
+
+fn clip_rect(r: RectF, clip: RectF) -> RectF {
+    let left = r.x.max(clip.x);
+    let top = r.y.max(clip.y);
+    let right = (r.x + r.w).min(clip.x + clip.w);
+    let bottom = (r.y + r.h).min(clip.y + clip.h);
+    if right > left && bottom > top {
+        RectF {
+            x: left,
+            y: top,
+            w: right - left,
+            h: bottom - top,
+        }
+    } else {
+        RectF::default()
+    }
+}
+
+fn date_text(day: Day) -> String {
+    format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
+}
+
+fn parse_date_text(text: &str) -> Option<Day> {
+    let date = chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
+    Some(Day {
+        year: date.year(),
+        month: date.month() as u8,
+        day: date.day() as u8,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_date_is_read_as_a_day() {
+        assert_eq!(
+            parse_date_text(" 2026-02-28 "),
+            Some(Day {
+                year: 2026,
+                month: 2,
+                day: 28,
+            })
+        );
+        assert!(parse_date_text("2026-02-30").is_none());
+        assert!(parse_date_text("28/02/2026").is_none());
+    }
+
+    #[test]
+    fn saving_uses_the_date_that_was_typed() {
+        let mut editor = Editor::new_event(Day {
+            year: 2026,
+            month: 1,
+            day: 2,
+        });
+        editor.title.text = "Meeting".into();
+        editor.date.text = "2026-12-25".into();
+        editor.start.text = "10:30".into();
+        match editor.save() {
+            EditorOutcome::Save(event) => assert_eq!(
+                event.date,
+                Day {
+                    year: 2026,
+                    month: 12,
+                    day: 25,
+                }
+            ),
+            _ => panic!("the event should save"),
+        }
     }
 }

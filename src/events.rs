@@ -41,6 +41,8 @@ pub enum AppEvent {
     ConfigError(crate::config::ConfigError),
     /// 上端でのホイール。ピルを隠していても開閉に使う。
     TopEdgeWheel(WheelDir),
+    /// Ctrl+drag ended over a path in the focused app.
+    PathDragged { x: i32, y: i32 },
     /// Master volume changed (0..=1).
     Volume { level: f32, muted: bool },
     MicMuted(bool),
@@ -67,6 +69,8 @@ pub enum AppEvent {
     ReminderDue,
     /// The followed calendars were fetched again.
     CalendarsChanged,
+    /// The Japanese holiday cache was refreshed.
+    HolidaysUpdated,
     /// A calendar event starts soon (local minutes).
     EventSoon { what: String, at: i64 },
     /// A task manager sample (only while the task manager panel is open).

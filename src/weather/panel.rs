@@ -491,17 +491,49 @@ impl WeatherPanel {
             (self.searched.as_str(), theme.text)
         };
         p.text(title, RectF { h: 20.0, ..r }, &style(12.0, 600, color));
+        let footer_h = if !self.searching && !self.searched.is_empty() {
+            34.0
+        } else {
+            0.0
+        };
+        let visible = (((r.h - 24.0 - footer_h) / 28.0).floor().max(0.0) as usize)
+            .min(6)
+            .max(usize::from(!self.candidates.is_empty()));
+        let first = self
+            .candidate_sel
+            .saturating_add(1)
+            .saturating_sub(visible);
         let mut y = r.y + 24.0;
-        for (i, candidate) in self.candidates.iter().take(6).enumerate() {
-            let row = RectF { x: r.x, y, w: r.w, h: 26.0 };
+        for (i, candidate) in self
+            .candidates
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(visible)
+        {
+            let row = RectF {
+                x: r.x,
+                y,
+                w: r.w,
+                h: 26.0,
+            };
             if i == self.candidate_sel {
                 p.round_rect(row, 7.0, faint(theme.accent, 0x28));
             }
             let label = candidate.label();
             p.text(
                 &label,
-                RectF { x: row.x + 8.0, w: (row.w - 16.0).max(0.0), ..row },
-                &TextStyle { size: 12.0, color: theme.text, ellipsis: true, ..TextStyle::default() },
+                RectF {
+                    x: row.x + 8.0,
+                    w: (row.w - 16.0).max(0.0),
+                    ..row
+                },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
             );
             hits.push(HitRegion {
                 rect: row,
@@ -529,13 +561,24 @@ impl WeatherPanel {
     fn draw_welcome(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mid = |size, weight, color| TextStyle { align: Align::Center, ..style(size, weight, color) };
-        let side = 84.0f32.min(r.h * 0.35);
-        super::sky::draw(
-            p,
-            RectF { x: r.x + (r.w - side) / 2.0, y: r.y + 6.0, w: side, h: side },
-            super::sky::Sky::Partly,
-            true,
-        );
+        let side = if r.h < 150.0 {
+            0.0
+        } else {
+            84.0f32.min(r.h * 0.35)
+        };
+        if side > 0.0 {
+            super::sky::draw(
+                p,
+                RectF {
+                    x: r.x + (r.w - side) / 2.0,
+                    y: r.y + 6.0,
+                    w: side,
+                    h: side,
+                },
+                super::sky::Sky::Partly,
+                true,
+            );
+        }
         p.text(
             i18n::text(key::WEATHER_TITLE),
             RectF { y: r.y + side + 12.0, h: 24.0, ..r },
@@ -572,10 +615,45 @@ impl WeatherPanel {
                 None => i18n::text(key::WEATHER_TYPE_PLACE),
             }
         };
-        p.text(place, RectF { y: r.y + 12.0, h: 22.0, ..r }, &mid(15.0, 600, theme.text));
-        p.text(note, RectF { y: r.y + 42.0, h: 20.0, ..r }, &mid(12.0, 400, theme.subtext));
+        let compact = r.h < 104.0;
+        p.text(
+            place,
+            RectF {
+                y: r.y + if compact { 4.0 } else { 12.0 },
+                h: if compact { 18.0 } else { 22.0 },
+                ..r
+            },
+            &mid(if compact { 13.0 } else { 15.0 }, 600, theme.text),
+        );
+        p.text(
+            note,
+            RectF {
+                y: r.y + if compact { 24.0 } else { 42.0 },
+                h: if compact { 16.0 } else { 20.0 },
+                ..r
+            },
+            &mid(
+                if compact { 11.0 } else { 12.0 },
+                400,
+                theme.subtext,
+            ),
+        );
         if !loading {
-            let b = RectF { x: r.x + (r.w - 180.0) / 2.0, y: r.y + 74.0, w: 180.0, h: 30.0 };
+            let b = if compact {
+                RectF {
+                    x: r.x + (r.w - 180.0) / 2.0,
+                    y: r.y + r.h - 32.0,
+                    w: 180.0,
+                    h: 28.0,
+                }
+            } else {
+                RectF {
+                    x: r.x + (r.w - 180.0) / 2.0,
+                    y: r.y + 74.0,
+                    w: 180.0,
+                    h: 30.0,
+                }
+            };
             p.round_rect(b, b.h / 2.0, faint(theme.text, TILE_ALPHA));
             p.text(
                 i18n::text(key::WEATHER_EDIT_PLACE),
@@ -589,16 +667,31 @@ impl WeatherPanel {
     fn draw_current(&self, p: &mut Painter, r: RectF, w: &Report, theme: &Theme) {
         let f = fahrenheit(self.units, &w.country);
         let full = r.h >= 96.0;
-        let left = RectF { w: (r.w - if full { 100.0 } else { 72.0 }).max(0.0), ..r };
+        let tiny = r.h < 58.0;
+        let left = RectF {
+            w: (r.w - if full { 100.0 } else { 72.0 }).max(0.0),
+            ..r
+        };
         p.text(
             &w.place,
-            RectF { h: if full { 18.0 } else { 15.0 }, ..left },
+            RectF {
+                h: if full { 18.0 } else if tiny { 14.0 } else { 15.0 },
+                ..left
+            },
             &style(if full { 12.5 } else { 11.5 }, 600, theme.text),
         );
         p.text(
             &degrees_unit(w.now, f),
-            RectF { y: r.y + if full { 17.0 } else { 14.0 }, h: if full { 48.0 } else { 28.0 }, ..left },
-            &style(if full { 38.0 } else { 26.0 }, 600, theme.text),
+            RectF {
+                y: r.y + if full { 17.0 } else if tiny { 13.0 } else { 14.0 },
+                h: if full { 48.0 } else if tiny { 16.0 } else { 28.0 },
+                ..left
+            },
+            &style(
+                if full { 38.0 } else if tiny { 18.0 } else { 26.0 },
+                600,
+                theme.text,
+            ),
         );
         let words = format!(
             "{}, {} {}",
@@ -617,14 +710,42 @@ impl WeatherPanel {
                 );
                 p.text(&range, RectF { y: r.y + 80.0, h: 16.0, ..left }, &style(11.5, 400, theme.subtext));
             }
+        } else if tiny {
+            let mut line = words;
+            if let Some(today) = w.days.first() {
+                line = format!(
+                    "{line} · {} – {}",
+                    degrees(today.low, f),
+                    degrees(today.high, f)
+                );
+            }
+            p.text(
+                &line,
+                RectF {
+                    y: r.y + r.h - 14.0,
+                    h: 14.0,
+                    ..left
+                },
+                &style(10.0, 400, theme.text),
+            );
         } else {
             p.text(
                 &words,
-                RectF { y: r.y + r.h - 16.0, h: 14.0, ..left },
+                RectF {
+                    y: r.y + r.h - 16.0,
+                    h: 14.0,
+                    ..left
+                },
                 &style(10.5, 400, theme.text),
             );
         }
-        let side = if full { 88.0f32.min(r.h) } else { 56.0f32.min(r.h) };
+        let side = if full {
+            88.0f32.min(r.h)
+        } else if tiny {
+            40.0f32.min(r.h)
+        } else {
+            56.0f32.min(r.h)
+        };
         super::sky::draw(
             p,
             RectF { x: r.x + r.w - side, y: r.y + (r.h - side) / 2.0, w: side, h: side },
@@ -835,7 +956,10 @@ impl WeatherPanel {
         y += current_h + GAP;
 
         let left = r.y + r.h - y;
-        let hourly_h = if left >= 250.0 {
+        let summary = r.h < 175.0;
+        let hourly_h = if summary {
+            0.0
+        } else if left >= 250.0 {
             124.0
         } else if left >= 175.0 {
             104.0
@@ -847,10 +971,15 @@ impl WeatherPanel {
             y += hourly_h + GAP;
         }
         let footer_h = 16.0;
-        let daily_h = (r.y + r.h - y - footer_h - 4.0).min(140.0);
+        let daily_h = if summary {
+            0.0
+        } else {
+            (r.y + r.h - y - footer_h - 4.0).min(140.0)
+        };
         if daily_h >= 70.0 {
             self.draw_daily(p, RectF { y, h: daily_h, ..r }, report);
         }
+
         let source = match report.source {
             WeatherSource::Yahoo => i18n::text(key::WEATHER_SOURCE_YAHOO),
             WeatherSource::OpenMeteo => i18n::text(key::WEATHER_SOURCE_OPENMETEO),

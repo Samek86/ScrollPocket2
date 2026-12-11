@@ -464,19 +464,98 @@ impl ShelfPanel {
         p.icon(GLYPH_REMOVE, x, 8.0, theme.subtext);
         hits.push(HitRegion { rect: x, action: Action::Shelf(ShelfAction::Remove(i.path.clone())), drag: false });
     }
+    fn draw_tile_compact(&self, p: &mut Painter, r: RectF, i: &Item, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let gone = self.gone.contains(&i.path);
+        let selected = self.selection.contains(&i.path);
+        p.round_rect(
+            r,
+            8.0,
+            faint(theme.text, if selected { 0x30 } else { 0x12 }),
+        );
+        let side = (r.h - 8.0).max(16.0);
+        let icon = RectF {
+            x: r.x + 4.0,
+            y: r.y + 4.0,
+            w: side,
+            h: side,
+        };
+        match self.pictures.get(&i.path).filter(|_| !gone) {
+            Some(b) => {
+                let px = unsafe { b.GetPixelSize() };
+                p.image(b, fitted((px.width, px.height), icon), 3.0);
+            }
+            None => p.icon(GLYPH_FILE, icon, 18.0, theme.subtext),
+        }
+        let words = if gone {
+            i18n::text(key::SHELF_NOT_THERE).to_string()
+        } else {
+            i.name()
+        };
+        p.text(
+            &words,
+            RectF {
+                x: icon.x + icon.w + 8.0,
+                y: r.y + 4.0,
+                w: (r.x + r.w - icon.x - icon.w - 36.0).max(0.0),
+                h: 16.0,
+            },
+            &TextStyle {
+                size: 11.0,
+                color: if gone { theme.subtext } else { theme.text },
+                ellipsis: true,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect: r,
+            action: Action::Shelf(ShelfAction::Show(i.path.clone())),
+            drag: false,
+        });
+        let x = RectF {
+            x: r.x + r.w - 22.0,
+            y: r.y + (r.h - 20.0) / 2.0,
+            w: 20.0,
+            h: 20.0,
+        };
+        p.icon(GLYPH_REMOVE, x, 8.0, theme.subtext);
+        hits.push(HitRegion {
+            rect: x,
+            action: Action::Shelf(ShelfAction::Remove(i.path.clone())),
+            drag: false,
+        });
+    }
 
     fn draw_tiles(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
-        let across = (((r.w + GAP) / (TILE_MIN + GAP)) as usize).max(1);
+        let compact = r.h < 70.0;
+        let tile_h = if compact { 44.0 } else { TILE_H };
+        let across = if compact {
+            1
+        } else {
+            (((r.w + GAP) / (TILE_MIN + GAP)) as usize).max(1)
+        };
         let w = (r.w + GAP) / across as f32 - GAP;
         let rows = self.items.len().div_ceil(across) as f32;
-        self.scroll = self.scroll.min(rows * (TILE_H + GAP) - GAP - r.h).max(0.0);
+        self.scroll = self
+            .scroll
+            .min(rows * (tile_h + GAP) - GAP - r.h)
+            .max(0.0);
         p.push_clip(r);
         let mut mine = Vec::new();
         for (n, i) in self.items.iter().enumerate() {
             let (col, row) = ((n % across) as f32, (n / across) as f32);
-            let t = RectF { x: r.x + col * (w + GAP), y: r.y + row * (TILE_H + GAP) - self.scroll, w, h: TILE_H };
+            let t = RectF {
+                x: r.x + col * (w + GAP),
+                y: r.y + row * (tile_h + GAP) - self.scroll,
+                w,
+                h: tile_h,
+            };
             if t.y + t.h > r.y && t.y < r.y + r.h {
-                self.draw_tile(p, t, i, &mut mine);
+                if compact {
+                    self.draw_tile_compact(p, t, i, &mut mine);
+                } else {
+                    self.draw_tile(p, t, i, &mut mine);
+                }
             }
         }
         p.pop_clip();
@@ -486,7 +565,14 @@ impl ShelfPanel {
             .filter_map(|h| {
                 let top = h.rect.y.max(r.y);
                 let low = (h.rect.y + h.rect.h).min(r.y + r.h);
-                (low > top).then_some(HitRegion { rect: RectF { y: top, h: low - top, ..h.rect }, ..h })
+                (low > top).then_some(HitRegion {
+                    rect: RectF {
+                        y: top,
+                        h: low - top,
+                        ..h.rect
+                    },
+                    ..h
+                })
             })
             .collect();
         self.tiles = visible

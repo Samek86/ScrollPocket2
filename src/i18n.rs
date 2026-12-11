@@ -313,6 +313,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CAPTURE_FILTER_ACTIVE => ("表示中", "Pinned", "표시 중"),
         key::CAPTURE_FILTER_ARCHIVED => ("アーカイブ", "Archived", "보관됨"),
         key::CAPTURE_ONLY_CLIPBOARD => ("キャプチャ後はクリップボードのみ", "Copy only, no history", "캡처 후 클립보드만"),
+        key::CAPTURE_PATH_QUICK_MENU => (
+            "Ctrl+ドラッグでパスメニュー",
+            "Ctrl+drag path menu",
+            "Ctrl+드래그 경로 메뉴",
+        ),
         key::CAPTURE_EMPTY => ("キャプチャ履歴がありません", "No captures yet", "캡처 기록이 없습니다"),
         key::CAPTURE_NO_MATCH => ("一致するキャプチャがありません", "No matching captures", "일치하는 캡처가 없습니다"),
         key::CAPTURE_PIN => ("貼る", "Pin", "고정"),
@@ -320,6 +325,8 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CAPTURE_ORIGINAL_SIZE => ("元のサイズに戻す", "Original size", "원래 크기"),
         key::CAPTURE_TOPMOST => ("常に手前", "Always on top", "항상 위"),
         key::CAPTURE_OPACITY => ("透明度を切替", "Toggle opacity", "투명도 전환"),
+        key::CAPTURE_INK => ("ペン", "Pen", "펜"),
+        key::CAPTURE_COPY_PATH => ("パスをコピー", "Copy path", "경로 복사"),
         key::CAPTURE_ARCHIVE => ("格納", "Archive", "보관"),
         key::CAPTURE_COPY => ("コピー", "Copy", "복사"),
         key::CAPTURE_DELETE => ("削除", "Delete", "삭제"),
@@ -1053,6 +1060,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Enter a title for the event.",
             "일정의 제목을 입력하세요.",
         ),
+        key::CALENDAR_BAD_DATE => (
+            "日付は YYYY-MM-DD 形式で入力してください。",
+            "Enter the date as YYYY-MM-DD.",
+            "날짜는 YYYY-MM-DD 형식으로 입력하세요.",
+        ),
         key::CALENDAR_TIME_INVALID => (
             "時刻は HH:mm 形式で入力してください。",
             "Times must be HH:mm.",
@@ -1352,6 +1364,7 @@ pub mod key {
     pub const CAPTURE_FILTER_ACTIVE: &str = "capture.filter.active";
     pub const CAPTURE_FILTER_ARCHIVED: &str = "capture.filter.archived";
     pub const CAPTURE_ONLY_CLIPBOARD: &str = "capture.only_clipboard";
+    pub const CAPTURE_PATH_QUICK_MENU: &str = "capture.path_quick_menu";
     pub const CAPTURE_EMPTY: &str = "capture.empty";
     pub const CAPTURE_NO_MATCH: &str = "capture.no_match";
     pub const CAPTURE_PIN: &str = "capture.pin";
@@ -1359,6 +1372,8 @@ pub mod key {
     pub const CAPTURE_ORIGINAL_SIZE: &str = "capture.original_size";
     pub const CAPTURE_TOPMOST: &str = "capture.topmost";
     pub const CAPTURE_OPACITY: &str = "capture.opacity";
+    pub const CAPTURE_INK: &str = "capture.ink";
+    pub const CAPTURE_COPY_PATH: &str = "capture.copy_path";
     pub const CAPTURE_ARCHIVE: &str = "capture.archive";
     pub const CAPTURE_COPY: &str = "capture.copy";
     pub const CAPTURE_DELETE: &str = "capture.delete";
@@ -1804,6 +1819,7 @@ pub mod key {
     pub const CALENDAR_CATEGORY_WORK: &str = "calendar.category_work";
     pub const CALENDAR_CATEGORY_IMPORTANT: &str = "calendar.category_important";
     pub const CALENDAR_TITLE_REQUIRED: &str = "calendar.title_required";
+    pub const CALENDAR_BAD_DATE: &str = "calendar.bad_date";
     pub const CALENDAR_TIME_INVALID: &str = "calendar.time_invalid";
     pub const CALENDAR_END_BEFORE_START: &str = "calendar.end_before_start";
     pub const CALENDAR_DELETE_SURE: &str = "calendar.delete_sure";
@@ -2307,6 +2323,7 @@ mod tests {
             key::CALENDAR_CATEGORY_WORK,
             key::CALENDAR_CATEGORY_IMPORTANT,
             key::CALENDAR_TITLE_REQUIRED,
+            key::CALENDAR_BAD_DATE,
             key::CALENDAR_TIME_INVALID,
             key::CALENDAR_END_BEFORE_START,
             key::CALENDAR_DELETE_SURE,
@@ -2468,6 +2485,7 @@ mod tests {
                 key::CAPTURE_FILTER_ACTIVE,
                 key::CAPTURE_FILTER_ARCHIVED,
                 key::CAPTURE_ONLY_CLIPBOARD,
+                key::CAPTURE_PATH_QUICK_MENU,
                 key::CAPTURE_EMPTY,
                 key::CAPTURE_NO_MATCH,
                 key::CAPTURE_PIN,
@@ -2492,6 +2510,8 @@ mod tests {
                 key::CAPTURE_PATH_OPENED,
                 key::CAPTURE_PATH_FAILED,
                 key::CAPTURE_ONLY_CLIPBOARD_HINT,
+                key::CAPTURE_INK,
+                key::CAPTURE_COPY_PATH,
                 key::CAPTURE_REGION_HINT,
                 key::CAPTURE_WINDOW_HINT,
             ] {

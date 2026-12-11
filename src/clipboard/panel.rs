@@ -547,15 +547,24 @@ impl ClipPanel {
         let (g, c) = if self.paused { (GLYPH_RECORD, theme.accent) } else { (GLYPH_PAUSE, theme.subtext) };
         p.icon(g, pause, 12.0, c);
         hits.push(HitRegion { rect: pause, action: Action::Clip(ClipAction::TogglePause), drag: false });
-        let search = RectF { x: pause.x - 6.0 - SEARCH_W, y: r.y, w: SEARCH_W, h: r.h };
-        p.round_rect(search, r.h / 2.0, faint(theme.text, if self.search.active() { 0x24 } else { 0x14 }));
-        p.icon(GLYPH_SEARCH, RectF { x: search.x + 6.0, w: 18.0, ..search }, 11.0, theme.subtext);
-        let field = RectF { x: search.x + 26.0, w: search.w - 32.0, ..search };
-        self.search.draw(p, field, i18n::text(key::CLIP_SEARCH), 12.0);
-        hits.push(HitRegion { rect: search, action: Action::Clip(ClipAction::FocusSearch), drag: false });
-        if self.paused {
-            let note = RectF { x: x + 6.0, w: search.x - x - 12.0, ..r };
-            p.text(i18n::text(key::CLIP_PAUSED), note, &TextStyle { size: 11.0, weight: 600, color: theme.accent, ..TextStyle::default() });
+        let available = (pause.x - x - 12.0).max(0.0);
+        let search_w = SEARCH_W.min(available);
+        if search_w >= 40.0 {
+            let search = RectF {
+                x: pause.x - 6.0 - search_w,
+                y: r.y,
+                w: search_w,
+                h: r.h,
+            };
+            p.round_rect(search, r.h / 2.0, faint(theme.text, if self.search.active() { 0x24 } else { 0x14 }));
+            p.icon(GLYPH_SEARCH, RectF { x: search.x + 6.0, w: 18.0, ..search }, 11.0, theme.subtext);
+            let field = RectF { x: search.x + 26.0, w: (search.w - 32.0).max(0.0), ..search };
+            self.search.draw(p, field, i18n::text(key::CLIP_SEARCH), 12.0);
+            hits.push(HitRegion { rect: search, action: Action::Clip(ClipAction::FocusSearch), drag: false });
+            if self.paused {
+                let note = RectF { x: x + 6.0, w: (search.x - x - 12.0).max(0.0), ..r };
+                p.text(i18n::text(key::CLIP_PAUSED), note, &TextStyle { size: 11.0, weight: 600, color: theme.accent, ..TextStyle::default() });
+            }
         }
     }
 
@@ -757,7 +766,7 @@ impl ClipPanel {
         });
         p.round_rect(area, 0.0, Rgba(0x00, 0x00, 0x00, 0x99));
         let w = 560.0f32.min(area.w - 24.0).max(260.0);
-        let h = 340.0f32.min(area.h - 24.0).max(200.0);
+        let h = 340.0f32.min((area.h - 8.0).max(120.0)).min(area.h);
         let r = RectF {
             x: area.x + (area.w - w) / 2.0,
             y: area.y + (area.h - h) / 2.0,
@@ -785,7 +794,7 @@ impl ClipPanel {
             x: r.x + 14.0,
             y: r.y + 40.0,
             w: r.w - 28.0,
-            h: (r.h - 112.0).max(60.0),
+            h: (r.h - 96.0).max(24.0),
         };
         edit.field_rect = field;
         p.round_rect(field, 8.0, faint(theme.text, 0x1C));

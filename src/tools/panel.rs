@@ -221,7 +221,7 @@ impl ToolsPanel {
                 p.text(&called(*kind, files), line(0.0), &name);
                 let how_far = format!("To {}  ·  {}%", to.label(), (part * 100.0) as u32);
                 p.text(trouble.unwrap_or(&how_far), line(20.0), &soft);
-                p.progress(RectF { y: inner.y + 50.0, h: 6.0, ..inner }, *part, theme.accent);
+                p.progress(RectF { y: inner.y + 44.0, h: 6.0, ..inner }, *part, theme.accent);
                 button(p, RectF { w: 86.0, ..foot }, None, "Cancel", ToolAction::Cancel, hits);
             }
             Work::Done(o) => {

@@ -53,7 +53,7 @@ impl ClockPanel {
         };
         button(
             p,
-            128.0,
+            152.0,
             i18n::text(if desktop_is_open() { key::CLOCK_DESKTOP_CLOSE } else { key::CLOCK_DESKTOP_OPEN }),
             ClockAction::ToggleDesktop,
             desktop_is_open(),
@@ -83,7 +83,7 @@ impl Panel for ClockPanel {
         let digital_h = DIGITAL_H.min(area.h * 0.28);
         let face_side = (area.w - 24.0)
             .min(area.h - TOOL_H - digital_h - 20.0)
-            .clamp(72.0, 320.0);
+            .clamp(44.0, 320.0);
         let face_rect = RectF {
             x: area.x + (area.w - face_side) / 2.0,
             y: area.y + TOOL_H + 6.0,

@@ -15,6 +15,7 @@ use windows::core::{HSTRING, PCWSTR};
 use super::dates::{Day, Month};
 use super::editor::{Editor, EditorAction, EditorOutcome};
 use super::feeds;
+use super::holidays;
 use super::ics::Event;
 use super::remind::{self, Reminder, Reminders, when_text};
 use super::store::{self, CalendarEvent, CalendarSetting, HolidayCache};
@@ -142,6 +143,7 @@ impl CalendarPanel {
         let setting = CalendarSetting::load_from(CalendarSetting::file_path());
         let personal_setting = setting.clone();
         let holidays = HolidayCache::load_from(HolidayCache::file_path());
+        holidays::start_if_due(&holidays, tx);
         let mut panel = CalendarPanel {
             setting,
             personal_setting,
@@ -681,7 +683,8 @@ impl CalendarPanel {
                 theme.text
             };
             if is_today {
-                let side = if cw < 42.0 { 22.0 } else { 25.0 };
+                let side: f32 = if cw < 42.0 { 22.0 } else { 25.0 };
+                let side = side.min((ch - 2.0_f32).max(8.0_f32));
                 let mark = RectF {
                     x: hit.x + (hit.w - side) / 2.0,
                     y: hit.y + 2.0,
@@ -691,14 +694,21 @@ impl CalendarPanel {
                 p.round_rect(mark, side / 2.0, theme.accent);
                 number_colour = on_accent(theme.accent);
             }
-            let number_size = if cw >= 62.0 && ch >= 48.0 { 16.0 } else { 14.0 };
+            let number_h = 21.0f32.min((ch - 2.0).max(10.0));
+            let number_size = if ch < 30.0 {
+                10.0
+            } else if cw >= 62.0 && ch >= 48.0 {
+                16.0
+            } else {
+                14.0
+            };
             p.text(
                 &d.day.to_string(),
                 RectF {
                     x: hit.x,
                     y: hit.y + 1.0,
                     w: hit.w,
-                    h: 21.0,
+                    h: number_h,
                 },
                 &TextStyle {
                     size: number_size,
@@ -775,7 +785,7 @@ impl CalendarPanel {
                         );
                     }
                 }
-            } else {
+            } else if ch >= 26.0 {
                 let mut dots: Vec<Rgba> =
                     local.iter().map(|e| category_colour(&e.category)).collect();
                 dots.extend(feed_colours.iter().copied());
@@ -826,6 +836,12 @@ impl CalendarPanel {
                 *colour,
                 format!("{}  {}", event_time(event, day), event.title),
             ));
+        }
+        let capacity = (((area.h - 4.0 - 34.0 - holiday.len() as f32 * 16.0) / 18.0)
+            .floor()
+            .max(2.0)) as usize;
+        if lines.len() > capacity {
+            lines.truncate(capacity.saturating_sub(1).max(1));
         }
         let hidden = local.len() + feed.len() - lines.len();
         let rows = lines.len().max(1) + usize::from(hidden > 0);
@@ -966,22 +982,30 @@ impl CalendarPanel {
 
     fn draw_day(&mut self, p: &mut Painter, r: RectF, today: Day, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
+        let compact = r.h < 180.0;
+        let head_h = if compact { 48.0 } else { DETAIL_HEAD_H };
+        let foot_h = if compact { 30.0 } else { DETAIL_FOOT_H };
         self.list_area = RectF {
-            y: r.y + DETAIL_HEAD_H,
-            h: (r.h - DETAIL_HEAD_H - DETAIL_FOOT_H).max(0.0),
+            y: r.y + head_h,
+            h: (r.h - head_h - foot_h).max(0.0),
             ..r
         };
         let day = self.picked;
+        let (number_w, number_h, number_size, text_x) = if compact {
+            (44.0, 34.0, 30.0, 46.0)
+        } else {
+            (58.0, 47.0, 38.0, 61.0)
+        };
         p.text(
             &day.day.to_string(),
             RectF {
                 x: r.x,
                 y: r.y - 3.0,
-                w: 58.0,
-                h: 47.0,
+                w: number_w,
+                h: number_h,
             },
             &TextStyle {
-                size: 38.0,
+                size: number_size,
                 weight: 600,
                 color: theme.text,
                 ..TextStyle::default()
@@ -990,9 +1014,9 @@ impl CalendarPanel {
         p.text(
             text::weekday(day.weekday()),
             RectF {
-                x: r.x + 61.0,
+                x: r.x + text_x,
                 y: r.y + 3.0,
-                w: r.w - 61.0,
+                w: r.w - text_x,
                 h: 18.0,
             },
             &TextStyle {
@@ -1005,9 +1029,9 @@ impl CalendarPanel {
         p.text(
             &text::date_long(day),
             RectF {
-                x: r.x + 61.0,
-                y: r.y + 22.0,
-                w: r.w - 61.0,
+                x: r.x + text_x,
+                y: r.y + if compact { 19.0 } else { 22.0 },
+                w: r.w - text_x,
                 h: 17.0,
             },
             &TextStyle {
@@ -1022,9 +1046,9 @@ impl CalendarPanel {
             p.text(
                 &h.name,
                 RectF {
-                    x: r.x + 61.0,
-                    y: r.y + 39.0,
-                    w: r.w - 61.0,
+                    x: r.x + text_x,
+                    y: r.y + if compact { 34.0 } else { 39.0 },
+                    w: r.w - text_x,
                     h: 15.0,
                 },
                 &TextStyle {
@@ -1040,6 +1064,7 @@ impl CalendarPanel {
         let first = self.first.min(items.len().saturating_sub(visible));
         let empty = items.is_empty();
         let mut y = self.list_area.y;
+        p.push_clip(self.list_area);
         for item in items.iter().skip(first).take(visible) {
             let row = RectF {
                 y,
@@ -1232,6 +1257,7 @@ impl CalendarPanel {
             }
             y += DETAIL_ROW_H;
         }
+        p.pop_clip();
         drop(items);
         self.first = first;
         if empty {
@@ -1255,44 +1281,50 @@ impl CalendarPanel {
                 },
             );
         }
-        let foot_y = r.y + r.h - DETAIL_FOOT_H + 5.0;
-        let week = RectF {
-            x: r.x,
-            y: foot_y,
-            w: r.w,
-            h: 20.0,
-        };
-        let week_text = if self.setting.week_starts_sunday {
-            format!(
-                "{}: {}",
-                i18n::text(key::CALENDAR_WEEK_START),
-                i18n::text(key::CALENDAR_WEEK_STARTS_SUNDAY)
-            )
+        let foot_y = if compact {
+            r.y + r.h - foot_h
         } else {
-            format!(
-                "{}: {}",
-                i18n::text(key::CALENDAR_WEEK_START),
-                i18n::text(key::CALENDAR_WEEK_STARTS_MONDAY)
-            )
+            r.y + r.h - DETAIL_FOOT_H + 5.0
         };
-        p.text(
-            &week_text,
-            week,
-            &TextStyle {
-                size: 10.0,
-                color: theme.subtext,
-                ellipsis: true,
-                ..TextStyle::default()
-            },
-        );
-        hits.push(HitRegion {
-            rect: week,
-            action: Action::Cal(CalAction::ToggleWeekStart),
-            drag: false,
-        });
+        if !compact {
+            let week = RectF {
+                x: r.x,
+                y: foot_y,
+                w: r.w,
+                h: 20.0,
+            };
+            let week_text = if self.setting.week_starts_sunday {
+                format!(
+                    "{}: {}",
+                    i18n::text(key::CALENDAR_WEEK_START),
+                    i18n::text(key::CALENDAR_WEEK_STARTS_SUNDAY)
+                )
+            } else {
+                format!(
+                    "{}: {}",
+                    i18n::text(key::CALENDAR_WEEK_START),
+                    i18n::text(key::CALENDAR_WEEK_STARTS_MONDAY)
+                )
+            };
+            p.text(
+                &week_text,
+                week,
+                &TextStyle {
+                    size: 10.0,
+                    color: theme.subtext,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            hits.push(HitRegion {
+                rect: week,
+                action: Action::Cal(CalAction::ToggleWeekStart),
+                drag: false,
+            });
+        }
         let add = RectF {
             x: r.x,
-            y: foot_y + 25.0,
+            y: if compact { foot_y + 2.0 } else { foot_y + 25.0 },
             w: r.w,
             h: 26.0,
         };
@@ -1536,6 +1568,11 @@ impl Panel for CalendarPanel {
                 self.feed_range = None;
                 true
             }
+            AppEvent::HolidaysUpdated => {
+                self.holidays = HolidayCache::load();
+                self.feed_range = None;
+                true
+            }
             AppEvent::EventSoon { what, at } => {
                 self.popups.push(PopupKind::Reminder {
                     what: what.clone(),
@@ -1723,8 +1760,8 @@ impl Panel for CalendarPanel {
 
     /// One notch, one month; touchpads send notches in small pieces.
     fn on_wheel(&mut self, delta: i32) -> bool {
-        if self.editor.is_some() {
-            return false;
+        if let Some(editor) = self.editor.as_mut() {
+            return editor.on_wheel(delta);
         }
         self.wheel += delta;
         let notches = self.wheel / WHEEL_NOTCH;

@@ -48,6 +48,7 @@ pub enum CaptureAction {
     OpenFolder,
     SetFilter(CaptureFilter),
     ToggleOnlyClipboard,
+    TogglePathQuickMenu,
     Pin(String),
     Archive(String),
     Copy(String),
@@ -70,6 +71,7 @@ pub struct CapturePanel {
     loaded: bool,
     filter: CaptureFilter,
     only_clipboard: bool,
+    path_quick_menu: bool,
     rows: Vec<Row>,
     thumbs: HashMap<String, Option<ID2D1Bitmap1>>,
     total_active: usize,
@@ -87,6 +89,7 @@ impl CapturePanel {
             loaded: false,
             filter: CaptureFilter::All,
             only_clipboard: false,
+            path_quick_menu: false,
             rows: Vec::new(),
             thumbs: HashMap::new(),
             total_active: 0,
@@ -100,11 +103,12 @@ impl CapturePanel {
     }
 
     fn reload(&mut self, dev: &RenderDevice) {
-        let (items, only_clipboard) = with_store(|store| {
+        let (items, only_clipboard, path_quick_menu) = with_store(|store| {
             let items: Vec<super::CaptureItem> = store.items().into_iter().cloned().collect();
-            (items, store.only_clipboard())
+            (items, store.only_clipboard(), store.path_quick_menu())
         });
         self.only_clipboard = only_clipboard;
+        self.path_quick_menu = path_quick_menu;
         self.total_active = items.iter().filter(|item| item.status() == CaptureStatus::Active).count();
         self.total_archived = items.len() - self.total_active;
         self.thumbs.retain(|id, _| items.iter().any(|item| item.id() == id));
@@ -163,6 +167,7 @@ impl CapturePanel {
             Mode::Region => grab::select(Mode::Region),
             Mode::Window => grab::select(Mode::Window),
         };
+        super::note_capture_finished();
         unsafe {
             let _ = ShowWindow(ctx.hwnd, SW_SHOWNOACTIVATE);
         }
@@ -198,6 +203,7 @@ impl CapturePanel {
         }
         std::thread::sleep(Duration::from_millis(160));
         let shot = grab::fullscreen();
+        super::note_capture_finished();
         unsafe {
             let _ = ShowWindow(ctx.hwnd, SW_SHOWNOACTIVATE);
         }
@@ -268,6 +274,10 @@ impl CapturePanel {
     }
 
     fn draw_header(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) -> f32 {
+        let short = area.h < 200.0;
+        let hh = if short { 24.0 } else { HEADER_H };
+        let fh = if short { 22.0 } else { FILTER_H };
+        let gap = if short { 4.0 } else { 6.0 };
         let specs = [
             (72.0, key::CAPTURE_REGION, CaptureAction::Region),
             (82.0, key::CAPTURE_WINDOW, CaptureAction::Window),
@@ -282,60 +292,249 @@ impl CapturePanel {
         for (w, label, action) in specs {
             if x > area.x && x + w > area.x + area.w {
                 x = area.x;
-                y += HEADER_H + 6.0;
+                y += hh + gap;
             }
-            let rect = RectF { x, y, w, h: HEADER_H };
+            let rect = RectF { x, y, w, h: hh };
             draw_button(p, rect, i18n::text(label), false);
-            hits.push(HitRegion { rect, action: Action::Capture(action), drag: false });
-            x += w + 6.0;
+            hits.push(HitRegion {
+                rect,
+                action: Action::Capture(action),
+                drag: false,
+            });
+            x += w + gap;
         }
 
-        let filter_y = y + HEADER_H + 6.0;
+        let filter_y = y + hh + gap;
+        let filter_w = if short { 64.0 } else { 78.0 };
+        let filter_step = if short { 68.0 } else { 84.0 };
         let mut x = area.x;
         for (filter, label) in [
             (CaptureFilter::All, key::CAPTURE_FILTER_ALL),
             (CaptureFilter::Active, key::CAPTURE_FILTER_ACTIVE),
             (CaptureFilter::Archived, key::CAPTURE_FILTER_ARCHIVED),
         ] {
-            let rect = RectF { x, y: filter_y, w: 78.0, h: FILTER_H };
+            let rect = RectF {
+                x,
+                y: filter_y,
+                w: filter_w,
+                h: fh,
+            };
             draw_button(p, rect, i18n::text(label), self.filter == filter);
             hits.push(HitRegion {
                 rect,
                 action: Action::Capture(CaptureAction::SetFilter(filter)),
                 drag: false,
             });
-            x += 84.0;
+            x += filter_step;
         }
-        let only = RectF { x: x + 6.0, y: filter_y, w: 230.0, h: FILTER_H };
-        draw_checkbox(p, only, self.only_clipboard, i18n::text(key::CAPTURE_ONLY_CLIPBOARD));
+        let only = RectF {
+            x: x + 6.0,
+            y: filter_y,
+            w: if short { 26.0 } else { 230.0 },
+            h: fh,
+        };
+        draw_checkbox(
+            p,
+            only,
+            self.only_clipboard,
+            if short {
+                ""
+            } else {
+                i18n::text(key::CAPTURE_ONLY_CLIPBOARD)
+            },
+        );
         hits.push(HitRegion {
             rect: only,
             action: Action::Capture(CaptureAction::ToggleOnlyClipboard),
             drag: false,
         });
-        let right_w = 78.0 + 78.0 + 66.0 + 12.0;
-        let compact = only.x + only.w + 6.0 + right_w > area.x + area.w;
-        let (mut right, right_y) = if compact {
-            (area.x + area.w, filter_y + FILTER_H + 4.0)
+        let path_menu = RectF {
+            x: only.x + only.w + 6.0,
+            y: filter_y,
+            w: if short { 26.0 } else { 180.0 },
+            h: fh,
+        };
+        draw_checkbox(
+            p,
+            path_menu,
+            self.path_quick_menu,
+            if short {
+                ""
+            } else {
+                i18n::text(key::CAPTURE_PATH_QUICK_MENU)
+            },
+        );
+        hits.push(HitRegion {
+            rect: path_menu,
+            action: Action::Capture(CaptureAction::TogglePathQuickMenu),
+            drag: false,
+        });
+        let right_w = if short {
+            60.0 + 60.0 + 54.0 + 12.0
+        } else {
+            78.0 + 78.0 + 66.0 + 12.0
+        };
+        let wrapped = path_menu.x + path_menu.w + 6.0 + right_w > area.x + area.w;
+        let (mut right, right_y) = if wrapped {
+            (area.x + area.w, filter_y + fh + 4.0)
         } else {
             (area.x + area.w, filter_y)
         };
-        for (w, label, action) in [
-            (78.0, key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
-            (78.0, key::CAPTURE_COMPARE, CaptureAction::Compare),
-            (66.0, key::CAPTURE_REFRESH, CaptureAction::Refresh),
-        ] {
+        let actions = if short {
+            [
+                (60.0, key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
+                (60.0, key::CAPTURE_COMPARE, CaptureAction::Compare),
+                (54.0, key::CAPTURE_REFRESH, CaptureAction::Refresh),
+            ]
+        } else {
+            [
+                (78.0, key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
+                (78.0, key::CAPTURE_COMPARE, CaptureAction::Compare),
+                (66.0, key::CAPTURE_REFRESH, CaptureAction::Refresh),
+            ]
+        };
+        for (w, label, action) in actions {
             right -= w;
-            let rect = RectF { x: right, y: right_y, w, h: FILTER_H };
+            let rect = RectF {
+                x: right,
+                y: right_y,
+                w,
+                h: fh,
+            };
             draw_button(p, rect, i18n::text(label), false);
-            hits.push(HitRegion { rect, action: Action::Capture(action), drag: false });
+            hits.push(HitRegion {
+                rect,
+                action: Action::Capture(action),
+                drag: false,
+            });
             right -= 6.0;
         }
-        if compact { right_y + FILTER_H } else { filter_y + FILTER_H }
+        if wrapped {
+            right_y + fh
+        } else {
+            filter_y + fh
+        }
+    }
+
+    fn draw_list_compact(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.list = area;
+        let theme = p.theme.clone();
+        if self.rows.is_empty() {
+            let message = if self.loaded && self.filter == CaptureFilter::All {
+                key::CAPTURE_EMPTY
+            } else {
+                key::CAPTURE_NO_MATCH
+            };
+            p.text(
+                i18n::text(message),
+                RectF { h: 20.0, ..area },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
+            );
+            return;
+        }
+        let row_h = 44.0;
+        let gap = 4.0;
+        let total = self.rows.len() as f32 * (row_h + gap) - gap;
+        self.scroll = self
+            .scroll
+            .clamp(0.0, (total - area.h).max(0.0));
+        p.push_clip(area);
+        for (index, row) in self.rows.iter().enumerate() {
+            let y = area.y + index as f32 * (row_h + gap) - self.scroll;
+            if y + row_h <= area.y || y >= area.y + area.h {
+                continue;
+            }
+            let card = RectF {
+                x: area.x,
+                y,
+                w: area.w,
+                h: row_h,
+            };
+            p.round_rect(card, 8.0, faint(theme.text, 0x10));
+            let thumb = RectF {
+                x: card.x + 4.0,
+                y: card.y + 4.0,
+                w: 36.0,
+                h: 36.0,
+            };
+            p.round_rect(thumb, 5.0, Rgba(0, 0, 0, 0x66));
+            if let Some(bitmap) = &row.thumb {
+                p.scaled_image(bitmap, fit_rect(thumb, row.pixel_w, row.pixel_h));
+            }
+            let labels = [
+                (
+                    if row.status == CaptureStatus::Active {
+                        key::CAPTURE_PIN
+                    } else {
+                        key::CAPTURE_SHOW
+                    },
+                    CaptureAction::Pin(row.id.clone()),
+                ),
+                (key::CAPTURE_COPY, CaptureAction::Copy(row.id.clone())),
+                (key::CAPTURE_ARCHIVE, CaptureAction::Archive(row.id.clone())),
+                (key::CAPTURE_DELETE, CaptureAction::Delete(row.id.clone())),
+            ];
+            let buttons_w = 4.0 * 52.0 + 3.0 * 4.0;
+            p.text(
+                &row.name,
+                RectF {
+                    x: thumb.x + thumb.w + 8.0,
+                    y: card.y + 4.0,
+                    w: (card.w - thumb.w - buttons_w - 24.0).max(0.0),
+                    h: 16.0,
+                },
+                &TextStyle {
+                    size: 11.0,
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            p.text(
+                &format!("{}  {}", row.updated, row.size),
+                RectF {
+                    x: thumb.x + thumb.w + 8.0,
+                    y: card.y + 22.0,
+                    w: (card.w - thumb.w - buttons_w - 24.0).max(0.0),
+                    h: 14.0,
+                },
+                &TextStyle {
+                    size: 9.5,
+                    color: theme.subtext,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            for (i, (label, action)) in labels.into_iter().enumerate() {
+                let rect = RectF {
+                    x: card.x + card.w - buttons_w + i as f32 * 56.0,
+                    y: card.y + 11.0,
+                    w: 52.0,
+                    h: 22.0,
+                };
+                draw_button(p, rect, i18n::text(label), false);
+                if let Some(visible) = clip_rect(rect, area) {
+                    hits.push(HitRegion {
+                        rect: visible,
+                        action: Action::Capture(action),
+                        drag: false,
+                    });
+                }
+            }
+        }
+        p.pop_clip();
     }
 
     fn draw_list(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.list = area;
+        if area.h < 150.0 {
+            self.draw_list_compact(p, area, hits);
+            return;
+        }
         let theme = p.theme.clone();
         if self.rows.is_empty() {
             let message = if self.loaded && self.filter == CaptureFilter::All {
@@ -550,34 +749,47 @@ impl Panel for CapturePanel {
             .filter(|(_, at)| at.elapsed() < DELETE_AGAIN);
         let header_bottom = self.draw_header(p, area, hits);
         let top = header_bottom + 8.0;
+        let short = area.h < 200.0;
+        let footer_h = if short { 0.0 } else { FOOT_H };
         let list = RectF {
             x: area.x,
             y: top,
             w: area.w,
-            h: (area.y + area.h - top - FOOT_H).max(0.0),
+            h: (area.y + area.h - top - footer_h).max(0.0),
         };
         self.draw_list(p, list, hits);
-        let theme = p.theme.clone();
-        let active = self.total_active;
-        let archived = self.total_archived;
-        let status = if self.status.is_empty() {
-            format!(
-                "{} {} / {} {} / {} {}",
-                i18n::text(key::CAPTURE_FILTER_ACTIVE),
-                active,
-                i18n::text(key::CAPTURE_FILTER_ARCHIVED),
-                archived,
-                i18n::text(key::CAPTURE_FILTER_ALL),
-                self.rows.len()
-            )
-        } else {
-            self.status.clone()
-        };
-        p.text(
-            &status,
-            RectF { x: area.x, y: area.y + area.h - FOOT_H, w: area.w, h: FOOT_H },
-            &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
-        );
+        if !short {
+            let theme = p.theme.clone();
+            let active = self.total_active;
+            let archived = self.total_archived;
+            let status = if self.status.is_empty() {
+                format!(
+                    "{} {} / {} {} / {} {}",
+                    i18n::text(key::CAPTURE_FILTER_ACTIVE),
+                    active,
+                    i18n::text(key::CAPTURE_FILTER_ARCHIVED),
+                    archived,
+                    i18n::text(key::CAPTURE_FILTER_ALL),
+                    self.rows.len()
+                )
+            } else {
+                self.status.clone()
+            };
+            p.text(
+                &status,
+                RectF {
+                    x: area.x,
+                    y: area.y + area.h - FOOT_H,
+                    w: area.w,
+                    h: FOOT_H,
+                },
+                &TextStyle {
+                    size: 10.5,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
+            );
+        }
     }
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
@@ -619,6 +831,13 @@ impl Panel for CapturePanel {
                 self.only_clipboard = !self.only_clipboard;
                 with_store(|store| {
                     store.set_only_clipboard(self.only_clipboard);
+                    let _ = store.save();
+                });
+            }
+            CaptureAction::TogglePathQuickMenu => {
+                self.path_quick_menu = !self.path_quick_menu;
+                with_store(|store| {
+                    store.set_path_quick_menu(self.path_quick_menu);
                     let _ = store.save();
                 });
             }

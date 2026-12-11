@@ -585,6 +585,14 @@ pub struct CalendarHoliday {
 }
 
 impl CalendarHoliday {
+    pub(crate) fn new(date: Day, name: String) -> CalendarHoliday {
+        CalendarHoliday {
+            date,
+            name,
+            raw: Mapping::new(),
+        }
+    }
+
     fn from_mapping(map: &Mapping) -> Option<CalendarHoliday> {
         Some(CalendarHoliday {
             date: parse_datetime(field(map, "Date")).map(|d| day_of(d.date()))?,
@@ -677,6 +685,55 @@ impl HolidayCache {
 
     pub fn all(&self) -> Vec<&CalendarHoliday> {
         self.holidays.iter().collect()
+    }
+
+    pub fn source_url(&self) -> &str {
+        text_of(field(&self.root, "CalendarHolidaySourceUrl")).unwrap_or("")
+    }
+
+    pub fn last_updated(&self) -> Option<NaiveDateTime> {
+        parse_datetime(field(&self.root, "CalendarHolidayLastUpdated"))
+    }
+
+    pub fn last_successful_year(&self) -> Option<i32> {
+        int_of(field(
+            &self.root,
+            "CalendarHolidayLastSuccessfulAutoUpdateYear",
+        ))
+        .map(|year| year as i32)
+    }
+
+    /// Puts a freshly downloaded list in, with the first generation's
+    /// metadata; unknown root keys stay.
+    pub fn replace(&mut self, holidays: Vec<CalendarHoliday>, source: &str, at: NaiveDateTime) {
+        self.holidays = holidays;
+        self.root.insert(
+            key("CalendarHolidaySourceUrl"),
+            Value::String(source.to_string()),
+        );
+        self.root
+            .insert(key("CalendarHolidayLastUpdated"), datetime_value(at));
+        self.root.insert(
+            key("CalendarHolidayLastUpdateAttempt"),
+            datetime_value(at),
+        );
+        self.root
+            .insert(key("CalendarHolidayLastError"), Value::String(String::new()));
+        self.root.insert(
+            key("CalendarHolidayLastSuccessfulAutoUpdateYear"),
+            Value::Number((at.year() as i64).into()),
+        );
+    }
+
+    pub fn note_failure(&mut self, at: NaiveDateTime, error: &str) {
+        self.root.insert(
+            key("CalendarHolidayLastUpdateAttempt"),
+            datetime_value(at),
+        );
+        self.root.insert(
+            key("CalendarHolidayLastError"),
+            Value::String(error.to_string()),
+        );
     }
 
     pub fn holidays_on(&self, day: Day) -> Vec<&CalendarHoliday> {

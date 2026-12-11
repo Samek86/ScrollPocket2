@@ -12,8 +12,9 @@ use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POI
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CAPTUREBLT, CreateCompatibleDC,
     CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, DrawTextW, EndPaint,
-    FrameRect, GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, ReleaseDC, SRCCOPY,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT, DT_CENTER, DT_SINGLELINE, DT_TOP,
+    FillRect, FrameRect, GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, ReleaseDC, SRCCOPY,
+    SelectObject, SetBkMode, SetStretchBltMode, SetTextColor, StretchBlt, HALFTONE, TRANSPARENT,
+    DT_CENTER, DT_SINGLELINE, DT_TOP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClassNameW,
@@ -61,6 +62,8 @@ struct SelectState {
     normal: Dib,
     selection: Option<RectI>,
     start: Option<(i32, i32)>,
+    /// The pointer, for the guide lines and the magnifier.
+    cursor: Option<(i32, i32)>,
     done: bool,
     result: Option<RectI>,
     hover: bool,
@@ -210,6 +213,7 @@ pub fn select(mode: Mode) -> Option<Shot> {
         normal,
         selection: None,
         start: None,
+        cursor: None,
         done: false,
         result: None,
         hover: false,
@@ -314,6 +318,128 @@ fn rect_from(a: (i32, i32), b: (i32, i32)) -> RectI {
         bottom: a.1.max(b.1),
     }
 }
+/// The magnifier: `ZOOM_SOURCE` pixels around the pointer, blown up.
+const ZOOM_SOURCE: i32 = 44;
+const ZOOM_SCALE: i32 = 3;
+const ZOOM_TEXT_H: i32 = 18;
+
+/// Where the magnifier takes its pixels from, and where it draws them
+/// (both relative to the frozen screen). It flips to the other side of the
+/// pointer near an edge, then stays on screen.
+fn loupe_rects(screen: RectI, at: (i32, i32)) -> (RectI, RectI) {
+    let (w, h) = (screen.width().max(1), screen.height().max(1));
+    let cx = at.0 - screen.left;
+    let cy = at.1 - screen.top;
+    let side = ZOOM_SOURCE.min(w).min(h);
+    let sx = (cx - side / 2).clamp(0, (w - side).max(0));
+    let sy = (cy - side / 2).clamp(0, (h - side).max(0));
+    let shown = ZOOM_SOURCE * ZOOM_SCALE;
+    let panel_h = shown + ZOOM_TEXT_H;
+    let mut dx = cx + 18;
+    let mut dy = cy + 18;
+    if dx + shown > w {
+        dx = cx - shown - 18;
+    }
+    if dy + panel_h > h {
+        dy = cy - panel_h - 18;
+    }
+    dx = dx.clamp(0, (w - shown).max(0));
+    dy = dy.clamp(0, (h - panel_h).max(0));
+    (
+        RectI {
+            left: sx,
+            top: sy,
+            right: sx + side,
+            bottom: sy + side,
+        },
+        RectI {
+            left: dx,
+            top: dy,
+            right: dx + shown,
+            bottom: dy + shown,
+        },
+    )
+}
+
+fn guide_lines(hdc: HDC, w: i32, h: i32, x: i32, y: i32) {
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(0x00A0A0A0));
+        let _ = FillRect(
+            hdc,
+            &RECT {
+                left: 0,
+                top: y,
+                right: w,
+                bottom: y + 1,
+            },
+            brush,
+        );
+        let _ = FillRect(
+            hdc,
+            &RECT {
+                left: x,
+                top: 0,
+                right: x + 1,
+                bottom: h,
+            },
+            brush,
+        );
+        let _ = DeleteObject(brush.into());
+    }
+}
+
+fn draw_loupe(hdc: HDC, state: &SelectState, at: (i32, i32)) {
+    let (source, shown) = loupe_rects(state.screen, at);
+    unsafe {
+        let _ = SetStretchBltMode(hdc, HALFTONE);
+        let _ = StretchBlt(
+            hdc,
+            shown.left,
+            shown.top,
+            shown.width(),
+            shown.height(),
+            Some(state.normal.dc),
+            source.left,
+            source.top,
+            source.width(),
+            source.height(),
+            SRCCOPY,
+        );
+        let border = CreateSolidBrush(COLORREF(0x00FFFFFF));
+        let outer = RECT {
+            left: shown.left - 1,
+            top: shown.top - 1,
+            right: shown.right + 1,
+            bottom: shown.bottom + 1,
+        };
+        FrameRect(hdc, &outer, border);
+        let label = RECT {
+            left: shown.left,
+            top: shown.bottom,
+            right: shown.right,
+            bottom: shown.bottom + ZOOM_TEXT_H,
+        };
+        let black = CreateSolidBrush(COLORREF(0x00000000));
+        let _ = FillRect(hdc, &label, black);
+        let _ = DeleteObject(black.into());
+        let _ = DeleteObject(border.into());
+        let text = format!("X={} / Y={}", at.0, at.1);
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COLORREF(0x00FFFFFF));
+        DrawTextW(
+            hdc,
+            &mut wide,
+            &mut RECT {
+                left: label.left + 4,
+                top: label.top + 2,
+                right: label.right,
+                bottom: label.bottom,
+            },
+            DT_CENTER | DT_TOP | DT_SINGLELINE,
+        );
+    }
+}
 
 /// Topmost visible window under a screen point, skipping our own windows.
 fn window_at(point: POINT, overlay: HWND) -> Option<RectI> {
@@ -374,6 +500,11 @@ fn paint(hwnd: HWND, state: &SelectState) {
                 }
                 let _ = DeleteObject(brush.into());
             }
+        }
+        if let Some(at) = state.cursor {
+            let (cx, cy) = (at.0 - state.screen.left, at.1 - state.screen.top);
+            guide_lines(hdc, w, h, cx, cy);
+            draw_loupe(hdc, state, at);
         }
         let hint = match state.mode {
             Mode::Region => crate::i18n::text(crate::i18n::key::CAPTURE_REGION_HINT),
@@ -436,6 +567,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if let Some(cell) = state_cell(hwnd) {
                     let (x, y) = screen_point(hwnd, lp);
                     let mut state = cell.borrow_mut();
+                    state.cursor = Some((x, y));
                     state.start = Some((x, y));
                     state.selection = Some(RectI { left: x, top: y, right: x, bottom: y });
                 }
@@ -446,6 +578,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if let Some(cell) = state_cell(hwnd) {
                     let (x, y) = screen_point(hwnd, lp);
                     let mut state = cell.borrow_mut();
+                    state.cursor = Some((x, y));
                     match state.mode {
                         Mode::Region => {
                             if let Some(start) = state.start {
@@ -468,6 +601,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let mut selected = None;
                     {
                         let mut state = cell.borrow_mut();
+                        state.cursor = Some((x, y));
                         match state.mode {
                             Mode::Region => {
                                 if let Some(start) = state.start.take() {
@@ -488,8 +622,62 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 LRESULT(0)
             }
-            WM_KEYDOWN if wp.0 == 0x1B => {
-                finish(hwnd, None);
+            WM_KEYDOWN => {
+                let key = wp.0 as u16;
+                if key == 0x1B {
+                    finish(hwnd, None);
+                    return LRESULT(0);
+                }
+                let (dx, dy) = match key {
+                    0x25 | 0x41 => (-1, 0),
+                    0x27 | 0x44 => (1, 0),
+                    0x26 | 0x57 => (0, -1),
+                    0x28 | 0x53 => (0, 1),
+                    _ => (0, 0),
+                };
+                if dx == 0 && dy == 0 {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                let distance = if windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(
+                    windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32,
+                ) < 0
+                {
+                    10
+                } else {
+                    1
+                };
+                if let Some(cell) = state_cell(hwnd) {
+                    let mut state = cell.borrow_mut();
+                    let mut at = state.cursor.unwrap_or_else(|| {
+                        let mut point = POINT::default();
+                        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(
+                            &mut point,
+                        );
+                        (point.x, point.y)
+                    });
+                    at.0 += dx * distance;
+                    at.1 += dy * distance;
+                    if windows::Win32::UI::WindowsAndMessaging::SetCursorPos(at.0, at.1).is_ok()
+                    {
+                        state.cursor = Some(at);
+                        match state.mode {
+                            Mode::Region => {
+                                if let Some(start) = state.start {
+                                    state.selection = Some(rect_from(start, at));
+                                }
+                            }
+                            Mode::Window => {
+                                state.selection = window_at(POINT { x: at.0, y: at.1 }, hwnd);
+                            }
+                        }
+                    }
+                    drop(state);
+                    let _ = windows::Win32::Graphics::Gdi::InvalidateRect(
+                        Some(hwnd),
+                        None,
+                        false,
+                    );
+                }
                 LRESULT(0)
             }
             WM_CLOSE => {
@@ -547,5 +735,22 @@ mod tests {
         let shot = Shot { width: 1, height: 1, bgra: vec![100, 150, 200, 255], rect: RectI::default() };
         let dim = dimmed(&shot);
         assert_eq!(dim, vec![45, 67, 90, 255]);
+    }
+    #[test]
+    fn the_loupe_stays_on_screen_and_flips_near_the_edges() {
+        let screen = RectI {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let (source, shown) = loupe_rects(screen, (10, 10));
+        assert_eq!((source.left, source.top), (0, 0));
+        assert_eq!((shown.left, shown.top), (28, 28));
+        let (_, shown) = loupe_rects(screen, (1919, 1079));
+        assert!(shown.right <= screen.right);
+        assert!(shown.bottom + ZOOM_TEXT_H <= screen.bottom);
+        let (_, shown) = loupe_rects(screen, (960, 540));
+        assert_eq!((shown.left, shown.top), (978, 558));
     }
 }

@@ -527,6 +527,10 @@ pub struct ControlsPanel {
     dragging: Option<(Slider, f32)>,
     last_send: Option<u64>,
     outputs_open: bool,
+    outputs_scroll: f32,
+    outputs_scroll_max: f32,
+    outputs_area: RectF,
+    over_outputs: bool,
     tile_scroll: f32,
     tile_scroll_max: f32,
     tile_area: RectF,
@@ -573,6 +577,10 @@ impl ControlsPanel {
             dragging: None,
             last_send: None,
             outputs_open: false,
+            outputs_scroll: 0.0,
+            outputs_scroll_max: 0.0,
+            outputs_area: RectF::default(),
+            over_outputs: false,
             tile_scroll: 0.0,
             tile_scroll_max: 0.0,
             tile_area: RectF::default(),
@@ -633,7 +641,22 @@ impl ControlsPanel {
         card(p, r);
         let (level, muted) = st.volume.unwrap_or((0.0, false));
         let has = st.volume.is_some();
-        let btn = RectF { x: r.x + 10.0, y: r.y + 10.0, w: 28.0, h: 28.0 };
+        let compact = r.h < 90.0;
+        let btn = if compact {
+            RectF {
+                x: r.x + 8.0,
+                y: r.y + 6.0,
+                w: 24.0,
+                h: 24.0,
+            }
+        } else {
+            RectF {
+                x: r.x + 10.0,
+                y: r.y + 10.0,
+                w: 28.0,
+                h: 28.0,
+            }
+        };
         let (bg, fg) = if muted { (fade(DANGER, 0x38), DANGER) } else { (fade(theme.text, 0x18), theme.text) };
         p.round_rect(btn, 14.0, bg);
         p.icon(volume_glyph(level, muted), btn, 13.0, fg);
@@ -641,9 +664,37 @@ impl ControlsPanel {
             hits.push(HitRegion { rect: btn, action: Action::Ctl(CtlAction::SpeakerMute), drag: false });
         }
         heading(p, r, btn, "Volume", has.then(|| percent(level)).as_deref());
-        let bar = RectF { x: r.x + 14.0, y: btn.y + btn.h + 6.0, w: r.w - 28.0, h: 16.0 };
+        let bar = if compact {
+            RectF {
+                x: r.x + 10.0,
+                y: btn.y + btn.h + 4.0,
+                w: r.w - 20.0,
+                h: 10.0,
+            }
+        } else {
+            RectF {
+                x: r.x + 14.0,
+                y: btn.y + btn.h + 6.0,
+                w: r.w - 28.0,
+                h: 16.0,
+            }
+        };
         draw_slider(p, bar, level, has && !muted, Slider::Volume, has, hits);
-        let chip = RectF { x: r.x + 10.0, y: bar.y + bar.h + 6.0, w: r.w - 58.0, h: 24.0 };
+        let chip = if compact {
+            RectF {
+                x: r.x + 8.0,
+                y: r.y + r.h - 22.0,
+                w: r.w - 52.0,
+                h: 20.0,
+            }
+        } else {
+            RectF {
+                x: r.x + 10.0,
+                y: bar.y + bar.h + 6.0,
+                w: r.w - 58.0,
+                h: 24.0,
+            }
+        };
         if chip.y + chip.h > r.y + r.h {
             return;
         }
@@ -658,7 +709,7 @@ impl ControlsPanel {
         } else {
             hits.push(HitRegion { rect: chip, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
         }
-        let details = RectF { x: r.x + r.w - 40.0, y: chip.y, w: 28.0, h: 24.0 };
+        let details = RectF { x: r.x + r.w - 40.0, y: chip.y, w: 28.0, h: chip.h };
         p.round_rect(details, 12.0, fade(theme.text, 0x18));
         p.icon(GLYPH_GEAR, details, 11.0, theme.text);
         hits.push(HitRegion { rect: details, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
@@ -669,11 +720,40 @@ impl ControlsPanel {
         card(p, r);
         let has = st.brightness.is_some();
         let level = st.brightness.unwrap_or(0.0);
-        let ico = RectF { x: r.x + 10.0, y: r.y + 10.0, w: 28.0, h: 28.0 };
+        let compact = r.h < 60.0;
+        let ico = if compact {
+            RectF {
+                x: r.x + 8.0,
+                y: r.y + 4.0,
+                w: 22.0,
+                h: 22.0,
+            }
+        } else {
+            RectF {
+                x: r.x + 10.0,
+                y: r.y + 10.0,
+                w: 28.0,
+                h: 28.0,
+            }
+        };
         p.round_rect(ico, 14.0, fade(theme.text, 0x18));
         p.icon(GLYPH_SUN, ico, 13.0, if has { theme.text } else { theme.subtext });
         heading(p, r, ico, "Brightness", has.then(|| percent(level)).as_deref());
-        let bar = RectF { x: r.x + 14.0, y: ico.y + ico.h + 6.0, w: r.w - 28.0, h: 16.0 };
+        let bar = if compact {
+            RectF {
+                x: r.x + 10.0,
+                y: ico.y + ico.h + 2.0,
+                w: r.w - 20.0,
+                h: 8.0,
+            }
+        } else {
+            RectF {
+                x: r.x + 14.0,
+                y: ico.y + ico.h + 6.0,
+                w: r.w - 28.0,
+                h: 16.0,
+            }
+        };
         if has {
             draw_slider(p, bar, level, true, Slider::Brightness, true, hits);
         } else {
@@ -682,40 +762,126 @@ impl ControlsPanel {
         }
     }
 
-    fn draw_outputs(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+    fn draw_outputs(&mut self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         card(p, r);
-        let head = RectF { x: r.x + 8.0, y: r.y + 6.0, w: r.w - 16.0, h: 26.0 };
+        let head = RectF {
+            x: r.x + 8.0,
+            y: r.y + 6.0,
+            w: r.w - 16.0,
+            h: 26.0,
+        };
         p.icon(GLYPH_BACK, RectF { w: 24.0, ..head }, 11.0, theme.text);
-        let t = TextStyle { size: 12.5, weight: 700, color: theme.text, ..TextStyle::default() };
-        p.text("Sound output", RectF { x: head.x + 28.0, w: head.w - 28.0, ..head }, &t);
-        hits.push(HitRegion { rect: head, action: Action::Ctl(CtlAction::ShowOutputs), drag: false });
-        let foot = RectF { x: r.x + 6.0, y: r.y + r.h - 28.0, w: r.w - 12.0, h: 24.0 };
-        let mut y = head.y + head.h + 4.0;
+        let t = TextStyle {
+            size: 12.5,
+            weight: 700,
+            color: theme.text,
+            ..TextStyle::default()
+        };
+        p.text(
+            "Sound output",
+            RectF {
+                x: head.x + 28.0,
+                w: head.w - 28.0,
+                ..head
+            },
+            &t,
+        );
+        hits.push(HitRegion {
+            rect: head,
+            action: Action::Ctl(CtlAction::ShowOutputs),
+            drag: false,
+        });
+        let foot = RectF {
+            x: r.x + 6.0,
+            y: r.y + r.h - 28.0,
+            w: r.w - 12.0,
+            h: 24.0,
+        };
+        self.outputs_area = r;
+        let viewport = RectF {
+            x: r.x + 6.0,
+            y: head.y + head.h + 4.0,
+            w: r.w - 12.0,
+            h: (foot.y - 4.0 - head.y - head.h - 4.0).max(0.0),
+        };
+        let total = st.outputs.len() as f32 * (ROW_H + 2.0);
+        self.outputs_scroll_max = (total - viewport.h).max(0.0);
+        self.outputs_scroll = self.outputs_scroll.clamp(0.0, self.outputs_scroll_max);
+        p.push_clip(viewport);
+        let mut y = viewport.y - self.outputs_scroll;
         for (i, o) in st.outputs.iter().enumerate() {
-            if y + ROW_H > foot.y - 4.0 {
-                break;
+            let row = RectF {
+                x: r.x + 6.0,
+                y,
+                w: r.w - 12.0,
+                h: ROW_H,
+            };
+            if y + ROW_H > viewport.y && y < viewport.y + viewport.h {
+                if o.default {
+                    p.round_rect(row, 10.0, fade(theme.accent, 0x30));
+                }
+                let s = TextStyle {
+                    size: 12.0,
+                    weight: if o.default { 600 } else { 400 },
+                    color: theme.text,
+                    ..TextStyle::default()
+                };
+                p.text(
+                    &o.name,
+                    RectF {
+                        x: row.x + 10.0,
+                        w: row.w - 40.0,
+                        ..row
+                    },
+                    &s,
+                );
+                if o.default {
+                    p.icon(
+                        GLYPH_CHECK,
+                        RectF {
+                            x: row.x + row.w - 28.0,
+                            w: 24.0,
+                            ..row
+                        },
+                        11.0,
+                        theme.accent,
+                    );
+                }
+                if let Some(visible) = intersect(row, viewport) {
+                    hits.push(HitRegion {
+                        rect: visible,
+                        action: Action::Ctl(CtlAction::PickOutput(i)),
+                        drag: false,
+                    });
+                }
             }
-            let row = RectF { x: r.x + 6.0, y, w: r.w - 12.0, h: ROW_H };
-            if o.default {
-                p.round_rect(row, 10.0, fade(theme.accent, 0x30));
-            }
-            let s = TextStyle { size: 12.0, weight: if o.default { 600 } else { 400 }, color: theme.text, ..TextStyle::default() };
-            p.text(&o.name, RectF { x: row.x + 10.0, w: row.w - 40.0, ..row }, &s);
-            if o.default {
-                p.icon(GLYPH_CHECK, RectF { x: row.x + row.w - 28.0, w: 24.0, ..row }, 11.0, theme.accent);
-            }
-            hits.push(HitRegion { rect: row, action: Action::Ctl(CtlAction::PickOutput(i)), drag: false });
             y += ROW_H + 2.0;
         }
+        p.pop_clip();
         if foot.y > head.y + head.h {
             p.icon(GLYPH_GEAR, RectF { w: 26.0, ..foot }, 11.0, theme.subtext);
-            let t = TextStyle { size: 11.5, color: theme.text, ..TextStyle::default() };
-            p.text(i18n::text(key::AUDIO_TITLE), RectF { x: foot.x + 28.0, w: foot.w - 28.0, ..foot }, &t);
-            hits.push(HitRegion { rect: foot, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
+            let t = TextStyle {
+                size: 11.5,
+                color: theme.text,
+                ..TextStyle::default()
+            };
+            p.text(
+                i18n::text(key::AUDIO_TITLE),
+                RectF {
+                    x: foot.x + 28.0,
+                    w: foot.w - 28.0,
+                    ..foot
+                },
+                &t,
+            );
+            hits.push(HitRegion {
+                rect: foot,
+                action: Action::Ctl(CtlAction::OpenAudio),
+                drag: false,
+            });
         }
     }
-
     fn draw_audio(&mut self, p: &mut Painter, area: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let head = RectF { h: HEAD_H, ..area };
@@ -822,7 +988,10 @@ impl ControlsPanel {
         }
         p.pop_clip();
         let tail: Vec<HitRegion> = hits.split_off(first_hit);
-        hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
+        hits.extend(tail.into_iter().filter_map(|mut h| {
+            h.rect = intersect(h.rect, list)?;
+            Some(h)
+        }));
     }
 
     fn audio_block_height(&self, block: &AudioBlock) -> f32 {
@@ -1140,7 +1309,10 @@ impl ControlsPanel {
         }
         p.pop_clip();
         let tail: Vec<HitRegion> = hits.split_off(first_hit);
-        hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
+        hits.extend(tail.into_iter().filter_map(|mut h| {
+            h.rect = intersect(h.rect, list)?;
+            Some(h)
+        }));
     }
 
     fn draw_footer(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
@@ -1293,7 +1465,10 @@ impl ControlsPanel {
         p.pop_clip();
         // Rows scrolled out of view must not take clicks.
         let tail: Vec<HitRegion> = hits.split_off(first_hit);
-        hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
+        hits.extend(tail.into_iter().filter_map(|mut h| {
+            h.rect = intersect(h.rect, list)?;
+            Some(h)
+        }));
     }
 
     fn draw_tiles(&mut self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
@@ -1531,6 +1706,7 @@ impl Panel for ControlsPanel {
             CtlAction::Slide(s, f, done) => self.slide(*s, *f, *done),
             CtlAction::ShowOutputs => {
                 self.outputs_open = !self.outputs_open;
+                self.outputs_scroll = 0.0;
                 true
             }
             CtlAction::PickOutput(i) => self.pick_output(*i),
@@ -1663,10 +1839,17 @@ impl Panel for ControlsPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_tiles = self.tile_area.contains(x, y);
+        self.over_outputs = self.outputs_area.contains(x, y);
         false
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.outputs_open && self.over_outputs {
+            let old = self.outputs_scroll;
+            self.outputs_scroll = (self.outputs_scroll - delta as f32 / 120.0 * ROW_H)
+                .clamp(0.0, self.outputs_scroll_max);
+            return self.outputs_scroll != old;
+        }
         if self.detail.is_some() {
             self.detail_scroll = (self.detail_scroll - delta as f32 / 120.0 * WHEEL_STEP).max(0.0);
             return true;

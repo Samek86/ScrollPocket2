@@ -433,7 +433,7 @@ impl TimerPanel {
             .map(ClockTime::format)
             .unwrap_or_else(|| self.store.alarm_time.clone());
         let mut style = TextStyle {
-            size: (rows.time.h * 0.62).clamp(18.0, 58.0),
+            size: (rows.time.h * 0.62).clamp(8.0, 58.0),
             weight: 600,
             color: if self.alarm_error { WARNING } else { theme.text },
             align: Align::Center,
@@ -442,7 +442,7 @@ impl TimerPanel {
         };
         let width = p.text_width(&time_text, &style);
         if width > rows.time.w - 16.0 && width > 0.0 {
-            style.size = (style.size * (rows.time.w - 16.0) / width).max(14.0);
+            style.size = (style.size * (rows.time.w - 16.0) / width).max(8.0);
         }
         p.text(&time_text, rows.time, &style);
 
@@ -601,9 +601,9 @@ impl Panel for TimerPanel {
         let ring_d = (rows.time.h - 8.0).min(rows.time.w - 16.0).min(220.0);
         let ringed = ring_d >= 60.0;
         let mut size = if ringed {
-            (ring_d * 0.20).clamp(18.0, 46.0)
+            (ring_d * 0.20).clamp(8.0, 46.0)
         } else {
-            (rows.time.h * 0.62).clamp(12.0, 58.0)
+            (rows.time.h * 0.62).clamp(8.0, 58.0)
         };
         let mut style = TextStyle {
             size,

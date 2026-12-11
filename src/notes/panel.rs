@@ -1562,7 +1562,12 @@ impl NotesPanel {
                 ..TextStyle::default()
             };
             let w = (p.text_width(&label, &style) + 20.0).min(170.0);
-            if x + w > r.x + r.w {
+            let reserve = if index + 1 < self.work_folders.len() {
+                34.0
+            } else {
+                0.0
+            };
+            if x + w + reserve > r.x + r.w {
                 overflow = true;
                 break;
             }
@@ -2360,7 +2365,8 @@ impl Panel for NotesPanel {
         self.poll_search();
         self.save_if_due();
         self.poll_shared_if_due();
-        let area = if self.work_folders.len() > 1 {
+        let full_area = area;
+        let area = if self.work_folders.len() > 1 && area.h >= 180.0 {
             self.draw_scope(
                 p,
                 RectF {
@@ -2481,7 +2487,7 @@ impl Panel for NotesPanel {
             h: area.h,
         };
         self.draw_editor(p, editor, hits);
-        self.draw_prompt(p, area, hits);
+        self.draw_prompt(p, full_area, hits);
     }
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
