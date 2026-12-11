@@ -36,9 +36,12 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPA
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
-use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, FindWindowW, GetMessageW, MSG, PostMessageW, TranslateMessage};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, FindWindowW, GetMessageW, IDNO, IDYES, MB_DEFBUTTON2, MB_ICONQUESTION,
+    MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_RESULT, MessageBoxW, MSG, PostMessageW, TranslateMessage,
+};
 use windows::System::DispatcherQueueController;
-use windows::core::{Result, w};
+use windows::core::{HSTRING, PCWSTR, Result, w};
 
 fn main() {
     if let Err(e) = run() {
@@ -84,11 +87,38 @@ fn run() -> Result<()> {
         if let Some(e) = cfg_err {
             log::debug(&e.to_string());
         }
+        let language = cfg.language;
+        let first_gen_declined = cfg.first_gen_import_declined;
         let app = app::App::new(cfg, tx, rx, mutex)?;
         window::overlay::attach(hwnd, Box::new(app));
         if settings {
             let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(1), LPARAM(0));
         }
+
+        // フォルダーの走査と確認は UI スレッドを止めない。
+        net::spawn("first-gen-detect", move || {
+            let data_root = config::data_dir();
+            let Some(source) = import::detect_first_gen_import(&data_root, first_gen_declined) else {
+                return;
+            };
+            let answer = ask_first_gen_import(language);
+            if answer == IDYES {
+                match import::import_backup(&source, &data_root) {
+                    Ok(report) => log::debug(&format!(
+                        "first-gen import finished: {} files, backup {}",
+                        report.total_files,
+                        report.backup_dir.display()
+                    )),
+                    Err(e) => log::debug(&format!("first-gen import failed: {e}")),
+                }
+            } else if answer == IDNO {
+                if let Err(e) = settings::edit::save_key("", import::FIRST_GEN_DECLINED_KEY, "true") {
+                    log::debug(&format!("first-gen import choice was not saved: {e}"));
+                }
+            } else {
+                log::debug("first-gen import question could not be shown");
+            }
+        });
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -96,5 +126,19 @@ fn run() -> Result<()> {
             DispatchMessageW(&msg);
         }
         Ok(())
+    }
+}
+
+/// 初代データの取り込みを確認する。既定の言語は日本語。
+fn ask_first_gen_import(language: i18n::Language) -> MESSAGEBOX_RESULT {
+    let title = HSTRING::from(i18n::text_in(language, i18n::key::FIRST_GEN_IMPORT_TITLE));
+    let message = HSTRING::from(i18n::text_in(language, i18n::key::FIRST_GEN_IMPORT_MESSAGE));
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(message.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        )
     }
 }

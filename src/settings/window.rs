@@ -24,7 +24,8 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::{
-    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, ShellExecuteW,
+    Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, KillTimer, PostMessageW, SetTimer, WM_APP, WM_TIMER, HWND_NOTOPMOST, HWND_TOPMOST,
@@ -81,8 +82,15 @@ enum Hit {
     Theme(String),
     OpenData,
     OpenConfig,
-    ImportBackup,
+    ImportBackup(ImportPick),
     Cal(CalHit),
+}
+
+/// 取り込み元の選び方。
+#[derive(Clone, Copy, Debug)]
+enum ImportPick {
+    Folder,
+    Zip,
 }
 
 /// Looks again while a calendar link is being checked.
@@ -569,15 +577,18 @@ impl Win {
 
 
     fn draw_import_backup(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
-        let label = i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_BUTTON);
-        let b = button(p, r.x + 18.0, r.y + 58.0, label);
+        let folder_label = i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_BUTTON);
+        let zip_label = i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_ZIP_BUTTON);
+        let folder = button(p, r.x + 18.0, r.y + 58.0, folder_label);
+        let zip = button(p, folder.x + folder.w + 10.0, r.y + 58.0, zip_label);
         if !self.import_running {
-            hits.push((b, Hit::ImportBackup));
+            hits.push((folder, Hit::ImportBackup(ImportPick::Folder)));
+            hits.push((zip, Hit::ImportBackup(ImportPick::Zip)));
         }
         let st = TextStyle { size: 11.5, color: faint(0xB0), ..TextStyle::default() };
         if self.import_running {
             p.text(
-                "フォルダーを選んで取り込んでいます…",
+                i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_RUNNING),
                 RectF { x: r.x + 18.0, y: r.y + 98.0, w: r.w - 36.0, h: 18.0 },
                 &st,
             );
@@ -601,8 +612,8 @@ impl Win {
         }
     }
 
-    /// フォルダー選択とコピーは別スレッド。終わったら WM_IMPORT_DONE で知らせる。
-    fn start_import(&mut self) {
+    /// ファイル選択とコピーは別スレッド。終わったら WM_IMPORT_DONE で知らせる。
+    fn start_import(&mut self, pick: ImportPick) {
         if self.import_running {
             return;
         }
@@ -617,11 +628,18 @@ impl Win {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
-            let outcome = match pick_import_folder(&title) {
-                Some(folder) => {
-                    ImportOutcome::Finished(crate::import::import_backup(&folder, &data_root))
+            let selected = match pick {
+                ImportPick::Folder => pick_import_folder(&title),
+                ImportPick::Zip => pick_import_zip(&title),
+            };
+            let outcome = match (pick, selected) {
+                (_, None) => ImportOutcome::Cancelled,
+                (ImportPick::Folder, Some(path)) => {
+                    ImportOutcome::Finished(crate::import::import_backup(&path, &data_root))
                 }
-                None => ImportOutcome::Cancelled,
+                (ImportPick::Zip, Some(path)) => {
+                    ImportOutcome::Finished(crate::import::import_backup_zip(&path, &data_root))
+                }
             };
             if tx.send(outcome).is_ok() {
                 unsafe {
@@ -647,7 +665,7 @@ impl Win {
             self.import_status = Some(match outcome {
                 ImportOutcome::Finished(Ok(report)) => import_summary(&report),
                 ImportOutcome::Finished(Err(e)) => format!("取り込めませんでした: {e}"),
-                ImportOutcome::Cancelled => "フォルダー選択をキャンセルしました".to_string(),
+                ImportOutcome::Cancelled => "選択をキャンセルしました".to_string(),
             });
         }
         self.redraw();
@@ -680,7 +698,7 @@ impl Win {
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
-            Hit::ImportBackup => self.start_import(),
+            Hit::ImportBackup(pick) => self.start_import(pick),
             Hit::Slider(i, track) => {
                 unsafe {
                     SetCapture(self.hwnd);
@@ -773,7 +791,7 @@ fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
     match r.control {
         Control::Themes => 62.0 + themes.div_ceil(themes_in_row(w)) as f32 * CARD_STEP,
         Control::DataFolder => 150.0,
-        Control::ImportBackup => 160.0,
+        Control::ImportBackup => 180.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
         _ if r.desc.is_empty() => TOP_ROW_H,
         _ => 64.0,
@@ -827,6 +845,30 @@ fn pick_import_folder(title: &str) -> Option<PathBuf> {
     }
 }
 
+/// 初代バックアップの zip を選ぶ。閉じられたら None。
+fn pick_import_zip(title: &str) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetOptions(
+                dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST,
+            )
+            .ok()?;
+        let filter = [COMDLG_FILTERSPEC { pszName: w!("Zip"), pszSpec: w!("*.zip") }];
+        dialog.SetFileTypes(&filter).ok()?;
+        let title = HSTRING::from(title);
+        dialog.SetTitle(&title).ok()?;
+        // 閉じただけならここが失敗する。
+        dialog.Show(None).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = PathBuf::from(p.to_string().unwrap_or_default());
+        CoTaskMemFree(Some(p.0 as *const _));
+        if path.as_os_str().is_empty() { None } else { Some(path) }
+    }
+}
+
 /// 取り込み結果を日本語で一行にする。
 fn import_summary(report: &ImportReport) -> String {
     let what = match report.source {
@@ -834,8 +876,12 @@ fn import_summary(report: &ImportReport) -> String {
         SourceKind::LiveData => "初代の実データ",
     };
     let counts = format!(
-        "Config {}件 / FavoriteData {}件 / MemoVault {}件 / StickyNoteVault {}件",
-        report.config_files, report.favorite_files, report.memo_files, report.sticky_files
+        "Config {}件 / FavoriteData {}件\nMemoVault {}件 / StickyNoteVault {}件 / Capture {}件",
+        report.config_files,
+        report.favorite_files,
+        report.memo_files,
+        report.sticky_files,
+        report.capture_files
     );
     let backup = report
         .backup_dir

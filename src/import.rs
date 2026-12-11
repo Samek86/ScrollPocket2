@@ -1,4 +1,4 @@
-//! 初代 ScrollPocket のバックアップフォルダーと実データを取り込む。
+//! 初代 ScrollPocket のバックアップフォルダー・zip・実データを取り込む。
 //!
 //! YAML の中身は解釈せず、ファイルとして `data_root` 配下へ引き継ぐ。
 //! 取り込み前の `data_root` は `Backups\BeforeImport_<日時>` へ退避する。
@@ -15,6 +15,8 @@ pub const FAVORITE_DIR: &str = "FavoriteData";
 pub const MEMO_DIR: &str = "MemoVault";
 /// 初代の付箋が入るフォルダー。
 pub const STICKY_DIR: &str = "StickyNoteVault";
+/// 初代のキャプチャが入るフォルダー。
+pub const CAPTURE_DIR: &str = "Capture";
 /// Config がない場合に設定の代わりとなるファイル。
 pub const SETTING_FILE: &str = "ScrollPocketSetting.yaml";
 /// バックアップフォルダーの印。
@@ -23,8 +25,12 @@ pub const MANIFEST_FILE: &str = "manifest.txt";
 pub const BACKUP_DIR: &str = "Backups";
 /// 退避フォルダー名の頭。
 pub const BEFORE_IMPORT_PREFIX: &str = "BeforeImport_";
+/// `%APPDATA%` の下にある初代の実データフォルダー。
+pub const FIRST_GEN_DIR: &str = "ScrollPocket";
+/// 自動検出を断ったことを config.toml に残すキー。
+pub const FIRST_GEN_DECLINED_KEY: &str = "first_gen_import_declined";
 
-const PART_DIRS: [&str; 4] = [CONFIG_DIR, FAVORITE_DIR, MEMO_DIR, STICKY_DIR];
+const PART_DIRS: [&str; 5] = [CONFIG_DIR, FAVORITE_DIR, MEMO_DIR, STICKY_DIR, CAPTURE_DIR];
 
 /// 取り込み元の種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +59,7 @@ pub struct BackupInfo {
     pub favorite_data: ElementInfo,
     pub memo_vault: ElementInfo,
     pub sticky_note_vault: ElementInfo,
+    pub capture: ElementInfo,
 }
 
 /// 検証の失敗理由。`validate_backup` の文字列とは別に、区別して扱える。
@@ -106,6 +113,7 @@ pub struct ImportReport {
     pub favorite_files: usize,
     pub memo_files: usize,
     pub sticky_files: usize,
+    pub capture_files: usize,
     pub setting_yaml: bool,
     pub total_files: usize,
 }
@@ -126,6 +134,181 @@ pub fn validate_backup_detail(path: impl AsRef<Path>) -> Result<BackupInfo, Back
 /// 他の条件（Config / FavoriteData）はバックアップと同じ。
 pub fn validate_live_data(path: impl AsRef<Path>) -> Result<BackupInfo, String> {
     inspect(path.as_ref(), true).map_err(|e| e.to_string())
+}
+
+/// `%APPDATA%` の下にある初代の実データフォルダー。
+pub fn first_gen_source(appdata: &Path) -> PathBuf {
+    appdata.join(FIRST_GEN_DIR)
+}
+
+/// すでに初代のデータを取り込んだ形跡があるか。
+///
+/// 取り込みには FavoriteData と Config（または ScrollPocketSetting.yaml）が
+/// 必要なので、その一式がそろっている時だけ取り込み済みとみなす。
+pub fn has_imported_first_gen_data(data_root: &Path) -> bool {
+    let has_config =
+        data_root.join(SETTING_FILE).is_file() || element(&data_root.join(CONFIG_DIR)).files > 0;
+    if has_config && data_root.join(FAVORITE_DIR).is_dir() {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(data_root.join(BACKUP_DIR)) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry.file_name().to_string_lossy().starts_with(BEFORE_IMPORT_PREFIX) && entry.path().is_dir()
+    })
+}
+
+/// 初回の確認を出すか。断った印があれば出さず、取り込み済みなら出さない。
+pub fn should_offer_first_gen_import(data_root: &Path, source: &Path, declined: bool) -> bool {
+    !declined && !has_imported_first_gen_data(data_root) && validate_live_data(source).is_ok()
+}
+
+/// `%APPDATA%\ScrollPocket` を指定して自動検出の判定をする。
+pub fn should_auto_import(data_root: &Path, appdata: &Path, declined: bool) -> bool {
+    should_offer_first_gen_import(data_root, &first_gen_source(appdata), declined)
+}
+
+/// 確認を出すべき初代データがあれば、そのフォルダーを返す。
+pub fn first_gen_import_candidate(
+    data_root: &Path,
+    appdata: &Path,
+    declined: bool,
+) -> Option<PathBuf> {
+    let source = first_gen_source(appdata);
+    should_offer_first_gen_import(data_root, &source, declined).then_some(source)
+}
+
+/// 実際の `%APPDATA%` を使う自動検出。
+pub fn detect_first_gen_import(data_root: &Path, declined: bool) -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA").filter(|value| !value.is_empty())?;
+    first_gen_import_candidate(data_root, Path::new(&appdata), declined)
+}
+
+/// zip のバックアップとして検証する。中身は一時フォルダーへ安全に展開する。
+pub fn validate_backup_zip(path: impl AsRef<Path>) -> Result<BackupInfo, String> {
+    let path = path.as_ref();
+    let temp = ScratchDir::new()?;
+    extract_backup_zip(path, temp.path())?;
+    let mut info = validate_backup(temp.path())?;
+    info.root = path.to_path_buf();
+    Ok(info)
+}
+
+/// `validate_backup_zip` の短い別名。
+pub fn validate_zip(path: impl AsRef<Path>) -> Result<BackupInfo, String> {
+    validate_backup_zip(path)
+}
+
+/// zip のバックアップを一時フォルダーへ展開し、通常の取り込みへ渡す。
+///
+/// zip は manifest.txt を必須とする（`validate_backup` と同じ）。
+pub fn import_backup_zip(
+    path: impl AsRef<Path>,
+    data_root: impl AsRef<Path>,
+) -> Result<ImportReport, String> {
+    let temp = ScratchDir::new()?;
+    extract_backup_zip(path, temp.path())?;
+    // `import_backup` は manifest.txt のないフォルダーも実データとして受けるが、
+    // zip は配布されたバックアップなので、先に manifest.txt を必須で検証する。
+    validate_backup(temp.path())?;
+    import_backup(temp.path(), data_root)
+}
+
+/// `import_backup_zip` の短い別名。
+pub fn import_zip(
+    path: impl AsRef<Path>,
+    data_root: impl AsRef<Path>,
+) -> Result<ImportReport, String> {
+    import_backup_zip(path, data_root)
+}
+
+/// zip の中身を `dest` へ展開する。絶対パスと `..` を含む項目は拒否する。
+pub fn extract_backup_zip(path: impl AsRef<Path>, dest: impl AsRef<Path>) -> Result<(), String> {
+    let path = path.as_ref();
+    let dest = dest.as_ref();
+    let file = fs::File::open(path).map_err(|e| io_error("zip を開く", path, e))?;
+    let mut archive =
+        zip::ZipArchive::new(io::BufReader::new(file)).map_err(|e| format!("zip を読めません: {} ({e})", path.display()))?;
+
+    // 先に全項目を検査する。不正な項目があっても展開を始めない。
+    let mut entries = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("zip の項目を読めません: {} ({e})", path.display()))?;
+        if entry.is_symlink() {
+            return Err(format!("zip 内のシンボリックリンクは展開できません: {}", entry.name()));
+        }
+        let name = entry.name();
+        entries.push((safe_zip_entry_path(name)?, entry.is_dir() || name.ends_with('\\')));
+    }
+
+    fs::create_dir_all(dest).map_err(|e| io_error("展開先フォルダーの作成", dest, e))?;
+    for (i, (relative, is_dir)) in entries.into_iter().enumerate() {
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let out = dest.join(relative);
+        if is_dir {
+            fs::create_dir_all(&out).map_err(|e| io_error("フォルダーの作成", &out, e))?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error("フォルダーの作成", parent, e))?;
+        }
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("zip の項目を読めません: {} ({e})", path.display()))?;
+        let mut out_file = fs::File::create(&out).map_err(|e| io_error("ファイルの作成", &out, e))?;
+        io::copy(&mut entry, &mut out_file).map_err(|e| io_error("ファイルの展開", &out, e))?;
+    }
+    Ok(())
+}
+
+/// zip 内の名前を相対パスへ直す。Windows でも `/` と `\\` の両方を区切りとみなす。
+fn safe_zip_entry_path(name: &str) -> Result<PathBuf, String> {
+    let invalid = || format!("zip 内のパスが不正です: {name}");
+    if name.as_bytes().contains(&0) || name.starts_with(['/', '\\']) {
+        return Err(invalid());
+    }
+    let mut relative = PathBuf::new();
+    for part in name.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => return Err(invalid()),
+            // ドライブ名、ドライブ相対パス、代替ストリームを Windows に渡さない。
+            _ if part.contains(':') => return Err(invalid()),
+            _ => relative.push(part),
+        }
+    }
+    Ok(relative)
+}
+
+/// 展開だけに使う一時フォルダー。 drop で消える。
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new() -> Result<Self, String> {
+        let parent = std::env::temp_dir();
+        fs::create_dir_all(&parent).map_err(|e| io_error("一時フォルダーの作成", &parent, e))?;
+        let path = unique_new_dir(
+            &parent,
+            &format!("scrollpocket2-zip-{}-{}", timestamp(), std::process::id()),
+        )
+        .map_err(|e| io_error("一時フォルダーの作成", &parent, e))?;
+        Ok(Self(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// 取り込み元として検証する。manifest.txt がなければ実データとして扱う。
@@ -149,6 +332,7 @@ fn inspect(path: &Path, allow_missing_manifest: bool) -> Result<BackupInfo, Back
     let favorite_data = element(&path.join(FAVORITE_DIR));
     let memo_vault = element(&path.join(MEMO_DIR));
     let sticky_note_vault = element(&path.join(STICKY_DIR));
+    let capture = element(&path.join(CAPTURE_DIR));
 
     // Config は中身のあるフォルダーを「一式」とみなす。
     if !has_setting_yaml && !(config.present && config.files > 0) {
@@ -167,6 +351,7 @@ fn inspect(path: &Path, allow_missing_manifest: bool) -> Result<BackupInfo, Back
         favorite_data,
         memo_vault,
         sticky_note_vault,
+        capture,
     })
 }
 
@@ -243,12 +428,15 @@ fn stage_and_apply(
     let mut favorite_files = 0;
     let mut memo_files = 0;
     let mut sticky_files = 0;
+    let mut capture_files = 0;
     for name in PART_DIRS {
         let part = match name {
             CONFIG_DIR => &info.config,
             FAVORITE_DIR => &info.favorite_data,
             MEMO_DIR => &info.memo_vault,
-            _ => &info.sticky_note_vault,
+            STICKY_DIR => &info.sticky_note_vault,
+            CAPTURE_DIR => &info.capture,
+            _ => unreachable!(),
         };
         if !part.present {
             continue;
@@ -259,7 +447,9 @@ fn stage_and_apply(
             CONFIG_DIR => config_files = copied,
             FAVORITE_DIR => favorite_files = copied,
             MEMO_DIR => memo_files = copied,
-            _ => sticky_files = copied,
+            STICKY_DIR => sticky_files = copied,
+            CAPTURE_DIR => capture_files = copied,
+            _ => unreachable!(),
         }
     }
     if info.has_setting_yaml {
@@ -284,11 +474,13 @@ fn stage_and_apply(
         favorite_files,
         memo_files,
         sticky_files,
+        capture_files,
         setting_yaml: info.has_setting_yaml,
         total_files: config_files
             + favorite_files
             + memo_files
             + sticky_files
+            + capture_files
             + usize::from(info.has_setting_yaml),
     };
     if let Err(e) = apply(data_root, &incoming, info) {
@@ -476,6 +668,7 @@ fn io_error(action: &str, path: &Path, e: io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_TEMP: AtomicU32 = AtomicU32::new(0);
@@ -519,6 +712,30 @@ mod tests {
         write(&root.join("FavoriteData/fav.json"), "{}\n");
         write(&root.join("MemoVault/memo.md"), "# memo\n");
         write(&root.join("StickyNoteVault/note.txt"), "note\n");
+        write(&root.join("Capture/Images/cap.png"), "image\n");
+        write(&root.join("Capture/Thumbnails/cap.jpg"), "thumbnail\n");
+    }
+
+    fn live_fixture(root: &Path) {
+        write(&root.join("Config/AppSetting.yaml"), "app: 1\n");
+        write(&root.join("FavoriteData/fav.json"), "{}\n");
+        write(&root.join("Capture/Images/cap.png"), "image\n");
+    }
+
+    fn zip_fixture(path: &Path, entries: &[(&str, &str)]) {
+        let file = fs::File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, text) in entries {
+            if name.ends_with('/') {
+                zip.add_directory(*name, options).unwrap();
+            } else {
+                zip.start_file(*name, options).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+        }
+        zip.finish().unwrap();
     }
 
     #[test]
@@ -534,6 +751,7 @@ mod tests {
         assert_eq!(info.favorite_data, ElementInfo { present: true, files: 1 });
         assert_eq!(info.memo_vault, ElementInfo { present: true, files: 1 });
         assert_eq!(info.sticky_note_vault, ElementInfo { present: true, files: 1 });
+        assert_eq!(info.capture, ElementInfo { present: true, files: 2 });
     }
 
     #[test]
@@ -631,8 +849,9 @@ mod tests {
         assert_eq!(report.favorite_files, 1);
         assert_eq!(report.memo_files, 1);
         assert_eq!(report.sticky_files, 1);
+        assert_eq!(report.capture_files, 2);
         assert!(!report.setting_yaml);
-        assert_eq!(report.total_files, 5);
+        assert_eq!(report.total_files, 7);
 
         assert_eq!(fs::read_to_string(data.join("Config/app.yaml")).unwrap(), "app: 1\n");
         assert_eq!(
@@ -646,6 +865,14 @@ mod tests {
         assert_eq!(
             fs::read_to_string(data.join("StickyNoteVault/note.txt")).unwrap(),
             "note\n"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("Capture/Images/cap.png")).unwrap(),
+            "image\n"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("Capture/Thumbnails/cap.jpg")).unwrap(),
+            "thumbnail\n"
         );
         assert_eq!(
             fs::read_to_string(data.join("config.toml")).unwrap(),
@@ -748,5 +975,214 @@ mod tests {
         fs::create_dir_all(&data).unwrap();
 
         assert!(import_backup(temp.path(), &data).is_err());
+    }
+
+    #[test]
+    fn a_zip_backup_is_validated_extracted_and_imported() {
+        let temp = Temp::new("zip");
+        let archive = temp.path().join("ScrollPocketBackup.zip");
+        let data = temp.path().join("data");
+        zip_fixture(
+            &archive,
+            &[
+                ("manifest.txt", "ScrollPocket backup manifest\n"),
+                ("Config/AppSetting.yaml", "app: 1\n"),
+                ("Config/AppSetting.yaml.lastgood", "app: 0\n"),
+                ("FavoriteData/fav.json", "{}\n"),
+                ("MemoVault/memo.md", "# memo\n"),
+                ("StickyNoteVault/note.txt", "note\n"),
+                ("Capture/Images/cap.png", "image\n"),
+                ("Capture/Thumbnails/cap.jpg", "thumbnail\n"),
+            ],
+        );
+
+        let info = validate_backup_zip(&archive).unwrap();
+        assert_eq!(info.root, archive);
+        assert_eq!(info.source, SourceKind::Backup);
+        assert!(info.has_manifest);
+        assert_eq!(info.config, ElementInfo { present: true, files: 2 });
+        assert_eq!(info.favorite_data, ElementInfo { present: true, files: 1 });
+        assert_eq!(info.memo_vault, ElementInfo { present: true, files: 1 });
+        assert_eq!(info.sticky_note_vault, ElementInfo { present: true, files: 1 });
+        assert_eq!(info.capture, ElementInfo { present: true, files: 2 });
+
+        write(&data.join("Config/old.yaml"), "old: 1\n");
+        write(&data.join("config.toml"), "language = \"ja\"\n");
+        let report = import_backup_zip(&archive, &data).unwrap();
+        assert_eq!(report.source, SourceKind::Backup);
+        assert!(report.has_manifest);
+        assert_eq!(report.config_files, 2);
+        assert_eq!(report.favorite_files, 1);
+        assert_eq!(report.memo_files, 1);
+        assert_eq!(report.sticky_files, 1);
+        assert_eq!(report.capture_files, 2);
+        assert_eq!(report.total_files, 7);
+
+        assert_eq!(
+            fs::read_to_string(data.join("Config/AppSetting.yaml")).unwrap(),
+            "app: 1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("Config/AppSetting.yaml.lastgood")).unwrap(),
+            "app: 0\n"
+        );
+        assert!(!data.join("Config/old.yaml").exists());
+        assert_eq!(
+            fs::read_to_string(data.join("Capture/Images/cap.png")).unwrap(),
+            "image\n"
+        );
+        assert_eq!(
+            fs::read_to_string(data.join("Capture/Thumbnails/cap.jpg")).unwrap(),
+            "thumbnail\n"
+        );
+        assert_eq!(
+            fs::read_to_string(report.backup_dir.join("Config/old.yaml")).unwrap(),
+            "old: 1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(report.backup_dir.join("config.toml")).unwrap(),
+            "language = \"ja\"\n"
+        );
+    }
+
+    #[test]
+    fn a_zip_backup_needs_a_manifest_even_though_live_folders_do_not() {
+        let temp = Temp::new("zip-manifest");
+        let archive = temp.path().join("backup.zip");
+        let data = temp.path().join("data");
+        zip_fixture(
+            &archive,
+            &[
+                ("Config/AppSetting.yaml", "app: 1\n"),
+                ("FavoriteData/fav.json", "{}\n"),
+            ],
+        );
+
+        assert!(validate_backup_zip(&archive).unwrap_err().contains("manifest.txt"));
+        assert!(import_backup_zip(&archive, &data).unwrap_err().contains("manifest.txt"));
+        assert!(!data.join("FavoriteData").exists());
+    }
+
+    #[test]
+    fn a_zip_can_use_the_legacy_setting_yaml_instead_of_config() {
+        let temp = Temp::new("zip-setting");
+        let archive = temp.path().join("backup.zip");
+        let data = temp.path().join("data");
+        zip_fixture(
+            &archive,
+            &[
+                ("manifest.txt", "backup\n"),
+                ("ScrollPocketSetting.yaml", "setting: 1\n"),
+                ("FavoriteData/fav.json", "{}\n"),
+                ("FavoriteData/nested/keep.txt", "keep\n"),
+            ],
+        );
+
+        let info = validate_backup_zip(&archive).unwrap();
+        assert!(info.has_setting_yaml);
+        assert!(!info.config.present);
+        assert_eq!(info.favorite_data.files, 2);
+
+        let report = import_backup_zip(&archive, &data).unwrap();
+        assert!(report.setting_yaml);
+        assert_eq!(report.config_files, 0);
+        assert_eq!(report.total_files, 3);
+        assert_eq!(
+            fs::read_to_string(data.join("ScrollPocketSetting.yaml")).unwrap(),
+            "setting: 1\n"
+        );
+    }
+
+    #[test]
+    fn zip_entries_with_absolute_paths_or_parent_parts_are_refused() {
+        let temp = Temp::new("zip-traversal");
+        for (i, name) in [
+            "../escaped.txt",
+            "..\\escaped.txt",
+            "/absolute.txt",
+            "\\absolute.txt",
+            "C:\\absolute.txt",
+            "C:relative.txt",
+            "\\\\server\\share\\x.txt",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let archive = temp.path().join(format!("bad{i}.zip"));
+            let dest = temp.path().join(format!("out{i}"));
+            zip_fixture(
+                &archive,
+                &[
+                    ("manifest.txt", "backup\n"),
+                    ("Config/app.yaml", "app: 1\n"),
+                    ("FavoriteData/fav.json", "{}\n"),
+                    (name, "bad\n"),
+                ],
+            );
+
+            let error = extract_backup_zip(&archive, &dest).unwrap_err();
+            assert!(error.contains("不正"), "{name}: {error}");
+            assert!(!dest.exists(), "{name} made an extraction folder");
+            assert!(!temp.path().join("escaped.txt").exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn first_gen_auto_detection_needs_valid_live_data_and_no_import_yet() {
+        let temp = Temp::new("auto-detect");
+        let data = temp.path().join("ScrollPocket2");
+        let appdata = temp.path().join("appdata");
+        fs::create_dir_all(&appdata).unwrap();
+        let source = first_gen_source(&appdata);
+
+        assert_eq!(first_gen_import_candidate(&data, &appdata, false), None);
+
+        live_fixture(&source);
+        assert_eq!(
+            first_gen_import_candidate(&data, &appdata, false),
+            Some(source.clone())
+        );
+        assert!(should_auto_import(&data, &appdata, false));
+        assert_eq!(first_gen_import_candidate(&data, &appdata, true), None);
+
+        let bad_appdata = temp.path().join("bad-appdata");
+        write(&bad_appdata.join(FIRST_GEN_DIR).join("Config/AppSetting.yaml"), "app: 1\n");
+        assert_eq!(first_gen_import_candidate(&data, &bad_appdata, false), None);
+
+        let no_config = temp.path().join("no-config");
+        write(&no_config.join(FIRST_GEN_DIR).join("FavoriteData/fav.json"), "{}\n");
+        assert_eq!(first_gen_import_candidate(&data, &no_config, false), None);
+
+        import_backup(&source, &data).unwrap();
+        assert!(has_imported_first_gen_data(&data));
+        assert_eq!(first_gen_import_candidate(&data, &appdata, false), None);
+    }
+
+    #[test]
+    fn imported_elements_or_a_before_import_backup_stop_the_first_gen_prompt() {
+        let temp = Temp::new("already-imported");
+        let data = temp.path().join("ScrollPocket2");
+        assert!(!has_imported_first_gen_data(&data));
+
+        for name in PART_DIRS {
+            fs::create_dir_all(data.join(name)).unwrap();
+            assert!(!has_imported_first_gen_data(&data), "only {name}");
+            fs::remove_dir_all(&data).unwrap();
+        }
+
+        write(&data.join("Config/AppSetting.yaml"), "app: 1\n");
+        assert!(!has_imported_first_gen_data(&data));
+        fs::create_dir_all(data.join(FAVORITE_DIR)).unwrap();
+        assert!(has_imported_first_gen_data(&data));
+        fs::remove_dir_all(&data).unwrap();
+
+        write(&data.join(SETTING_FILE), "setting: 1\n");
+        assert!(!has_imported_first_gen_data(&data));
+        fs::create_dir_all(data.join(FAVORITE_DIR)).unwrap();
+        assert!(has_imported_first_gen_data(&data));
+        fs::remove_dir_all(&data).unwrap();
+
+        fs::create_dir_all(data.join(BACKUP_DIR).join("BeforeImport_20260101_010101")).unwrap();
+        assert!(has_imported_first_gen_data(&data));
     }
 }

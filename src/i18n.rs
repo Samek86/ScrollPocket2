@@ -272,19 +272,39 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "ScrollPocket 1 백업 가져오기",
         ),
         key::DESC_IMPORT_BACKUP => (
-            "バックアップフォルダーまたは %APPDATA%\\ScrollPocket を引き継ぎます。取り込み前のデータは Backups に退避します",
-            "Imports a backup folder or %APPDATA%\\ScrollPocket. Current data is saved under Backups first",
-            "백업 폴더 또는 %APPDATA%\\ScrollPocket을 가져옵니다. 가져오기 전에 현재 데이터를 Backups에 보관합니다",
+            "バックアップの zip・フォルダー、または %APPDATA%\\ScrollPocket を引き継ぎます。取り込み前のデータは Backups に退避します",
+            "Imports a backup .zip, a folder, or %APPDATA%\\ScrollPocket. Current data is saved under Backups first",
+            "백업 zip, 폴더 또는 %APPDATA%\\ScrollPocket을 가져옵니다. 가져오기 전에 현재 데이터를 Backups에 보관합니다",
         ),
         key::IMPORT_BACKUP_BUTTON => (
             "フォルダーを選んで取り込む",
             "Choose a folder…",
             "폴더를 선택해 가져오기",
         ),
+        key::IMPORT_BACKUP_ZIP_BUTTON => (
+            "zip を選んで取り込む",
+            "Choose a .zip…",
+            "zip 파일을 선택해 가져오기",
+        ),
+        key::IMPORT_BACKUP_RUNNING => (
+            "バックアップを取り込んでいます…",
+            "Importing the backup…",
+            "백업을 가져오는 중…",
+        ),
         key::IMPORT_BACKUP_HINT => (
-            "manifest.txt がないフォルダーは初代の実データとして扱います",
-            "A folder without manifest.txt is treated as ScrollPocket 1's live data",
-            "manifest.txt가 없는 폴더는 초대 ScrollPocket의 실제 데이터로 취급합니다",
+            "zip は manifest.txt が必要です。フォルダーは manifest.txt がなくても初代の実データとして扱います",
+            "A .zip needs manifest.txt; a folder without it is treated as ScrollPocket 1's live data",
+            "zip에는 manifest.txt가 필요합니다. 폴더에 없으면 초대 ScrollPocket의 실제 데이터로 취급합니다",
+        ),
+        key::FIRST_GEN_IMPORT_TITLE => (
+            "初代 ScrollPocket のデータが見つかりました",
+            "ScrollPocket 1 data found",
+            "ScrollPocket 1 데이터를 찾았습니다",
+        ),
+        key::FIRST_GEN_IMPORT_MESSAGE => (
+            "%APPDATA%\\ScrollPocket に初代 ScrollPocket のデータがあります。\nScrollPocket2 に取り込みますか？\n\n取り込むと、現在のデータは Backups に退避されます。",
+            "ScrollPocket 1 data was found in %APPDATA%\\ScrollPocket.\nImport it into ScrollPocket2?\n\nYour current data is saved under Backups first.",
+            "%APPDATA%\\ScrollPocket에서 ScrollPocket 1 데이터를 찾았습니다.\nScrollPocket2로 가져올까요?\n\n가져오기 전에 현재 데이터를 Backups에 보관합니다.",
         ),
 
         key::UP => ("上へ", "Up", "위로"),
@@ -415,7 +435,11 @@ pub mod key {
     pub const IMPORT_BACKUP: &str = "settings.import_backup";
     pub const DESC_IMPORT_BACKUP: &str = "settings.import_backup.desc";
     pub const IMPORT_BACKUP_BUTTON: &str = "settings.import_backup.button";
+    pub const IMPORT_BACKUP_ZIP_BUTTON: &str = "settings.import_backup.zip_button";
+    pub const IMPORT_BACKUP_RUNNING: &str = "settings.import_backup.running";
     pub const IMPORT_BACKUP_HINT: &str = "settings.import_backup.hint";
+    pub const FIRST_GEN_IMPORT_TITLE: &str = "first_gen_import.title";
+    pub const FIRST_GEN_IMPORT_MESSAGE: &str = "first_gen_import.message";
 
     pub const UP: &str = "settings.up";
     pub const DOWN: &str = "settings.down";
@@ -452,5 +476,23 @@ mod tests {
         assert_eq!(text_in(Language::En, key::TRAY_SETTINGS), "Settings");
         assert_eq!(text_in(Language::Ko, key::TRAY_SETTINGS), "설정");
         assert_eq!(text_in(Language::En, "missing.key"), "missing.key");
+    }
+
+    #[test]
+    fn the_first_gen_prompt_and_zip_button_are_translated() {
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::IMPORT_BACKUP_ZIP_BUTTON,
+                key::FIRST_GEN_IMPORT_TITLE,
+                key::FIRST_GEN_IMPORT_MESSAGE,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+            for key in [key::FIRST_GEN_IMPORT_TITLE, key::FIRST_GEN_IMPORT_MESSAGE] {
+                assert!(text_in(language, key).contains("ScrollPocket"), "{language:?} {key}");
+            }
+        }
     }
 }

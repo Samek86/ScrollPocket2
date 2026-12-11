@@ -378,6 +378,8 @@ pub struct Config {
     pub island: IslandCfg,
     /// UI の表示言語。未知の値は日本語として読む。
     pub language: Language,
+    /// 初代 ScrollPocket の自動取り込み確認を断った。
+    pub first_gen_import_declined: bool,
     pub theme: String,
     pub themes: BTreeMap<String, Theme>,
     pub panels: Vec<String>,
@@ -402,6 +404,7 @@ impl Default for Config {
             general: General::default(),
             island: IslandCfg::default(),
             language: Language::Ja,
+            first_gen_import_declined: false,
             theme: "glass".into(),
             themes: BTreeMap::new(),
             panels: PANELS.map(String::from).to_vec(),
@@ -619,5 +622,11 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
             let text = format!("language = \"{code}\"");
             assert_eq!(parse(&text).unwrap().language, Language::Ja, "{code}");
         }
+    }
+
+    #[test]
+    fn a_declined_first_gen_import_is_remembered() {
+        assert!(!parse("").unwrap().first_gen_import_declined);
+        assert!(parse("first_gen_import_declined = true").unwrap().first_gen_import_declined);
     }
 }
