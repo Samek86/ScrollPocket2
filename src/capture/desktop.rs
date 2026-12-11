@@ -1061,7 +1061,7 @@ mod tests {
     #[test]
     fn buttons_stay_inside_the_bar_from_the_right() {
         let buttons = buttons(400.0);
-        assert_eq!(buttons.len(), 5);
+        assert_eq!(buttons.len(), 6);
         assert!(buttons.iter().all(|(_, r)| r.x >= 0.0 && r.x + r.w <= 400.0));
         assert!(buttons.windows(2).all(|pair| pair[0].1.x > pair[1].1.x));
     }
