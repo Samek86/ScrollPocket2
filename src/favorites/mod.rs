@@ -340,6 +340,14 @@ impl Folder {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TabOrigin {
+    Personal,
+    /// A team tab. `shared` is the file-server copy when this is a local
+    /// cache; writing keeps both, as the first generation did.
+    Team { root: PathBuf, shared: Option<PathBuf> },
+}
+
 #[derive(Clone, Debug)]
 pub struct Tab {
     pub id: String,
@@ -351,6 +359,8 @@ pub struct Tab {
     pub password: String,
     /// Where this tab was read from, if it came from disk.
     pub source: Option<PathBuf>,
+    /// Personal data, or a team tab and its shared copy.
+    pub origin: TabOrigin,
     /// The whole YAML map, for fields this version does not know.
     pub raw: Option<serde_yaml::Mapping>,
     /// Folder IDs and item keys seen in the file, so deleting one does not
@@ -370,9 +380,20 @@ impl Tab {
             items: Vec::new(),
             password: String::new(),
             source: None,
+            origin: TabOrigin::Personal,
             raw: None,
             known_folders: HashSet::new(),
             known_items: HashSet::new(),
+        }
+    }
+    pub fn is_team(&self) -> bool {
+        matches!(self.origin, TabOrigin::Team { .. })
+    }
+
+    pub fn team_root(&self) -> Option<&Path> {
+        match &self.origin {
+            TabOrigin::Team { root, .. } if !root.as_os_str().is_empty() => Some(root),
+            _ => None,
         }
     }
 
@@ -556,13 +577,20 @@ impl Tab {
         }
     }
 
-    /// Writes this tab if it came from a file (or has been given one).
+    /// Writes this tab if it came from a file (or has been given one). A
+    /// local team cache is written first, then its file-server copy.
     pub fn save(&mut self) -> io::Result<Option<PathBuf>> {
         let path = self.source.clone().unwrap_or_else(|| {
             crate::config::data_dir().join("FavoriteData").join(&self.file_name)
         });
         self.source = Some(path.clone());
-        save_tab_to(&path, self)
+        let backup = save_tab_to(&path, self)?;
+        if let TabOrigin::Team { shared: Some(shared), .. } = &self.origin {
+            if *shared != path {
+                save_tab_to(shared, self)?;
+            }
+        }
+        Ok(backup)
     }
 }
 
@@ -693,21 +721,105 @@ pub fn load_tabs_from(dir: &Path) -> Vec<Tab> {
         )
     });
 
+    files
+        .into_iter()
+        .filter_map(|path| read_tab_file(&path))
+        .collect()
+}
+fn read_tab_file(path: &Path) -> Option<Tab> {
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match fs::read_to_string(path) {
+        Ok(text) => match parse_tab(&text, &file_name) {
+            Ok(mut tab) => {
+                tab.source = Some(path.to_path_buf());
+                Some(tab)
+            }
+            Err(e) => {
+                log::debug(&format!("favourites: cannot read {file_name}: {e}"));
+                None
+            }
+        },
+        Err(e) => {
+            log::debug(&format!("favourites: cannot read {file_name}: {e}"));
+            None
+        }
+    }
+}
+
+/// Personal tabs, plus team tabs only while team mode is on.
+pub fn load_tabs_for(cfg: &crate::config::Config) -> Vec<Tab> {
+    let mut tabs = load_tabs();
+    if !cfg.team.enabled {
+        return tabs;
+    }
+    let data_root = crate::config::data_dir();
+    let root = crate::team::active_root(&cfg.team);
+    tabs.extend(load_team_tabs_from(root.as_deref(), &data_root));
+    tabs
+}
+
+/// Team tabs from the old local `team_*.yaml` caches and, when a root is
+/// configured, the shared `Packs/Favorite/FavoriteData` folder. A local
+/// cache wins over its shared copy, so an offline edit is not overwritten by
+/// an older server file.
+pub fn load_team_tabs_from(root: Option<&Path>, data_root: &Path) -> Vec<Tab> {
     let mut tabs = Vec::new();
-    for path in files {
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        match fs::read_to_string(&path) {
-            Ok(text) => match parse_tab(&text, &file_name) {
-                Ok(mut tab) => {
-                    tab.source = Some(path.clone());
-                    tabs.push(tab);
-                }
-                Err(e) => log::debug(&format!("favourites: cannot read {file_name}: {e}")),
-            },
-            Err(e) => log::debug(&format!("favourites: cannot read {file_name}: {e}")),
+    let mut local_keys = HashSet::new();
+    let mut local = crate::team::discover_local_favorite_caches(data_root);
+    let root_team_id = root.and_then(crate::team::team_id);
+    let order = load_order(&crate::team::local_favorite_cache_dir(data_root));
+    local.sort_by_key(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        let rank = order
+            .iter()
+            .position(|item| item.to_lowercase() == name)
+            .unwrap_or(order.len());
+        (rank, name)
+    });
+    for path in local {
+        if !crate::team::local_cache_belongs_to_team_id(root_team_id.as_deref(), &path) {
+            continue;
+        }
+        let shared = root.and_then(|root| crate::team::shared_path_for_local_cache(root, &path));
+        if let Some(key) = local_cache_tab_key(&path) {
+            local_keys.insert(key);
+        }
+        if let Some(mut tab) = read_tab_file(&path) {
+            tab.origin = TabOrigin::Team {
+                root: root.map(Path::to_path_buf).unwrap_or_default(),
+                shared,
+            };
+            tabs.push(tab);
+        }
+    }
+    let Some(root) = root else {
+        return tabs;
+    };
+    for path in crate::team::discover_favorite_files(root) {
+        let key = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        if local_keys.contains(&key) {
+            continue;
+        }
+        if let Some(mut tab) = read_tab_file(&path) {
+            tab.origin = TabOrigin::Team {
+                root: root.to_path_buf(),
+                shared: Some(path.clone()),
+            };
+            tabs.push(tab);
         }
     }
     tabs
+}
+
+fn local_cache_tab_key(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    let rest = stem.strip_prefix(crate::team::TEAM_FILE_PREFIX)?;
+    let (_, tab) = rest.split_once('_')?;
+    Some(tab.to_lowercase())
 }
 
 /// `%APPDATA%\ScrollPocket2\FavoriteData` (or the portable `data` folder).
@@ -1115,6 +1227,7 @@ impl RawTab {
             items: Vec::new(),
             password: self.password.unwrap_or_default(),
             source: None,
+            origin: TabOrigin::Personal,
             raw,
             known_folders: HashSet::new(),
             known_items: HashSet::new(),
@@ -1451,6 +1564,25 @@ pub fn save_order_to(dir: &Path, tabs: &[Tab]) -> io::Result<()> {
 
 pub fn create_tab_in(dir: &Path, name: &str) -> io::Result<Tab> {
     let mut tab = Tab::new(name);
+    let path = dir.join(&tab.file_name);
+    tab.source = Some(path.clone());
+    save_tab_to(&path, &tab)?;
+    Ok(tab)
+}
+
+/// A new shared team tab. `dir` is where its YAML lives, `root` the team
+/// folder for the UI, and `shared` the copy to keep in step when `dir` is a
+/// local cache.
+pub fn create_team_tab_in(
+    dir: &Path,
+    root: &Path,
+    shared_dir: Option<PathBuf>,
+    name: &str,
+) -> io::Result<Tab> {
+    let mut tab = Tab::new(name);
+    tab.file_name = format!("{}{}.yaml", crate::team::TEAM_FILE_PREFIX, tab.id);
+    let shared = shared_dir.map(|dir| dir.join(&tab.file_name));
+    tab.origin = TabOrigin::Team { root: root.to_path_buf(), shared };
     let path = dir.join(&tab.file_name);
     tab.source = Some(path.clone());
     save_tab_to(&path, &tab)?;
@@ -1890,5 +2022,42 @@ UnknownTail: keep-tail
         let again = parse_tab(&yaml, &tab.file_name).unwrap();
         let names: Vec<&str> = again.roots[0].items.iter().map(|&i| again.items[i].name.as_str()).collect();
         assert_eq!(names, ["Site", "Projects"]);
+    }
+    #[test]
+    fn team_files_are_loaded_and_written_back_like_other_tabs() {
+        let root = std::env::temp_dir().join(format!("scrollpocket2-team-favourites-{}", std::process::id()));
+        let data = root.join("data");
+        let _ = fs::remove_dir_all(&root);
+        let shared_dir = crate::team::favorite_dir(&root);
+        fs::create_dir_all(&shared_dir).unwrap();
+        fs::create_dir_all(crate::team::local_favorite_cache_dir(&data)).unwrap();
+
+        // A normal shared team_*.yaml file.
+        let shared_team = shared_dir.join("team_sales.yaml");
+        fs::write(&shared_team, SYNTHETIC).unwrap();
+        let mut tabs = load_team_tabs_from(Some(&root), &data);
+        let tab = tabs.iter_mut().find(|tab| tab.source.as_ref() == Some(&shared_team)).unwrap();
+        assert!(tab.is_team());
+        assert_eq!(tab.team_root(), Some(root.as_path()));
+        tab.name = "Team changed".into();
+        tab.save().unwrap();
+        let text = fs::read_to_string(&shared_team).unwrap();
+        assert!(text.contains("Team changed"));
+
+        // The first generation's local cache wins and syncs to its GUID file.
+        let guid = "0123456789abcdef0123456789abcdef";
+        let local = crate::team::local_favorite_cache_dir(&data)
+            .join(format!("team_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_{guid}.yaml"));
+        let shared = shared_dir.join(format!("{guid}.yaml"));
+        fs::write(&local, SYNTHETIC).unwrap();
+        fs::write(&shared, SYNTHETIC).unwrap();
+        let mut tabs = load_team_tabs_from(Some(&root), &data);
+        let tab = tabs.iter_mut().find(|tab| tab.source.as_ref() == Some(&local)).unwrap();
+        assert!(matches!(tab.origin, TabOrigin::Team { shared: Some(_), .. }));
+        tab.name = "Synced".into();
+        tab.save().unwrap();
+        assert!(fs::read_to_string(&local).unwrap().contains("Synced"));
+        assert!(fs::read_to_string(&shared).unwrap().contains("Synced"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

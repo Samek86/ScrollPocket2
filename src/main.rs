@@ -29,6 +29,7 @@ mod presence;
 mod preview;
 mod render;
 mod taskmgr;
+mod team;
 mod timer;
 mod todo;
 mod tools;

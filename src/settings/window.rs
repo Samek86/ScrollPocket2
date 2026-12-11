@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR,
     LoadCursorW, LoadIconW, LoadImageW, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
     SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_ACTIVATE, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
@@ -49,6 +49,8 @@ use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
+use crate::team::{self, Connection};
+use crate::ui::field::Field;
 
 const CLASS: PCWSTR = w!("ScrollPocket2Settings");
 const START_W: f32 = 940.0;
@@ -85,6 +87,9 @@ enum Hit {
     OpenConfig,
     ImportBackup(ImportPick),
     Cal(CalHit),
+    TeamRootFocus,
+    TeamRootBrowse,
+    TeamRootApply,
 }
 
 /// 取り込み元の選び方。
@@ -99,6 +104,8 @@ const TIMER_CHECK: usize = 1;
 const CHECK_MS: u32 = 250;
 /// 取り込みスレッドが終わった合図（この設定ウィンドウ宛て）。
 const WM_IMPORT_DONE: u32 = WM_APP + 20;
+/// The team folder check finished (the path may be on a file server).
+const WM_TEAM_STATUS: u32 = WM_APP + 21;
 
 struct Win {
     hwnd: HWND,
@@ -121,6 +128,14 @@ struct Win {
     import_rx: Receiver<ImportOutcome>,
     import_running: bool,
     import_status: Option<String>,
+    /// Root path being typed; committed with Apply or Enter.
+    team_root: Field,
+    team_status: Connection,
+    team_checking: bool,
+    team_status_key: Option<(bool, String)>,
+    team_generation: u64,
+    team_tx: Sender<(u64, Connection)>,
+    team_rx: Receiver<(u64, Connection)>,
     scale: f32,
     size: (f32, f32),
 }
@@ -276,7 +291,8 @@ impl Win {
         let surface = dev.create_surface(1.0, 1.0)?;
         let cfg = read_config();
         let (import_tx, import_rx) = channel();
-        Ok(Win {
+        let (team_tx, team_rx) = channel();
+        let mut win = Win {
             hwnd,
             dev,
             _target: target,
@@ -294,9 +310,19 @@ impl Win {
             import_rx,
             import_running: false,
             import_status: None,
+            team_root: Field::default().with_max(512),
+            team_status: Connection::Disabled,
+            team_checking: false,
+            team_status_key: None,
+            team_generation: 0,
+            team_tx,
+            team_rx,
             scale,
             size: (0.0, 0.0),
-        })
+        };
+        win.team_root.text = win.cfg.team.root_path.clone();
+        win.refresh_team_status(true);
+        Ok(win)
     }
 
     fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
@@ -314,8 +340,24 @@ impl Win {
                 // Pick up edits made in the file or the island meanwhile.
                 self.cfg = read_config();
                 self.pages = pages_for(&self.cfg);
+                if !self.team_root.active() {
+                    self.team_root.text = self.cfg.team.root_path.clone();
+                }
+                self.refresh_team_status(false);
                 self.redraw();
                 return None;
+            }
+            WM_CHAR if self.team_root.active() => {
+                match char::from_u32(wparam.0 as u32) {
+                    Some('\r') => self.apply_team_root(),
+                    Some('\u{1b}') => {
+                        self.team_root.text = self.cfg.team.root_path.clone();
+                        self.team_root.release();
+                    }
+                    Some(c) => self.team_root.type_char(c),
+                    None => {}
+                }
+                self.redraw();
             }
             WM_LBUTTONDOWN => self.on_down(self.dip(lparam)),
             WM_MOUSEMOVE if self.drag.is_some() => self.on_drag(self.dip(lparam).0),
@@ -334,6 +376,15 @@ impl Win {
                 self.redraw();
             }
             WM_IMPORT_DONE => self.finish_import(),
+            WM_TEAM_STATUS => {
+                while let Ok((generation, status)) = self.team_rx.try_recv() {
+                    if generation == self.team_generation {
+                        self.team_status = status;
+                        self.team_checking = false;
+                    }
+                }
+                self.redraw();
+            }
             WM_CLOSE => unsafe {
                 let _ = DestroyWindow(self.hwnd);
             },
@@ -562,6 +613,48 @@ impl Win {
                 calendars::draw(p, r, self.provider, &mut cal, &mut button);
                 hits.extend(cal.into_iter().map(|(r, h)| (r, Hit::Cal(h))));
             }
+            Control::TeamRoot => {
+                let x = r.x + r.w * 0.56;
+                let field = RectF { x, y: r.y + 25.0, w: right - x, h: 30.0 };
+                p.round_rect(field, 8.0, faint(0x18));
+                self.team_root.draw(
+                    p,
+                    RectF { x: field.x + 8.0, w: field.w - 16.0, ..field },
+                    i18n::text_in(self.cfg.language, key::TEAM_ROOT_HINT),
+                    12.0,
+                );
+                hits.push((field, Hit::TeamRootFocus));
+                let browse_label = i18n::text_in(self.cfg.language, key::TEAM_BROWSE);
+                let apply_label = i18n::text_in(self.cfg.language, key::TEAM_APPLY);
+                let browse = button(p, x, r.y + 64.0, browse_label);
+                let apply = button(p, browse.x + browse.w + 8.0, r.y + 64.0, apply_label);
+                hits.push((browse, Hit::TeamRootBrowse));
+                hits.push((apply, Hit::TeamRootApply));
+            }
+            Control::TeamStatus => {
+                let language = self.cfg.language;
+                let (text, color) = if self.team_checking {
+                    (i18n::text_in(language, key::TEAM_STATUS_CHECKING), faint(0xC8))
+                } else {
+                    match self.team_status {
+                        Connection::Disabled => (i18n::text_in(language, key::TEAM_STATUS_DISABLED), faint(0x96)),
+                        Connection::NotSet => (i18n::text_in(language, key::TEAM_STATUS_NOT_SET), faint(0xC8)),
+                        Connection::Reachable => (
+                            i18n::text_in(language, key::TEAM_STATUS_REACHABLE),
+                            Rgba(0x7C, 0xE3, 0x9A, 0xFF),
+                        ),
+                        Connection::Unreachable => (
+                            i18n::text_in(language, key::TEAM_STATUS_UNREACHABLE),
+                            Rgba(0xFF, 0x8A, 0x80, 0xFF),
+                        ),
+                    }
+                };
+                p.text(
+                    text,
+                    RectF { x: r.x + r.w * 0.56, w: r.w * 0.44 - 18.0, ..r },
+                    &TextStyle { size: 12.0, color, align: Align::Right, ..TextStyle::default() },
+                );
+            }
         }
     }
 
@@ -684,6 +777,9 @@ impl Win {
         let Some((_, hit)) = self.hits.iter().rev().find(|(r, _)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h).cloned() else {
             return;
         };
+        if !matches!(hit, Hit::TeamRootFocus) {
+            self.team_root.release();
+        }
         match hit {
             Hit::Nav(i) => {
                 self.page = i;
@@ -718,6 +814,16 @@ impl Win {
                 return;
             }
             Hit::Cal(h) => self.on_calendar(h),
+            Hit::TeamRootFocus => self.team_root.focus(self.hwnd),
+            Hit::TeamRootBrowse => {
+                self.team_root.release();
+                let title = i18n::text_in(self.cfg.language, key::TEAM_ROOT).to_owned();
+                if let Some(path) = pick_import_folder(&title) {
+                    self.team_root.text = path.to_string_lossy().into_owned();
+                    self.apply_team_root();
+                }
+            }
+            Hit::TeamRootApply => self.apply_team_root(),
         }
         self.redraw();
     }
@@ -763,7 +869,54 @@ impl Win {
         }
         self.redraw();
     }
+    fn apply_team_root(&mut self) {
+        let path = self.team_root.text.trim().to_string();
+        self.team_root.release();
+        self.write("team", "root_path", &toml_string(&path));
+        self.team_root.text = self.cfg.team.root_path.clone();
+    }
 
+    /// Checks the configured root off the UI thread. A disabled team is never
+    /// looked at, and only a change of the switch or path starts a check.
+    fn refresh_team_status(&mut self, force: bool) {
+        let key = (self.cfg.team.enabled, self.cfg.team.root_path.clone());
+        if !force && self.team_status_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.team_status_key = Some(key);
+        self.team_generation = self.team_generation.wrapping_add(1);
+        let generation = self.team_generation;
+        if !self.cfg.team.enabled {
+            self.team_status = Connection::Disabled;
+            self.team_checking = false;
+            return;
+        }
+        self.team_checking = true;
+        self.team_status = Connection::NotSet;
+        let cfg = self.cfg.team.clone();
+        let tx = self.team_tx.clone();
+        let hwnd = self.hwnd.0 as isize;
+        let spawned = std::thread::Builder::new()
+            .name("team-status".into())
+            .spawn(move || {
+                let status = team::connection(&cfg);
+                if tx.send((generation, status)).is_ok() {
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(hwnd as *mut _)),
+                            WM_TEAM_STATUS,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            log::debug(&format!("team status check failed to start: {e}"));
+            self.team_checking = false;
+            self.team_status = Connection::NotSet;
+        }
+    }
     /// Sets one key in config.toml (the island reloads it by itself).
     fn write(&mut self, table: &str, key: &str, value: &str) {
         self.write_all(table, &[(key, value)]);
@@ -775,6 +928,10 @@ impl Win {
                 self.cfg = c;
                 i18n::set_language(self.cfg.language);
                 self.pages = pages_for(&self.cfg);
+                if table == "team" {
+                    self.team_root.text = self.cfg.team.root_path.clone();
+                    self.refresh_team_status(true);
+                }
             }
             Err(e) => log::debug(&format!("settings: {e}")),
         }
@@ -802,6 +959,7 @@ fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
         Control::Themes => 62.0 + themes.div_ceil(themes_in_row(w)) as f32 * CARD_STEP,
         Control::DataFolder => 150.0,
         Control::ImportBackup => 180.0,
+        Control::TeamRoot => 100.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
         _ if r.desc.is_empty() => TOP_ROW_H,
         _ => 64.0,

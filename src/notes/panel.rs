@@ -29,6 +29,7 @@ const ROW_GAP: f32 = 2.0;
 const PAD: f32 = 12.0;
 const FOOT_H: f32 = 22.0;
 const WHEEL_STEP: f32 = 54.0;
+const SCOPE_H: f32 = 26.0;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
 const MIN_TREE_W: f32 = 132.0;
 
@@ -65,6 +66,8 @@ pub enum NoteAction {
     FontSmaller,
     FontLarger,
     SaveNow,
+    /// Choose the personal vault or the team's shared Work folder.
+    SetTeamScope(bool),
     /// A modal prompt is open; clicks outside its controls stop here.
     Block,
 }
@@ -125,6 +128,10 @@ impl Row {
 pub struct NotesPanel {
     settings: MemoSettings,
     vault_root: PathBuf,
+    team_enabled: bool,
+    team_vault_root: Option<PathBuf>,
+    team_scope: bool,
+    open: bool,
     nodes: Vec<MemoNode>,
     expanded: HashSet<String>,
     expanded_started: bool,
@@ -168,6 +175,10 @@ impl Default for NotesPanel {
         NotesPanel {
             settings: MemoSettings::default(),
             vault_root: PathBuf::new(),
+            team_enabled: false,
+            team_vault_root: None,
+            team_scope: false,
+            open: false,
             nodes: Vec::new(),
             expanded: HashSet::new(),
             expanded_started: false,
@@ -240,6 +251,58 @@ impl NotesPanel {
         self.loaded = true;
     }
 
+    /// Resolves the team work folder only while team mode is enabled.
+    fn configure_team(&mut self, cfg: &crate::config::Config) -> bool {
+        let enabled = cfg.team.enabled;
+        let root = if enabled {
+            crate::team::active_root(&cfg.team).map(|root| crate::team::memo_vault(&root))
+        } else {
+            None
+        };
+        let changed = self.team_enabled != enabled || self.team_vault_root != root;
+        self.team_enabled = enabled;
+        self.team_vault_root = root;
+        if !self.team_enabled || self.team_vault_root.is_none() {
+            self.team_scope = false;
+        }
+        if self.loaded && self.open {
+            self.use_scope_root();
+        }
+        changed
+    }
+
+    fn use_scope_root(&mut self) {
+        let personal = self.settings.vault_path();
+        let wanted = if self.team_scope {
+            self.team_vault_root.clone().unwrap_or_else(|| personal.clone())
+        } else {
+            personal
+        };
+        if self.vault_root == wanted {
+            return;
+        }
+        self.flush_save();
+        self.vault_root = wanted;
+        self.expanded.clear();
+        self.expanded_started = false;
+        self.selected = None;
+        self.current_group = None;
+        self.text.set("");
+        self.saved_text.clear();
+        self.dirty = false;
+        self.save_failed = false;
+        self.search.text.clear();
+        self.search_hits.clear();
+        self.searching = false;
+        self.search_dirty = false;
+        self.search_due = None;
+        self.reload_tree();
+        if let Some(first) = self.first_memo() {
+            self.load_selected(first);
+        }
+        self.preview_dirty = true;
+    }
+
     fn reload_tree(&mut self) {
         match vault::scan_vault(&self.vault_root) {
             Ok(nodes) => self.nodes = nodes,
@@ -268,7 +331,9 @@ impl NotesPanel {
                 self.text.set("");
                 self.saved_text.clear();
                 self.dirty = false;
-                self.settings.set_selected_memo_relative_path("");
+                if !self.team_scope {
+                    self.settings.set_selected_memo_relative_path("");
+                }
             }
         }
         if !self.search.text.trim().is_empty() {
@@ -297,8 +362,10 @@ impl NotesPanel {
     fn open_memo(&mut self, path: String, focus: bool, ctx: &mut Ctx) {
         self.flush_save();
         self.load_selected(path.clone());
-        self.settings.set_selected_memo_relative_path(&path);
-        self.save_settings();
+        if !self.team_scope {
+            self.settings.set_selected_memo_relative_path(&path);
+            self.save_settings();
+        }
         if focus {
             self.focus_editor(ctx.hwnd);
         }
@@ -538,10 +605,14 @@ impl NotesPanel {
                     self.current_group = Some(new_path);
                 } else {
                     self.load_selected(new_path.clone());
-                    self.settings.set_selected_memo_relative_path(&new_path);
+                    if !self.team_scope {
+                        self.settings.set_selected_memo_relative_path(&new_path);
+                    }
                     self.focus_editor(hwnd);
                 }
-                self.save_settings();
+                if !self.team_scope {
+                    self.save_settings();
+                }
             }
             Err(e) => {
                 log::debug(&format!("memo name change failed: {e}"));
@@ -560,7 +631,9 @@ impl NotesPanel {
             let moved = replace_prefix(&selected, old, new);
             if moved != selected {
                 self.selected = Some(moved.clone());
-                self.settings.set_selected_memo_relative_path(&moved);
+                if !self.team_scope {
+                    self.settings.set_selected_memo_relative_path(&moved);
+                }
             }
         }
         if let Some(group) = self.current_group.clone() {
@@ -589,10 +662,14 @@ impl NotesPanel {
             self.text.set("");
             self.saved_text.clear();
             self.dirty = false;
-            self.settings.set_selected_memo_relative_path("");
+            if !self.team_scope {
+                self.settings.set_selected_memo_relative_path("");
+            }
         }
         self.reload_tree();
-        self.save_settings();
+        if !self.team_scope {
+            self.save_settings();
+        }
     }
 
     fn duplicate(&mut self, path: &str) {
@@ -603,8 +680,10 @@ impl NotesPanel {
             Ok(new_path) => {
                 self.reload_tree();
                 self.load_selected(new_path.clone());
-                self.settings.set_selected_memo_relative_path(&new_path);
-                self.save_settings();
+                if !self.team_scope {
+                    self.settings.set_selected_memo_relative_path(&new_path);
+                    self.save_settings();
+                }
             }
             Err(e) => {
                 log::debug(&format!("duplicating memo failed: {e}"));
@@ -621,11 +700,15 @@ impl NotesPanel {
             Ok(new_path) => {
                 if self.selected.as_deref() == Some(path) {
                     self.load_selected(new_path.clone());
-                    self.settings.set_selected_memo_relative_path(&new_path);
+                    if !self.team_scope {
+                        self.settings.set_selected_memo_relative_path(&new_path);
+                    }
                 }
                 self.expand_ancestors(&new_path);
                 self.reload_tree();
-                self.save_settings();
+                if !self.team_scope {
+                    self.save_settings();
+                }
             }
             Err(e) => {
                 log::debug(&format!("moving memo failed: {e}"));
@@ -773,6 +856,64 @@ impl NotesPanel {
             out.push(Row::Message(i18n::text(key::MEMO_EMPTY).to_string()));
         }
         out
+    }
+
+    fn draw_scope(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let mut x = r.x;
+        for (team, label) in [
+            (false, i18n::text(key::PERSONAL)),
+            (true, i18n::text(key::TEAM_WORK_FOLDER)),
+        ] {
+            let enabled = !team || self.team_vault_root.is_some();
+            let on = self.team_scope == team;
+            let style = TextStyle {
+                size: 11.0,
+                weight: if on { 600 } else { 400 },
+                color: if !enabled {
+                    faint(theme.subtext, 0x66)
+                } else if on {
+                    theme.text
+                } else {
+                    theme.subtext
+                },
+                ..TextStyle::default()
+            };
+            let w = p.text_width(label, &style) + 20.0;
+            let chip = RectF { x, y: r.y, w, h: r.h };
+            p.round_rect(
+                chip,
+                chip.h / 2.0,
+                faint(theme.text, if on { 0x28 } else { 0x10 }),
+            );
+            p.text(label, chip, &TextStyle { align: Align::Center, ..style });
+            if enabled {
+                hits.push(HitRegion {
+                    rect: chip,
+                    action: Action::Note(NoteAction::SetTeamScope(team)),
+                    drag: false,
+                });
+            }
+            x += w + 6.0;
+        }
+        if self.team_scope {
+            if let Some(root) = &self.team_vault_root {
+                p.text(
+                    &root.to_string_lossy(),
+                    RectF {
+                        x: x + 4.0,
+                        w: (r.x + r.w - x - 4.0).max(0.0),
+                        ..r
+                    },
+                    &TextStyle {
+                        size: 10.0,
+                        color: theme.subtext,
+                        ellipsis: true,
+                        ..TextStyle::default()
+                    },
+                );
+            }
+        }
     }
 
     fn draw_tree(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -1421,8 +1562,10 @@ impl Panel for NotesPanel {
         PanelId::Notes
     }
 
-    fn on_open(&mut self, _ctx: &mut Ctx) {
+    fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
         self.ensure_loaded();
+        self.configure_team(ctx.cfg);
         self.reload_tree();
         if !self.dirty {
             let current = self.selected.clone().unwrap_or_default();
@@ -1436,6 +1579,7 @@ impl Panel for NotesPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
         self.flush_save();
         self.save_settings();
         self.text.keys.release();
@@ -1451,6 +1595,23 @@ impl Panel for NotesPanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.poll_search();
         self.save_if_due();
+        let area = if self.team_enabled {
+            self.draw_scope(
+                p,
+                RectF {
+                    h: SCOPE_H,
+                    ..area
+                },
+                hits,
+            );
+            RectF {
+                y: area.y + SCOPE_H + 6.0,
+                h: (area.h - SCOPE_H - 6.0).max(0.0),
+                ..area
+            }
+        } else {
+            area
+        };
         let tree_w = self
             .settings
             .tree_width
@@ -1633,14 +1794,24 @@ impl Panel for NotesPanel {
                 self.preview_dirty = true;
                 self.save_settings();
             }
+            NoteAction::SetTeamScope(team) => {
+                if *team && self.team_vault_root.is_none() {
+                    return true;
+                }
+                self.team_scope = *team;
+                self.use_scope_root();
+            }
             NoteAction::SaveNow => self.flush_save(),
             NoteAction::Block => {}
         }
         true
     }
 
-    fn on_event(&mut self, _e: &crate::events::AppEvent, _ctx: &mut Ctx) -> bool {
-        false
+    fn on_event(&mut self, event: &crate::events::AppEvent, ctx: &mut Ctx) -> bool {
+        match event {
+            crate::events::AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
+            _ => false,
+        }
     }
 
     fn tick_ms(&self) -> Option<u32> {

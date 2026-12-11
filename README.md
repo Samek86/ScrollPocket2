@@ -111,6 +111,24 @@ found. There is no sign-in, and ScrollPocket2 only reads the calendar, every hal
 hour. Ten minutes before an event, the island says so; that can be switched
 off on the same page.
 
+### Team mode
+
+Team mode is off at first, and then there is no team UI and no access to a
+team folder. In **Settings, Team**, turn it on and choose the shared folder
+that holds the team's `Team.yaml` and `Packs` folder. Its connection state is
+shown there.
+
+Then Favorites shows the team's `team_*.yaml` tabs and writes them like your
+own, Memo has a **Team work folder**, and Todo and Calendar have a Personal /
+Team switch. The shared paths are the first ScrollPocket's:
+`Packs\Memo\Vault`, `Packs\Todo\Todo.yaml`,
+`Packs\Calendar\Calendar.yaml`, `Packs\Favorite\FavoriteData`, and
+`Packs\Favorite\FavoriteSetting.yaml`. If `Config\TeamSetting.yaml` exists,
+its first joined team is used when no root is typed into Settings; the switch
+and path are kept in `config.toml`.
+
+The file server is the one you choose, not a service of the developer.
+
 ### The file shelf
 
 Hold the files over the pill until it opens, and drop them on "Keep on the
@@ -195,6 +213,7 @@ files is sent.
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted its link in Settings, Calendar | a request for that calendar, by its link |
 | Google | only when you pick "Search the web for …" | the words you typed |
+| Your team's file server | only while Team mode is on in Settings, Team | the team files in the folder you chose |
 
 As with any website, these services see your internet address. The whole
 [privacy page](PRIVACY.md) is short, too.
@@ -216,12 +235,16 @@ program: `data\` for settings and history, and `data\cache\` for work files.
 | The last things opened from Search | `search.json` |
 | Memos, in the first ScrollPocket's format | `MemoVault\` (Markdown files and folders), `Config\MemoSetting.yaml` |
 | Snippets, in the first ScrollPocket's format | `Config\SnippetSetting.yaml` |
-| Favorites, read as they are (the first ScrollPocket's files are never changed) | `FavoriteData\` |
+| Personal favorites, in the first ScrollPocket's format | `FavoriteData\` |
 | Events and the calendar's own settings, in the first ScrollPocket's format | `Config\CalendarSetting.yaml` |
 | Japanese holidays, in the first ScrollPocket's format | `Config\CalendarHolidayCache.yaml` |
 | Reminders made by earlier versions, until a week after their time | `reminders.json` |
 | Where the files on the shelf are, not the files themselves | `shelf.json` |
 | How long each app was in front and in the background, for at most 14 days | `screentime.json` |
+
+With Team mode on, the team's favorites, memos, Todo and calendar are read
+from and written to the chosen team folder, not the data folder. The switch and
+its path are the `[team]` table of `config.toml`.
 
 Copies from password managers are encrypted, so only your Windows account can
 read them. You can also leave them out in Settings.

@@ -36,6 +36,7 @@ const DAY_W: f32 = 196.0;
 const DAY_W_NARROW: f32 = 166.0;
 const GAP: f32 = 12.0;
 const HEAD_H: f32 = 28.0;
+const SCOPE_H: f32 = 26.0;
 const NAMES_H: f32 = 20.0;
 const BUTTON: f32 = 26.0;
 /// The mark on the closed island for one that was missed.
@@ -69,6 +70,8 @@ pub enum CalAction {
     Editor(EditorAction),
     /// Into a legacy reminder's delete button.
     RemoveLegacy(i64, String),
+    /// Personal calendar or the team's shared Calendar.yaml.
+    SetTeamScope(bool),
 }
 
 pub struct CalendarPanel {
@@ -76,6 +79,12 @@ pub struct CalendarPanel {
     picked: Day,
     wheel: i32,
     setting: CalendarSetting,
+    personal_setting: CalendarSetting,
+    team_setting: Option<CalendarSetting>,
+    team_scope: bool,
+    team_enabled: bool,
+    team_root: Option<std::path::PathBuf>,
+    open: bool,
     holidays: HolidayCache,
     reminders: Reminders,
     editor: Option<Editor>,
@@ -104,6 +113,12 @@ impl CalendarPanel {
             picked: today,
             wheel: 0,
             setting: CalendarSetting::default(),
+            personal_setting: CalendarSetting::default(),
+            team_setting: None,
+            team_scope: false,
+            team_enabled: false,
+            team_root: None,
+            open: false,
             holidays: HolidayCache::default(),
             reminders: Reminders::default(),
             editor: None,
@@ -125,9 +140,11 @@ impl CalendarPanel {
     pub fn new(tx: &EventSender) -> Self {
         feeds::start(tx.clone());
         let setting = CalendarSetting::load_from(CalendarSetting::file_path());
+        let personal_setting = setting.clone();
         let holidays = HolidayCache::load_from(HolidayCache::file_path());
         let mut panel = CalendarPanel {
             setting,
+            personal_setting,
             holidays,
             reminders: Reminders::load(data_dir().join("reminders.json"), Some(tx.clone())),
             ..Self::bare()
@@ -147,9 +164,103 @@ impl CalendarPanel {
         }
     }
 
+    fn sync_active_setting(&mut self) {
+        if self.team_scope {
+            if self.team_setting.is_some() {
+                self.team_setting = Some(self.setting.clone());
+            }
+        } else {
+            self.personal_setting = self.setting.clone();
+        }
+    }
+
+    fn configure_team(&mut self, cfg: &crate::config::Config) -> bool {
+        let enabled = cfg.team.enabled;
+        let root = if enabled { crate::team::active_root(&cfg.team) } else { None };
+        let changed = self.team_enabled != enabled || self.team_root != root;
+        self.team_enabled = enabled;
+        self.team_root = root.clone();
+        self.sync_active_setting();
+        self.team_setting = root.map(|root| {
+            CalendarSetting::load_from(crate::team::existing_calendar_file(&root))
+        });
+        if !self.team_enabled || self.team_setting.is_none() {
+            self.team_scope = false;
+        }
+        self.setting = if self.team_scope {
+            self.team_setting.clone().unwrap_or_default()
+        } else {
+            self.personal_setting.clone()
+        };
+        self.show_stored_month();
+        self.feed_range = None;
+        self.first = 0;
+        self.hovered = None;
+        changed
+    }
+
+    fn set_team_scope(&mut self, team: bool) {
+        if team && self.team_setting.is_none() {
+            return;
+        }
+        self.sync_active_setting();
+        self.team_scope = team;
+        self.setting = if self.team_scope {
+            self.team_setting.clone().unwrap_or_default()
+        } else {
+            self.personal_setting.clone()
+        };
+        self.show_stored_month();
+        self.feed_range = None;
+        self.first = 0;
+        self.hovered = None;
+    }
+
+    fn draw_scope(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let mut x = r.x;
+        for (team, label) in [
+            (false, i18n::text(key::PERSONAL)),
+            (true, i18n::text(key::TEAM_SCOPE)),
+        ] {
+            let enabled = !team || self.team_setting.is_some();
+            let on = self.team_scope == team;
+            let style = TextStyle {
+                size: 11.0,
+                weight: if on { 600 } else { 400 },
+                color: if !enabled {
+                    Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x66)
+                } else if on {
+                    theme.text
+                } else {
+                    theme.subtext
+                },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let w = p.text_width(label, &style) + 20.0;
+            let chip = RectF { x, y: r.y, w, h: r.h };
+            p.round_rect(
+                chip,
+                chip.h / 2.0,
+                Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x28 } else { 0x10 }),
+            );
+            p.text(label, chip, &style);
+            if enabled {
+                hits.push(HitRegion {
+                    rect: chip,
+                    action: Action::Cal(CalAction::SetTeamScope(team)),
+                    drag: false,
+                });
+            }
+            x += w + 6.0;
+        }
+    }
+
     fn save_setting(&mut self) {
-        if let Err(e) = self.setting.save() {
-            log::debug(&format!("keeping the calendar failed: {e}"));
+        match self.setting.save() {
+            Ok(()) => self.sync_active_setting(),
+            Err(e) => log::debug(&format!("keeping the calendar failed: {e}")),
         }
     }
 
@@ -1263,7 +1374,9 @@ impl Panel for CalendarPanel {
         PanelId::Calendar
     }
 
-    fn on_open(&mut self, _ctx: &mut Ctx) {
+    fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
+        self.configure_team(ctx.cfg);
         self.wheel = 0;
         self.picked = Day::today();
         self.show_stored_month();
@@ -1273,6 +1386,7 @@ impl Panel for CalendarPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
         if let Some(editor) = &mut self.editor {
             editor.release();
         }
@@ -1281,19 +1395,36 @@ impl Panel for CalendarPanel {
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let today = Day::today();
-        let day_w = if area.w >= 740.0 {
+        let content = if self.team_enabled {
+            self.draw_scope(
+                p,
+                RectF {
+                    h: SCOPE_H,
+                    ..area
+                },
+                hits,
+            );
+            RectF {
+                y: area.y + SCOPE_H + 4.0,
+                h: (area.h - SCOPE_H - 4.0).max(0.0),
+                ..area
+            }
+        } else {
+            area
+        };
+        let day_w = if content.w >= 740.0 {
             DAY_W_WIDE
-        } else if area.w >= 560.0 {
+        } else if content.w >= 560.0 {
             DAY_W
         } else {
             DAY_W_NARROW
         };
-        let left = RectF { w: day_w, ..area };
+        let left = RectF { w: day_w, ..content };
         self.draw_day(p, left, today, hits);
         let right = RectF {
-            x: area.x + day_w + GAP,
-            w: area.w - day_w - GAP,
-            ..area
+            x: content.x + day_w + GAP,
+            w: content.w - day_w - GAP,
+            ..content
         };
         self.draw_head(p, RectF { h: HEAD_H, ..right }, hits);
         self.draw_month(
@@ -1351,11 +1482,15 @@ impl Panel for CalendarPanel {
                 self.reminders.remove(*at, what);
                 true
             }
+            CalAction::SetTeamScope(team) => {
+                self.set_team_scope(*team);
+                true
+            }
             CalAction::Editor(action) => self.editor_action(action, ctx),
         }
     }
 
-    fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
+    fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
             AppEvent::TimerTick => {
                 let now = Instant::now();
@@ -1384,6 +1519,7 @@ impl Panel for CalendarPanel {
                 });
                 true
             }
+            AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
             _ => false,
         }
     }

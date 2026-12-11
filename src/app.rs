@@ -1148,12 +1148,17 @@ impl App {
         }
         self.config_text = text;
         let old_show_pill = self.cfg.current.island.show_pill;
+        let old_team = self.cfg.current.team.clone();
         if let Err(e) = self.cfg.reload(&self.config_text) {
             self.on_event(AppEvent::ConfigError(e));
             return;
         }
         let show_pill_changed = old_show_pill != self.cfg.current.island.show_pill;
+        let team_changed = old_team != self.cfg.current.team;
         self.apply_config();
+        if team_changed {
+            self.route_to_panels(&AppEvent::ConfigChanged);
+        }
         if show_pill_changed {
             // ピルの表示切替では、ライブのバーも出し入れする。
             self.update_bars();

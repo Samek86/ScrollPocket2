@@ -118,6 +118,22 @@ pub enum SortBy {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct TeamCfg {
+    /// Team UI and every access to the file-server root.
+    pub enabled: bool,
+    /// The team folder on the file server. Empty can use TeamSetting.yaml.
+    #[serde(alias = "root", alias = "path", alias = "team_root", alias = "team_root_path")]
+    pub root_path: String,
+}
+
+impl Default for TeamCfg {
+    fn default() -> Self {
+        Self { enabled: false, root_path: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct General {
     pub start_with_windows: bool,
     pub follow: FollowMode,
@@ -485,6 +501,7 @@ impl<'de> Deserialize<'de> for RemovedSection {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub general: General,
+    pub team: TeamCfg,
     pub island: IslandCfg,
     /// UI の表示言語。未知の値は日本語として読む。
     pub language: Language,
@@ -518,6 +535,7 @@ impl Default for Config {
     fn default() -> Self {
         let mut c = Self {
             general: General::default(),
+            team: TeamCfg::default(),
             island: IslandCfg::default(),
             language: Language::Ja,
             first_gen_import_declined: false,
@@ -883,5 +901,18 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     fn a_declined_first_gen_import_is_remembered() {
         assert!(!parse("").unwrap().first_gen_import_declined);
         assert!(parse("first_gen_import_declined = true").unwrap().first_gen_import_declined);
+    }
+    #[test]
+    fn team_mode_is_personal_by_default_and_keeps_the_root() {
+        let default = parse("").unwrap();
+        assert!(!default.team.enabled);
+        assert!(default.team.root_path.is_empty());
+
+        let c = parse("[team]\nenabled = true\nroot_path = \"//server/share/team\"").unwrap();
+        assert!(c.team.enabled);
+        assert_eq!(c.team.root_path, "//server/share/team");
+
+        let alias = parse("[team]\npath = \"D:/Teams/Sales\"").unwrap();
+        assert_eq!(alias.team.root_path, "D:/Teams/Sales");
     }
 }

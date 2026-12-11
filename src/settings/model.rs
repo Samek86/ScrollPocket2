@@ -26,11 +26,16 @@ pub enum Control {
     ImportBackup,
     /// Calendars followed by their link, and how to add one.
     Calendars,
+    /// The file-server team root typed in the Settings window.
+    TeamRoot,
+    /// Whether that root answers.
+    TeamStatus,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PageId {
     General,
+    Team,
     Appearance,
     Behaviour,
     Popups,
@@ -187,6 +192,20 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         },
                     },
                 ),
+            ],
+        },
+        Page {
+            id: PageId::Team,
+            title: t(key::PAGE_TEAM),
+            glyph: '\u{E716}',
+            rows: vec![
+                row(
+                    t(key::TEAM_MODE),
+                    t(key::DESC_TEAM_MODE),
+                    toggle("team", "enabled", |c| c.team.enabled),
+                ),
+                row(t(key::TEAM_ROOT), t(key::DESC_TEAM_ROOT), Control::TeamRoot),
+                row(t(key::TEAM_STATUS), "", Control::TeamStatus),
             ],
         },
         Page {

@@ -14,6 +14,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 const GROUP_H: f32 = 26.0;
+const SCOPE_H: f32 = 26.0;
 const FIELD_H: f32 = 30.0;
 const ROW_H: f32 = 30.0;
 const ROW_GAP: f32 = 3.0;
@@ -49,6 +50,8 @@ pub enum TodoAction {
     Toggle(String),
     Edit(String),
     Delete(String),
+    /// Personal list or the team's shared Todo.yaml.
+    SetTeamScope(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +64,12 @@ enum EditMode {
 
 pub struct TodoPanel {
     store: TodoSetting,
+    personal: TodoSetting,
+    team_store: Option<TodoSetting>,
+    team_scope: bool,
+    team_enabled: bool,
+    team_root: Option<std::path::PathBuf>,
+    open: bool,
     loaded: bool,
     field: Field,
     mode: EditMode,
@@ -75,6 +84,12 @@ impl TodoPanel {
     pub fn new() -> Self {
         TodoPanel {
             store: TodoSetting::default(),
+            personal: TodoSetting::default(),
+            team_store: None,
+            team_scope: false,
+            team_enabled: false,
+            team_root: None,
+            open: false,
             loaded: false,
             field: Field::default(),
             mode: EditMode::AddItem,
@@ -86,9 +101,90 @@ impl TodoPanel {
         }
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
+        self.sync_active();
         if let Err(e) = self.store.save() {
             log::debug(&format!("keeping the todos failed: {e}"));
+        }
+    }
+
+    fn sync_active(&mut self) {
+        if self.team_scope {
+            if self.team_store.is_some() {
+                self.team_store = Some(self.store.clone());
+            }
+        } else {
+            self.personal = self.store.clone();
+        }
+    }
+
+    /// Reads the shared file only while team mode is on.
+    fn configure_team(&mut self, cfg: &crate::config::Config) -> bool {
+        let enabled = cfg.team.enabled;
+        let root = if enabled { crate::team::active_root(&cfg.team) } else { None };
+        let changed = self.team_enabled != enabled || self.team_root != root;
+        self.team_enabled = enabled;
+        self.team_root = root.clone();
+        if !self.loaded {
+            return changed;
+        }
+        self.sync_active();
+        self.team_store = root.map(|root| {
+            TodoSetting::load(crate::team::existing_todo_file(&root))
+        });
+        if !self.team_enabled || self.team_store.is_none() {
+            self.team_scope = false;
+        }
+        self.store = if self.team_scope {
+            self.team_store.clone().unwrap_or_default()
+        } else {
+            self.personal.clone()
+        };
+        self.mode = EditMode::AddItem;
+        self.field.text.clear();
+        self.scroll = 0.0;
+        self.group_first = 0;
+        changed
+    }
+
+    fn draw_scope(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let mut x = r.x;
+        for (team, label) in [
+            (false, i18n::text(key::PERSONAL)),
+            (true, i18n::text(key::TEAM_SCOPE)),
+        ] {
+            let enabled = !team || self.team_store.is_some();
+            let on = self.team_scope == team;
+            let style = TextStyle {
+                size: 11.0,
+                weight: if on { 600 } else { 400 },
+                color: if !enabled {
+                    crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x66)
+                } else if on {
+                    theme.text
+                } else {
+                    theme.subtext
+                },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let w = p.text_width(label, &style) + 20.0;
+            let chip = RectF { x, y: r.y, w, h: r.h };
+            p.round_rect(
+                chip,
+                chip.h / 2.0,
+                crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x28 } else { 0x10 }),
+            );
+            p.text(label, chip, &style);
+            if enabled {
+                hits.push(HitRegion {
+                    rect: chip,
+                    action: Action::Todo(TodoAction::SetTeamScope(team)),
+                    drag: false,
+                });
+            }
+            x += w + 6.0;
         }
     }
 
@@ -466,15 +562,19 @@ impl Panel for TodoPanel {
         PanelId::Todo
     }
 
-    fn on_open(&mut self, _ctx: &mut Ctx) {
+    fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
         if !self.loaded {
-            self.store = TodoSetting::load(TodoSetting::file_path());
+            self.personal = TodoSetting::load(TodoSetting::file_path());
+            self.store = self.personal.clone();
             self.loaded = true;
             self.mode = EditMode::AddItem;
         }
+        self.configure_team(ctx.cfg);
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
         self.field.release();
         self.field.text.clear();
         self.mode = EditMode::AddItem;
@@ -486,6 +586,23 @@ impl Panel for TodoPanel {
             self.delete_group_armed = None;
         }
         let now = Local::now().naive_local();
+        let area = if self.team_enabled {
+            self.draw_scope(
+                p,
+                RectF {
+                    h: SCOPE_H,
+                    ..area
+                },
+                hits,
+            );
+            RectF {
+                y: area.y + SCOPE_H + GAP,
+                h: (area.h - SCOPE_H - GAP).max(0.0),
+                ..area
+            }
+        } else {
+            area
+        };
         let groups = RectF { h: GROUP_H, ..area };
         let field = RectF { y: area.y + area.h - FIELD_H, h: FIELD_H, ..area };
         let list = RectF {
@@ -549,12 +666,31 @@ impl Panel for TodoPanel {
                     self.save();
                 }
             }
+            TodoAction::SetTeamScope(team) => {
+                if *team && self.team_store.is_none() {
+                    return true;
+                }
+                self.sync_active();
+                self.team_scope = *team;
+                self.store = if self.team_scope {
+                    self.team_store.clone().unwrap_or_default()
+                } else {
+                    self.personal.clone()
+                };
+                self.mode = EditMode::AddItem;
+                self.field.text.clear();
+                self.scroll = 0.0;
+                self.group_first = 0;
+            }
         }
         true
     }
 
-    fn on_event(&mut self, _event: &crate::events::AppEvent, _ctx: &mut Ctx) -> bool {
-        false
+    fn on_event(&mut self, event: &crate::events::AppEvent, ctx: &mut Ctx) -> bool {
+        match event {
+            crate::events::AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
+            _ => false,
+        }
     }
 
     fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {

@@ -90,6 +90,48 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::PAGE_BEHAVIOUR => ("動作", "Behaviour", "동작"),
         key::PAGE_POPUPS => ("ポップアップ", "Popups", "팝업"),
         key::PAGE_TABS => ("タブ", "Tabs", "탭"),
+        key::PAGE_TEAM => ("チーム", "Team", "팀"),
+
+        key::TEAM_MODE => ("チームモード", "Team mode", "팀 모드"),
+        key::DESC_TEAM_MODE => (
+            "ファイルサーバーのチームデータを使います。オフのときはチームの表示もアクセスもありません",
+            "Uses team data on a file server. Off hides team UI and makes no team file access",
+            "파일 서버의 팀 데이터를 사용합니다. 끄면 팀 UI와 팀 파일 접근이 없습니다",
+        ),
+        key::TEAM_ROOT => ("チームルート", "Team root folder", "팀 루트 폴더"),
+        key::DESC_TEAM_ROOT => (
+            "Team.yaml と Packs フォルダーを含む共有フォルダー",
+            "The shared folder that contains Team.yaml and the Packs folder",
+            "Team.yaml과 Packs 폴더가 있는 공유 폴더",
+        ),
+        key::TEAM_ROOT_HINT => (
+            "\\\\server\\share\\team",
+            "\\\\server\\share\\team",
+            "\\\\server\\share\\team",
+        ),
+        key::TEAM_BROWSE => ("参照…", "Browse…", "찾아보기…"),
+        key::TEAM_APPLY => ("保存", "Apply", "적용"),
+        key::TEAM_STATUS => ("接続状態", "Connection", "연결 상태"),
+        key::TEAM_STATUS_DISABLED => ("オフ", "Off", "꺼짐"),
+        key::TEAM_STATUS_NOT_SET => (
+            "フォルダーが未設定です",
+            "No folder selected",
+            "폴더가 설정되지 않았습니다",
+        ),
+        key::TEAM_STATUS_CHECKING => ("確認しています…", "Checking…", "확인하는 중…"),
+        key::TEAM_STATUS_REACHABLE => ("接続できます", "Reachable", "연결할 수 있습니다"),
+        key::TEAM_STATUS_UNREACHABLE => (
+            "フォルダーに接続できません",
+            "Folder not reachable",
+            "폴더에 연결할 수 없습니다",
+        ),
+        key::PERSONAL => ("個人", "Personal", "개인"),
+        key::TEAM_SCOPE => ("チーム", "Team", "팀"),
+        key::TEAM_WORK_FOLDER => (
+            "チームの Work フォルダー",
+            "Team work folder",
+            "팀 작업 폴더",
+        ),
         key::PAGE_DATA_ABOUT => ("データとアプリ情報", "Data & about", "데이터 및 정보"),
 
         key::TAB_CALENDAR => ("カレンダー", "Calendar", "캘린더"),
@@ -811,7 +853,25 @@ pub mod key {
     pub const PAGE_BEHAVIOUR: &str = "settings.page.behaviour";
     pub const PAGE_POPUPS: &str = "settings.page.popups";
     pub const PAGE_TABS: &str = "settings.page.tabs";
+    pub const PAGE_TEAM: &str = "settings.page.team";
     pub const PAGE_DATA_ABOUT: &str = "settings.page.data_about";
+
+    pub const TEAM_MODE: &str = "settings.team.mode";
+    pub const DESC_TEAM_MODE: &str = "settings.team.mode.desc";
+    pub const TEAM_ROOT: &str = "settings.team.root";
+    pub const DESC_TEAM_ROOT: &str = "settings.team.root.desc";
+    pub const TEAM_ROOT_HINT: &str = "settings.team.root.hint";
+    pub const TEAM_BROWSE: &str = "settings.team.browse";
+    pub const TEAM_APPLY: &str = "settings.team.apply";
+    pub const TEAM_STATUS: &str = "settings.team.status";
+    pub const TEAM_STATUS_DISABLED: &str = "settings.team.status.disabled";
+    pub const TEAM_STATUS_NOT_SET: &str = "settings.team.status.not_set";
+    pub const TEAM_STATUS_CHECKING: &str = "settings.team.status.checking";
+    pub const TEAM_STATUS_REACHABLE: &str = "settings.team.status.reachable";
+    pub const TEAM_STATUS_UNREACHABLE: &str = "settings.team.status.unreachable";
+    pub const PERSONAL: &str = "team.personal";
+    pub const TEAM_SCOPE: &str = "team.scope";
+    pub const TEAM_WORK_FOLDER: &str = "team.work_folder";
 
     pub const TAB_CALENDAR: &str = "panel.calendar";
     pub const TAB_NOTES: &str = "panel.notes";
@@ -1548,6 +1608,33 @@ mod tests {
             assert_ne!(ja, en, "{key}");
             assert_ne!(ja, ko, "{key}");
             assert_ne!(en, ko, "{key}");
+        }
+    }
+    #[test]
+    fn team_mode_strings_are_translated() {
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::PAGE_TEAM,
+                key::TEAM_MODE,
+                key::DESC_TEAM_MODE,
+                key::TEAM_ROOT,
+                key::DESC_TEAM_ROOT,
+                key::TEAM_BROWSE,
+                key::TEAM_APPLY,
+                key::TEAM_STATUS,
+                key::TEAM_STATUS_DISABLED,
+                key::TEAM_STATUS_NOT_SET,
+                key::TEAM_STATUS_CHECKING,
+                key::TEAM_STATUS_REACHABLE,
+                key::TEAM_STATUS_UNREACHABLE,
+                key::PERSONAL,
+                key::TEAM_SCOPE,
+                key::TEAM_WORK_FOLDER,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
         }
     }
 }

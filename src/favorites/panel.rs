@@ -3,6 +3,7 @@
 //! write back to the first generation's `FavoriteData\*.yaml`.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
@@ -14,10 +15,10 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use super::editor::{EditValue, Editor, FieldId, Outcome, Subject};
 use super::{
-    DoubleClickKind, Favorite, Folder, Kind, News, Tab, extract_url, load_tabs, matching_items,
-    new_id, picker,
+    DoubleClickKind, Favorite, Folder, Kind, News, Tab, TabOrigin, extract_url, load_tabs,
+    matching_items, new_id, picker,
 };
-use crate::config::Rgba;
+use crate::config::{Config, Rgba};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -185,6 +186,11 @@ pub struct FavoritesPanel {
     drop_hover: Option<DropTarget>,
     pending_pick_folder: Option<String>,
     status: String,
+    /// Team tabs are present only while this is on. `team_root` is resolved
+    /// once per open/config change, never while disabled.
+    team_enabled: bool,
+    team_root: Option<PathBuf>,
+    open: bool,
 }
 
 impl FavoritesPanel {
@@ -219,12 +225,21 @@ impl FavoritesPanel {
             drop_hover: None,
             pending_pick_folder: None,
             status: String::new(),
+            team_enabled: false,
+            team_root: None,
+            open: false,
         }
     }
 
     fn reload(&mut self) {
         let was = self.tabs.get(self.selected).map(|tab| tab.file_name.clone());
         self.tabs = load_tabs();
+        if self.team_enabled {
+            self.tabs.extend(super::load_team_tabs_from(
+                self.team_root.as_deref(),
+                &crate::config::data_dir(),
+            ));
+        }
         self.selected = was
             .and_then(|file| self.tabs.iter().position(|tab| tab.file_name == file))
             .unwrap_or(0)
@@ -234,6 +249,16 @@ impl FavoritesPanel {
         self.tree_scroll = 0.0;
         self.list_scroll = 0.0;
         self.tab_scroll = 0.0;
+    }
+
+    /// Team paths are resolved only on an enabled open or a config change.
+    fn configure_team(&mut self, cfg: &Config) -> bool {
+        let enabled = cfg.team.enabled;
+        let root = if enabled { crate::team::active_root(&cfg.team) } else { None };
+        let changed = self.team_enabled != enabled || self.team_root != root;
+        self.team_enabled = enabled;
+        self.team_root = root;
+        changed
     }
 
     fn tab(&self) -> Option<&Tab> {
@@ -249,10 +274,15 @@ impl FavoritesPanel {
     }
 
     fn tab_title(&self, tab: &Tab) -> String {
-        if tab.name.trim().is_empty() {
+        let name = if tab.name.trim().is_empty() {
             i18n::text(key::FAVORITES_UNTITLED).to_string()
         } else {
             tab.name.clone()
+        };
+        if tab.is_team() {
+            format!("{}: {name}", i18n::text(key::TEAM_SCOPE))
+        } else {
+            name
         }
     }
 
@@ -274,9 +304,40 @@ impl FavoritesPanel {
     }
 
     fn persist_order(&mut self) {
-        let dir = crate::config::data_dir().join("FavoriteData");
-        if let Err(e) = super::save_order_to(&dir, &self.tabs) {
+        let personal_dir = crate::config::data_dir().join("FavoriteData");
+        let personal: Vec<Tab> = self
+            .tabs
+            .iter()
+            .filter(|tab| {
+                !tab.is_team()
+                    || tab.source.as_deref().and_then(Path::parent)
+                        == Some(personal_dir.as_path())
+            })
+            .cloned()
+            .collect();
+        if let Err(e) = super::save_order_to(&personal_dir, &personal) {
             log::debug(&format!("favourites: order save failed: {e}"));
+        }
+        let mut team_dirs: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.is_team())
+            .filter_map(|tab| tab.source.as_deref().and_then(Path::parent))
+            .filter(|dir| *dir != personal_dir.as_path())
+            .map(Path::to_path_buf)
+            .collect();
+        team_dirs.sort();
+        team_dirs.dedup();
+        for dir in team_dirs {
+            let tabs: Vec<Tab> = self
+                .tabs
+                .iter()
+                .filter(|tab| tab.is_team() && tab.source.as_deref().and_then(Path::parent) == Some(dir.as_path()))
+                .cloned()
+                .collect();
+            if let Err(e) = super::save_order_to(&dir, &tabs) {
+                log::debug(&format!("favourites: team order save failed: {e}"));
+            }
         }
     }
 
@@ -361,12 +422,39 @@ impl FavoritesPanel {
     }
 
     fn add_tab(&mut self, hwnd: HWND) {
-        let dir = crate::config::data_dir().join("FavoriteData");
         let name = i18n::text(key::FAV_NEW_TAB).to_string();
-        match super::create_tab_in(&dir, &name) {
+        let team_target = self.tab().filter(|tab| tab.is_team()).map(|tab| {
+            let source = tab.source.clone().unwrap_or_default();
+            let root = tab
+                .team_root()
+                .map(Path::to_path_buf)
+                .or_else(|| self.team_root.clone())
+                .unwrap_or_default();
+            let dir = source
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| crate::config::data_dir().join("FavoriteData"));
+            let shared_dir = match &tab.origin {
+                TabOrigin::Team { shared: Some(shared), .. } if *shared != source => {
+                    shared.parent().map(Path::to_path_buf)
+                }
+                TabOrigin::Team { shared: None, .. } if !root.as_os_str().is_empty() => {
+                    Some(crate::team::favorite_dir(&root))
+                }
+                _ => None,
+            };
+            (dir, root, shared_dir)
+        });
+        let result = if let Some((dir, root, shared_dir)) = team_target {
+            super::create_team_tab_in(&dir, &root, shared_dir, &name)
+        } else {
+            let dir = crate::config::data_dir().join("FavoriteData");
+            super::create_tab_in(&dir, &name)
+        };
+        match result {
             Ok(tab) => {
                 let file = tab.file_name.clone();
-                self.tabs = load_tabs();
+                self.reload();
                 self.selected = self
                     .tabs
                     .iter()
@@ -405,6 +493,14 @@ impl FavoritesPanel {
                 if let Err(e) = super::delete_tab_file(path) {
                     self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
                     return;
+                }
+            }
+            if let TabOrigin::Team { shared: Some(shared), .. } = &tab.origin {
+                if tab.source.as_ref() != Some(shared) {
+                    if let Err(e) = super::delete_tab_file(shared) {
+                        self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
+                        return;
+                    }
                 }
             }
         }
@@ -1284,11 +1380,14 @@ impl Panel for FavoritesPanel {
         PanelId::Favorites
     }
 
-    fn on_open(&mut self, _ctx: &mut Ctx) {
+    fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
+        self.configure_team(ctx.cfg);
         self.reload();
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
         self.search.release();
         self.close_editor();
         self.drag = None;
@@ -1452,8 +1551,19 @@ impl Panel for FavoritesPanel {
         true
     }
 
-    fn on_event(&mut self, event: &AppEvent, _ctx: &mut Ctx) -> bool {
+    fn on_event(&mut self, event: &AppEvent, ctx: &mut Ctx) -> bool {
         match event {
+            AppEvent::ConfigChanged => {
+                if !self.open {
+                    return false;
+                }
+                if self.configure_team(ctx.cfg) {
+                    self.reload();
+                    true
+                } else {
+                    false
+                }
+            }
             AppEvent::Favorite(News::Over { x, y }) => {
                 self.drop_hover = self.drop_target_at(*x, *y);
                 if let Some(DropTarget::Folder(id)) = &self.drop_hover {
@@ -1493,7 +1603,7 @@ impl Panel for FavoritesPanel {
                 };
                 let mut editor = Editor::add_item(&folder, kind);
                 editor.set_path(path);
-                self.open_editor(editor, _ctx.hwnd);
+                self.open_editor(editor, ctx.hwnd);
                 true
             }
             _ => false,

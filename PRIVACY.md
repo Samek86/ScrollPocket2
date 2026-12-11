@@ -17,13 +17,15 @@ PC.
 | Notes and reminders you write | to show them and remind you | until you delete them; reminders until a week after their time |
 | The link of each calendar you follow | to show its events | until you remove it, always encrypted for your Windows account; the events are not saved |
 | Files you put on the shelf | to drag them out again | only where they are, not the files |
+| Team files in the folder you choose | team favorites, memos, Todo and calendar while Team mode is on | on that file server; nothing is copied to the maker |
 | Wallpapers you pick | to show and use them | until you delete them |
 | The last things you opened from Search | to offer them again | the last 10 |
 
-All of it is under `%APPDATA%\ScrollPocket2` on your PC, and so are your
-settings, with the place you typed for the weather. Temporary conversion files
-are under `%LOCALAPPDATA%\ScrollPocket2`. With `portable.txt` next to the exe,
-they are under `data\` next to it instead.
+Except team files in the folder you choose, all of it is under
+`%APPDATA%\ScrollPocket2` on your PC, and so are your settings, with the place
+you typed for the weather. Temporary conversion files are under
+`%LOCALAPPDATA%\ScrollPocket2`. With `portable.txt` next to the exe, they are
+under `data\` next to it instead.
 
 Copies from password managers are encrypted, so only your Windows account can
 read them. You can also leave them out in Settings. Pictures and settings are
@@ -37,10 +39,12 @@ ordinary files.
 | [Wallhaven](https://wallhaven.cc), [Picsum](https://picsum.photos), [Bing](https://www.bing.com) | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | [LRCLIB](https://lrclib.net) | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted a calendar's link in Settings | a request for that calendar, by its link |
+| Your team's file server | only while Team mode is on in Settings, Team | the team files in the folder you chose |
 | Google | only when you pick "Search the web for …", in your browser | the words you typed |
 
-As with any website, these services see your internet address, and their own
-privacy rules apply. Nothing is sold or given to anyone else.
+As with any website or network service, the services above see your internet
+address, and their own privacy rules apply. Nothing is sold or given to anyone
+else.
 
 
 ## What you can do
