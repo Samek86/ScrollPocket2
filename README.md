@@ -1,290 +1,146 @@
+PixelPerch by Rover1218 — https://github.com/Rover1218/PixelPerch  
+ScrollPocket2 の礎となる PixelPerch を公開してくださった、原作者の Rover1218 氏に心より感謝いたします。  
+With sincere thanks to Rover1218, the original author of PixelPerch, for the foundation on which ScrollPocket2 is built.
+
 <div align="center">
 
-<img src="res/scrollpocket2.ico" width="88" alt="ScrollPocket2's logo">
+<img src="res/scrollpocket2.ico" width="96" height="96" alt="ScrollPocket2 のロゴ">
 
 # ScrollPocket2
 
-**A Dynamic Island and a glass dock for Windows 11. One small file, written in Rust.**
+**画面上端の小さなピルから、いつもの道具をさっと。**
+
+Windows 11 用の、インストール不要・単一 exe の情報ポケットです。
 
 [![Latest release](https://img.shields.io/github/v/release/Samek86/ScrollPocket2)](https://github.com/Samek86/ScrollPocket2/releases/latest)
-[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue)](LICENSE)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 
-
-### [⬇ Download the latest release](https://github.com/Samek86/ScrollPocket2/releases/latest)
-![The island opens with music, an event is added to the calendar, a file is dropped on the shelf, and the pointer goes along the dock](docs/pictures/film.webp)
+### [⬇ 最新版をダウンロード](https://github.com/Samek86/ScrollPocket2/releases/latest)
 
 </div>
 
-ScrollPocket2 sits at the top of your screen as a small pill with the time. Point
-at it and it opens: music, search, clipboard history, notes, events, quick
-settings and more. If you like, it also replaces the taskbar with a glass dock.
+画面上端のピルには時刻と日付が表示されます。上端でマウスホイールを手前に回すか、ピルをクリックすると、お気に入り、メモ、Todo、カレンダー、スニペット、テキストテンプレート、クリップボード、天気、電車情報、タイマー、付箋、時計、キャプチャ、ファイルポケット、ツール、クイック設定、タスクマネージャーが開きます。
 
-- **Light.** The download is about 2 MB. It usually takes 15 to 40 MB of memory
-  and next to no processor time.
-- **Private.** No account and no tracking. What it keeps stays in one folder on
-  your PC.
-- **Out of the way.** It hides for games and fullscreen videos, and shrinks to
-  a thin line over maximised windows.
+- **日本語が基本。** 設定から English / 한국어 に切り替えられます。
+- **exe ひとつで動作。** インストーラーも管理者権限も不要です。
+- **初代 ScrollPocket から引っ越せます。** バックアップのフォルダー / zip、または `%APPDATA%\ScrollPocket` を取り込めます。
+- **チーム利用も任意。** オフのときはチーム用 UI も共有フォルダーへのアクセスもありません。
+- **データは自分の PC に。** アカウント登録、広告、利用状況の追跡はありません。
 
-![The closed island](docs/pictures/closed.png)
+[できること](#できること) · [インストール](#インストール) · [開き方](#開き方) · [初代データの引き継ぎ](#初代データの引き継ぎ) · [チームモード](#チームモード) · [データの保存場所](#データの保存場所) · [プライバシー](#プライバシー) · [ビルド](#ビルド) · [ライセンス](#ライセンス)
 
-## Contents
+## できること
 
-[Install](#install) · [The island](#the-island) · [The dock](#the-dock) ·
-[File preview](#file-preview) · [Updates](#updates) ·
-[What goes online](#what-goes-online) · [Your data](#your-data) ·
-[Questions](#questions) · [Build it yourself](#build-it-yourself) · [Licence](#licence)
-
-## Install
-
-You need Windows 11.
-
-1. Download `ScrollPocket2.exe` from the
-   [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest)
-   and put it where you want it.
-2. Open it. Windows may say "Windows protected your PC", because the file isn't
-   signed with a paid certificate. Click **More info**, then **Run anyway**.
-
-That's all. ScrollPocket2 starts right away, and again each time you sign in. You
-can switch that off in Settings.
-
-## The island
-
-Point at the pill to open it. Right-click ScrollPocket2's icon near the clock for
-Settings. Every tab can be switched on or off there.
-
-| | |
+| タブ | 内容 |
 |---|---|
-| **Music**: whatever plays on your PC, with a seek bar, volume and, if you like, synced lyrics.<br>![Music](docs/pictures/music.png) | **Search** (Alt+Space): apps, settings and files. With nothing typed, the last 10 things you opened.<br>![Search](docs/pictures/search.png) |
-| **AI**: ChatGPT, Claude, Gemini and others, one click away in your browser.<br>![AI](docs/pictures/ai.png) | **Calendar**: the month, holidays and your events. Right-click a day to add one.<br>![Calendar](docs/pictures/calendar.png) |
-| **Memo**: Markdown notes in folders and subfolders, with search, an editor and a preview. Deleting puts them in `.trash`.<br>![Memo](docs/pictures/notes.png) | **File shelf**: drop files on the island, go to another folder or app, and drag them out again.<br>![File shelf](docs/pictures/shelf.png) |
-| **Weather**: the sky now, the next hours and five days, for the places you add. Yahoo!天気 is the default, Open-Meteo the fallback, and JMA can be chosen.<br>![Weather](docs/pictures/weather.png) | **Wallpapers**: sections such as Calm, Nature and Space, cut to your screen. "Daily" brings a new one every day.<br>![Wallpapers](docs/pictures/wallpapers.png) |
-| **Tools**: drop files on the island to convert them into other formats.<br>![Tools](docs/pictures/tools.png) | **Task Manager**: what your PC is doing, and an ✕ to end an app.<br>![Task Manager](docs/pictures/taskmgr.png) |
-| **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
-| **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Snippets**: saved text, copied with one click; `{TODAY:yyyy/MM/dd}` fills in the date. It reads the first ScrollPocket's `SnippetSetting.yaml`. |
-| **Timer**: countdowns, presets, a wall-clock alarm (with an optional label) and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | **Favorites**: the first ScrollPocket's `FavoriteData` tabs, folders and links. Search, and click one to open it. |
-| **Sticky notes**: write notes, colour them, and pin them to the desktop as small always-on-top windows. Drag to move, drag an edge to resize; their place, size, colour and opacity are remembered. | **Analog clock**: an analog face with a second hand, the digital time and the date. The desktop clock is a round widget you can put anywhere. |
+| **お気に入り** | 初代 ScrollPocket の `FavoriteData` 形式に対応。タブとフォルダーにアプリ、ファイル、URL などを登録し、一覧から開けます。 |
+| **メモ** | `MemoVault` 内の Markdown ファイルを、入れ子のグループで管理。編集、プレビュー、絞り込み、Todo / カレンダーへの送信に対応します。削除した項目は `.trash` へ移ります。 |
+| **Todo** | グループ、優先度、期限、完了状態を管理。個人用と、チームモード時の共有用を切り替えられます。 |
+| **カレンダー** | 月表示と日ごとの予定、リマインダー、日本の祝日に対応。Google Calendar、Outlook、Todoist の秘密の iCal リンクを読み取り専用で重ねることもできます。 |
+| **スニペット** | よく使う短い文章をワンクリックでコピー。`{TODAY:yyyy/MM/dd}` などの日付タグも使えます。 |
+| **テキストテンプレート** | 汎用 / メールのテンプレートを管理。宛先、件名、本文などの項目を入力してコピーまたは挿入でき、日付タグも展開されます。 |
+| **クリップボード** | テキストや画像のコピー履歴を保持。ピン留め、絞り込み、貼り付け、ドラッグアウトができます。履歴の件数や記録のオン / オフも設定できます。 |
+| **天気** | 既定は **Yahoo!天気**。失敗時は Open-Meteo、選択により気象庁の情報も使えます。複数の地点、24 時間予報、5 日間予報に対応します。 |
+| **電車情報** | JR西日本（近畿エリア）と阪急の公式運行情報を表示。路線の絞り込みと、タブを開いている間の自動更新に対応します。 |
+| **タイマー** | カウントダウン、プリセット、ポモドーロ、時刻指定のアラーム。初代の `TimerSetting.yaml` を引き継げます。 |
+| **付箋** | 色付きの付箋をデスクトップに貼れます。位置、サイズ、色、不透明度を保持し、次回起動時に貼り直します。 |
+| **時計** | 秒針付きのアナログ時計、デジタル時刻、日付を表示。丸いデスクトップ時計も置けます。 |
+| **キャプチャ** | 範囲、ウィンドウ、全画面を撮影。履歴への保存、書き込み、デスクトップへのピン留めができます。 |
+| **ファイルシェルフ（ファイルポケット）** | ファイルを島へドロップして預かり、あとで別のフォルダーやアプリへドラッグ。ファイルそのものではなく場所を記録します。 |
+| **ツール** | 画像、音声、動画、PDF、文書を別の形式へ変換。元のファイルは上書きしません。文書変換には Microsoft Office または LibreOffice が必要です。 |
+| **クイック設定** | 音量、出力デバイス、マイク、画面の明るさ、Wi-Fi、Bluetooth、機内モード、夜間モードなどを操作。詳細サウンド画面では、入出力機器、既定デバイスの役割、アプリごとの出力先、マイク / スピーカーテスト、診断を扱えます。 |
+| **タスクマネージャー** | CPU、メモリ、GPU、ディスク、ネットワークの状況と、アプリ / プロセスの一覧を表示。並べ替え、絞り込み、タスク終了、スタートアップアプリの有効 / 無効切り替えができます。 |
 
-### Sticky notes and the desktop clock
+タブの表示 / 非表示と順序は **設定 → タブ** で変更できます。ピルは全画面表示中には隠れ、最大化ウィンドウの下では細い表示に切り替わります。
 
-Sticky notes use the first ScrollPocket's `Config\StickyNoteSetting.yaml` and
-`StickyNoteVault\` folder. Unknown fields in that file are kept, and note
-text is written to the same `body.txt` files, so the first ScrollPocket can
-read the notes again. A note pinned to the desktop is restored at the next
-start. The desktop clock opens from the clock tab and remembers where it was.
+## インストール
 
-**Train info**: JR West's Kinki lines and Hankyu, with delays and notices,
-refreshed while the tab is open. A company sign-in page shows the last saved
-information and a button to sign in.
+**Windows 11** 用です。exe はひとつだけで、展開やインストールは不要です。
 
-**Popups**: volume, brightness, microphone, Caps Lock, Bluetooth devices,
-reminders show in the island for a moment.
+1. [最新リリース](https://github.com/Samek86/ScrollPocket2/releases/latest) から `scrollpocket2.exe` をダウンロードします。
+2. 好きなフォルダーに置き、実行します。管理者権限は不要です。
+3. 画面上端にピルが表示されたら準備完了です。
 
-**Colours**: in **Settings, Appearance** there are several sets. "Wallpaper"
-takes its colour from your desktop picture and changes with it.
+既定ではサインイン時に自動で起動します。止める場合は、タスクトレイの ScrollPocket2 アイコンを右クリックして **設定** を開き、**Windows と同時に起動** をオフにしてください。
 
-*The pictures are drawn by the app itself with made-up content.*
+更新するときは、新しい exe を同じ場所に置いて置き換えます。設定と履歴は exe とは別のデータフォルダーに残ります。
 
-### Keys
+### exe とデータを一緒に持ち運ぶ場合
 
-| Key | What it does |
+exe と同じフォルダーに、空の `portable.txt` を置いてから起動してください。設定と履歴は `data\`、再生成できるキャッシュは `data\cache\` に保存されます。USB メモリーなどから使う場合は、このモードが便利です。
+
+## 開き方
+
+| 操作 | 動作 |
 |---|---|
-| Alt+Space | Search. Enter opens, Ctrl+Enter shows the file's folder, Esc closes |
-| Space on a file in Explorer | Preview |
-| Win+1 to Win+9 | The dock's apps, while the dock is on |
+| モニター上端（上端から約 4 px）でホイールを**手前**に回す | 開く |
+| 開いているときに上端でホイールを**奥**に回す | 閉じる |
+| 閉じたピルをクリック | 開く |
+| `Ctrl+Alt+S` | 開く / 閉じる |
 
-Search can have another key, or none, in Settings. Alt+Space
-normally opens a window's menu; that comes back when you pick another key.
+上端ホイールと `Ctrl+Alt+S` は、ピルを非表示にしているときも使えます。**設定 → 動作** では「ホバーで開く」も選べます。閉じたピルを上端に沿ってドラッグすると、表示位置を変えられます。
 
-### Calendar events and reminders
+## 初代データの引き継ぎ
 
-Right-click a day in the Calendar tab and choose **Add event**. The editor has
-the title, date, start and end times (or all day), a category, a memo and a
-reminder. Click an event in the day's list to edit it, or its ✕ to delete it.
-Hover a day to see what is on. Days with events have a dot, and a title when
-there is room.
+**設定 → データとアプリ情報 → 初代バックアップを取り込む** から、次のいずれかを選べます。
 
-Reminders can be at the start, 5, 15 or 30 minutes before, at 9:00, noon or the
-evening before an all-day event, or at a time you pick. If the island is hidden
-at that time, for example behind a game, you hear the sound and see the
-reminder afterwards. If the PC was off, you see it at the next start.
+- 初代 ScrollPocket のバックアップ **zip**
+- バックアップの **フォルダー**
+- `%APPDATA%\ScrollPocket` にある初代の **実データフォルダー**
 
-The Calendar tab reads and writes the first ScrollPocket's
-`Config\CalendarSetting.yaml`, and reads `Config\CalendarHolidayCache.yaml`
-for Japanese holidays. Unknown keys in those files are kept.
+zip には `manifest.txt` が必要です。フォルダーは `manifest.txt` がなくても初代の実データとして読み取れます。`%APPDATA%\ScrollPocket` が見つかった場合は、初回起動時に取り込むかどうか確認します。
 
-### Your calendars
+`Config`、`FavoriteData`、`MemoVault`、`StickyNoteVault`、`Capture` などを引き継ぎます。取り込み前のデータは消さずに、データフォルダー内の `Backups\BeforeImport_<日時>` へ退避します。
 
-The Calendar tab can show the events of Google Calendar, Outlook or Todoist
-too, each calendar with a colour of its own. In **Settings, Calendar**, pick
-where your calendar is, follow the three steps to copy its secret link, and
-press **Paste link**: ScrollPocket2 checks it at once and says how many events it
-found. There is no sign-in, and ScrollPocket2 only reads the calendar, every half
-hour. Ten minutes before an event, the island says so; that can be switched
-off on the same page.
+## チームモード
 
-### Team mode
+既定ではオフです。共有のファイルサーバーを使う場合だけ、**設定 → チーム** でオンにし、`Team.yaml` と `Packs` フォルダーを含む共有フォルダーを指定します。
 
-Team mode is off at first, and then there is no team UI and no access to a
-team folder. In **Settings, Team**, turn it on and choose the shared folder
-that holds the team's `Team.yaml` and `Packs` folder. Its connection state is
-shown there.
+オンにすると、お気に入りの `team_*.yaml`、メモのチーム作業フォルダー、Todo とカレンダーの個人 / チーム切り替えが使えます。共有フォルダーは利用者自身が用意するもので、開発者のサーバーではありません。
 
-Then Favorites shows the team's `team_*.yaml` tabs and writes them like your
-own, Memo has a **Team work folder**, and Todo and Calendar have a Personal /
-Team switch. The shared paths are the first ScrollPocket's:
-`Packs\Memo\Vault`, `Packs\Todo\Todo.yaml`,
-`Packs\Calendar\Calendar.yaml`, `Packs\Favorite\FavoriteData`, and
-`Packs\Favorite\FavoriteSetting.yaml`. If `Config\TeamSetting.yaml` exists,
-its first joined team is used when no root is typed into Settings; the switch
-and path are kept in `config.toml`.
+## データの保存場所
 
-The file server is the one you choose, not a service of the developer.
+通常の設定と履歴は **`%APPDATA%\ScrollPocket2`** にあります。再生成できるキャッシュは `%LOCALAPPDATA%\ScrollPocket2` です。**設定 → データとアプリ情報** からデータフォルダーを開けます。
 
-### The file shelf
+| 種類 | データフォルダー内の場所 |
+|---|---|
+| アプリ設定 | `config.toml` |
+| お気に入り | `FavoriteData\` |
+| メモ | `MemoVault\`、`Config\MemoSetting.yaml` |
+| Todo | `Config\TodoSetting.yaml` |
+| カレンダー、祝日 | `Config\CalendarSetting.yaml`、`Config\CalendarHolidayCache.yaml` |
+| スニペット、テンプレート | `Config\SnippetSetting.yaml`、`Config\TextTemplateSetting.yaml` |
+| タイマー、付箋 | `Config\TimerSetting.yaml`、`Config\StickyNoteSetting.yaml`、`StickyNoteVault\` |
+| クリップボード履歴 | `clipboard\` |
+| キャプチャ | `Capture\`、`Config\CaptureSetting.yaml` |
+| ファイルシェルフ、時計 | `shelf.json`、`clock.json` |
+| 購読カレンダーのリンク | `calendars.json`（リンクは Windows アカウント向けに暗号化） |
+| 初代データ取り込み前の退避 | `Backups\` |
 
-Hold the files over the pill until it opens, and drop them on "Keep on the
-shelf". They stay where they are; the shelf only remembers them. The switch at
-the top says what dragging out does:
+ファイルシェルフはファイルの場所だけを記録し、ファイル本体をコピーしません。パスワードマネージャーからコピーした項目は、Windows アカウントだけが読めるよう暗号化されます。この記録をオフにする設定もあります。
 
-- **Copy**: like copy and paste. The original stays, and the file stays on the
-  shelf for the next place.
-- **Move**: like cut and paste. The file goes to the new folder and leaves the
-  shelf.
+## プライバシー
 
-### Convert files
+ScrollPocket2 にアカウント、広告、トラッカーはありません。メモ、予定、ファイル、クリップボード履歴などが開発者に送信されることはありません。
 
-Open the Tools tab and choose files, or drag files onto the island and drop them
-on "Convert". The new file goes next
-to the original, which is never changed or overwritten.
+アプリ自身が行う主な通信は次のとおりです。天気と電車情報は、表示に必要な公開情報を取得します。利用状況の分析や追跡は行いません。
 
-| From | Into |
-| --- | --- |
-| Pictures | PNG, JPG, TIFF, BMP, or one PDF of several |
-| Sound | MP3, M4A, WAV, FLAC |
-| Video | MP4, a smaller MP4, or just the sound |
-| PDF | Word, text, a picture of each page |
-| Word, RTF, ODT, text | PDF, Word, text, RTF, pictures |
-| Excel, ODS, CSV | PDF, Excel, CSV (a file for each sheet) |
-| PowerPoint, ODP | PDF, PowerPoint, pictures |
-
-Documents need Microsoft Office or LibreOffice (free) on the PC. Pictures,
-sound, video and PDF pages need nothing. Everything happens on your PC. Files
-with a password, and videos Windows can't play, can't be converted.
-
-### Quick Controls
-
-A click on a tile switches it. The **›** opens a page inside the island: Wi-Fi
-networks, Bluetooth devices, accessibility, projecting and casting. Scroll over
-the tiles for the second page. What your PC doesn't have, such as Wi-Fi on a
-desktop with a cable, is grey and comes last.
-
-## The dock
-
-![The dock](docs/pictures/dock.png)
-
-Off at first. Switch it on in **Settings, Taskbar**, and it takes the place of
-Windows' taskbar:
-
-- your pinned apps, running apps, and live previews of their windows
-- tray icons, battery, microphone, and a clock if you want one
-- at the bottom, top, left or right, on one screen or all
-- hanging from the edge like the island, or floating
-- hidden while a window is maximised, always, or never
-
-Drag apps to reorder them. Drop a file on an app to open it there. To get
-Windows' own taskbar back, right-click ScrollPocket2's tray icon. If ScrollPocket2
-ever stops unexpectedly, Windows' taskbar comes back by itself.
-
-## File preview
-
-Select a file in Explorer or on the desktop and press **Space**. The arrow keys
-go on to the next file; Space or Esc closes it.
-
-## Updates
-
-New versions are posted on the
-[releases page](https://github.com/Samek86/ScrollPocket2/releases). Download the
-new exe and put it where the old one was; your settings and history stay where
-they are.
-
-## Uninstall
-
-Delete the exe. Settings and history stay in `%APPDATA%\ScrollPocket2`; delete
-that folder too if you no longer want it.
-
-## What goes online
-
-Only this. There is no account and no tracking, and nothing about you or your
-files is sent.
-
-| Service | When | What it gets |
+| 接続先 | タイミング | 送られるもの |
 |---|---|---|
-| Yahoo!天気 | in the Weather tab, for each place you add (the default) | that place, or its area code when you enter one |
-| Open-Meteo | in the Weather tab, as the fallback for Yahoo or when chosen | that place |
-| Japan Meteorological Agency | in the Weather tab, when chosen | the place's area code |
-| JR西日本, 阪急 | in Train info, while it is open and at each refresh | a request for their public running information |
-| Wallhaven, Picsum, Bing | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
-| LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
-| Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted its link in Settings, Calendar | a request for that calendar, by its link |
-| Google | only when you pick "Search the web for …" | the words you typed |
-| Your team's file server | only while Team mode is on in Settings, Team | the team files in the folder you chose |
+| **Yahoo!天気** | 天気を Yahoo!天気で取得するとき（既定） | 地点名、地域コード、または指定した天気ページ |
+| **Open-Meteo** | Yahoo!天気の失敗時、地点の候補取得、または選択時 | 地点名、予報に必要な位置情報 |
+| **気象庁** | 天気情報源に選んだとき | 地域コード |
+| **JR西日本、阪急** | 電車情報タブを開いたとき、自動 / 手動更新時 | 公開運行情報の取得要求 |
+| **内閣府** | 祝日一覧が空のとき、または年一度の更新時 | 公開祝日 CSV の取得要求 |
+| **購読カレンダーの提供元** | iCal リンクを登録した後、30 分ごと | そのリンクによるカレンダー取得要求 |
+| **利用者が選んだチームのファイルサーバー** | チームモードがオンのときだけ | 共有フォルダー内のチームデータへのアクセス |
 
-As with any website, these services see your internet address. The whole
-[privacy page](PRIVACY.md) is short, too.
+これらのサービスには、通常の Web 通信と同様に IP アドレスが伝わります。各サービスのプライバシー方針が適用されます。お気に入りや各タブの「公式ページを開く」などを選んだ場合は、利用者の操作としてブラウザーが接続します。
 
-## Your data
+## ビルド
 
-Settings and history are in `%APPDATA%\ScrollPocket2` (Roaming), with
-`config.toml` directly in that folder. **Settings, Data & about** opens it.
-Temporary conversion files are in `%LOCALAPPDATA%\ScrollPocket2` instead.
-
-If `portable.txt` is next to `scrollpocket2.exe`, everything stays beside the
-program: `data\` for settings and history, and `data\cache\` for work files.
-
-| What | Where, under the data folder |
-|---|---|
-| Settings | `config.toml` |
-| Clipboard history (at most 200 items; pictures at most 200 MB) | `clipboard\` |
-| Wallpapers you picked, and a copy of your own one | `wallpapers\` |
-| The last things opened from Search | `search.json` |
-| Memos, in the first ScrollPocket's format | `MemoVault\` (Markdown files and folders), `Config\MemoSetting.yaml` |
-| Snippets, in the first ScrollPocket's format | `Config\SnippetSetting.yaml` |
-| Personal favorites, in the first ScrollPocket's format | `FavoriteData\` |
-| Sticky notes, in the first ScrollPocket's format | `Config\StickyNoteSetting.yaml`, `StickyNoteVault\` |
-| The desktop clock's place and switches | `clock.json` |
-| Events and the calendar's own settings, in the first ScrollPocket's format | `Config\CalendarSetting.yaml` |
-| Japanese holidays, in the first ScrollPocket's format | `Config\CalendarHolidayCache.yaml` |
-| Reminders made by earlier versions, until a week after their time | `reminders.json` |
-| Where the files on the shelf are, not the files themselves | `shelf.json` |
-| How long each app was in front and in the background, for at most 14 days | `screentime.json` |
-
-With Team mode on, the team's favorites, memos, Todo and calendar are read
-from and written to the chosen team folder, not the data folder. The switch and
-its path are the `[team]` table of `config.toml`.
-
-Copies from password managers are encrypted, so only your Windows account can
-read them. You can also leave them out in Settings.
-
-**Screen time** never leaves your PC. It counts only names of apps and minutes,
-not what you do in them. "Background" is how long an app ran behind another one,
-also in the tray, while you were at the PC; it counts for apps you have opened in
-the last days, and isn't part of the total. To stop it, switch the tab off in **Settings, Tabs**; the
-bin in the tab deletes what was counted.
-
-## Questions
-
-**A song doesn't show up.** The app that plays it must appear in Windows' own
-media controls. Browsers, Spotify and most players do.
-
-**Something is wrong.**
-[Open an issue](https://github.com/Samek86/ScrollPocket2/issues) and say what
-you did, what happened, and your Windows version.
-
-## Build it yourself
-
-You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools.
+Windows 上で、[Rust](https://rustup.rs/)（MSVC ツールチェーン）と Visual Studio の C++ ビルドツールを用意してください。
 
 ```powershell
 git clone https://github.com/Samek86/ScrollPocket2
@@ -293,12 +149,16 @@ cargo test
 cargo build --release
 ```
 
-`target\release\scrollpocket2.exe` is the app. How the code is put together is in
-[CLAUDE.md](CLAUDE.md), for people as well as for coding agents.
+完成した exe は `target\release\scrollpocket2.exe` です。C ランタイムは exe に静的にリンクされるため、別途ランタイムをインストールする必要はありません。
 
-## Licence
+## ライセンス
 
-[MIT](LICENSE). The logos in `res/brands` belong to their owners and are only
-used to point to their services; see
-[res/brands/LICENSE.txt](res/brands/LICENSE.txt). ScrollPocket2 has nothing to do
-with Microsoft, Apple or any of the services it links to.
+**ScrollPocket2** は **GNU General Public License v3.0（GPL-3.0）** で配布されます。全文は [LICENSE](LICENSE) を参照してください。
+
+本プロジェクトは **Rover1218 氏の [PixelPerch](https://github.com/Rover1218/PixelPerch)** を基に開発されています。PixelPerch は **MIT License** で提供されており、その著作権表示と許諾表示は [NOTICE](NOTICE) に保持しています。
+
+```text
+PixelPerch
+Copyright (c) 2026 Rover1218
+MIT License
+```
