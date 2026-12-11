@@ -1,64 +1,211 @@
-//! The notes at the left, the open one at the right, ready to write in.
+//! Memo tab: the vault's groups and memos on the left, the open memo's
+//! Markdown editor (or preview) on the right.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
-use super::{MOST, Note, tidied};
-use crate::clipboard::panel::{clear_confirmed, now_unix_ms, relative_time, tick_ms};
-use crate::config::{Rgba, data_dir};
-use crate::events::AppEvent;
-use crate::kept;
+use super::markdown::{self, Block};
+use super::settings::MemoSettings;
+use super::vault::{self, MemoNode, SearchHit};
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 use crate::ui::textbox::TextBox;
 
-const LIST_W: f32 = 158.0;
 const GAP: f32 = 10.0;
-const ROW_H: f32 = 30.0;
-const ROW_GAP: f32 = 3.0;
-const RADIUS: f32 = 14.0;
+const SEARCH_H: f32 = 30.0;
+const ROW_H: f32 = 27.0;
+const SEARCH_ROW_H: f32 = 38.0;
+const ROW_GAP: f32 = 2.0;
 const PAD: f32 = 12.0;
 const FOOT_H: f32 = 22.0;
-const TEXT: f32 = 13.5;
-const WHEEL_STEP: f32 = 33.0;
-/// What was written is kept this long after at the latest.
-const SAVE_MS: u64 = 1000;
-const DANGER: Rgba = Rgba(0xFF, 0x6B, 0x62, 0xFF);
+const WHEEL_STEP: f32 = 54.0;
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
+const MIN_TREE_W: f32 = 132.0;
 
 const GLYPH_NEW: char = '\u{E710}';
-const GLYPH_DELETE: char = '\u{E74D}';
+const GLYPH_SEARCH: char = '\u{E721}';
+const GLYPH_CLEAR: char = '\u{E894}';
+const GLYPH_FOLDER: char = '\u{E8B7}';
+const GLYPH_FILE: char = '\u{E7C3}';
+const GLYPH_CHEVRON_DOWN: char = '\u{E70D}';
+const GLYPH_CHEVRON_RIGHT: char = '\u{E76C}';
+const GLYPH_PREVIEW: char = '\u{E890}';
+const GLYPH_EDIT: char = '\u{E70F}';
 
+const DANGER: crate::config::Rgba = crate::config::Rgba(0xFF, 0x6B, 0x62, 0xFF);
+
+/// Actions the memo tree and its prompts can perform.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoteAction {
-    New,
-    Open(usize),
-    /// The open one; only the second click does it.
-    Delete,
+    FocusSearch,
+    ClearSearch,
+    ToggleGroup(String),
+    OpenMemo(String),
+    NewMemoAt(String),
+    NewGroupAt(String),
+    StartRename(String),
+    DeletePath(String),
+    DuplicateMemo(String),
+    MoveToGroup(String),
+    FocusEditor,
+    TogglePreview,
+    FocusPrompt,
+    PromptOk,
+    PromptCancel,
+    FontSmaller,
+    FontLarger,
+    SaveNow,
+    /// A modal prompt is open; clicks outside its controls stop here.
+    Block,
 }
 
-#[derive(Default)]
+pub type MemoAction = NoteAction;
+
+/// The same panel under the name used by the reworked memo UI.
+pub type MemoPanel = NotesPanel;
+
+#[derive(Clone, Debug)]
+enum PromptKind {
+    NewMemo { parent: String },
+    NewGroup { parent: String },
+    Rename { path: String, is_folder: bool },
+}
+
+struct Prompt {
+    kind: PromptKind,
+    field: Field,
+    field_rect: RectF,
+    ok_rect: RectF,
+    cancel_rect: RectF,
+}
+
+#[derive(Clone, Debug)]
+enum Row {
+    Group {
+        path: String,
+        title: String,
+        depth: usize,
+        count: usize,
+        expanded: bool,
+    },
+    Memo {
+        path: String,
+        title: String,
+        depth: usize,
+    },
+    Search {
+        path: String,
+        title: String,
+        detail: String,
+    },
+    Message(String),
+}
+
+impl Row {
+    fn height(&self) -> f32 {
+        match self {
+            Row::Search { .. } => SEARCH_ROW_H,
+            _ => ROW_H,
+        }
+    }
+}
+
+/// The memo panel. Kept under its old name so existing config and callers
+/// keep working; `MemoPanel` is the preferred name.
 pub struct NotesPanel {
-    notes: Vec<Note>,
-    open: usize,
+    settings: MemoSettings,
+    vault_root: PathBuf,
+    nodes: Vec<MemoNode>,
+    expanded: HashSet<String>,
+    expanded_started: bool,
+    selected: Option<String>,
+    current_group: Option<String>,
     text: TextBox,
-    /// Where they are kept, once read.
-    file: Option<PathBuf>,
-    /// Written in since it was saved.
+    saved_text: String,
+    loaded: bool,
     dirty: bool,
-    saved_at: u64,
-    delete_armed: Option<u64>,
-    scroll: f32,
-    /// The list as drawn last, to know what the wheel is over.
+    edited_at: Option<Instant>,
+    saved_at: Option<Instant>,
+    save_failed: bool,
+    preview: bool,
+    preview_blocks: Vec<Block>,
+    preview_dirty: bool,
+    preview_scroll: f32,
+    preview_height: f32,
+    search: Field,
+    search_dirty: bool,
+    search_due: Option<Instant>,
+    search_rx: Option<Receiver<Vec<SearchHit>>>,
+    search_hits: Vec<SearchHit>,
+    searching: bool,
     list: RectF,
-    over_list: bool,
+    tree_rect: RectF,
+    search_rect: RectF,
+    clear_search_rect: RectF,
+    editor_rect: RectF,
+    body_rect: RectF,
+    drawn_rows: Vec<(RectF, Row)>,
+    scroll: f32,
+    over_tree: bool,
+    over_editor: bool,
+    editor_pressed: bool,
+    prompt: Option<Prompt>,
+    menu_open: bool,
 }
 
-fn faint(c: Rgba, a: u8) -> Rgba {
-    Rgba(c.0, c.1, c.2, a)
+impl Default for NotesPanel {
+    fn default() -> Self {
+        NotesPanel {
+            settings: MemoSettings::default(),
+            vault_root: PathBuf::new(),
+            nodes: Vec::new(),
+            expanded: HashSet::new(),
+            expanded_started: false,
+            selected: None,
+            current_group: None,
+            text: TextBox::default(),
+            saved_text: String::new(),
+            loaded: false,
+            dirty: false,
+            edited_at: None,
+            saved_at: None,
+            save_failed: false,
+            preview: false,
+            preview_blocks: Vec::new(),
+            preview_dirty: false,
+            preview_scroll: 0.0,
+            preview_height: 0.0,
+            search: Field::default(),
+            search_dirty: false,
+            search_due: None,
+            search_rx: None,
+            search_hits: Vec::new(),
+            searching: false,
+            list: RectF::default(),
+            tree_rect: RectF::default(),
+            search_rect: RectF::default(),
+            clear_search_rect: RectF::default(),
+            editor_rect: RectF::default(),
+            body_rect: RectF::default(),
+            drawn_rows: Vec::new(),
+            scroll: 0.0,
+            over_tree: false,
+            over_editor: false,
+            editor_pressed: false,
+            prompt: None,
+            menu_open: false,
+        }
+    }
 }
 
 impl NotesPanel {
@@ -66,121 +213,1207 @@ impl NotesPanel {
         Self::default()
     }
 
-    fn load(&mut self, file: PathBuf) {
-        self.notes = tidied(&kept::load::<Vec<Note>>(&file));
-        self.file = Some(file);
-        self.open_note(0);
-    }
-
-    /// There always is an open one: a blank one when there are none.
-    fn open_note(&mut self, i: usize) {
-        if self.notes.is_empty() {
-            self.notes.push(Note { text: String::new(), at_ms: now_unix_ms() });
+    fn save_settings(&mut self) {
+        if let Err(e) = self.settings.save() {
+            log::debug(&format!("saving MemoSetting.yaml failed: {e}"));
         }
-        self.open = i.min(self.notes.len() - 1);
-        self.text.set(&self.notes[self.open].text);
-        self.delete_armed = None;
     }
 
-    /// Takes what is in the text box over into the open note.
-    fn written(&mut self) {
-        let Some(n) = self.notes.get_mut(self.open) else { return };
-        if n.text != self.text.text() {
-            *n = Note { text: self.text.text().to_string(), at_ms: now_unix_ms() };
+    fn ensure_loaded(&mut self) {
+        if self.loaded {
+            return;
+        }
+        self.settings = MemoSettings::load_default();
+        self.vault_root = self.settings.vault_path();
+        if let Err(e) = vault::ensure_vault(&self.vault_root) {
+            log::debug(&format!("making the memo vault failed: {e}"));
+        }
+        self.reload_tree();
+        let wanted = self.canonical_memo_path(&self.settings.selected_memo_relative_path);
+        if let Some(wanted) = wanted {
+            self.settings.set_selected_memo_relative_path(&wanted);
+            self.load_selected(wanted);
+        } else if let Some(first) = self.first_memo() {
+            self.settings.set_selected_memo_relative_path(&first);
+            self.load_selected(first);
+        }
+        self.loaded = true;
+    }
+
+    fn reload_tree(&mut self) {
+        match vault::scan_vault(&self.vault_root) {
+            Ok(nodes) => self.nodes = nodes,
+            Err(e) => {
+                log::debug(&format!("reading the memo vault failed: {e}"));
+                self.nodes.clear();
+            }
+        }
+        let groups: HashSet<String> = self.all_group_paths().into_iter().collect();
+        self.expanded.retain(|path| groups.contains(path));
+        if !self.expanded_started {
+            for node in &self.nodes {
+                if node.is_folder {
+                    self.expanded.insert(node.relative_path.clone());
+                }
+            }
+            self.expanded_started = true;
+        }
+        if let Some(selected) = self.selected.clone() {
+            if let Some(found) = self.canonical_memo_path(&selected) {
+                self.selected = Some(found.clone());
+                self.expand_ancestors(&found);
+            } else {
+                self.selected = None;
+                self.current_group = None;
+                self.text.set("");
+                self.saved_text.clear();
+                self.dirty = false;
+                self.settings.set_selected_memo_relative_path("");
+            }
+        }
+        if !self.search.text.trim().is_empty() {
+            self.search_hits.clear();
+            self.searching = true;
+            self.search_dirty = true;
+            self.search_due = Some(Instant::now() + SEARCH_DEBOUNCE);
+        }
+    }
+
+    fn load_selected(&mut self, path: String) {
+        self.selected = Some(path.clone());
+        self.current_group = parent_of(&path);
+        let body = vault::read_memo(&self.vault_root, &path).unwrap_or_default();
+        self.saved_text = body.clone();
+        self.text.set(&body);
+        self.dirty = false;
+        self.edited_at = None;
+        self.save_failed = false;
+        self.saved_at = None;
+        self.preview_dirty = true;
+        self.preview_scroll = 0.0;
+        self.expand_ancestors(&path);
+    }
+
+    fn open_memo(&mut self, path: String, focus: bool, ctx: &mut Ctx) {
+        self.flush_save();
+        self.load_selected(path.clone());
+        self.settings.set_selected_memo_relative_path(&path);
+        self.save_settings();
+        if focus {
+            self.focus_editor(ctx.hwnd);
+        }
+    }
+
+    fn first_memo(&self) -> Option<String> {
+        fn walk(nodes: &[MemoNode]) -> Option<String> {
+            for node in nodes {
+                if node.is_folder {
+                    if let Some(found) = walk(&node.children) {
+                        return Some(found);
+                    }
+                } else {
+                    return Some(node.relative_path.clone());
+                }
+            }
+            None
+        }
+        walk(&self.nodes)
+    }
+
+    fn find_node<'a>(nodes: &'a [MemoNode], path: &str) -> Option<&'a MemoNode> {
+        for node in nodes {
+            if node.relative_path == path {
+                return Some(node);
+            }
+            if let Some(found) = Self::find_node(&node.children, path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn canonical_memo_path(&self, path: &str) -> Option<String> {
+        let wanted = vault::normalize_relative_path(path)?.to_lowercase();
+        if wanted.is_empty() {
+            return None;
+        }
+        fn walk(nodes: &[MemoNode], wanted: &str) -> Option<String> {
+            for node in nodes {
+                if node.is_folder {
+                    if let Some(found) = walk(&node.children, wanted) {
+                        return Some(found);
+                    }
+                } else if node.relative_path.to_lowercase() == wanted {
+                    return Some(node.relative_path.clone());
+                }
+            }
+            None
+        }
+        walk(&self.nodes, &wanted)
+    }
+
+    fn memo_exists(&self, path: &str) -> bool {
+        self.canonical_memo_path(path).is_some()
+    }
+
+    fn group_exists(&self, path: &str) -> bool {
+        Self::find_node(&self.nodes, path).is_some_and(|n| n.is_folder)
+    }
+
+    fn expand_ancestors(&mut self, path: &str) {
+        let mut parts: Vec<&str> = path.split('/').collect();
+        parts.pop();
+        let mut at = String::new();
+        for part in parts {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(part);
+            if self.group_exists(&at) {
+                self.expanded.insert(at.clone());
+            }
+        }
+    }
+
+    fn all_group_paths(&self) -> Vec<String> {
+        fn walk(nodes: &[MemoNode], out: &mut Vec<String>) {
+            for node in nodes {
+                if node.is_folder {
+                    out.push(node.relative_path.clone());
+                    walk(&node.children, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.nodes, &mut out);
+        out
+    }
+
+    fn flush_save(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let Some(path) = self.selected.clone() else {
+            self.dirty = false;
+            return;
+        };
+        let exists = vault::resolve_path(&self.vault_root, &path).is_ok_and(|path| path.is_file());
+        if !exists {
+            self.dirty = false;
+            self.save_failed = true;
+            return;
+        }
+        match vault::write_memo(&self.vault_root, &path, self.text.text()) {
+            Ok(()) => {
+                self.saved_text = self.text.text().to_string();
+                self.dirty = false;
+                self.save_failed = false;
+                self.saved_at = Some(Instant::now());
+            }
+            Err(e) => {
+                log::debug(&format!("saving memo {path} failed: {e}"));
+                self.save_failed = true;
+                self.edited_at = Some(Instant::now());
+            }
+        }
+    }
+
+    fn save_if_due(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        let due = self.edited_at.is_some_and(|at| {
+            at.elapsed() >= Duration::from_millis(self.settings.save_delay_ms as u64)
+        });
+        if due {
+            self.flush_save();
+        }
+    }
+
+    fn mark_edited(&mut self) {
+        if self.text.text() != self.saved_text {
             self.dirty = true;
+            self.edited_at = Some(Instant::now());
+            self.save_failed = false;
+            self.preview_dirty = true;
+        } else {
+            self.dirty = false;
         }
     }
 
-    fn save(&mut self, at_once: bool) {
-        if !self.dirty || (!at_once && tick_ms().saturating_sub(self.saved_at) < SAVE_MS) {
+    fn focus_search(&mut self, hwnd: HWND) {
+        if self.search.has_keyboard() {
             return;
         }
-        let Some(file) = &self.file else { return };
-        self.saved_at = tick_ms();
-        match kept::save(file, &tidied(&self.notes)) {
-            Ok(()) => self.dirty = false,
-            Err(e) => log::debug(&format!("keeping the notes failed: {e}")),
+        self.text.keys.release();
+        if let Some(prompt) = &mut self.prompt {
+            prompt.field.release();
+        }
+        self.search.release();
+        self.search.focus(hwnd);
+    }
+
+    fn focus_editor(&mut self, hwnd: HWND) {
+        if self.text.keys.has_keyboard() {
+            return;
+        }
+        self.search.release();
+        if let Some(prompt) = &mut self.prompt {
+            prompt.field.release();
+        }
+        self.text.keys.release();
+        self.text.keys.focus(hwnd);
+    }
+
+    fn focus_prompt(&mut self, hwnd: HWND) {
+        self.search.release();
+        self.text.keys.release();
+        if let Some(prompt) = &mut self.prompt {
+            if prompt.field.has_keyboard() {
+                return;
+            }
+            prompt.field.release();
+            prompt.field.focus(hwnd);
         }
     }
 
-    fn new_note(&mut self) {
-        if self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST {
+    fn open_prompt(&mut self, kind: PromptKind, hwnd: HWND) {
+        self.search.release();
+        self.text.keys.release();
+        let mut field = Field::default();
+        match &kind {
+            PromptKind::NewMemo { .. } => {
+                field.text = i18n::text(key::MEMO_DEFAULT_NAME).to_string()
+            }
+            PromptKind::NewGroup { .. } => {
+                field.text = i18n::text(key::MEMO_DEFAULT_GROUP).to_string()
+            }
+            PromptKind::Rename { path, .. } => {
+                field.text = Self::find_node(&self.nodes, path)
+                    .map(|n| n.title.clone())
+                    .unwrap_or_default();
+            }
+        }
+        field.focus(hwnd);
+        self.prompt = Some(Prompt {
+            kind,
+            field,
+            field_rect: RectF::default(),
+            ok_rect: RectF::default(),
+            cancel_rect: RectF::default(),
+        });
+    }
+
+    fn commit_prompt(&mut self, hwnd: HWND) {
+        let Some(mut prompt) = self.prompt.take() else {
+            return;
+        };
+        prompt.field.release();
+        let name = prompt.field.text.trim().to_string();
+        self.flush_save();
+        if self.dirty {
+            // The open memo could not be kept; don't move or replace it.
+            self.save_failed = true;
             return;
         }
-        self.notes.retain(|n| !n.is_blank());
-        self.notes.insert(0, Note { text: String::new(), at_ms: now_unix_ms() });
+        let result = match &prompt.kind {
+            PromptKind::NewMemo { parent } => {
+                vault::create_memo(&self.vault_root, parent, &name).map(|path| (path, false))
+            }
+            PromptKind::NewGroup { parent } => {
+                vault::create_group(&self.vault_root, parent, &name).map(|path| (path, true))
+            }
+            PromptKind::Rename { path, is_folder } => {
+                vault::rename(&self.vault_root, path, &name).map(|new_path| (new_path, *is_folder))
+            }
+        };
+        match result {
+            Ok((new_path, is_folder)) => {
+                if let PromptKind::Rename { path, .. } = &prompt.kind {
+                    self.remap_after_rename(path, &new_path);
+                }
+                self.reload_tree();
+                if is_folder {
+                    self.expanded.insert(new_path.clone());
+                    self.current_group = Some(new_path);
+                } else {
+                    self.load_selected(new_path.clone());
+                    self.settings.set_selected_memo_relative_path(&new_path);
+                    self.focus_editor(hwnd);
+                }
+                self.save_settings();
+            }
+            Err(e) => {
+                log::debug(&format!("memo name change failed: {e}"));
+                self.save_failed = true;
+            }
+        }
+    }
+
+    fn remap_after_rename(&mut self, old: &str, new: &str) {
+        let mut expanded = HashSet::new();
+        for path in self.expanded.drain() {
+            expanded.insert(replace_prefix(&path, old, new));
+        }
+        self.expanded = expanded;
+        if let Some(selected) = self.selected.clone() {
+            let moved = replace_prefix(&selected, old, new);
+            if moved != selected {
+                self.selected = Some(moved.clone());
+                self.settings.set_selected_memo_relative_path(&moved);
+            }
+        }
+        if let Some(group) = self.current_group.clone() {
+            self.current_group = Some(replace_prefix(&group, old, new));
+        }
+    }
+
+    fn delete_path(&mut self, path: &str) {
+        self.flush_save();
+        let is_folder = Self::find_node(&self.nodes, path).is_some_and(|n| n.is_folder);
+        if let Err(e) = vault::move_to_trash(&self.vault_root, path) {
+            log::debug(&format!("moving memo to trash failed: {e}"));
+            self.save_failed = true;
+            return;
+        }
+        if is_folder {
+            self.expanded
+                .retain(|p| p != path && !p.starts_with(&format!("{path}/")));
+        }
+        let selected_inside = self
+            .selected
+            .as_deref()
+            .is_some_and(|s| s == path || (is_folder && s.starts_with(&format!("{path}/"))));
+        if selected_inside {
+            self.selected = None;
+            self.text.set("");
+            self.saved_text.clear();
+            self.dirty = false;
+            self.settings.set_selected_memo_relative_path("");
+        }
+        self.reload_tree();
+        self.save_settings();
+    }
+
+    fn duplicate(&mut self, path: &str) {
+        if self.selected.as_deref() == Some(path) {
+            self.flush_save();
+        }
+        match vault::duplicate_memo(&self.vault_root, path) {
+            Ok(new_path) => {
+                self.reload_tree();
+                self.load_selected(new_path.clone());
+                self.settings.set_selected_memo_relative_path(&new_path);
+                self.save_settings();
+            }
+            Err(e) => {
+                log::debug(&format!("duplicating memo failed: {e}"));
+                self.save_failed = true;
+            }
+        }
+    }
+
+    fn move_to_group(&mut self, path: &str, target_group: &str) {
+        if self.selected.as_deref() == Some(path) {
+            self.flush_save();
+        }
+        match vault::move_to_group(&self.vault_root, path, target_group) {
+            Ok(new_path) => {
+                if self.selected.as_deref() == Some(path) {
+                    self.load_selected(new_path.clone());
+                    self.settings.set_selected_memo_relative_path(&new_path);
+                }
+                self.expand_ancestors(&new_path);
+                self.reload_tree();
+                self.save_settings();
+            }
+            Err(e) => {
+                log::debug(&format!("moving memo failed: {e}"));
+                self.save_failed = true;
+            }
+        }
+    }
+
+    fn choose_group_menu(&mut self, hwnd: HWND, path: &str) {
+        let groups = self.all_group_paths();
+        let mut entries: Vec<(u32, String)> = Vec::with_capacity(groups.len() + 1);
+        entries.push((0, i18n::text(key::MEMO_ROOT_GROUP).to_string()));
+        entries.extend(
+            groups
+                .iter()
+                .enumerate()
+                .map(|(i, group)| (i as u32 + 1, group.clone())),
+        );
+        self.menu_open = true;
+        let chosen = show_menu(hwnd, &entries);
+        self.menu_open = false;
+        match chosen {
+            Some(0) => self.move_to_group(path, ""),
+            Some(id) if (id as usize) <= groups.len() => {
+                self.move_to_group(path, &groups[id as usize - 1]);
+            }
+            _ => {}
+        }
+    }
+
+    fn empty_area_menu(&mut self, hwnd: HWND) {
+        let entries = [
+            (1, i18n::text(key::MEMO_NEW_MEMO).to_string()),
+            (2, i18n::text(key::MEMO_NEW_GROUP).to_string()),
+        ];
+        self.menu_open = true;
+        let chosen = show_menu(hwnd, &entries);
+        self.menu_open = false;
+        match chosen {
+            Some(1) => self.open_prompt(
+                PromptKind::NewMemo {
+                    parent: String::new(),
+                },
+                hwnd,
+            ),
+            Some(2) => self.open_prompt(
+                PromptKind::NewGroup {
+                    parent: String::new(),
+                },
+                hwnd,
+            ),
+            _ => {}
+        }
+    }
+
+    fn search_changed(&mut self) {
+        self.search_dirty = true;
+        self.search_due = Some(Instant::now() + SEARCH_DEBOUNCE);
         self.scroll = 0.0;
-        self.open_note(0);
+        if self.search.text.trim().is_empty() {
+            self.search_rx = None;
+            self.search_hits.clear();
+            self.searching = false;
+            self.search_dirty = false;
+            self.search_due = None;
+        } else {
+            self.search_hits.clear();
+            self.searching = true;
+        }
     }
 
-    fn delete(&mut self) {
-        if !clear_confirmed(self.delete_armed, tick_ms()) {
-            self.delete_armed = Some(tick_ms());
+    fn start_search(&mut self) {
+        self.search_dirty = false;
+        self.search_due = None;
+        let query = self.search.text.trim().to_string();
+        if query.is_empty() {
+            self.search_rx = None;
+            self.search_hits.clear();
+            self.searching = false;
             return;
         }
-        self.notes.remove(self.open);
-        self.dirty = true;
-        self.open_note(self.open);
-        self.save(true);
+        let root = self.vault_root.clone();
+        let (tx, rx) = channel();
+        self.search_rx = Some(rx);
+        self.searching = true;
+        let spawned = std::thread::Builder::new()
+            .name("memo-search".into())
+            .spawn(move || {
+                let _ = tx.send(vault::search(&root, &query).unwrap_or_default());
+            });
+        if let Err(e) = spawned {
+            log::debug(&format!("memo search thread failed: {e}"));
+            self.search_rx = None;
+            self.searching = false;
+        }
     }
 
-    fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
-        let theme = p.theme.clone();
-        let new = RectF { h: ROW_H, ..r };
-        p.round_rect(new, ROW_H / 2.0, faint(theme.text, 0x1C));
-        p.icon(GLYPH_NEW, RectF { x: new.x + 10.0, w: 16.0, ..new }, 11.0, theme.accent);
-        let full = self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST;
-        p.text(if full { "No more fit" } else { "New note" }, RectF { x: new.x + 34.0, w: new.w - 40.0, ..new }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
-        hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
+    fn poll_search(&mut self) {
+        if self.search_dirty && self.search_due.is_some_and(|due| Instant::now() >= due) {
+            self.start_search();
+        }
+        let Some(rx) = &self.search_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(hits) => {
+                self.search_hits = hits;
+                self.search_rx = None;
+                self.searching = false;
+                self.scroll = 0.0;
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.search_rx = None;
+                self.searching = false;
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+    }
 
-        let list = RectF { y: r.y + ROW_H + 6.0, h: r.h - ROW_H - 6.0, ..r };
-        self.list = list;
-        let all = self.notes.len() as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
-        self.scroll = self.scroll.min(all - list.h).max(0.0);
-        p.push_clip(list);
-        for (i, n) in self.notes.iter().enumerate() {
-            let row = RectF { y: list.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..list };
-            if row.y + row.h <= list.y || row.y >= list.y + list.h {
-                continue;
+    fn rows(&self) -> Vec<Row> {
+        if !self.search.text.trim().is_empty() {
+            if self.searching && self.search_hits.is_empty() {
+                return vec![Row::Message(i18n::text(key::MEMO_SEARCHING).to_string())];
             }
-            let on = i == self.open;
-            if on {
-                p.round_rect(row, 9.0, faint(theme.text, 0x1C));
+            if self.search_hits.is_empty() {
+                return vec![Row::Message(i18n::text(key::MEMO_NO_MATCH).to_string())];
             }
-            let color = if on { theme.text } else { theme.subtext };
-            p.text(n.title(), RectF { x: row.x + 12.0, w: row.w - 20.0, ..row }, &TextStyle { size: 12.5, weight: if on { 600 } else { 400 }, color, ..TextStyle::default() });
-            let top = row.y.max(list.y);
-            let seen = RectF { y: top, h: (row.y + row.h).min(list.y + list.h) - top, ..row };
-            hits.push(HitRegion { rect: seen, action: Action::Note(NoteAction::Open(i)), drag: false });
+            return self
+                .search_hits
+                .iter()
+                .map(|hit| Row::Search {
+                    path: hit.relative_path.clone(),
+                    title: hit.title.clone(),
+                    detail: if hit.snippet.trim().is_empty() {
+                        hit.relative_path.clone()
+                    } else {
+                        hit.snippet.clone()
+                    },
+                })
+                .collect();
+        }
+        let mut out = Vec::new();
+        flatten_rows(&self.nodes, &self.expanded, 0, &mut out);
+        if out.is_empty() {
+            out.push(Row::Message(i18n::text(key::MEMO_EMPTY).to_string()));
+        }
+        out
+    }
+
+    fn draw_tree(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        self.list = r;
+        self.drawn_rows.clear();
+        let rows = self.rows();
+        let all: f32 = rows.iter().map(|row| row.height() + ROW_GAP).sum::<f32>() - ROW_GAP;
+        self.scroll = self.scroll.min((all - r.h).max(0.0)).max(0.0);
+        p.push_clip(r);
+        let mut y = r.y - self.scroll;
+        for row in rows {
+            let h = row.height();
+            if y + h > r.y && y < r.y + r.h {
+                let rect = RectF {
+                    x: r.x,
+                    y,
+                    w: r.w,
+                    h,
+                };
+                let visible = clip_rect(rect, r);
+                match &row {
+                    Row::Group {
+                        path,
+                        title,
+                        depth,
+                        count,
+                        expanded,
+                    } => {
+                        let on = self.current_group.as_deref() == Some(path.as_str());
+                        if on {
+                            p.round_rect(rect, 8.0, faint(theme.text, 0x18));
+                        }
+                        let indent = *depth as f32 * 14.0;
+                        let arrow = RectF {
+                            x: rect.x + 4.0 + indent,
+                            y: rect.y,
+                            w: 16.0,
+                            h: rect.h,
+                        };
+                        p.icon(
+                            if *expanded {
+                                GLYPH_CHEVRON_DOWN
+                            } else {
+                                GLYPH_CHEVRON_RIGHT
+                            },
+                            arrow,
+                            8.0,
+                            theme.subtext,
+                        );
+                        let icon = RectF {
+                            x: arrow.x + arrow.w + 1.0,
+                            y: rect.y,
+                            w: 17.0,
+                            h: rect.h,
+                        };
+                        p.icon(GLYPH_FOLDER, icon, 11.0, theme.accent);
+                        let count_text = count.to_string();
+                        let count_w = p.text_width(
+                            &count_text,
+                            &TextStyle {
+                                size: 10.5,
+                                ..TextStyle::default()
+                            },
+                        ) + 10.0;
+                        let title_rect = RectF {
+                            x: icon.x + icon.w + 5.0,
+                            y: rect.y,
+                            w: (rect.x + rect.w - icon.x - icon.w - count_w - 10.0).max(0.0),
+                            h: rect.h,
+                        };
+                        p.text(
+                            title,
+                            title_rect,
+                            &TextStyle {
+                                size: 12.5,
+                                weight: 600,
+                                color: if on { theme.text } else { theme.subtext },
+                                ..TextStyle::default()
+                            },
+                        );
+                        p.text(
+                            &count_text,
+                            RectF {
+                                x: rect.x + rect.w - count_w - 4.0,
+                                y: rect.y,
+                                w: count_w,
+                                h: rect.h,
+                            },
+                            &TextStyle {
+                                size: 10.5,
+                                color: theme.subtext,
+                                align: Align::Right,
+                                ..TextStyle::default()
+                            },
+                        );
+                        if let Some(seen) = visible {
+                            hits.push(HitRegion {
+                                rect: seen,
+                                action: Action::Note(NoteAction::ToggleGroup(path.clone())),
+                                drag: false,
+                            });
+                        }
+                    }
+                    Row::Memo { path, title, depth } => {
+                        let on = self.selected.as_deref() == Some(path.as_str());
+                        if on {
+                            p.round_rect(rect, 8.0, faint(theme.text, 0x24));
+                        }
+                        let indent = *depth as f32 * 14.0;
+                        let icon = RectF {
+                            x: rect.x + 24.0 + indent,
+                            y: rect.y,
+                            w: 16.0,
+                            h: rect.h,
+                        };
+                        p.icon(
+                            GLYPH_FILE,
+                            icon,
+                            10.0,
+                            if on { theme.accent } else { theme.subtext },
+                        );
+                        p.text(
+                            title,
+                            RectF {
+                                x: icon.x + icon.w + 5.0,
+                                y: rect.y,
+                                w: (rect.x + rect.w - icon.x - icon.w - 10.0).max(0.0),
+                                h: rect.h,
+                            },
+                            &TextStyle {
+                                size: 12.0,
+                                weight: if on { 600 } else { 400 },
+                                color: if on { theme.text } else { theme.subtext },
+                                ..TextStyle::default()
+                            },
+                        );
+                        if let Some(seen) = visible {
+                            hits.push(HitRegion {
+                                rect: seen,
+                                action: Action::Note(NoteAction::OpenMemo(path.clone())),
+                                drag: false,
+                            });
+                        }
+                    }
+                    Row::Search {
+                        path,
+                        title,
+                        detail,
+                    } => {
+                        let on = self.selected.as_deref() == Some(path.as_str());
+                        if on {
+                            p.round_rect(rect, 8.0, faint(theme.text, 0x24));
+                        }
+                        p.text(
+                            title,
+                            RectF {
+                                x: rect.x + 10.0,
+                                y: rect.y + 2.0,
+                                w: rect.w - 20.0,
+                                h: 17.0,
+                            },
+                            &TextStyle {
+                                size: 12.0,
+                                weight: if on { 600 } else { 500 },
+                                color: if on { theme.text } else { theme.subtext },
+                                ..TextStyle::default()
+                            },
+                        );
+                        p.text(
+                            detail,
+                            RectF {
+                                x: rect.x + 10.0,
+                                y: rect.y + 20.0,
+                                w: rect.w - 20.0,
+                                h: 15.0,
+                            },
+                            &TextStyle {
+                                size: 10.0,
+                                color: theme.subtext,
+                                ..TextStyle::default()
+                            },
+                        );
+                        if let Some(seen) = visible {
+                            hits.push(HitRegion {
+                                rect: seen,
+                                action: Action::Note(NoteAction::OpenMemo(path.clone())),
+                                drag: false,
+                            });
+                        }
+                    }
+                    Row::Message(message) => {
+                        p.text(
+                            message,
+                            RectF {
+                                x: rect.x + 8.0,
+                                y: rect.y,
+                                w: rect.w - 16.0,
+                                h: rect.h,
+                            },
+                            &TextStyle {
+                                size: 11.5,
+                                color: theme.subtext,
+                                ..TextStyle::default()
+                            },
+                        );
+                    }
+                }
+                self.drawn_rows.push((rect, row));
+            }
+            y += h + ROW_GAP;
         }
         p.pop_clip();
     }
 
-    fn draw_note(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_editor(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        p.round_rect(r, RADIUS, faint(theme.text, if self.text.keys.active() { 0x1C } else { 0x12 }));
-        let foot = RectF { x: r.x + PAD, y: r.y + r.h - FOOT_H - 6.0, w: r.w - 2.0 * PAD, h: FOOT_H };
-        let area = RectF { x: r.x + PAD, y: r.y + PAD - 2.0, w: r.w - 2.0 * PAD, h: foot.y - r.y - PAD - 2.0 };
-        self.text.draw(p, area, "Write something down…", TEXT);
-        let Some(n) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
-        let small = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
-        let words = match relative_time(now_unix_ms(), n.at_ms).as_str() {
-            "now" => "Saved just now".to_string(),
-            ago => format!("Saved {ago} ago"),
+        self.editor_rect = r;
+        p.round_rect(r, 14.0, faint(theme.text, 0x10));
+        let header = RectF {
+            x: r.x + PAD,
+            y: r.y + 8.0,
+            w: r.w - 2.0 * PAD,
+            h: 28.0,
         };
-        p.text(if self.dirty { "…" } else { &words }, RectF { w: foot.w - 110.0, ..foot }, &small);
-        let bin = if clear_confirmed(self.delete_armed, tick_ms()) {
-            let b = RectF { x: foot.x + foot.w - 96.0, w: 100.0, ..foot };
-            p.round_rect(b, b.h / 2.0, faint(DANGER, 0x33));
-            p.text("Delete it?", b, &TextStyle { weight: 600, color: DANGER, align: Align::Center, ..small });
-            b
+        let toggle_w = 84.0;
+        let toggle = RectF {
+            x: header.x + header.w - toggle_w,
+            y: header.y,
+            w: toggle_w,
+            h: header.h,
+        };
+        if self.selected.is_some() {
+            let title = self
+                .selected
+                .as_deref()
+                .and_then(|path| Self::find_node(&self.nodes, path))
+                .map(|node| node.title.clone())
+                .unwrap_or_else(|| i18n::text(key::MEMO_UNTITLED).to_string());
+            p.text(
+                &title,
+                RectF {
+                    x: header.x,
+                    y: header.y,
+                    w: (header.w - toggle_w - 8.0).max(0.0),
+                    h: header.h,
+                },
+                &TextStyle {
+                    size: 14.0,
+                    weight: 600,
+                    color: theme.text,
+                    ..TextStyle::default()
+                },
+            );
+            p.round_rect(toggle, toggle.h / 2.0, faint(theme.text, 0x1C));
+            p.icon(
+                if self.preview {
+                    GLYPH_EDIT
+                } else {
+                    GLYPH_PREVIEW
+                },
+                RectF {
+                    x: toggle.x + 7.0,
+                    y: toggle.y,
+                    w: 18.0,
+                    h: toggle.h,
+                },
+                11.0,
+                theme.accent,
+            );
+            p.text(
+                i18n::text(if self.preview {
+                    key::MEMO_EDIT
+                } else {
+                    key::MEMO_PREVIEW
+                }),
+                RectF {
+                    x: toggle.x + 27.0,
+                    y: toggle.y,
+                    w: toggle.w - 32.0,
+                    h: toggle.h,
+                },
+                &TextStyle {
+                    size: 11.5,
+                    color: theme.text,
+                    ..TextStyle::default()
+                },
+            );
+            hits.push(HitRegion {
+                rect: toggle,
+                action: Action::Note(NoteAction::TogglePreview),
+                drag: false,
+            });
+        }
+
+        let foot = RectF {
+            x: r.x + PAD,
+            y: r.y + r.h - FOOT_H - 6.0,
+            w: r.w - 2.0 * PAD,
+            h: FOOT_H,
+        };
+        let body = RectF {
+            x: r.x + PAD,
+            y: header.y + header.h + 8.0,
+            w: r.w - 2.0 * PAD,
+            h: (foot.y - header.y - header.h - 14.0).max(20.0),
+        };
+        self.body_rect = body;
+        p.round_rect(
+            body,
+            10.0,
+            faint(
+                theme.text,
+                if self.text.keys.active() { 0x18 } else { 0x10 },
+            ),
+        );
+        let inner = body.inset(9.0);
+        if self.selected.is_some() {
+            if self.preview {
+                if self.preview_dirty {
+                    self.preview_blocks = markdown::parse(self.text.text());
+                    self.preview_dirty = false;
+                }
+                p.push_clip(inner);
+                let blocks = std::mem::take(&mut self.preview_blocks);
+                self.preview_height = markdown::draw(
+                    p,
+                    inner,
+                    &blocks,
+                    self.settings.font_size,
+                    self.preview_scroll,
+                );
+                self.preview_blocks = blocks;
+                p.pop_clip();
+                self.preview_scroll = self
+                    .preview_scroll
+                    .min((self.preview_height - inner.h).max(0.0))
+                    .max(0.0);
+            } else {
+                self.text.draw(p, inner, "", self.settings.font_size);
+                hits.push(HitRegion {
+                    rect: inner,
+                    action: Action::Note(NoteAction::FocusEditor),
+                    drag: false,
+                });
+            }
         } else {
-            let b = RectF { x: foot.x + foot.w - 20.0, w: 24.0, ..foot };
-            p.icon(GLYPH_DELETE, b, 12.0, theme.subtext);
-            b
+            p.text(
+                i18n::text(key::MEMO_SELECT_PROMPT),
+                RectF {
+                    x: inner.x,
+                    y: inner.y + inner.h / 2.0 - 20.0,
+                    w: inner.w,
+                    h: 40.0,
+                },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+        }
+
+        let small = TextStyle {
+            size: 10.5,
+            color: theme.subtext,
+            ..TextStyle::default()
         };
-        hits.push(HitRegion { rect: bin, action: Action::Note(NoteAction::Delete), drag: false });
+        if self.selected.is_some() {
+            let (status, color) = if self.save_failed {
+                (i18n::text(key::MEMO_SAVE_FAILED), DANGER)
+            } else if self.dirty {
+                (i18n::text(key::MEMO_UNSAVED), theme.subtext)
+            } else if self.saved_at.is_some() {
+                (i18n::text(key::MEMO_SAVED), theme.accent)
+            } else {
+                ("", theme.subtext)
+            };
+            p.text(
+                status,
+                RectF {
+                    x: foot.x,
+                    y: foot.y,
+                    w: foot.w - 112.0,
+                    h: foot.h,
+                },
+                &TextStyle { color, ..small },
+            );
+        }
+        let font_small = RectF {
+            x: foot.x + foot.w - 104.0,
+            y: foot.y,
+            w: 30.0,
+            h: foot.h,
+        };
+        let font_value = RectF {
+            x: foot.x + foot.w - 72.0,
+            y: foot.y,
+            w: 38.0,
+            h: foot.h,
+        };
+        let font_large = RectF {
+            x: foot.x + foot.w - 32.0,
+            y: foot.y,
+            w: 30.0,
+            h: foot.h,
+        };
+        p.round_rect(font_small, 7.0, faint(theme.text, 0x12));
+        p.round_rect(font_large, 7.0, faint(theme.text, 0x12));
+        p.text(
+            "A-",
+            font_small,
+            &TextStyle {
+                size: 10.5,
+                color: theme.subtext,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        p.text(
+            &format!("{:.0}", self.settings.font_size),
+            font_value,
+            &TextStyle {
+                size: 10.5,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        p.text(
+            "A+",
+            font_large,
+            &TextStyle {
+                size: 10.5,
+                color: theme.subtext,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect: font_small,
+            action: Action::Note(NoteAction::FontSmaller),
+            drag: false,
+        });
+        hits.push(HitRegion {
+            rect: font_large,
+            action: Action::Note(NoteAction::FontLarger),
+            drag: false,
+        });
     }
+
+    fn draw_prompt(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        let Some(prompt) = &mut self.prompt else {
+            return;
+        };
+        let theme = p.theme.clone();
+        // Above the tree and editor, below this prompt's own controls.
+        hits.push(HitRegion {
+            rect: area,
+            action: Action::Note(NoteAction::Block),
+            drag: false,
+        });
+        let shade = crate::config::Rgba(0x00, 0x00, 0x00, 0x99);
+        p.round_rect(area, 0.0, shade);
+        let w = 320.0f32.min(area.w - 24.0).max(200.0);
+        let h = 132.0;
+        let r = RectF {
+            x: area.x + (area.w - w) / 2.0,
+            y: area.y + (area.h - h) / 2.0,
+            w,
+            h,
+        };
+        p.round_rect(r, 14.0, theme.tint);
+        p.round_rect(r, 14.0, faint(theme.text, 0x12));
+        let title_key = match prompt.kind {
+            PromptKind::NewMemo { .. } => key::MEMO_NEW_MEMO_TITLE,
+            PromptKind::NewGroup { .. } => key::MEMO_NEW_GROUP_TITLE,
+            PromptKind::Rename {
+                is_folder: true, ..
+            } => key::MEMO_RENAME_GROUP,
+            PromptKind::Rename {
+                is_folder: false, ..
+            } => key::MEMO_RENAME_MEMO,
+        };
+        p.text(
+            i18n::text(title_key),
+            RectF {
+                x: r.x + 14.0,
+                y: r.y + 10.0,
+                w: r.w - 28.0,
+                h: 22.0,
+            },
+            &TextStyle {
+                size: 13.0,
+                weight: 600,
+                color: theme.text,
+                ..TextStyle::default()
+            },
+        );
+        let field_rect = RectF {
+            x: r.x + 14.0,
+            y: r.y + 42.0,
+            w: r.w - 28.0,
+            h: 30.0,
+        };
+        prompt.field_rect = field_rect;
+        p.round_rect(field_rect, 8.0, faint(theme.text, 0x1C));
+        prompt.field.draw(
+            p,
+            RectF {
+                x: field_rect.x + 9.0,
+                y: field_rect.y,
+                w: field_rect.w - 18.0,
+                h: field_rect.h,
+            },
+            i18n::text(key::MEMO_NAME),
+            12.5,
+        );
+        hits.push(HitRegion {
+            rect: field_rect,
+            action: Action::Note(NoteAction::FocusPrompt),
+            drag: false,
+        });
+        let cancel = RectF {
+            x: r.x + r.w - 14.0 - 78.0,
+            y: r.y + r.h - 40.0,
+            w: 78.0,
+            h: 26.0,
+        };
+        let ok = RectF {
+            x: cancel.x - 84.0,
+            y: cancel.y,
+            w: 78.0,
+            h: 26.0,
+        };
+        prompt.ok_rect = ok;
+        prompt.cancel_rect = cancel;
+        p.round_rect(ok, 8.0, faint(theme.accent, 0x33));
+        p.round_rect(cancel, 8.0, faint(theme.text, 0x18));
+        p.text(
+            i18n::text(key::MEMO_OK),
+            ok,
+            &TextStyle {
+                size: 11.5,
+                weight: 600,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        p.text(
+            i18n::text(key::MEMO_CANCEL),
+            cancel,
+            &TextStyle {
+                size: 11.5,
+                color: theme.subtext,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect: ok,
+            action: Action::Note(NoteAction::PromptOk),
+            drag: false,
+        });
+        hits.push(HitRegion {
+            rect: cancel,
+            action: Action::Note(NoteAction::PromptCancel),
+            drag: false,
+        });
+    }
+}
+
+fn faint(c: crate::config::Rgba, a: u8) -> crate::config::Rgba {
+    crate::config::Rgba(c.0, c.1, c.2, a)
+}
+
+fn parent_of(path: &str) -> Option<String> {
+    path.rsplit_once('/')
+        .map(|(parent, _)| parent.to_string())
+        .filter(|p| !p.is_empty())
+}
+
+fn replace_prefix(path: &str, old: &str, new: &str) -> String {
+    if old.is_empty() || path == old {
+        return if path == old {
+            new.to_string()
+        } else {
+            path.to_string()
+        };
+    }
+    match path.strip_prefix(old).filter(|rest| rest.starts_with('/')) {
+        Some(rest) => format!("{new}{rest}"),
+        None => path.to_string(),
+    }
+}
+
+fn flatten_rows(nodes: &[MemoNode], expanded: &HashSet<String>, depth: usize, out: &mut Vec<Row>) {
+    for node in nodes {
+        if node.is_folder {
+            let open = expanded.contains(&node.relative_path);
+            out.push(Row::Group {
+                path: node.relative_path.clone(),
+                title: node.title.clone(),
+                depth,
+                count: node.count,
+                expanded: open,
+            });
+            if open {
+                flatten_rows(&node.children, expanded, depth + 1, out);
+            }
+        } else {
+            out.push(Row::Memo {
+                path: node.relative_path.clone(),
+                title: node.title.clone(),
+                depth,
+            });
+        }
+    }
+}
+
+fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
+    let x = r.x.max(clip.x);
+    let y = r.y.max(clip.y);
+    let right = (r.x + r.w).min(clip.x + clip.w);
+    let bottom = (r.y + r.h).min(clip.y + clip.h);
+    (right > x && bottom > y).then_some(RectF {
+        x,
+        y,
+        w: right - x,
+        h: bottom - y,
+    })
+}
+
+fn show_menu(hwnd: HWND, entries: &[(u32, String)]) -> Option<u32> {
+    let refs: Vec<(u32, &str)> = entries
+        .iter()
+        .map(|(id, label)| (*id, label.as_str()))
+        .collect();
+    crate::shelf::context_menu(hwnd, &refs)
 }
 
 impl Panel for NotesPanel {
@@ -189,54 +1422,267 @@ impl Panel for NotesPanel {
     }
 
     fn on_open(&mut self, _ctx: &mut Ctx) {
-        if self.file.is_none() {
-            self.load(data_dir().join("notes.json"));
+        self.ensure_loaded();
+        self.reload_tree();
+        if !self.dirty {
+            let current = self.selected.clone().unwrap_or_default();
+            if let Some(selected) = self.canonical_memo_path(&current) {
+                self.load_selected(selected);
+            }
+        }
+        if self.settings.force_edit_mode_on_activate {
+            self.preview = false;
         }
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.flush_save();
+        self.save_settings();
         self.text.keys.release();
-        self.written();
-        self.save(true);
-        // In order again next time, with the same one open.
-        let same = self.notes.get(self.open).cloned();
-        self.notes = tidied(&self.notes);
-        self.open = same.and_then(|s| self.notes.iter().position(|n| *n == s)).unwrap_or(0);
-        self.open_note(self.open);
-        self.scroll = 0.0;
+        self.search.release();
+        if let Some(prompt) = &mut self.prompt {
+            prompt.field.release();
+        }
+        self.prompt = None;
+        self.editor_pressed = false;
+        self.menu_open = false;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-        self.save(false);
-        self.delete_armed = self.delete_armed.filter(|t| clear_confirmed(Some(*t), tick_ms()));
-        self.draw_list(p, RectF { w: LIST_W, ..area }, hits);
-        self.draw_note(p, RectF { x: area.x + LIST_W + GAP, w: area.w - LIST_W - GAP, ..area }, hits);
+        self.poll_search();
+        self.save_if_due();
+        let tree_w = self
+            .settings
+            .tree_width
+            .clamp(MIN_TREE_W, (area.w * 0.45).max(MIN_TREE_W));
+        let search_box = RectF {
+            x: area.x,
+            y: area.y,
+            w: (tree_w - 58.0).max(60.0),
+            h: SEARCH_H,
+        };
+        self.search_rect = search_box;
+        let theme = p.theme.clone();
+        p.round_rect(
+            search_box,
+            SEARCH_H / 2.0,
+            faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }),
+        );
+        p.icon(
+            GLYPH_SEARCH,
+            RectF {
+                x: search_box.x + 7.0,
+                y: search_box.y,
+                w: 18.0,
+                h: search_box.h,
+            },
+            11.0,
+            theme.subtext,
+        );
+        self.search.draw(
+            p,
+            RectF {
+                x: search_box.x + 28.0,
+                y: search_box.y,
+                w: search_box.w - 36.0,
+                h: search_box.h,
+            },
+            i18n::text(key::MEMO_SEARCH),
+            12.0,
+        );
+        hits.push(HitRegion {
+            rect: search_box,
+            action: Action::Note(NoteAction::FocusSearch),
+            drag: false,
+        });
+        self.clear_search_rect = RectF::default();
+        if !self.search.text.is_empty() {
+            let clear = RectF {
+                x: search_box.x + search_box.w - 26.0,
+                y: search_box.y + 5.0,
+                w: 20.0,
+                h: 20.0,
+            };
+            self.clear_search_rect = clear;
+            p.icon(GLYPH_CLEAR, clear, 9.0, theme.subtext);
+            hits.push(HitRegion {
+                rect: clear,
+                action: Action::Note(NoteAction::ClearSearch),
+                drag: false,
+            });
+        }
+        let new_memo = RectF {
+            x: area.x + tree_w - 54.0,
+            y: area.y,
+            w: 26.0,
+            h: SEARCH_H,
+        };
+        let new_group = RectF {
+            x: area.x + tree_w - 26.0,
+            y: area.y,
+            w: 26.0,
+            h: SEARCH_H,
+        };
+        p.round_rect(new_memo, SEARCH_H / 2.0, faint(theme.text, 0x1C));
+        p.round_rect(new_group, SEARCH_H / 2.0, faint(theme.text, 0x1C));
+        p.icon(GLYPH_NEW, new_memo, 11.0, theme.accent);
+        p.icon(GLYPH_FOLDER, new_group, 11.0, theme.accent);
+        hits.push(HitRegion {
+            rect: new_memo,
+            action: Action::Note(NoteAction::NewMemoAt(String::new())),
+            drag: false,
+        });
+        hits.push(HitRegion {
+            rect: new_group,
+            action: Action::Note(NoteAction::NewGroupAt(String::new())),
+            drag: false,
+        });
+
+        let tree = RectF {
+            x: area.x,
+            y: area.y + SEARCH_H + 6.0,
+            w: tree_w,
+            h: (area.h - SEARCH_H - 6.0).max(0.0),
+        };
+        self.tree_rect = tree;
+        self.draw_tree(p, tree, hits);
+        let editor = RectF {
+            x: area.x + tree_w + GAP,
+            y: area.y,
+            w: (area.w - tree_w - GAP).max(0.0),
+            h: area.h,
+        };
+        self.draw_editor(p, editor, hits);
+        self.draw_prompt(p, area, hits);
     }
 
-    fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
-        let Action::Note(a) = a else { return false };
-        self.written();
-        match a {
-            NoteAction::New => {
-                self.new_note();
-                self.text.keys.focus(ctx.hwnd);
+    fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
+        let Action::Note(action) = action else {
+            return false;
+        };
+        match action {
+            NoteAction::FocusSearch => self.focus_search(ctx.hwnd),
+            NoteAction::ClearSearch => {
+                self.search.text.clear();
+                self.search_changed();
             }
-            NoteAction::Open(i) => self.open_note(*i),
-            NoteAction::Delete => self.delete(),
+            NoteAction::ToggleGroup(path) => {
+                if !self.expanded.remove(path) {
+                    self.expanded.insert(path.clone());
+                }
+                self.current_group = Some(path.clone());
+                self.scroll = self.scroll.max(0.0);
+            }
+            NoteAction::OpenMemo(path) => self.open_memo(path.clone(), true, ctx),
+            NoteAction::NewMemoAt(parent) => {
+                self.open_prompt(
+                    PromptKind::NewMemo {
+                        parent: parent.clone(),
+                    },
+                    ctx.hwnd,
+                );
+            }
+            NoteAction::NewGroupAt(parent) => {
+                self.open_prompt(
+                    PromptKind::NewGroup {
+                        parent: parent.clone(),
+                    },
+                    ctx.hwnd,
+                );
+            }
+            NoteAction::StartRename(path) => {
+                let is_folder = Self::find_node(&self.nodes, path).is_some_and(|n| n.is_folder);
+                self.open_prompt(
+                    PromptKind::Rename {
+                        path: path.clone(),
+                        is_folder,
+                    },
+                    ctx.hwnd,
+                );
+            }
+            NoteAction::DeletePath(path) => self.delete_path(path),
+            NoteAction::DuplicateMemo(path) => self.duplicate(path),
+            NoteAction::MoveToGroup(path) => self.choose_group_menu(ctx.hwnd, path),
+            NoteAction::FocusEditor => self.focus_editor(ctx.hwnd),
+            NoteAction::TogglePreview => {
+                self.flush_save();
+                self.preview = !self.preview;
+                self.preview_scroll = 0.0;
+                if self.preview {
+                    self.preview_dirty = true;
+                    self.text.keys.release();
+                } else {
+                    self.focus_editor(ctx.hwnd);
+                }
+            }
+            NoteAction::FocusPrompt => self.focus_prompt(ctx.hwnd),
+            NoteAction::PromptOk => self.commit_prompt(ctx.hwnd),
+            NoteAction::PromptCancel => {
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.field.release();
+                }
+                self.prompt = None;
+            }
+            NoteAction::FontSmaller => {
+                self.settings.set_font_size(self.settings.font_size - 1.0);
+                self.preview_dirty = true;
+                self.save_settings();
+            }
+            NoteAction::FontLarger => {
+                self.settings.set_font_size(self.settings.font_size + 1.0);
+                self.preview_dirty = true;
+                self.save_settings();
+            }
+            NoteAction::SaveNow => self.flush_save(),
+            NoteAction::Block => {}
         }
         true
     }
 
-    fn on_event(&mut self, _e: &AppEvent, _ctx: &mut Ctx) -> bool {
+    fn on_event(&mut self, _e: &crate::events::AppEvent, _ctx: &mut Ctx) -> bool {
         false
     }
 
-    /// Only until what was written is kept, or the question is gone.
     fn tick_ms(&self) -> Option<u32> {
-        (self.dirty || self.delete_armed.is_some()).then_some(500)
+        if self.search_dirty || self.search_rx.is_some() {
+            return Some(50);
+        }
+        self.dirty.then_some(100)
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
+        if self.prompt.is_some() {
+            match c {
+                '\u{1b}' => {
+                    if let Some(prompt) = &mut self.prompt {
+                        prompt.field.release();
+                    }
+                    self.prompt = None;
+                }
+                '\r' | '\n' => self.commit_prompt(ctx.hwnd),
+                _ => {
+                    if let Some(prompt) = &mut self.prompt {
+                        prompt.field.type_char(c);
+                    }
+                }
+            }
+            return true;
+        }
+        if self.search.active() {
+            match c {
+                '\u{1b}' => {
+                    self.search.text.clear();
+                    self.search.release();
+                    self.search_changed();
+                }
+                '\r' | '\n' => self.search.release(),
+                _ => {
+                    self.search.type_char(c);
+                    self.search_changed();
+                }
+            }
+            return true;
+        }
         if !self.text.keys.active() {
             return false;
         }
@@ -245,42 +1691,162 @@ impl Panel for NotesPanel {
             return true;
         }
         self.text.on_char(c, ctx.hwnd);
-        self.written();
+        self.mark_edited();
         true
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
-        let meant = self.text.keys.active() && self.text.on_key(key);
-        self.written();
-        meant
+        if self.prompt.is_some() {
+            return true;
+        }
+        if self.search.active() {
+            return false;
+        }
+        if !self.text.keys.active() {
+            return false;
+        }
+        let handled = self.text.on_key(key);
+        if handled {
+            self.mark_edited();
+        }
+        handled
+    }
+
+    fn on_context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.prompt.is_some() || !self.tree_rect.contains(x, y) {
+            return false;
+        }
+        let row = self
+            .drawn_rows
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, row)| row.clone());
+        let Some(row) = row else {
+            self.empty_area_menu(ctx.hwnd);
+            return true;
+        };
+        match row {
+            Row::Group { path, .. } => {
+                self.current_group = Some(path.clone());
+                let entries = [
+                    (1, i18n::text(key::MEMO_NEW_MEMO).to_string()),
+                    (2, i18n::text(key::MEMO_NEW_SUBGROUP).to_string()),
+                    (3, i18n::text(key::MEMO_RENAME).to_string()),
+                    (4, i18n::text(key::MEMO_DELETE_GROUP).to_string()),
+                ];
+                self.menu_open = true;
+                let chosen = show_menu(ctx.hwnd, &entries);
+                self.menu_open = false;
+                match chosen {
+                    Some(1) => self.open_prompt(PromptKind::NewMemo { parent: path }, ctx.hwnd),
+                    Some(2) => self.open_prompt(PromptKind::NewGroup { parent: path }, ctx.hwnd),
+                    Some(3) => self.open_prompt(
+                        PromptKind::Rename {
+                            path,
+                            is_folder: true,
+                        },
+                        ctx.hwnd,
+                    ),
+                    Some(4) => self.delete_path(&path),
+                    _ => {}
+                }
+                true
+            }
+            Row::Memo { path, .. } | Row::Search { path, .. } => {
+                let entries = [
+                    (1, i18n::text(key::MEMO_OPEN).to_string()),
+                    (2, i18n::text(key::MEMO_RENAME).to_string()),
+                    (3, i18n::text(key::MEMO_DUPLICATE).to_string()),
+                    (4, i18n::text(key::MEMO_MOVE_TO_GROUP).to_string()),
+                    (5, i18n::text(key::MEMO_DELETE_TO_TRASH).to_string()),
+                ];
+                self.menu_open = true;
+                let chosen = show_menu(ctx.hwnd, &entries);
+                self.menu_open = false;
+                match chosen {
+                    Some(1) => self.open_memo(path, true, ctx),
+                    Some(2) => self.open_prompt(
+                        PromptKind::Rename {
+                            path,
+                            is_folder: false,
+                        },
+                        ctx.hwnd,
+                    ),
+                    Some(3) => self.duplicate(&path),
+                    Some(4) => self.choose_group_menu(ctx.hwnd, &path),
+                    Some(5) => self.delete_path(&path),
+                    _ => {}
+                }
+                true
+            }
+            Row::Message(_) => {
+                self.empty_area_menu(ctx.hwnd);
+                true
+            }
+        }
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if !self.text.press(x, y) {
+        if self.prompt.is_some() {
+            let in_field = self
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| prompt.field_rect.contains(x, y));
+            if in_field {
+                self.focus_prompt(ctx.hwnd);
+                return true;
+            }
             return false;
         }
-        self.text.keys.focus(ctx.hwnd);
-        true
+        if self.clear_search_rect.contains(x, y) {
+            return false;
+        }
+        if self.search_rect.contains(x, y) {
+            self.focus_search(ctx.hwnd);
+            return true;
+        }
+        if self.selected.is_some() && !self.preview && self.body_rect.contains(x, y) {
+            if self.text.press(x, y) {
+                self.editor_pressed = true;
+                self.focus_editor(ctx.hwnd);
+                return true;
+            }
+        }
+        self.editor_pressed = false;
+        false
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
-        self.text.drag(x, y);
+        if self.editor_pressed {
+            self.text.drag(x, y);
+        }
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
-        self.over_list = self.list.contains(x, y);
+        self.over_tree = self.tree_rect.contains(x, y);
+        self.over_editor = self.editor_rect.contains(x, y);
         false
     }
 
     fn holds_open(&self) -> bool {
-        self.text.keys.has_keyboard()
+        self.menu_open
+            || self.prompt.is_some()
+            || self.text.keys.has_keyboard()
+            || self.search.has_keyboard()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
-        if self.over_list {
+        if self.over_tree {
             self.scroll -= delta as f32 / 120.0 * WHEEL_STEP;
+        } else if self.over_editor {
+            if self.preview {
+                self.preview_scroll =
+                    (self.preview_scroll - delta as f32 / 120.0 * WHEEL_STEP).max(0.0);
+            } else {
+                self.text.on_wheel(delta);
+            }
         } else {
-            self.text.on_wheel(delta);
+            return false;
         }
         true
     }
@@ -288,84 +1854,73 @@ impl Panel for NotesPanel {
 
 impl Drop for NotesPanel {
     fn drop(&mut self) {
-        self.written();
-        self.save(true);
+        self.flush_save();
+        if self.loaded {
+            self.save_settings();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Foundation::HWND;
 
-    fn panel(name: &str) -> NotesPanel {
-        let mut n = NotesPanel::new();
-        n.load(kept::test_file(name));
-        n
-    }
-
-    fn write(n: &mut NotesPanel, s: &str) {
-        s.chars().for_each(|c| n.text.on_char(c, HWND::default()));
-        n.written();
-    }
-
-    fn titles(n: &NotesPanel) -> Vec<&str> {
-        n.notes.iter().map(Note::title).collect()
+    #[test]
+    fn replacing_a_renamed_group_prefix_keeps_children_inside() {
+        assert_eq!(replace_prefix("A/B/note.md", "A/B", "A/C"), "A/C/note.md");
+        assert_eq!(replace_prefix("A/B", "A/B", "A/C"), "A/C");
+        assert_eq!(replace_prefix("A/B2/note.md", "A/B", "A/C"), "A/B2/note.md");
+        assert_eq!(replace_prefix("note.md", "", "A/C"), "note.md");
     }
 
     #[test]
-    fn what_is_written_is_there_again_next_time() {
-        let mut n = panel("notes-again");
-        write(&mut n, "Milk");
-        n.new_note();
-        write(&mut n, "Call\nthe bank");
-        drop(n);
-        let n = panel("notes-again");
-        assert_eq!(titles(&n).len(), 2);
-        assert!(titles(&n).contains(&"Call") && titles(&n).contains(&"Milk"));
-        std::fs::remove_file(kept::test_file("notes-again")).unwrap();
-    }
-
-    #[test]
-    fn new_ones_dont_pile_up_while_blank() {
-        let mut n = panel("notes-blank");
-        n.new_note();
-        n.new_note();
-        assert_eq!(n.notes.len(), 1);
-        write(&mut n, "a");
-        n.new_note();
-        assert_eq!((n.notes.len(), n.open), (2, 0));
-        n.dirty = false;
-    }
-
-    #[test]
-    fn deleting_asks_first_and_opens_the_next() {
-        let mut n = panel("notes-delete");
-        write(&mut n, "a");
-        n.new_note();
-        write(&mut n, "b");
-        n.delete();
-        assert_eq!(n.notes.len(), 2);
-        n.delete();
-        assert_eq!((titles(&n), n.text.text()), (vec!["a"], "a"));
-        n.delete();
-        n.delete();
-        assert_eq!((n.notes.len(), n.text.text()), (1, ""));
-        std::fs::remove_file(kept::test_file("notes-delete")).unwrap();
+    fn parents_and_ancestors_use_portable_separators() {
+        assert_eq!(parent_of("A/B/note.md").as_deref(), Some("A/B"));
+        assert_eq!(parent_of("note.md"), None);
+        let mut p = NotesPanel::default();
+        p.nodes = vec![MemoNode {
+            title: "A".into(),
+            name: "A".into(),
+            relative_path: "A".into(),
+            kind: super::super::vault::NodeKind::Group,
+            is_folder: true,
+            children: vec![MemoNode {
+                title: "B".into(),
+                name: "B".into(),
+                relative_path: "A/B".into(),
+                kind: super::super::vault::NodeKind::Group,
+                is_folder: true,
+                children: vec![],
+                count: 0,
+            }],
+            count: 0,
+        }];
+        p.expand_ancestors("A/B/note.md");
+        assert!(p.expanded.contains("A") && p.expanded.contains("A/B"));
     }
 
     #[test]
     #[ignore = "a picture for the README"]
     fn picture_notes() {
-        let ago = |text: &str, m: i64| Note { text: text.into(), at_ms: now_unix_ms() - m * 60_000 };
-        let mut n = NotesPanel::new();
-        n.notes = vec![
-            ago("Trip to the hills\n\nTickets: coach B, seats 14 and 15\nTake: torch, rain jacket, charger\n\nAsk Mira about the guest house", 2),
-            ago("Shopping", 90),
-            ago("Books to read", 60 * 26),
-            ago("Wi-Fi at the café is slow before noon", 60 * 50),
-        ];
-        n.open_note(0);
-        crate::ui::painter::shot::tab(PanelId::Notes, |p, area, hits| n.draw(p, area, hits));
+        let root =
+            std::env::temp_dir().join(format!("scrollpocket2-picture-memo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let group = vault::create_group(&root, "", "Trips").unwrap();
+        let memo = vault::create_memo(&root, &group, "Hills").unwrap();
+        vault::write_memo(
+            &root,
+            &memo,
+            "# Trip to the hills\n\n- [x] Coach B, seats 14 and 15\n- [ ] Ask Mira about the guest house\n\n**Take**: torch, rain jacket, charger\n\n> The café Wi-Fi is slow before noon.\n",
+        )
+        .unwrap();
+        let mut panel = NotesPanel::default();
+        panel.settings = MemoSettings::default();
+        panel.vault_root = root.clone();
+        panel.reload_tree();
+        panel.load_selected(memo);
+        panel.preview = true;
+        panel.preview_dirty = true;
+        crate::ui::painter::shot::tab(PanelId::Notes, |p, area, hits| panel.draw(p, area, hits));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

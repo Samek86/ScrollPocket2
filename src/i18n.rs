@@ -93,7 +93,62 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::PAGE_DATA_ABOUT => ("データとアプリ情報", "Data & about", "데이터 및 정보"),
 
         key::TAB_CALENDAR => ("カレンダー", "Calendar", "캘린더"),
-        key::TAB_NOTES => ("メモ", "Notes", "메모"),
+        key::TAB_NOTES => ("メモ", "Memo", "메모"),
+        key::MEMO_SEARCH => ("検索…", "Search…", "검색…"),
+        key::MEMO_SEARCHING => ("検索中…", "Searching…", "검색 중…"),
+        key::MEMO_SEARCH_RESULTS => ("検索結果", "Search results", "검색 결과"),
+        key::MEMO_NEW_MEMO => ("メモを追加", "New memo", "메모 추가"),
+        key::MEMO_NEW_GROUP => ("グループを追加", "New group", "그룹 추가"),
+        key::MEMO_NEW_SUBGROUP => ("サブグループを追加", "New subgroup", "하위 그룹 추가"),
+        key::MEMO_RENAME => ("名前変更", "Rename", "이름 바꾸기"),
+        key::MEMO_DELETE => ("削除", "Delete", "삭제"),
+        key::MEMO_DELETE_GROUP => ("グループを削除", "Delete group", "그룹 삭제"),
+        key::MEMO_DELETE_TO_TRASH => ("ゴミ箱へ移動", "Move to .trash", ".trash로 이동"),
+        key::MEMO_OPEN => ("開く", "Open", "열기"),
+        key::MEMO_DUPLICATE => ("複製", "Duplicate", "복제"),
+        key::MEMO_MOVE_TO_GROUP => ("グループへ移動", "Move to group", "그룹으로 이동"),
+        key::MEMO_ROOT_GROUP => (
+            "MemoVault（直下）",
+            "MemoVault (top level)",
+            "MemoVault (최상위)",
+        ),
+        key::MEMO_EMPTY => (
+            "まだメモがありません",
+            "No memos yet",
+            "아직 메모가 없습니다",
+        ),
+        key::MEMO_NO_MATCH => (
+            "一致するメモがありません",
+            "No matching memos",
+            "일치하는 메모가 없습니다",
+        ),
+        key::MEMO_SELECT_PROMPT => (
+            "メモを選ぶか、新しく作成してください",
+            "Select a memo or make a new one",
+            "메모를 선택하거나 새로 만드세요",
+        ),
+        key::MEMO_PREVIEW => ("プレビュー", "Preview", "미리 보기"),
+        key::MEMO_EDIT => ("編集", "Edit", "편집"),
+        key::MEMO_SAVED => ("保存しました", "Saved", "저장됨"),
+        key::MEMO_UNSAVED => ("未保存", "Unsaved", "저장되지 않음"),
+        key::MEMO_SAVE_FAILED => (
+            "保存できませんでした",
+            "Couldn't save",
+            "저장하지 못했습니다",
+        ),
+        key::MEMO_NAME => ("名前", "Name", "이름"),
+        key::MEMO_GROUP_NAME => ("グループ名", "Group name", "그룹 이름"),
+        key::MEMO_NEW_MEMO_TITLE => ("新しいメモ", "New memo", "새 메모"),
+        key::MEMO_NEW_GROUP_TITLE => ("新しいグループ", "New group", "새 그룹"),
+        key::MEMO_RENAME_MEMO => ("メモの名前変更", "Rename memo", "메모 이름 바꾸기"),
+        key::MEMO_RENAME_GROUP => ("グループの名前変更", "Rename group", "그룹 이름 바꾸기"),
+        key::MEMO_OK => ("OK", "OK", "확인"),
+        key::MEMO_CANCEL => ("キャンセル", "Cancel", "취소"),
+        key::MEMO_FONT_SMALLER => ("文字を小さく", "Smaller text", "글자 작게"),
+        key::MEMO_FONT_LARGER => ("文字を大きく", "Larger text", "글자 크게"),
+        key::MEMO_DEFAULT_NAME => ("新しいメモ", "New Memo", "새 메모"),
+        key::MEMO_DEFAULT_GROUP => ("新しいグループ", "New Group", "새 그룹"),
+        key::MEMO_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::TAB_SNIPPET => ("定型文", "Snippets", "상용구"),
         key::TAB_WIDGETS => ("ウィジェット", "Widgets", "위젯"),
         key::TAB_TOOLS => ("ツール", "Tools", "도구"),
@@ -603,6 +658,41 @@ pub mod key {
 
     pub const TAB_CALENDAR: &str = "panel.calendar";
     pub const TAB_NOTES: &str = "panel.notes";
+    pub const MEMO_SEARCH: &str = "memo.search";
+    pub const MEMO_SEARCHING: &str = "memo.searching";
+    pub const MEMO_SEARCH_RESULTS: &str = "memo.search_results";
+    pub const MEMO_NEW_MEMO: &str = "memo.new_memo";
+    pub const MEMO_NEW_GROUP: &str = "memo.new_group";
+    pub const MEMO_NEW_SUBGROUP: &str = "memo.new_subgroup";
+    pub const MEMO_RENAME: &str = "memo.rename";
+    pub const MEMO_DELETE: &str = "memo.delete";
+    pub const MEMO_DELETE_GROUP: &str = "memo.delete_group";
+    pub const MEMO_DELETE_TO_TRASH: &str = "memo.delete_to_trash";
+    pub const MEMO_OPEN: &str = "memo.open";
+    pub const MEMO_DUPLICATE: &str = "memo.duplicate";
+    pub const MEMO_MOVE_TO_GROUP: &str = "memo.move_to_group";
+    pub const MEMO_ROOT_GROUP: &str = "memo.root_group";
+    pub const MEMO_EMPTY: &str = "memo.empty";
+    pub const MEMO_NO_MATCH: &str = "memo.no_match";
+    pub const MEMO_SELECT_PROMPT: &str = "memo.select_prompt";
+    pub const MEMO_PREVIEW: &str = "memo.preview";
+    pub const MEMO_EDIT: &str = "memo.edit";
+    pub const MEMO_SAVED: &str = "memo.saved";
+    pub const MEMO_UNSAVED: &str = "memo.unsaved";
+    pub const MEMO_SAVE_FAILED: &str = "memo.save_failed";
+    pub const MEMO_NAME: &str = "memo.name";
+    pub const MEMO_GROUP_NAME: &str = "memo.group_name";
+    pub const MEMO_NEW_MEMO_TITLE: &str = "memo.new_memo_title";
+    pub const MEMO_NEW_GROUP_TITLE: &str = "memo.new_group_title";
+    pub const MEMO_RENAME_MEMO: &str = "memo.rename_memo";
+    pub const MEMO_RENAME_GROUP: &str = "memo.rename_group";
+    pub const MEMO_OK: &str = "memo.ok";
+    pub const MEMO_CANCEL: &str = "memo.cancel";
+    pub const MEMO_FONT_SMALLER: &str = "memo.font_smaller";
+    pub const MEMO_FONT_LARGER: &str = "memo.font_larger";
+    pub const MEMO_DEFAULT_NAME: &str = "memo.default_name";
+    pub const MEMO_DEFAULT_GROUP: &str = "memo.default_group";
+    pub const MEMO_UNTITLED: &str = "memo.untitled";
     pub const TAB_SNIPPET: &str = "panel.snippet";
     pub const TAB_WIDGETS: &str = "panel.widgets";
     pub const TAB_TOOLS: &str = "panel.tools";
@@ -952,6 +1042,56 @@ mod tests {
                 key::SNIPPET_DELETE,
                 key::SNIPPET_DELETE_SURE,
                 key::SNIPPET_UPDATED,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn memo_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_NOTES), "メモ");
+        assert_eq!(text_in(Language::En, key::TAB_NOTES), "Memo");
+        assert_eq!(text_in(Language::Ko, key::TAB_NOTES), "메모");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::MEMO_SEARCH,
+                key::MEMO_SEARCHING,
+                key::MEMO_SEARCH_RESULTS,
+                key::MEMO_NEW_MEMO,
+                key::MEMO_NEW_GROUP,
+                key::MEMO_NEW_SUBGROUP,
+                key::MEMO_RENAME,
+                key::MEMO_DELETE,
+                key::MEMO_DELETE_GROUP,
+                key::MEMO_DELETE_TO_TRASH,
+                key::MEMO_OPEN,
+                key::MEMO_DUPLICATE,
+                key::MEMO_MOVE_TO_GROUP,
+                key::MEMO_ROOT_GROUP,
+                key::MEMO_EMPTY,
+                key::MEMO_NO_MATCH,
+                key::MEMO_SELECT_PROMPT,
+                key::MEMO_PREVIEW,
+                key::MEMO_EDIT,
+                key::MEMO_SAVED,
+                key::MEMO_UNSAVED,
+                key::MEMO_SAVE_FAILED,
+                key::MEMO_NAME,
+                key::MEMO_GROUP_NAME,
+                key::MEMO_NEW_MEMO_TITLE,
+                key::MEMO_NEW_GROUP_TITLE,
+                key::MEMO_RENAME_MEMO,
+                key::MEMO_RENAME_GROUP,
+                key::MEMO_OK,
+                key::MEMO_CANCEL,
+                key::MEMO_FONT_SMALLER,
+                key::MEMO_FONT_LARGER,
+                key::MEMO_DEFAULT_NAME,
+                key::MEMO_DEFAULT_GROUP,
+                key::MEMO_UNTITLED,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
