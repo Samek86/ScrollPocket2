@@ -364,8 +364,9 @@ impl Panel for ShelfPanel {
         true
     }
 
-    fn on_hover(&mut self, x: f32, y: f32) {
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.at = (x, y);
+        false
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -397,9 +398,9 @@ mod tests {
     #[test]
     fn where_it_is_dropped_says_what_for() {
         let mut s = ShelfPanel { area: RectF { x: 0.0, y: 40.0, w: 500.0, h: 200.0 }, ..ShelfPanel::default() };
-        s.on_hover(450.0, 100.0);
+        s.at = (450.0, 100.0);
         assert!(s.for_tools(true) && !s.for_tools(false));
-        s.on_hover(100.0, 100.0);
+        s.at = (100.0, 100.0);
         assert!(!s.for_tools(true));
     }
 

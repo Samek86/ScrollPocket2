@@ -337,6 +337,15 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Clear unpinned?",
             "고정만 남기기",
         ),
+        key::CLIP_SEARCH => ("検索", "Search", "검색"),
+        key::CLIP_PAUSED => ("一時停止中", "Paused", "일시 중지됨"),
+        key::CLIP_PRIVATE_HINT => (
+            "パスワードなどの非公開項目です。クリックでコピーできます。",
+            "Hidden (password). Click to copy it again.",
+            "비밀번호 등 비공개 항목입니다. 클릭하면 다시 복사합니다.",
+        ),
+        key::CLIP_IMAGE => ("画像", "Image", "이미지"),
+
 
         key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
         key::DESC_DATA_FOLDER => (
@@ -560,6 +569,10 @@ pub mod key {
     pub const CLIP_PIN: &str = "clipboard.pin";
     pub const CLIP_UNPIN: &str = "clipboard.unpin";
     pub const CLIP_CLEAR_UNPINNED: &str = "clipboard.clear_unpinned";
+    pub const CLIP_SEARCH: &str = "clipboard.search";
+    pub const CLIP_PAUSED: &str = "clipboard.paused";
+    pub const CLIP_PRIVATE_HINT: &str = "clipboard.private_hint";
+    pub const CLIP_IMAGE: &str = "clipboard.image";
 
 
     pub const DATA_FOLDER: &str = "settings.data_folder";
@@ -734,6 +747,17 @@ mod tests {
                 key::DESC_RESET_POSITION,
                 key::RESET_POSITION_BUTTON,
             ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_preview_strings_are_translated() {
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [key::CLIP_SEARCH, key::CLIP_PAUSED, key::CLIP_PRIVATE_HINT, key::CLIP_IMAGE] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
                 assert!(!text.is_empty(), "{language:?} {key}");

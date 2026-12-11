@@ -498,7 +498,7 @@ impl App {
         }
         let s = self.monitor.scale;
         let (x, y) = ((x - self.target_rect.left) as f32 / s, (y - self.target_rect.top) as f32 / s);
-        self.with_active(|p, _| p.on_hover(x, y));
+        self.with_active(|p, ctx| p.on_hover(x, y, ctx));
     }
 
     /// Opens the island on a tab; false when it can't open now.
@@ -1627,10 +1627,10 @@ impl App {
             WM_SYSKEYUP | WM_SYSCHAR if self.size == SizeClass::Expanded => Some(LRESULT(0)),
             WM_MOUSEWHEEL if self.size == SizeClass::Expanded => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
-                // The wheel tells where on the screen, everything else where in the window.
                 let (sx, sy) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
                 let s = self.monitor.scale;
-                self.panels[self.active].on_hover((sx - self.target_rect.left) as f32 / s, (sy - self.target_rect.top) as f32 / s);
+                let (x, y) = ((sx - self.target_rect.left) as f32 / s, (sy - self.target_rect.top) as f32 / s);
+                self.with_active(|p, ctx| p.on_hover(x, y, ctx));
                 if self.panels[self.active].on_wheel(delta) {
                     self.redraw();
                 }
@@ -1673,10 +1673,17 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
                 }
                 self.track_leave();
+                let (x, y) = self.dip_from_lparam(lparam);
+                if self.with_active(|p, ctx| p.on_hover(x, y, ctx)) {
+                    self.redraw();
+                }
                 Some(LRESULT(0))
             }
             WM_MOUSELEAVE => {
                 self.tracking_leave = false;
+                if self.panels[self.active].on_leave() {
+                    self.redraw();
+                }
                 self.schedule_collapse();
                 Some(LRESULT(0))
             }

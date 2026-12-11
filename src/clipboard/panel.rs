@@ -1,7 +1,8 @@
-//! The clipboard panel: a scrolling strip of cards (text, links, pictures,
-//! files) with tabs, search, pin, delete, copy back and drag out.
+//! The clipboard panel: a one-line, scrolling list of copies, with search,
+//! filters, pin, delete, copy back, drag out and a hover preview.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,9 +10,13 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_RETURN, VK_UP,
+};
 
 use super::dragout::{self, DragPayload};
 use super::imaging;
+use super::preview::{self, ImageInfo};
 use super::store::{ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, accept_text, classify_text, prune_images};
 use super::watch::{self, Captured, Payload};
 use crate::config::Rgba;
@@ -21,23 +26,26 @@ use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::device::RenderDevice;
-use crate::render::image::{decode_art, exe_icon};
+use crate::render::image::decode_art;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+
 const HEAD_H: f32 = 26.0;
-const CARD_W: f32 = 132.0;
-const CARD_GAP: f32 = 10.0;
-const CARD_R: f32 = 14.0;
-const FOOT_H: f32 = 26.0;
+const ROW_H: f32 = 42.0;
+const ROW_GAP: f32 = 4.0;
+const ROW_R: f32 = 9.0;
 const SEARCH_W: f32 = 150.0;
-const THUMB_PX: u32 = 256;
+const THUMB_PX: u32 = 512;
 const MAX_THUMBS: usize = 24;
 const SAVE_EVERY_MS: u64 = 1000;
+/// How long the pointer must stay on a row before its preview opens.
+const PREVIEW_DELAY_MS: u64 = 400;
 /// How long the bin waits for the confirming second click.
 const CLEAR_CONFIRM_MS: u64 = 3000;
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 const WHEEL_STEP: f32 = 60.0;
+const PREVIEW_WHEEL_STEP: f32 = 48.0;
 
 const GLYPH_TEXT: char = '\u{E8A5}';
 const GLYPH_LINK: char = '\u{E71B}';
@@ -49,6 +57,7 @@ const GLYPH_PAUSE: char = '\u{E769}';
 const GLYPH_RECORD: char = '\u{E768}';
 const GLYPH_EMPTY: char = '\u{E77F}';
 const GLYPH_LOCK: char = '\u{E72E}';
+const GLYPH_PIN: char = '\u{E718}';
 
 const TABS: [(&str, Option<ClipKind>); 5] = [
     ("All", None),
@@ -68,9 +77,10 @@ pub enum ClipAction {
     ClearUnpinned,
     TogglePause,
     DragStart(u64),
+    DismissPreview,
 }
 
-/// Short "how long ago" for a card footer.
+/// Short "how long ago" for a row.
 pub fn relative_time(now_ms: i64, at_ms: i64) -> String {
     let s = (now_ms - at_ms).max(0) / 1000;
     match s {
@@ -81,22 +91,15 @@ pub fn relative_time(now_ms: i64, at_ms: i64) -> String {
     }
 }
 
-/// Keeps the strip's scroll offset between the first and last card.
-pub fn clamp_scroll(offset: f32, count: usize, card: f32, gap: f32, view: f32) -> f32 {
-    let content = count as f32 * (card + gap) - gap;
+/// Keeps the list's scroll offset between the first and last row.
+pub fn clamp_scroll(offset: f32, count: usize, row: f32, gap: f32, view: f32) -> f32 {
+    let content = count as f32 * (row + gap) - gap;
     offset.clamp(0.0, (content - view).max(0.0))
 }
 
 /// The bin clears only on a second click made soon after the first.
 pub fn clear_confirmed(armed_at: Option<u64>, now: u64) -> bool {
     armed_at.is_some_and(|t| now.saturating_sub(t) <= CLEAR_CONFIRM_MS)
-}
-
-/// The host of a link, for the card's headline.
-pub fn link_host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    host.strip_prefix("www.").unwrap_or(host)
 }
 
 pub fn now_unix_ms() -> i64 {
@@ -129,11 +132,26 @@ pub struct ClipPanel {
     paused: bool,
     scroll: f32,
     thumbs: HashMap<u64, ID2D1Bitmap1>,
+    /// Pixel sizes and file lengths of stored pictures, loaded once.
+    image_info: HashMap<u64, Option<ImageInfo>>,
     dirty: bool,
     last_save: u64,
     max_items: usize,
     /// When the bin was clicked once; a second click soon after clears.
     clear_armed: Option<u64>,
+    /// Keyboard selection and the row under the pointer.
+    selected: Option<u64>,
+    hovered: Option<u64>,
+    hover_since: u64,
+    hover_at: (f32, f32),
+    pointer: (f32, f32),
+    row_rects: Vec<(u64, RectF)>,
+    list_rect: RectF,
+    preview_rect: Option<RectF>,
+    preview_for: Option<u64>,
+    preview_scroll: f32,
+    preview_scroll_max: f32,
+    preview_suppressed: bool,
 }
 
 impl ClipPanel {
@@ -149,10 +167,23 @@ impl ClipPanel {
             paused: false,
             scroll: 0.0,
             thumbs: HashMap::new(),
+            image_info: HashMap::new(),
             dirty: false,
             last_save: 0,
             max_items: max,
             clear_armed: None,
+            selected: None,
+            hovered: None,
+            hover_since: 0,
+            hover_at: (0.0, 0.0),
+            pointer: (0.0, 0.0),
+            row_rects: Vec::new(),
+            list_rect: RectF::default(),
+            preview_rect: None,
+            preview_for: None,
+            preview_scroll: 0.0,
+            preview_scroll_max: 0.0,
+            preview_suppressed: false,
         }
     }
 
@@ -192,6 +223,8 @@ impl ClipPanel {
             if let Some(i) = self.store.items.iter().find(|i| i.image_file.as_deref() == Some(f.as_str())) {
                 let id = i.id;
                 self.store.remove(id);
+                self.image_info.remove(&id);
+                self.thumbs.remove(&id);
             }
             let _ = std::fs::remove_file(images.join(&f));
         }
@@ -221,6 +254,10 @@ impl ClipPanel {
                     log::debug(&format!("clipboard image save failed: {e}"));
                     return;
                 }
+                self.image_info.insert(
+                    id,
+                    imaging::png_size(&png).map(|(width, height)| ImageInfo { width, height, bytes: png.len() as u64 }),
+                );
                 ClipItem { image_file: Some(name), ..self.item(id, ClipKind::Image) }
             }
         };
@@ -239,20 +276,50 @@ impl ClipPanel {
             return;
         }
         let Some(item) = self.store.items.iter().find(|i| i.id == id) else { return };
-        let bmp = match (&item.kind, &item.image_file, item.files.first()) {
-            (ClipKind::Image, Some(f), _) => std::fs::read(dir().join("images").join(f))
-                .ok()
-                .and_then(|b| decode_art(dev, &b, THUMB_PX).ok())
-                .map(|a| a.bitmap),
-            (ClipKind::Files, _, Some(path)) => exe_icon(dev, path).ok(),
-            _ => None,
-        };
+        if item.kind != ClipKind::Image {
+            return;
+        }
+        let bmp = item
+            .image_file
+            .as_ref()
+            .and_then(|f| std::fs::read(dir().join("images").join(f)).ok())
+            .and_then(|b| decode_art(dev, &b, THUMB_PX).ok())
+            .map(|a| a.bitmap);
         if let Some(b) = bmp {
             if self.thumbs.len() >= MAX_THUMBS {
                 let keep: Vec<u64> = self.store.search("", None).into_iter().take(MAX_THUMBS / 2).map(|i| i.id).collect();
                 self.thumbs.retain(|k, _| keep.contains(k));
             }
             self.thumbs.insert(id, b);
+        }
+    }
+
+    /// Picture dimensions and file length, read once from its PNG header.
+    fn image_info(&mut self, id: u64) -> Option<ImageInfo> {
+        if !self.image_info.contains_key(&id) {
+            let info = self
+                .store
+                .items
+                .iter()
+                .find(|i| i.id == id)
+                .and_then(|i| i.image_file.as_ref())
+                .and_then(|f| read_image_info(&dir().join("images").join(f)));
+            self.image_info.insert(id, info);
+        }
+        self.image_info.get(&id).copied().flatten()
+    }
+
+    fn row_preview(&mut self, item: &ClipItem) -> String {
+        if item.private {
+            return "\u{2022}".repeat(8);
+        }
+        match item.kind {
+            ClipKind::Text | ClipKind::Link => preview::text_preview(item.text.as_deref().unwrap_or(""), preview::ROW_PREVIEW_CHARS),
+            ClipKind::Files => preview::file_preview(&item.files, preview::ROW_PREVIEW_CHARS),
+            ClipKind::Image => self
+                .image_info(item.id)
+                .map(preview::image_preview)
+                .unwrap_or_else(|| i18n::text(key::CLIP_IMAGE).to_string()),
         }
     }
 
@@ -349,89 +416,182 @@ impl ClipPanel {
         p.round_rect(search, r.h / 2.0, faint(theme.text, if self.search.active() { 0x24 } else { 0x14 }));
         p.icon(GLYPH_SEARCH, RectF { x: search.x + 6.0, w: 18.0, ..search }, 11.0, theme.subtext);
         let field = RectF { x: search.x + 26.0, w: search.w - 32.0, ..search };
-        self.search.draw(p, field, "Search", 12.0);
+        self.search.draw(p, field, i18n::text(key::CLIP_SEARCH), 12.0);
         hits.push(HitRegion { rect: search, action: Action::Clip(ClipAction::FocusSearch), drag: false });
         if self.paused {
             let note = RectF { x: x + 6.0, w: search.x - x - 12.0, ..r };
-            p.text("Paused", note, &TextStyle { size: 11.0, weight: 600, color: theme.accent, ..TextStyle::default() });
+            p.text(i18n::text(key::CLIP_PAUSED), note, &TextStyle { size: 11.0, weight: 600, color: theme.accent, ..TextStyle::default() });
         }
     }
 
-    fn draw_card(&self, p: &mut Painter, r: RectF, it: &ClipItem, now: i64, hits: &mut Vec<HitRegion>) {
+    fn draw_row(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        it: &ClipItem,
+        now: i64,
+        hovered: bool,
+        selected: bool,
+        clip: RectF,
+        hits: &mut Vec<HitRegion>,
+    ) {
         let theme = p.theme.clone();
-        p.round_rect(r, CARD_R, faint(theme.text, 0x12));
-        let body = RectF { x: r.x + 10.0, y: r.y + 10.0, w: r.w - 20.0, h: r.h - FOOT_H - 12.0 };
-        hits.push(HitRegion { rect: RectF { h: r.h - FOOT_H, ..r }, action: Action::Clip(ClipAction::Copy(it.id)), drag: false });
-        match it.kind {
-            ClipKind::Image => match self.thumbs.get(&it.id) {
-                Some(b) => p.image(b, RectF { x: r.x + 4.0, y: r.y + 4.0, w: r.w - 8.0, h: r.h - FOOT_H - 6.0 }, CARD_R - 4.0),
-                None => p.icon(GLYPH_IMAGE, body, 22.0, theme.subtext),
-            },
-            ClipKind::Text | ClipKind::Link if it.private => {
-                p.icon(GLYPH_LOCK, RectF { w: 20.0, h: 20.0, ..body }, 14.0, theme.accent);
-                let dots = TextStyle { size: 16.0, weight: 700, color: theme.text, ..TextStyle::default() };
-                p.text(&"\u{2022}".repeat(8), RectF { y: body.y + 28.0, h: 22.0, ..body }, &dots);
-                let st = TextStyle { size: 11.0, color: theme.subtext, ellipsis: false, ..TextStyle::default() };
-                p.text("Hidden (password). Click to copy it again.", RectF { y: body.y + 54.0, h: body.h - 54.0, ..body }, &st);
-            }
-            ClipKind::Text => {
-                let st = TextStyle { size: 12.0, color: theme.text, ellipsis: false, ..TextStyle::default() };
-                let t: String = it.text.as_deref().unwrap_or("").chars().take(400).collect();
-                p.text(t.trim(), body, &st);
-            }
-            ClipKind::Link => {
-                let url = it.text.as_deref().unwrap_or("").trim();
-                p.icon(GLYPH_LINK, RectF { w: 20.0, h: 20.0, ..body }, 14.0, theme.accent);
-                let host = TextStyle { size: 13.0, weight: 700, color: theme.text, ..TextStyle::default() };
-                p.text(link_host(url), RectF { y: body.y + 24.0, h: 20.0, ..body }, &host);
-                let st = TextStyle { size: 11.0, color: theme.accent, ellipsis: false, ..TextStyle::default() };
-                p.text(url, RectF { y: body.y + 46.0, h: body.h - 46.0, ..body }, &st);
-            }
-            ClipKind::Files => {
-                let icon = RectF { x: body.x, y: body.y, w: 32.0, h: 32.0 };
-                match self.thumbs.get(&it.id) {
-                    Some(b) => p.image(b, icon, 0.0),
-                    None => p.icon(GLYPH_FILES, icon, 22.0, theme.accent),
-                }
-                let first = it.files.first().map_or("", |f| file_name(f));
-                let name = TextStyle { size: 12.0, weight: 600, color: theme.text, ellipsis: false, ..TextStyle::default() };
-                p.text(first, RectF { y: body.y + 38.0, h: 34.0, ..body }, &name);
-                if it.files.len() > 1 {
-                    let more = format!("+{} more", it.files.len() - 1);
-                    let st = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
-                    p.text(&more, RectF { y: body.y + 74.0, h: 16.0, ..body }, &st);
-                }
-            }
-        }
-        // Footer: kind + age, pin and delete.
-        let foot = RectF { x: r.x + 10.0, y: r.y + r.h - FOOT_H, w: r.w - 14.0, h: FOOT_H - 4.0 };
-        let glyph = match it.kind {
-            ClipKind::Text => GLYPH_TEXT,
-            ClipKind::Link => GLYPH_LINK,
-            ClipKind::Image => GLYPH_IMAGE,
-            ClipKind::Files => GLYPH_FILES,
+        let bg = if selected {
+            faint(theme.accent, 0x28)
+        } else if hovered {
+            faint(theme.text, 0x18)
+        } else {
+            faint(theme.text, 0x09)
         };
-        p.icon(glyph, RectF { w: 14.0, ..foot }, 10.0, theme.subtext);
-        let age = TextStyle { size: 10.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
-        p.text(&relative_time(now, it.at_ms), RectF { x: foot.x + 18.0, w: 32.0, ..foot }, &age);
-        let del = RectF { x: foot.x + foot.w - 22.0, w: 22.0, ..foot };
-        p.icon(GLYPH_DELETE, del, 11.0, theme.subtext);
-        hits.push(HitRegion { rect: del, action: Action::Clip(ClipAction::Delete(it.id)), drag: false });
-        // ピン留めの切替。文字でも状態が分かるようにする。
-        let pin = RectF { x: del.x - 46.0, w: 44.0, ..del };
-        if it.pinned {
-            p.round_rect(pin, pin.h / 2.0, faint(theme.accent, 0x22));
+        p.round_rect(r, ROW_R, bg);
+        if selected {
+            p.round_rect(RectF { x: r.x, y: r.y + 9.0, w: 3.0, h: r.h - 18.0 }, 1.5, theme.accent);
         }
-        let label = i18n::text(if it.pinned { key::CLIP_UNPIN } else { key::CLIP_PIN });
+
+        let icon = RectF { x: r.x + 8.0, y: r.y + (r.h - 24.0) / 2.0, w: 24.0, h: 24.0 };
+        let glyph = if it.private {
+            GLYPH_LOCK
+        } else {
+            match it.kind {
+                ClipKind::Text => GLYPH_TEXT,
+                ClipKind::Link => GLYPH_LINK,
+                ClipKind::Image => GLYPH_IMAGE,
+                ClipKind::Files => GLYPH_FILES,
+            }
+        };
+        p.icon(glyph, icon, 14.0, if it.private { theme.accent } else { theme.subtext });
+
+        // The action column stays reserved while hidden, so the text does not
+        // move when the pointer arrives.
+        let action_zone = 60.0;
+        let pin_slot = RectF { x: r.x + r.w - 8.0 - action_zone - 22.0, y: r.y, w: 20.0, h: r.h };
+        let time = RectF { x: pin_slot.x - 42.0, y: r.y, w: 38.0, h: r.h };
+        let text = RectF { x: r.x + 40.0, y: r.y, w: (time.x - 8.0 - r.x - 40.0).max(0.0), h: r.h };
+        let preview = self.row_preview(it);
         let st = TextStyle {
-            size: 9.0,
-            weight: 600,
-            color: if it.pinned { theme.accent } else { theme.subtext },
-            align: Align::Center,
+            size: if it.private { 13.0 } else { 12.0 },
+            weight: if it.private { 700 } else { 400 },
+            color: theme.text,
             ..TextStyle::default()
         };
-        p.text(label, pin, &st);
-        hits.push(HitRegion { rect: pin, action: Action::Clip(ClipAction::Pin(it.id, !it.pinned)), drag: false });
+        p.text(&preview, text, &st);
+
+        let age = TextStyle { size: 10.5, weight: 600, color: theme.subtext, align: Align::Right, mono: true, ..TextStyle::default() };
+        p.text(&relative_time(now, it.at_ms), time, &age);
+        if it.pinned && !hovered {
+            p.icon(GLYPH_PIN, pin_slot, 11.0, theme.accent);
+        }
+
+        if let Some(hit) = clip_rect(r, clip) {
+            hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Copy(it.id)), drag: false });
+        }
+        if hovered {
+            let del = RectF { x: r.x + r.w - 8.0 - 26.0, y: r.y + 8.0, w: 26.0, h: r.h - 16.0 };
+            let pin = RectF { x: del.x - 28.0, w: 26.0, ..del };
+            p.round_rect(pin, 6.0, faint(theme.text, 0x10));
+            p.round_rect(del, 6.0, faint(theme.text, 0x10));
+            p.icon(GLYPH_PIN, pin, 12.0, if it.pinned { theme.accent } else { theme.subtext });
+            p.icon(GLYPH_DELETE, del, 12.0, theme.subtext);
+            if let Some(hit) = clip_rect(pin, clip) {
+                hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Pin(it.id, !it.pinned)), drag: false });
+            }
+            if let Some(hit) = clip_rect(del, clip) {
+                hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Delete(it.id)), drag: false });
+            }
+        }
+    }
+
+    fn reset_preview(&mut self) {
+        self.preview_rect = None;
+        self.preview_for = None;
+        self.preview_scroll_max = 0.0;
+    }
+
+    fn dismiss_preview(&mut self) {
+        self.reset_preview();
+        self.preview_scroll = 0.0;
+        self.preview_suppressed = true;
+    }
+
+    fn draw_preview(&mut self, p: &mut Painter, area: RectF, shown: &[ClipItem], hits: &mut Vec<HitRegion>) {
+        self.reset_preview();
+        if self.preview_suppressed {
+            return;
+        }
+        let Some(id) = self.hovered else { return };
+        if tick_ms().saturating_sub(self.hover_since) < PREVIEW_DELAY_MS {
+            return;
+        }
+        let Some(item) = shown.iter().find(|i| i.id == id).cloned() else { return };
+        if item.private {
+            let hint = i18n::text(key::CLIP_PRIVATE_HINT).to_string();
+            self.draw_text_preview(p, area, &item, hint, true, hits);
+            return;
+        }
+        match item.kind {
+            ClipKind::Text | ClipKind::Link => {
+                let text = item.text.as_deref().unwrap_or("").trim().to_string();
+                self.draw_text_preview(p, area, &item, text, false, hits);
+            }
+            ClipKind::Files => {
+                let text = item.files.iter().map(|f| file_name(f)).collect::<Vec<_>>().join("\n");
+                self.draw_text_preview(p, area, &item, text, false, hits);
+            }
+            ClipKind::Image => self.draw_image_preview(p, area, &item, hits),
+        }
+    }
+
+    fn draw_text_preview(&mut self, p: &mut Painter, area: RectF, item: &ClipItem, text: String, private: bool, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let style = TextStyle { size: 12.5, color: theme.text, ellipsis: false, ..TextStyle::default() };
+        let content_w = preview::text_content_width(area);
+        let (_, measured) = p.wrapped_size(&text, content_w, &style);
+        let full_h = measured.max(style.size * 1.5);
+        let (w, h) = preview::text_tooltip_size(area, full_h);
+        let view_h = (h - 2.0 * preview::TOOLTIP_PAD).max(0.0);
+        let rect = preview::place_tooltip(area, self.hover_at, (w, h));
+        self.preview_scroll_max = (full_h - view_h).max(0.0);
+        self.preview_scroll = self.preview_scroll.clamp(0.0, self.preview_scroll_max);
+        self.preview_rect = Some(rect);
+        self.preview_for = Some(item.id);
+        draw_preview_box(p, rect);
+
+        let inner = RectF { x: rect.x + preview::TOOLTIP_PAD, y: rect.y + preview::TOOLTIP_PAD, w: (rect.w - 2.0 * preview::TOOLTIP_PAD).max(0.0), h: (rect.h - 2.0 * preview::TOOLTIP_PAD).max(0.0) };
+        p.push_clip(inner);
+        if let Some(lines) = p.lines(&text, inner.w, &style) {
+            p.draw_lines(&lines, inner.x, inner.y - self.preview_scroll, theme.text);
+        }
+        p.pop_clip();
+        draw_preview_scrollbar(p, rect, view_h, full_h, self.preview_scroll, self.preview_scroll_max);
+        if private {
+            let lock = RectF { x: rect.x + rect.w - 28.0, y: rect.y + 10.0, w: 16.0, h: 16.0 };
+            p.icon(GLYPH_LOCK, lock, 11.0, theme.accent);
+        }
+        hits.push(HitRegion { rect, action: Action::Clip(ClipAction::DismissPreview), drag: false });
+    }
+
+    fn draw_image_preview(&mut self, p: &mut Painter, area: RectF, item: &ClipItem, hits: &mut Vec<HitRegion>) {
+        let Some(info) = self.image_info(item.id) else {
+            let text = i18n::text(key::CLIP_IMAGE).to_string();
+            self.draw_text_preview(p, area, item, text, false, hits);
+            return;
+        };
+        let (w, h) = preview::image_tooltip_size(area, info.width, info.height);
+        let rect = preview::place_tooltip(area, self.hover_at, (w, h));
+        self.preview_rect = Some(rect);
+        self.preview_for = Some(item.id);
+        self.preview_scroll_max = 0.0;
+        self.preview_scroll = 0.0;
+        draw_preview_box(p, rect);
+        let inner = RectF { x: rect.x + preview::TOOLTIP_PAD, y: rect.y + preview::TOOLTIP_PAD, w: (rect.w - 2.0 * preview::TOOLTIP_PAD).max(0.0), h: (rect.h - 2.0 * preview::TOOLTIP_PAD).max(0.0) };
+        match self.thumbs.get(&item.id) {
+            Some(bmp) => p.scaled_image(bmp, inner),
+            None => {
+                let theme = p.theme.clone();
+                p.icon(GLYPH_IMAGE, inner, 28.0, theme.subtext);
+            }
+        }
+        hits.push(HitRegion { rect, action: Action::Clip(ClipAction::DismissPreview), drag: false });
     }
 
     fn draw_empty(&self, p: &mut Painter, r: RectF) {
@@ -450,21 +610,82 @@ impl ClipPanel {
     }
 }
 
+impl ClipPanel {
+    fn shown_ids(&self) -> Vec<u64> {
+        self.store.search(&self.search.text, self.tab).into_iter().map(|i| i.id).collect()
+    }
+
+    fn keep_selection_visible(&mut self) {
+        let ids = self.shown_ids();
+        let Some(at) = self.selected.and_then(|id| ids.iter().position(|i| *i == id)) else { return };
+        self.scroll = preview::reveal_scroll(self.scroll, at, ROW_H, ROW_GAP, self.list_rect.h, ids.len());
+    }
+
+    fn move_selection(&mut self, forward: bool) {
+        let ids = self.shown_ids();
+        let current = self.selected.and_then(|id| ids.iter().position(|i| *i == id));
+        self.selected = preview::next_selected(ids.len(), current, forward).and_then(|at| ids.get(at).copied());
+        self.dismiss_preview();
+        self.keep_selection_visible();
+    }
+
+    fn copy_entry(&mut self, id: u64, ctx: &mut Ctx) {
+        self.selected = Some(id);
+        self.search.release();
+        self.dismiss_preview();
+        if self.copy_back(id, ctx.hwnd) {
+            let (fg, class) = watch::foreground();
+            if watch::should_paste(ctx.cfg.clipboard.paste_on_click, class.as_deref(), fg == ctx.hwnd) {
+                watch::send_paste();
+            }
+        }
+    }
+
+    fn remove_entry(&mut self, id: u64) {
+        let old = self.shown_ids().iter().position(|i| *i == id);
+        let file = self.store.remove(id);
+        self.delete_files(file.into_iter().collect());
+        self.thumbs.remove(&id);
+        self.image_info.remove(&id);
+        if self.selected == Some(id) {
+            let ids = self.shown_ids();
+            self.selected = old
+                .and_then(|at| ids.get(at.min(ids.len().saturating_sub(1))).copied())
+                .or_else(|| ids.first().copied());
+        }
+        if self.hovered == Some(id) {
+            self.hovered = None;
+            self.reset_preview();
+        }
+        self.keep_selection_visible();
+        self.dirty = true;
+        self.save(false);
+    }
+
+    fn clear_hover(&mut self) -> bool {
+        let had = self.hovered.is_some() || self.preview_rect.is_some();
+        self.hovered = None;
+        self.hover_since = 0;
+        self.preview_scroll = 0.0;
+        self.preview_suppressed = false;
+        self.reset_preview();
+        had
+    }
+}
+
 impl Panel for ClipPanel {
     fn id(&self) -> PanelId {
         PanelId::Clipboard
     }
 
-    fn on_open(&mut self, ctx: &mut Ctx) {
-        let ids: Vec<u64> = self.store.search("", None).into_iter().take(MAX_THUMBS).map(|i| i.id).collect();
-        for id in ids {
-            self.load_thumb(id, ctx.dev);
-        }
+    fn on_open(&mut self, _ctx: &mut Ctx) {
+        self.clear_hover();
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.search.release();
         self.clear_armed = None;
+        self.clear_hover();
         self.save(true);
     }
 
@@ -472,24 +693,38 @@ impl Panel for ClipPanel {
         let head = RectF { h: HEAD_H, ..area };
         self.draw_head(p, head, hits);
         let strip = RectF { y: area.y + HEAD_H + 10.0, h: area.h - HEAD_H - 12.0, ..area };
+        self.list_rect = strip;
+        self.row_rects.clear();
         let shown: Vec<ClipItem> = self.store.search(&self.search.text, self.tab).into_iter().cloned().collect();
+        if self.selected.is_some_and(|id| !shown.iter().any(|i| i.id == id)) {
+            self.selected = None;
+        }
+        if self.hovered.is_some_and(|id| !shown.iter().any(|i| i.id == id)) {
+            self.clear_hover();
+        }
         if shown.is_empty() {
+            self.reset_preview();
             self.draw_empty(p, strip);
             return;
         }
-        self.scroll = clamp_scroll(self.scroll, shown.len(), CARD_W, CARD_GAP, strip.w);
+        for it in &shown {
+            if it.kind == ClipKind::Image {
+                let _ = self.image_info(it.id);
+            }
+        }
+        self.scroll = clamp_scroll(self.scroll, shown.len(), ROW_H, ROW_GAP, strip.h);
         let now = now_unix_ms();
         p.push_clip(strip);
         for (i, it) in shown.iter().enumerate() {
-            let x = strip.x + i as f32 * (CARD_W + CARD_GAP) - self.scroll;
-            if x + CARD_W < strip.x || x > strip.x + strip.w {
-                continue;
-            }
-            self.draw_card(p, RectF { x, w: CARD_W, ..strip }, it, now, hits);
+            let row = RectF { y: strip.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..strip };
+            let Some(visible) = clip_rect(row, strip) else { continue };
+            self.row_rects.push((it.id, visible));
+            self.draw_row(p, row, it, now, self.hovered == Some(it.id), self.selected == Some(it.id), strip, hits);
         }
         p.pop_clip();
-        // Cards cut off at the edges must not take clicks outside the strip.
-        hits.retain(|h| !matches!(h.action, Action::Clip(_)) || h.rect.y < strip.y || overlaps(h.rect, strip));
+        p.push_clip(strip);
+        self.draw_preview(p, strip, &shown, hits);
+        p.pop_clip();
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -498,35 +733,28 @@ impl Panel for ClipPanel {
             ClipAction::Tab(k) => {
                 self.tab = *k;
                 self.scroll = 0.0;
+                self.clear_hover();
             }
-            ClipAction::FocusSearch => self.search.focus(ctx.hwnd),
-            ClipAction::Copy(id) => {
-                self.search.release();
-                if self.copy_back(*id, ctx.hwnd) {
-                    let (fg, class) = watch::foreground();
-                    if watch::should_paste(ctx.cfg.clipboard.paste_on_click, class.as_deref(), fg == ctx.hwnd) {
-                        watch::send_paste();
-                    }
-                }
+            ClipAction::FocusSearch => {
+                self.dismiss_preview();
+                self.search.focus(ctx.hwnd);
             }
+            ClipAction::Copy(id) => self.copy_entry(*id, ctx),
             ClipAction::Pin(id, on) => {
+                self.dismiss_preview();
                 let dropped = self.store.pin(*id, *on);
                 self.delete_files(dropped);
                 self.thumbs.retain(|tid, _| self.store.items.iter().any(|i| i.id == *tid));
+                self.image_info.retain(|iid, _| self.store.items.iter().any(|i| i.id == *iid));
                 if *on {
                     self.scroll = 0.0;
                 }
                 self.dirty = true;
                 self.save(false);
             }
-            ClipAction::Delete(id) => {
-                let f = self.store.remove(*id);
-                self.delete_files(f.into_iter().collect());
-                self.thumbs.remove(id);
-                self.dirty = true;
-                self.save(false);
-            }
+            ClipAction::Delete(id) => self.remove_entry(*id),
             ClipAction::ClearUnpinned => {
+                self.dismiss_preview();
                 if !clear_confirmed(self.clear_armed, tick_ms()) {
                     self.clear_armed = Some(tick_ms());
                     return true;
@@ -535,11 +763,23 @@ impl Panel for ClipPanel {
                 let files = self.store.clear_unpinned();
                 self.delete_files(files);
                 self.thumbs.retain(|id, _| self.store.items.iter().any(|i| i.id == *id));
+                self.image_info.retain(|id, _| self.store.items.iter().any(|i| i.id == *id));
+                if self.selected.is_some_and(|id| !self.store.items.iter().any(|i| i.id == id)) {
+                    self.selected = self.store.items.first().map(|i| i.id);
+                }
+                self.keep_selection_visible();
                 self.dirty = true;
                 self.save(true);
             }
-            ClipAction::TogglePause => self.paused = !self.paused,
-            ClipAction::DragStart(id) => self.drag_out(*id),
+            ClipAction::TogglePause => {
+                self.dismiss_preview();
+                self.paused = !self.paused;
+            }
+            ClipAction::DragStart(id) => {
+                self.dismiss_preview();
+                self.drag_out(*id);
+            }
+            ClipAction::DismissPreview => self.dismiss_preview(),
         }
         true
     }
@@ -564,6 +804,25 @@ impl Panel for ClipPanel {
         }
     }
 
+    fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        match key {
+            VK_UP => self.move_selection(false),
+            VK_DOWN => self.move_selection(true),
+            VK_RETURN => {
+                if let Some(id) = self.selected {
+                    self.copy_entry(id, ctx);
+                }
+            }
+            VK_DELETE => {
+                if let Some(id) = self.selected {
+                    self.remove_entry(id);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
         if !self.search.active() {
             return false;
@@ -574,10 +833,58 @@ impl Panel for ClipPanel {
         }
         self.search.type_char(c);
         self.scroll = 0.0;
+        self.dismiss_preview();
         true
     }
 
+    fn on_hover(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        self.pointer = (x, y);
+        if self.hovered.is_some() && self.preview_rect.is_some_and(|r| r.contains(x, y)) {
+            return false;
+        }
+        let hit = self.row_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(id, _)| *id);
+        if let Some(id) = hit {
+            if self.store.items.iter().find(|i| i.id == id).is_some_and(|i| i.kind == ClipKind::Image) {
+                self.load_thumb(id, ctx.dev);
+                let _ = self.image_info(id);
+            }
+        }
+        if hit == self.hovered {
+            return false;
+        }
+        self.hovered = hit;
+        self.hover_since = tick_ms();
+        self.hover_at = (x, y);
+        self.preview_scroll = 0.0;
+        self.preview_suppressed = false;
+        self.reset_preview();
+        true
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.clear_hover()
+    }
+
+    fn holds_open(&self) -> bool {
+        self.search.has_keyboard()
+    }
+
+    fn tick_ms(&self) -> Option<u32> {
+        (self.hovered.is_some() && !self.preview_suppressed && self.preview_for.is_none()).then_some(40)
+    }
+
     fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.preview_rect.is_some_and(|r| r.contains(self.pointer.0, self.pointer.1)) {
+            if self.preview_scroll_max > 0.0 {
+                self.preview_scroll = (self.preview_scroll - delta as f32 / 120.0 * PREVIEW_WHEEL_STEP).clamp(0.0, self.preview_scroll_max);
+            } else {
+                self.dismiss_preview();
+            }
+            return true;
+        }
+        if self.preview_rect.is_some() {
+            self.dismiss_preview();
+        }
         self.scroll -= delta as f32 / 120.0 * WHEEL_STEP;
         true
     }
@@ -589,8 +896,42 @@ impl Drop for ClipPanel {
     }
 }
 
-fn overlaps(a: RectF, b: RectF) -> bool {
-    a.x < b.x + b.w && a.x + a.w > b.x
+fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
+    let left = r.x.max(clip.x);
+    let right = (r.x + r.w).min(clip.x + clip.w);
+    let top = r.y.max(clip.y);
+    let bottom = (r.y + r.h).min(clip.y + clip.h);
+    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
+}
+
+fn read_image_info(path: &std::path::Path) -> Option<ImageInfo> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 24];
+    file.read_exact(&mut head).ok()?;
+    let (width, height) = imaging::png_size(&head)?;
+    let bytes = file.metadata().ok()?.len();
+    Some(ImageInfo { width, height, bytes })
+}
+
+fn draw_preview_box(p: &mut Painter, r: RectF) {
+    let theme = p.theme.clone();
+    p.round_rect(r, 13.0, faint(theme.text, 0x28));
+    let inner = RectF { x: r.x + 1.0, y: r.y + 1.0, w: (r.w - 2.0).max(0.0), h: (r.h - 2.0).max(0.0) };
+    let tint = theme.tint;
+    p.round_rect(inner, 12.0, Rgba(tint.0, tint.1, tint.2, tint.3.max(0xF2)));
+}
+
+fn draw_preview_scrollbar(p: &mut Painter, r: RectF, view_h: f32, full_h: f32, scroll: f32, max: f32) {
+    if max <= 0.0 || full_h <= 0.0 {
+        return;
+    }
+    let theme = p.theme.clone();
+    let track = RectF { x: r.x + r.w - 6.0, y: r.y + 8.0, w: 3.0, h: (r.h - 16.0).max(0.0) };
+    let thumb_h = (track.h * (view_h / full_h).clamp(0.0, 1.0)).max(18.0).min(track.h);
+    let at = if max <= 0.0 { 0.0 } else { (scroll / max).clamp(0.0, 1.0) };
+    let thumb = RectF { y: track.y + (track.h - thumb_h) * at, h: thumb_h, ..track };
+    p.round_rect(track, 1.5, faint(theme.text, 0x18));
+    p.round_rect(thumb, 1.5, faint(theme.accent, 0xAA));
 }
 
 #[cfg(test)]
@@ -621,13 +962,6 @@ mod tests {
         assert!(!clear_confirmed(None, 5_000));
         assert!(clear_confirmed(Some(5_000), 6_000));
         assert!(!clear_confirmed(Some(5_000), 5_000 + CLEAR_CONFIRM_MS + 1));
-    }
-
-    #[test]
-    fn link_host_strips_scheme_path_and_www() {
-        assert_eq!(link_host("https://www.example.com/a/b?c"), "example.com");
-        assert_eq!(link_host("http://x.y:8080"), "x.y:8080");
-        assert_eq!(link_host("https://sub.site.io"), "sub.site.io");
     }
 
     #[test]

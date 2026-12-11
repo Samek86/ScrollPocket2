@@ -418,8 +418,9 @@ impl Panel for TimerPanel {
         (self.state.is_running() || self.state.flashing(now)).then_some(BACKGROUND_TICK_MS)
     }
 
-    fn on_hover(&mut self, x: f32, y: f32) {
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_presets = self.preset_row.contains(x, y);
+        false
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {

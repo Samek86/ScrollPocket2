@@ -464,8 +464,9 @@ impl Panel for CalendarPanel {
         self.reminders.unseen().then_some(StripIndicator { glyph: GLYPH_BELL, color: MISSED })
     }
 
-    fn on_hover(&mut self, x: f32, y: f32) {
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_day = self.day_area.contains(x, y);
+        false
     }
 
     fn tick_ms(&self) -> Option<u32> {

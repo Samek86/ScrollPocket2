@@ -18,6 +18,15 @@ const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 pub fn is_png(bytes: &[u8]) -> bool {
     bytes.starts_with(&PNG_SIGNATURE)
 }
+/// Width and height from a PNG header; `None` for anything else.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if !is_png(bytes) || bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let (w, h) = (be(16), be(20));
+    (w > 0 && h > 0).then_some((w, h))
+}
 
 /// PNG bytes for an encoded image (returned as-is when already PNG).
 pub fn to_png(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -116,5 +125,12 @@ mod tests {
     fn garbage_is_an_error() {
         com();
         assert!(to_png(b"not an image").is_err());
+    }
+
+    #[test]
+    fn png_header_gives_its_size_without_decoding() {
+        let png = to_png(&bmp_from_dib(&dib_from_bgra(3, 2, &[7; 24])).unwrap()).unwrap();
+        assert_eq!(png_size(&png), Some((3, 2)));
+        assert_eq!(png_size(b"not a png"), None);
     }
 }

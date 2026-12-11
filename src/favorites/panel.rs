@@ -465,9 +465,10 @@ impl Panel for FavoritesPanel {
         false
     }
 
-    fn on_hover(&mut self, x: f32, y: f32) {
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
         self.over_tabs = self.tabs_rect.contains(x, y);
+        false
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {

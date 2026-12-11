@@ -214,8 +214,15 @@ pub trait Panel {
         false
     }
     fn on_press_move(&mut self, _x: f32, _y: f32) {}
-    /// Where the pointer is (before a wheel turn).
-    fn on_hover(&mut self, _x: f32, _y: f32) {}
+    /// Where the pointer is (before a wheel turn). True when the panel's
+    /// drawing changed and needs a redraw.
+    fn on_hover(&mut self, _x: f32, _y: f32, _ctx: &mut Ctx) -> bool {
+        false
+    }
+    /// The pointer left the island. True when the drawing changed.
+    fn on_leave(&mut self) -> bool {
+        false
+    }
     /// In use though the pointer is elsewhere: the island stays open.
     fn holds_open(&self) -> bool {
         false

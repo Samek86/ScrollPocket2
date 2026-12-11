@@ -213,6 +213,23 @@ impl Painter<'_> {
             }
         }
     }
+    /// Width and height of `s` wrapped at `w` (DIPs), from the top down.
+    pub fn wrapped_size(&self, s: &str, w: f32, st: &TextStyle) -> (f32, f32) {
+        if s.is_empty() {
+            return (0.0, 0.0);
+        }
+        let fam = if st.mono { Family::Mono } else { Family::Text };
+        let Some(f) = self.format(st.size, st.weight, fam, Align::Left, false) else { return (0.0, 0.0) };
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        unsafe {
+            let Ok(layout) = self.dwrite.CreateTextLayout(&wide, &f, w.max(1.0), 1_000_000.0) else { return (0.0, 0.0) };
+            let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+            match layout.GetMetrics(&mut m) {
+                Ok(()) => (m.widthIncludingTrailingWhitespace, m.height),
+                Err(_) => (0.0, 0.0),
+            }
+        }
+    }
 
     /// Text of several lines, `w` wide, from the top down.
     pub fn lines(&self, s: &str, w: f32, st: &TextStyle) -> Option<IDWriteTextLayout> {
