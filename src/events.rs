@@ -23,6 +23,10 @@ pub const WM_APP_ANIM_DONE: u32 = WM_APP + 4;
 pub const WM_APP_FOREGROUND: u32 = WM_APP + 5;
 /// For the file preview: a `preview::Signal` in wParam.
 pub const WM_APP_PREVIEW: u32 = WM_APP + 9;
+/// A sticky note window's `sticky::desktop::WindowMsg`.
+pub const WM_APP_STICKY: u32 = WM_APP + 12;
+/// The desktop clock's `clock::window::WindowMsg`.
+pub const WM_APP_CLOCK: u32 = WM_APP + 13;
 
 /// End the app (once nothing of it is running any more).
 pub const WM_APP_QUIT: u32 = WM_APP + 11;

@@ -136,6 +136,36 @@ pub fn text_in(language: Language, key: &str) -> &str {
 
         key::TAB_CALENDAR => ("カレンダー", "Calendar", "캘린더"),
         key::TAB_NOTES => ("メモ", "Memo", "메모"),
+        key::TAB_STICKY => ("付箋", "Sticky notes", "메모지"),
+        key::STICKY_NEW => ("新規", "New", "새로 만들기"),
+        key::STICKY_PIN => ("貼る", "Pin", "고정"),
+        key::STICKY_UNPIN => ("外す", "Unpin", "고정 해제"),
+        key::STICKY_HIDE => ("隠す", "Hide", "숨기기"),
+        key::STICKY_DELETE => ("削除", "Delete", "삭제"),
+        key::STICKY_RESTORE => ("復元", "Restore", "복원"),
+        key::STICKY_PURGE => ("完全削除", "Delete forever", "영구 삭제"),
+        key::STICKY_ALL => ("すべて", "All", "전체"),
+        key::STICKY_TRASH => ("ゴミ箱", "Trash", "휴지통"),
+        key::STICKY_EMPTY => (
+            "付箋がありません",
+            "No sticky notes",
+            "메모지가 없습니다",
+        ),
+        key::STICKY_TRASH_EMPTY => (
+            "ゴミ箱は空です",
+            "Trash is empty",
+            "휴지통이 비었습니다",
+        ),
+        key::STICKY_SELECT_PROMPT => (
+            "付箋を選ぶか、新しく作成してください",
+            "Select a note or make a new one",
+            "메모지를 선택하거나 새로 만드세요",
+        ),
+        key::STICKY_TITLE_HINT => ("タイトル", "Title", "제목"),
+        key::STICKY_BODY_HINT => ("ここに書く", "Write here", "여기에 입력하세요"),
+        key::STICKY_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
+        key::STICKY_VISIBLE => ("表示中", "On desktop", "바탕 화면에 표시 중"),
+        key::STICKY_HIDDEN => ("非表示", "Hidden", "숨김"),
         key::MEMO_SEARCH => ("検索…", "Search…", "검색…"),
         key::MEMO_SEARCHING => ("検索中…", "Searching…", "검색 중…"),
         key::MEMO_SEARCH_RESULTS => ("検索結果", "Search results", "검색 결과"),
@@ -383,6 +413,21 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
         key::TAB_TIMER => ("タイマー", "Timer", "타이머"),
+        key::TAB_CLOCK => ("アナログ時計", "Analog clock", "아날로그 시계"),
+        key::CLOCK_DESKTOP_OPEN => (
+            "デスクトップに表示",
+            "Show on desktop",
+            "바탕 화면에 표시",
+        ),
+        key::CLOCK_DESKTOP_CLOSE => (
+            "デスクトップ時計を閉じる",
+            "Close desktop clock",
+            "바탕 화면 시계 닫기",
+        ),
+        key::CLOCK_SECOND => ("秒針", "Seconds", "초침"),
+        key::CLOCK_SMOOTH => ("滑らか", "Smooth", "부드럽게"),
+        key::CLOCK_NUMBERS => ("数字", "Numbers", "숫자"),
+        key::CLOCK_DATE => ("日付", "Date", "날짜"),
         key::TAB_FAVORITES => ("お気に入り", "Favorites", "즐겨찾기"),
 
         key::FAVORITES_SEARCH => ("お気に入りを検索…", "Search favorites…", "즐겨찾기 검색…"),
@@ -942,6 +987,24 @@ pub mod key {
 
     pub const TAB_CALENDAR: &str = "panel.calendar";
     pub const TAB_NOTES: &str = "panel.notes";
+    pub const TAB_STICKY: &str = "panel.sticky";
+    pub const STICKY_NEW: &str = "sticky.new";
+    pub const STICKY_PIN: &str = "sticky.pin";
+    pub const STICKY_UNPIN: &str = "sticky.unpin";
+    pub const STICKY_HIDE: &str = "sticky.hide";
+    pub const STICKY_DELETE: &str = "sticky.delete";
+    pub const STICKY_RESTORE: &str = "sticky.restore";
+    pub const STICKY_PURGE: &str = "sticky.purge";
+    pub const STICKY_ALL: &str = "sticky.all";
+    pub const STICKY_TRASH: &str = "sticky.trash";
+    pub const STICKY_EMPTY: &str = "sticky.empty";
+    pub const STICKY_TRASH_EMPTY: &str = "sticky.trash_empty";
+    pub const STICKY_SELECT_PROMPT: &str = "sticky.select_prompt";
+    pub const STICKY_TITLE_HINT: &str = "sticky.title_hint";
+    pub const STICKY_BODY_HINT: &str = "sticky.body_hint";
+    pub const STICKY_UNTITLED: &str = "sticky.untitled";
+    pub const STICKY_VISIBLE: &str = "sticky.visible";
+    pub const STICKY_HIDDEN: &str = "sticky.hidden";
     pub const MEMO_SEARCH: &str = "memo.search";
     pub const MEMO_SEARCHING: &str = "memo.searching";
     pub const MEMO_SEARCH_RESULTS: &str = "memo.search_results";
@@ -1074,6 +1137,13 @@ pub mod key {
     pub const TAB_CONTROLS: &str = "panel.controls";
     pub const TAB_TODO: &str = "panel.todo";
     pub const TAB_TIMER: &str = "panel.timer";
+    pub const TAB_CLOCK: &str = "panel.clock";
+    pub const CLOCK_DESKTOP_OPEN: &str = "clock.desktop_open";
+    pub const CLOCK_DESKTOP_CLOSE: &str = "clock.desktop_close";
+    pub const CLOCK_SECOND: &str = "clock.second";
+    pub const CLOCK_SMOOTH: &str = "clock.smooth";
+    pub const CLOCK_NUMBERS: &str = "clock.numbers";
+    pub const CLOCK_DATE: &str = "clock.date";
     pub const TAB_FAVORITES: &str = "panel.favorites";
 
     pub const FAVORITES_SEARCH: &str = "favorites.search";
@@ -1744,4 +1814,59 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn sticky_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_STICKY), "付箋");
+        assert_eq!(text_in(Language::En, key::TAB_STICKY), "Sticky notes");
+        assert_eq!(text_in(Language::Ko, key::TAB_STICKY), "메모지");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TAB_STICKY,
+                key::STICKY_NEW,
+                key::STICKY_PIN,
+                key::STICKY_UNPIN,
+                key::STICKY_HIDE,
+                key::STICKY_DELETE,
+                key::STICKY_RESTORE,
+                key::STICKY_PURGE,
+                key::STICKY_ALL,
+                key::STICKY_TRASH,
+                key::STICKY_EMPTY,
+                key::STICKY_TRASH_EMPTY,
+                key::STICKY_SELECT_PROMPT,
+                key::STICKY_TITLE_HINT,
+                key::STICKY_BODY_HINT,
+                key::STICKY_UNTITLED,
+                key::STICKY_VISIBLE,
+                key::STICKY_HIDDEN,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn clock_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_CLOCK), "アナログ時計");
+        assert_eq!(text_in(Language::En, key::TAB_CLOCK), "Analog clock");
+        assert_eq!(text_in(Language::Ko, key::TAB_CLOCK), "아날로그 시계");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::TAB_CLOCK,
+                key::CLOCK_DESKTOP_OPEN,
+                key::CLOCK_DESKTOP_CLOSE,
+                key::CLOCK_SECOND,
+                key::CLOCK_SMOOTH,
+                key::CLOCK_NUMBERS,
+                key::CLOCK_DATE,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
 }

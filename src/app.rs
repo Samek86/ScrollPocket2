@@ -27,7 +27,8 @@ use windows::core::{HSTRING, Result, w};
 
 use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode};
 use crate::events::{
-    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY,
+    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_CLOCK, WM_APP_EVENT, WM_APP_FOREGROUND,
+    WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_STICKY, WM_APP_TRAY,
 };
 use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip, position_for_island};
 use crate::log;
@@ -214,9 +215,11 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
     match id {
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
+        PanelId::Sticky => Box::new(crate::sticky::StickyPanel::new()),
         PanelId::Snippet => Box::new(crate::snippet::panel::SnippetPanel::new()),
         PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
         PanelId::Timer => Box::new(crate::timer::panel::TimerPanel::new()),
+        PanelId::Clock => Box::new(crate::clock::ClockPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::Weather => Box::new(crate::weather::panel::WeatherPanel::new()),
         PanelId::Train => Box::new(crate::train::panel::TrainPanel::new()),
@@ -323,6 +326,10 @@ impl App {
         app.update_sources();
         popup::osd::watch();
         app.tell_tabs();
+        let desktop_theme = app.cfg.current.active_theme().clone();
+        crate::sticky::init(&app.dev, &desktop_theme, hwnd);
+        crate::clock::init(&app.dev, &desktop_theme, hwnd);
+        app.update_tick();
         crate::shelf::drop::accept(hwnd, app.tx.clone());
         if let Err(e) = crate::clipboard::watch::listen(hwnd) {
             log::debug(&format!("clipboard listener failed: {e}"));
@@ -783,7 +790,12 @@ impl App {
     /// and the background timer while any panel has something running.
     fn update_tick(&mut self) {
         let want = if self.size == SizeClass::Expanded { self.panels[self.active].tick_ms() } else { None };
-        let background = self.panels.iter().filter_map(|p| p.background_tick_ms()).min();
+        let background = self
+            .panels
+            .iter()
+            .filter_map(|p| p.background_tick_ms())
+            .chain(crate::clock::background_tick_ms())
+            .min();
         unsafe {
             if let Some(ms) = want {
                 SetTimer(Some(self.hwnd()), TIMER_TICK, ms, None);
@@ -1195,6 +1207,9 @@ impl App {
             crate::settings::window::reread();
         }
         self.set_island_theme();
+        let desktop_theme = self.cfg.current.active_theme().clone();
+        crate::sticky::set_theme(&desktop_theme);
+        crate::clock::set_theme(&desktop_theme);
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
         let cfg = &self.cfg.current;
         let new_order = panel_ids(cfg);
@@ -1728,7 +1743,17 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_BACKGROUND => {
+                crate::clock::tick();
                 self.route_to_panels(&AppEvent::TimerTick);
+                Some(LRESULT(0))
+            }
+            WM_APP_STICKY => {
+                crate::sticky::on_window_message(wparam.0, lparam.0 as isize);
+                Some(LRESULT(0))
+            }
+            WM_APP_CLOCK => {
+                crate::clock::on_window_message(wparam.0, lparam.0 as isize);
+                self.update_tick();
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {
@@ -1768,6 +1793,8 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        crate::sticky::shutdown();
+        crate::clock::shutdown();
         tools::convert::end();
         foreground::stop();
         popup::osd::stop();

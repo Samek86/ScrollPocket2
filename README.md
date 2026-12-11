@@ -64,6 +64,15 @@ Settings. Every tab can be switched on or off there.
 | **Screen time**: how long you used each app, today and in the last 7 days.<br>![Screen time](docs/pictures/screentime.png) | **Clipboard**: what you copied, to paste, pin, search or drag out.<br>![Clipboard](docs/pictures/clipboard.png) |
 | **Quick Controls**: volume, brightness, Wi-Fi, Bluetooth, night light and more.<br>![Quick Controls](docs/pictures/controls.png) | **Snippets**: saved text, copied with one click; `{TODAY:yyyy/MM/dd}` fills in the date. It reads the first ScrollPocket's `SnippetSetting.yaml`. |
 | **Timer**: countdowns, presets, a wall-clock alarm (with an optional label) and Pomodoro, using the first ScrollPocket's `TimerSetting.yaml`. | **Favorites**: the first ScrollPocket's `FavoriteData` tabs, folders and links. Search, and click one to open it. |
+| **Sticky notes**: write notes, colour them, and pin them to the desktop as small always-on-top windows. Drag to move, drag an edge to resize; their place, size, colour and opacity are remembered. | **Analog clock**: an analog face with a second hand, the digital time and the date. The desktop clock is a round widget you can put anywhere. |
+
+### Sticky notes and the desktop clock
+
+Sticky notes use the first ScrollPocket's `Config\StickyNoteSetting.yaml` and
+`StickyNoteVault\` folder. Unknown fields in that file are kept, and note
+text is written to the same `body.txt` files, so the first ScrollPocket can
+read the notes again. A note pinned to the desktop is restored at the next
+start. The desktop clock opens from the clock tab and remembers where it was.
 
 **Train info**: JR West's Kinki lines and Hankyu, with delays and notices,
 refreshed while the tab is open. A company sign-in page shows the last saved
@@ -243,6 +252,8 @@ program: `data\` for settings and history, and `data\cache\` for work files.
 | Memos, in the first ScrollPocket's format | `MemoVault\` (Markdown files and folders), `Config\MemoSetting.yaml` |
 | Snippets, in the first ScrollPocket's format | `Config\SnippetSetting.yaml` |
 | Personal favorites, in the first ScrollPocket's format | `FavoriteData\` |
+| Sticky notes, in the first ScrollPocket's format | `Config\StickyNoteSetting.yaml`, `StickyNoteVault\` |
+| The desktop clock's place and switches | `clock.json` |
 | Events and the calendar's own settings, in the first ScrollPocket's format | `Config\CalendarSetting.yaml` |
 | Japanese holidays, in the first ScrollPocket's format | `Config\CalendarHolidayCache.yaml` |
 | Reminders made by earlier versions, until a week after their time | `reminders.json` |

@@ -1,0 +1,143 @@
+//! Sticky notes: the first generation's notes and their desktop windows.
+
+pub mod data;
+pub mod desktop;
+pub mod palette;
+pub mod panel;
+
+use std::cell::RefCell;
+
+use windows::Win32::Foundation::HWND;
+
+#[allow(unused_imports)]
+pub use data::{
+    StickyNote, StickyNoteData, StickyNoteSettings, StickyNoteSettingData, StickyNoteVault,
+    StickyStore, DEFAULT_NOTEBOOK_ID, FILE_NAME as STICKY_NOTE_FILE,
+};
+pub use panel::StickyPanel;
+
+use crate::config::Theme;
+use crate::render::device::RenderDevice;
+
+struct State {
+    store: Option<StickyStore>,
+    desktop: Option<desktop::Desktop>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = const { RefCell::new(State { store: None, desktop: None }) };
+}
+
+/// Loads the notes once and brings back the ones that were pinned.
+pub fn init(dev: &RenderDevice, theme: &Theme, island: HWND) {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        if state.store.is_none() {
+            state.store = Some(StickyStore::load_default());
+        }
+        if state.desktop.is_none() {
+            state.desktop = Some(desktop::Desktop::new(dev.clone(), theme.clone(), island));
+        }
+        let State { store, desktop } = &mut *state;
+        if let (Some(store), Some(desktop)) = (store.as_mut(), desktop.as_mut()) {
+            desktop.restore(store);
+        }
+    });
+}
+
+pub fn set_theme(theme: &Theme) {
+    STATE.with(|cell| {
+        if let Some(desktop) = cell.borrow_mut().desktop.as_mut() {
+            desktop.set_theme(theme);
+        }
+    });
+}
+
+pub fn with_store<R>(f: impl FnOnce(&mut StickyStore) -> R) -> R {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        if state.store.is_none() {
+            state.store = Some(StickyStore::load_default());
+        }
+        f(state.store.as_mut().expect("sticky store"))
+    })
+}
+
+fn with_desktop<R>(f: impl FnOnce(&mut StickyStore, &mut desktop::Desktop) -> R) -> Option<R> {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        if state.store.is_none() {
+            state.store = Some(StickyStore::load_default());
+        }
+        let State { store, desktop } = &mut *state;
+        match (store.as_mut(), desktop.as_mut()) {
+            (Some(store), Some(desktop)) => Some(f(store, desktop)),
+            _ => None,
+        }
+    })
+}
+
+pub fn desktop_is_open(id: &str) -> bool {
+    STATE.with(|cell| {
+        cell.borrow()
+            .desktop
+            .as_ref()
+            .is_some_and(|desktop| desktop.is_open(id))
+    })
+}
+
+/// Pins the note: visible on the desktop and topmost, now and next start.
+pub fn show_note(id: &str) {
+    with_store(|store| {
+        if let Some(note) = store.note_mut(id) {
+            note.is_visible = true;
+            note.is_deleted = false;
+            note.deleted_at = None;
+            note.is_topmost = true;
+            note.keep_visible_when_folded = true;
+        }
+        let _ = store.save();
+    });
+    with_desktop(|store, desktop| desktop.open(store, id));
+}
+
+/// Hides a note's desktop window without deleting it.
+pub fn hide_note(id: &str) {
+    with_store(|store| {
+        store.set_note_visible(id, false);
+        if let Some(note) = store.note_mut(id) {
+            note.keep_visible_when_folded = false;
+        }
+        let _ = store.save();
+    });
+    with_desktop(|_, desktop| desktop.close(id));
+}
+
+pub fn sync_note(id: &str) {
+    with_desktop(|store, desktop| desktop.sync(store, id));
+}
+
+pub fn on_window_message(raw: usize, hwnd: isize) {
+    with_desktop(|store, desktop| desktop.on_message(store, raw, hwnd));
+}
+
+/// Gives a test a known store instead of the user's notes.
+#[cfg(test)]
+pub fn use_test_store(store: StickyStore) {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        state.store = Some(store);
+        state.desktop = None;
+    });
+}
+
+/// Saves and closes the desktop windows when the app ends.
+pub fn shutdown() {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        if let Some(store) = state.store.as_ref() {
+            let _ = store.save();
+        }
+        state.desktop = None;
+    });
+}
