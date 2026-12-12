@@ -681,7 +681,7 @@ impl CalendarPanel {
             } else {
                 theme.text
             };
-            if is_today {
+            let number_rect = if is_today {
                 let side: f32 = if cw < 42.0 { 22.0 } else { 25.0 };
                 let side = side.min((ch - 2.0_f32).max(8.0_f32));
                 let mark = RectF {
@@ -692,8 +692,15 @@ impl CalendarPanel {
                 };
                 p.round_rect(mark, side / 2.0, theme.accent);
                 number_colour = on_accent(theme.accent);
-            }
-            let number_h = 21.0f32.min((ch - 2.0).max(10.0));
+                mark
+            } else {
+                RectF {
+                    x: hit.x,
+                    y: hit.y + 1.0,
+                    w: hit.w,
+                    h: 21.0f32.min((ch - 2.0).max(10.0)),
+                }
+            };
             let number_size = if ch < 30.0 {
                 10.0
             } else if cw >= 62.0 && ch >= 48.0 {
@@ -703,12 +710,7 @@ impl CalendarPanel {
             };
             p.text(
                 &d.day.to_string(),
-                RectF {
-                    x: hit.x,
-                    y: hit.y + 1.0,
-                    w: hit.w,
-                    h: number_h,
-                },
+                number_rect,
                 &TextStyle {
                     size: number_size,
                     weight: if is_today || is_picked { 700 } else { 500 },
