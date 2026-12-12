@@ -5,7 +5,7 @@ ScrollPocket2의 토대가 된 PixelPerch를 공개해 주신 원저작자 Rover
 
 <div align="center">
 
-<img src="res/scrollpocket2.ico" width="96" height="96" alt="ScrollPocket2 로고">
+<img src="res/scrollpocket2-256.png" width="96" height="96" alt="ScrollPocket2 로고">
 
 # ScrollPocket2
 
@@ -63,11 +63,6 @@ Windows 11용, 설치 불필요·단일 exe 정보 포켓입니다.
 <details>
 <summary>준비 중 — 이미지는 <code>docs/screenshots/</code>에 추가될 예정입니다</summary>
 
-| 화면 | 이미지 |
-|---|---|
-| 화면 상단의 필 | ![화면 상단의 필](docs/screenshots/island.png) |
-| 날씨 탭 | ![날씨 탭](docs/screenshots/weather.png) |
-| 설정 창 | ![설정 창](docs/screenshots/settings.png) |
 
 </details>
 
@@ -77,9 +72,6 @@ Windows 11용, 설치 불필요·단일 exe 정보 포켓입니다.
 <details>
 <summary>준비 중 — 동영상은 <code>docs/video/</code>에 추가될 예정입니다</summary>
 
-| 내용 | 파일 |
-|---|---|
-| 조작 데모 | [demo.mp4](docs/video/demo.mp4) |
 
 </details>
 

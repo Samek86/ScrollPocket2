@@ -5,7 +5,7 @@ ScrollPocket2 の礎となる PixelPerch を公開してくださった、原作
 
 <div align="center">
 
-<img src="res/scrollpocket2.ico" width="96" height="96" alt="ScrollPocket2 のロゴ">
+<img src="res/scrollpocket2-256.png" width="96" height="96" alt="ScrollPocket2 のロゴ">
 
 # ScrollPocket2
 
@@ -63,11 +63,6 @@ Windows 11 用の、インストール不要・単一 exe の情報ポケット�
 <details>
 <summary>準備中 — 画像は <code>docs/screenshots/</code> に追加予定です</summary>
 
-| 画面 | 画像 |
-|---|---|
-| 画面上端のピル | ![画面上端のピル](docs/screenshots/island.png) |
-| 天気タブ | ![天気タブ](docs/screenshots/weather.png) |
-| 設定ウィンドウ | ![設定ウィンドウ](docs/screenshots/settings.png) |
 
 </details>
 
@@ -77,9 +72,6 @@ Windows 11 用の、インストール不要・単一 exe の情報ポケット�
 <details>
 <summary>準備中 — 動画は <code>docs/video/</code> に追加予定です</summary>
 
-| 内容 | ファイル |
-|---|---|
-| 操作デモ | [demo.mp4](docs/video/demo.mp4) |
 
 </details>
 

@@ -5,7 +5,7 @@ With sincere thanks to Rover1218, the original author of PixelPerch, for the fou
 
 <div align="center">
 
-<img src="res/scrollpocket2.ico" width="96" height="96" alt="ScrollPocket2 logo">
+<img src="res/scrollpocket2-256.png" width="96" height="96" alt="ScrollPocket2 logo">
 
 # ScrollPocket2
 
@@ -63,11 +63,6 @@ Tab visibility and order can be changed in **Settings → Tabs**. The pill hides
 <details>
 <summary>Coming soon — images will be added under <code>docs/screenshots/</code></summary>
 
-| Screen | Image |
-|---|---|
-| Pill at the top of the screen | ![Pill at the top of the screen](docs/screenshots/island.png) |
-| Weather tab | ![Weather tab](docs/screenshots/weather.png) |
-| Settings window | ![Settings window](docs/screenshots/settings.png) |
 
 </details>
 
@@ -77,9 +72,6 @@ Tab visibility and order can be changed in **Settings → Tabs**. The pill hides
 <details>
 <summary>Coming soon — the clip will be added under <code>docs/video/</code></summary>
 
-| Clip | File |
-|---|---|
-| Walkthrough | [demo.mp4](docs/video/demo.mp4) |
 
 </details>
 
