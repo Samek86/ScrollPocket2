@@ -28,12 +28,12 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteTextFormat,
-    IDWriteTextLayout,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteFontCollection,
+    IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
 use windows::Win32::UI::Shell::SHCreateMemStream;
-use windows::core::{HSTRING, Interface, Result, w};
+use windows::core::{BOOL, HSTRING, Interface, Result, w};
 
 use crate::config::{Rgba, Theme};
 use crate::layout::RectF;
@@ -81,10 +81,66 @@ enum Family {
     Mono,
 }
 
+#[derive(Clone, Copy)]
+struct FontFamilies {
+    text: &'static str,
+    icon: &'static str,
+}
+
 /// Text formats are cached by (size, weight, family, align, single line).
 #[derive(Default)]
 pub struct TextCache {
     formats: RefCell<HashMap<(u32, u16, Family, Align, bool), IDWriteTextFormat>>,
+    families: RefCell<Option<FontFamilies>>,
+}
+
+impl TextCache {
+    fn families(&self, dwrite: &IDWriteFactory) -> FontFamilies {
+        if let Some(families) = *self.families.borrow() {
+            return families;
+        }
+        let preferred = FontFamilies {
+            text: "Segoe UI Variable Text",
+            icon: "Segoe Fluent Icons",
+        };
+        let families = unsafe {
+            let mut collection = None;
+            match dwrite.GetSystemFontCollection(&mut collection, false) {
+                Ok(()) => match collection {
+                    Some(collection) => FontFamilies {
+                        text: installed_family(&collection, preferred.text, "Segoe UI"),
+                        icon: installed_family(&collection, preferred.icon, "Segoe MDL2 Assets"),
+                    },
+                    None => preferred,
+                },
+                Err(_) => preferred,
+            }
+        };
+        *self.families.borrow_mut() = Some(families);
+        families
+    }
+}
+
+/// `preferred` when this PC has it, otherwise `fallback`.
+fn installed_family(
+    collection: &IDWriteFontCollection,
+    preferred: &'static str,
+    fallback: &'static str,
+) -> &'static str {
+    let name = HSTRING::from(preferred);
+    let mut index = 0;
+    let mut exists = BOOL(0);
+    unsafe {
+        if collection
+            .FindFamilyName(&name, &mut index, &mut exists)
+            .is_ok()
+            && exists.as_bool()
+        {
+            preferred
+        } else {
+            fallback
+        }
+    }
 }
 
 fn d2d_color(c: Rgba) -> D2D1_COLOR_F {
@@ -177,16 +233,17 @@ impl Painter<'_> {
         if let Some(f) = self.cache.formats.borrow().get(&key) {
             return Some(f.clone());
         }
+        let families = self.cache.families(self.dwrite);
         let family = match fam {
-            Family::Text => w!("Segoe UI Variable Text"),
-            Family::Icon => w!("Segoe Fluent Icons"),
-            Family::Mono => w!("Consolas"),
+            Family::Text => HSTRING::from(families.text),
+            Family::Icon => HSTRING::from(families.icon),
+            Family::Mono => HSTRING::from("Consolas"),
         };
         unsafe {
             let f = self
                 .dwrite
                 .CreateTextFormat(
-                    family,
+                    &family,
                     None,
                     DWRITE_FONT_WEIGHT(weight as i32),
                     DWRITE_FONT_STYLE_NORMAL,
