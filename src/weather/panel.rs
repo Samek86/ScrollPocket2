@@ -2,14 +2,17 @@
 //!
 //! Several places can be kept; the arrows walk through them. The first
 //! generation's location tabs, source choices and Yahoo/JMA providers are
-//! not here; its hourly interval, five-day forecast and refresh are.
-
+//! not here; its hourly interval, daily forecast and refresh are.
 use std::collections::{BTreeMap, HashMap};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+};
 
-use super::{DayAhead, HourAhead, PlaceCandidate, Report, Trouble, degrees, degrees_unit, fahrenheit};
+use super::{
+    DayAhead, HourAhead, PlaceCandidate, Report, Trouble, degrees, degrees_unit, fahrenheit,
+};
 use crate::config::{Rgba, TempUnit, Theme, WeatherSource};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
@@ -134,12 +137,24 @@ fn open_url(url: &str) {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{HSTRING, w};
     unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
     }
 }
 
 fn style(size: f32, weight: u16, color: Rgba) -> TextStyle {
-    TextStyle { size, weight, color, ..TextStyle::default() }
+    TextStyle {
+        size,
+        weight,
+        color,
+        ..TextStyle::default()
+    }
 }
 
 /// Whether to ask for the weather again on opening the tab.
@@ -158,7 +173,54 @@ fn icon_button(
     let theme = p.theme.clone();
     p.round_rect(r, r.h.min(r.w) / 2.0, faint(theme.text, TILE_ALPHA));
     p.icon(glyph, r, 12.0, theme.subtext);
-    hits.push(HitRegion { rect: r, action: Action::Weather(action), drag: false });
+    hits.push(HitRegion {
+        rect: r,
+        action: Action::Weather(action),
+        drag: false,
+    });
+}
+
+fn weather_words(words: &str, sky: super::sky::Sky) -> &str {
+    if words.is_empty() {
+        super::sky_words(sky)
+    } else {
+        i18n::text(words)
+    }
+}
+
+fn speed_text(speed: f32) -> String {
+    if (speed.fract()).abs() < 0.05 {
+        format!("{speed:.0}")
+    } else {
+        format!("{speed:.1}")
+    }
+}
+
+fn rain_detail(hour: &HourAhead, source: WeatherSource) -> String {
+    let label = i18n::text(key::WEATHER_RAIN_SHORT);
+    // Yahoo shows an amount on its current page; the other sources show a
+    // probability. Each also keeps whatever the other kind it does provide.
+    let (first, second) = match source {
+        WeatherSource::Yahoo => (
+            hour.rain_mm.map(|mm| format!("{label} {mm:.1}mm")),
+            hour.precipitation.map(|p| format!("{label} {p}%")),
+        ),
+        _ => (
+            hour.precipitation.map(|p| format!("{label} {p}%")),
+            hour.rain_mm.map(|mm| format!("{label} {mm:.1}mm")),
+        ),
+    };
+    first.or(second).unwrap_or_default()
+}
+
+fn wind_detail(hour: &HourAhead) -> String {
+    let label = i18n::text(key::WEATHER_WIND);
+    match (hour.wind_dir.is_empty(), hour.wind > 0.0) {
+        (false, true) => format!("{label} {} {}m/s", hour.wind_dir, speed_text(hour.wind)),
+        (false, false) => format!("{label} {}", hour.wind_dir),
+        (true, true) => format!("{label} {}m/s", speed_text(hour.wind)),
+        (true, false) => String::new(),
+    }
 }
 
 impl WeatherPanel {
@@ -174,7 +236,7 @@ impl WeatherPanel {
         self.reports.get(self.current()?)
     }
 
-/// Follows the settings; another list of places may change the selection.
+    /// Follows the settings; another list of places may change the selection.
     fn follow(&mut self, ctx: &Ctx) {
         let w = &ctx.cfg.weather;
         if self.source != w.source {
@@ -205,7 +267,9 @@ impl WeatherPanel {
     }
 
     fn ask(&mut self, ctx: &Ctx) {
-        let Some(place) = self.current().map(str::to_string) else { return };
+        let Some(place) = self.current().map(str::to_string) else {
+            return;
+        };
         let failed = self.troubles.contains_key(&place);
         if !stale(self.asked.get(&place).copied(), failed, now_ms()) {
             return;
@@ -246,7 +310,10 @@ impl WeatherPanel {
         let place = self.current().unwrap_or_default();
         let place_value = toml_string(place);
         let places_value = toml_array(&self.places);
-        let keys = [("place", place_value.as_str()), ("places", places_value.as_str())];
+        let keys = [
+            ("place", place_value.as_str()),
+            ("places", places_value.as_str()),
+        ];
         if let Err(e) = save_keys("weather", &keys) {
             log::debug(&e);
         }
@@ -270,7 +337,9 @@ impl WeatherPanel {
         text.starts_with("http://")
             || text.starts_with("https://")
             || (text.contains('/')
-                && text.split('/').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+                && text
+                    .split('/')
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
     }
 
     fn start_search(&mut self, text: String, ctx: &Ctx) {
@@ -309,7 +378,9 @@ impl WeatherPanel {
     }
 
     fn pick_candidate(&mut self, index: usize, ctx: &Ctx) {
-        let Some(candidate) = self.candidates.get(index).cloned() else { return };
+        let Some(candidate) = self.candidates.get(index).cloned() else {
+            return;
+        };
         self.field.text = candidate.name;
         self.save_edit(ctx);
     }
@@ -323,7 +394,11 @@ impl WeatherPanel {
         }
         match editing {
             Some(Editing::New) => {
-                if let Some(i) = self.places.iter().position(|p| p.eq_ignore_ascii_case(&text)) {
+                if let Some(i) = self
+                    .places
+                    .iter()
+                    .position(|p| p.eq_ignore_ascii_case(&text))
+                {
                     self.selected = i;
                 } else {
                     self.places.push(text);
@@ -379,7 +454,9 @@ impl WeatherPanel {
     }
 
     fn cycle_source(&mut self, ctx: &Ctx) {
-        let Some(place) = self.current().map(str::to_string) else { return };
+        let Some(place) = self.current().map(str::to_string) else {
+            return;
+        };
         let next = match self.current_source() {
             WeatherSource::Yahoo => WeatherSource::OpenMeteo,
             WeatherSource::OpenMeteo => WeatherSource::Jma,
@@ -404,14 +481,24 @@ impl WeatherPanel {
         let theme = p.theme.clone();
         p.round_rect(r, 10.0, faint(theme.text, TILE_ALPHA));
         if self.editing.is_some() {
-            let inner = RectF { x: r.x + 12.0, w: (r.w - 24.0).max(0.0), ..r };
-            self.field.draw(p, inner, i18n::text(key::WEATHER_PLACE_HINT), 12.5);
+            let inner = RectF {
+                x: r.x + 12.0,
+                w: (r.w - 24.0).max(0.0),
+                ..r
+            };
+            self.field
+                .draw(p, inner, i18n::text(key::WEATHER_PLACE_HINT), 12.5);
             return;
         }
 
         let mut x = r.x + 4.0;
         let mut right = r.x + r.w - 4.0;
-        let button = |x: f32, w: f32| RectF { x, y: r.y + 2.0, w, h: r.h - 4.0 };
+        let button = |x: f32, w: f32| RectF {
+            x,
+            y: r.y + 2.0,
+            w,
+            h: r.h - 4.0,
+        };
 
         let unit = match self.units {
             TempUnit::Auto => i18n::text(key::OPT_AUTO),
@@ -422,8 +509,19 @@ impl WeatherPanel {
         right -= unit_w;
         let unit_r = button(right, unit_w);
         p.round_rect(unit_r, unit_r.h / 2.0, faint(theme.text, 0x18));
-        p.text(unit, unit_r, &TextStyle { align: Align::Center, ..style(11.5, 600, theme.text) });
-        hits.push(HitRegion { rect: unit_r, action: Action::Weather(WeatherAction::SwitchUnit), drag: false });
+        p.text(
+            unit,
+            unit_r,
+            &TextStyle {
+                align: Align::Center,
+                ..style(11.5, 600, theme.text)
+            },
+        );
+        hits.push(HitRegion {
+            rect: unit_r,
+            action: Action::Weather(WeatherAction::SwitchUnit),
+            drag: false,
+        });
 
         let source = match self.current_source() {
             WeatherSource::Yahoo => "Yahoo",
@@ -434,44 +532,100 @@ impl WeatherPanel {
         right -= 4.0 + source_w;
         let source_r = button(right, source_w);
         p.round_rect(source_r, source_r.h / 2.0, faint(theme.accent, 0x28));
-        p.text(source, source_r, &TextStyle { align: Align::Center, ..style(11.0, 600, theme.accent) });
-        hits.push(HitRegion { rect: source_r, action: Action::Weather(WeatherAction::CycleSource), drag: false });
+        p.text(
+            source,
+            source_r,
+            &TextStyle {
+                align: Align::Center,
+                ..style(11.0, 600, theme.accent)
+            },
+        );
+        hits.push(HitRegion {
+            rect: source_r,
+            action: Action::Weather(WeatherAction::CycleSource),
+            drag: false,
+        });
 
         right -= 4.0 + 26.0;
-        icon_button(p, button(right, 26.0), GLYPH_REFRESH, WeatherAction::Refresh, hits);
+        icon_button(
+            p,
+            button(right, 26.0),
+            GLYPH_REFRESH,
+            WeatherAction::Refresh,
+            hits,
+        );
 
         if self.places.is_empty() {
             p.text(
                 i18n::text(key::WEATHER_TITLE),
-                RectF { x: x + 8.0, w: (right - x - 16.0).max(0.0), ..r },
+                RectF {
+                    x: x + 8.0,
+                    w: (right - x - 16.0).max(0.0),
+                    ..r
+                },
                 &style(13.0, 600, theme.text),
             );
             return;
         }
 
         if self.places.len() > 1 {
-            icon_button(p, button(x, 24.0), GLYPH_BACK, WeatherAction::Step(-1), hits);
+            icon_button(
+                p,
+                button(x, 24.0),
+                GLYPH_BACK,
+                WeatherAction::Step(-1),
+                hits,
+            );
             x += 28.0;
         }
         let name = self.current().unwrap_or_default();
         let shown = self.reports.get(name).map_or(name, |r| r.place.as_str());
-        let reserve = (if self.places.len() > 1 { 4.0 * 28.0 + 8.0 } else { 3.0 * 28.0 + 8.0 }) + source_w + 4.0;
+        let reserve = (if self.places.len() > 1 {
+            4.0 * 28.0 + 8.0
+        } else {
+            3.0 * 28.0 + 8.0
+        }) + source_w
+            + 4.0;
         let name_w = (right - x - reserve).max(40.0);
         p.text(
             shown,
             RectF { x, w: name_w, ..r },
-            &TextStyle { size: 13.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
+            &TextStyle {
+                size: 13.0,
+                weight: 600,
+                color: theme.text,
+                ellipsis: true,
+                ..TextStyle::default()
+            },
         );
         x += name_w + 4.0;
         if self.places.len() > 1 {
-            icon_button(p, button(x, 24.0), GLYPH_FORWARD, WeatherAction::Step(1), hits);
+            icon_button(
+                p,
+                button(x, 24.0),
+                GLYPH_FORWARD,
+                WeatherAction::Step(1),
+                hits,
+            );
             x += 28.0;
         }
         icon_button(p, button(x, 26.0), GLYPH_ADD, WeatherAction::AddPlace, hits);
         x += 28.0;
-        icon_button(p, button(x, 26.0), GLYPH_EDIT, WeatherAction::EditPlace, hits);
+        icon_button(
+            p,
+            button(x, 26.0),
+            GLYPH_EDIT,
+            WeatherAction::EditPlace,
+            hits,
+        );
         x += 28.0;
-        icon_button(p, button(x, 26.0), GLYPH_REMOVE, WeatherAction::RemovePlace, hits);
+        icon_button(
+            p,
+            button(x, 26.0),
+            GLYPH_REMOVE,
+            WeatherAction::RemovePlace,
+            hits,
+        );
     }
 
     fn draw_candidates(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -499,18 +653,9 @@ impl WeatherPanel {
         let visible = (((r.h - 24.0 - footer_h) / 28.0).floor().max(0.0) as usize)
             .min(6)
             .max(usize::from(!self.candidates.is_empty()));
-        let first = self
-            .candidate_sel
-            .saturating_add(1)
-            .saturating_sub(visible);
+        let first = self.candidate_sel.saturating_add(1).saturating_sub(visible);
         let mut y = r.y + 24.0;
-        for (i, candidate) in self
-            .candidates
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(visible)
-        {
+        for (i, candidate) in self.candidates.iter().enumerate().skip(first).take(visible) {
             let row = RectF {
                 x: r.x,
                 y,
@@ -543,12 +688,23 @@ impl WeatherPanel {
             y += 28.0;
         }
         if !self.searching && !self.searched.is_empty() {
-            let button = RectF { x: r.x, y: r.y + r.h - 28.0, w: r.w.min(220.0), h: 26.0 };
+            let button = RectF {
+                x: r.x,
+                y: r.y + r.h - 28.0,
+                w: r.w.min(220.0),
+                h: 26.0,
+            };
             p.round_rect(button, button.h / 2.0, faint(theme.text, TILE_ALPHA));
             p.text(
                 i18n::text(key::WEATHER_USE_TYPED),
                 button,
-                &TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() },
+                &TextStyle {
+                    size: 11.0,
+                    weight: 600,
+                    color: theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
             );
             hits.push(HitRegion {
                 rect: button,
@@ -560,7 +716,10 @@ impl WeatherPanel {
 
     fn draw_welcome(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let mid = |size, weight, color| TextStyle { align: Align::Center, ..style(size, weight, color) };
+        let mid = |size, weight, color| TextStyle {
+            align: Align::Center,
+            ..style(size, weight, color)
+        };
         let side = if r.h < 150.0 {
             0.0
         } else {
@@ -581,29 +740,53 @@ impl WeatherPanel {
         }
         p.text(
             i18n::text(key::WEATHER_TITLE),
-            RectF { y: r.y + side + 12.0, h: 24.0, ..r },
+            RectF {
+                y: r.y + side + 12.0,
+                h: 24.0,
+                ..r
+            },
             &mid(17.0, 600, theme.text),
         );
         p.text(
             i18n::text(key::WEATHER_TYPE_PLACE),
-            RectF { y: r.y + side + 40.0, h: 20.0, ..r },
+            RectF {
+                y: r.y + side + 40.0,
+                h: 20.0,
+                ..r
+            },
             &mid(12.0, 400, theme.subtext),
         );
         let w = 220.0f32.min(r.w - 32.0);
         let by = (r.y + side + 72.0).min((r.y + r.h - 36.0).max(r.y));
-        let b = RectF { x: r.x + (r.w - w) / 2.0, y: by, w, h: 32.0 };
+        let b = RectF {
+            x: r.x + (r.w - w) / 2.0,
+            y: by,
+            w,
+            h: 32.0,
+        };
         p.round_rect(b, b.h / 2.0, faint(theme.accent, 0x38));
         p.text(
             i18n::text(key::WEATHER_ADD_PLACE),
             b,
-            &TextStyle { color: theme.accent, align: Align::Center, ..style(12.5, 600, theme.accent) },
+            &TextStyle {
+                color: theme.accent,
+                align: Align::Center,
+                ..style(12.5, 600, theme.accent)
+            },
         );
-        hits.push(HitRegion { rect: b, action: Action::Weather(WeatherAction::AddPlace), drag: false });
+        hits.push(HitRegion {
+            rect: b,
+            action: Action::Weather(WeatherAction::AddPlace),
+            drag: false,
+        });
     }
 
     fn draw_status(&self, p: &mut Painter, r: RectF, place: &str, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let mid = |size, weight, color| TextStyle { align: Align::Center, ..style(size, weight, color) };
+        let mid = |size, weight, color| TextStyle {
+            align: Align::Center,
+            ..style(size, weight, color)
+        };
         let loading = self.waiting.as_deref() == Some(place);
         let note = if loading {
             i18n::text(key::WEATHER_LOOKING)
@@ -632,11 +815,7 @@ impl WeatherPanel {
                 h: if compact { 16.0 } else { 20.0 },
                 ..r
             },
-            &mid(
-                if compact { 11.0 } else { 12.0 },
-                400,
-                theme.subtext,
-            ),
+            &mid(if compact { 11.0 } else { 12.0 }, 400, theme.subtext),
         );
         if !loading {
             let b = if compact {
@@ -658,9 +837,16 @@ impl WeatherPanel {
             p.text(
                 i18n::text(key::WEATHER_EDIT_PLACE),
                 b,
-                &TextStyle { align: Align::Center, ..style(12.0, 600, theme.text) },
+                &TextStyle {
+                    align: Align::Center,
+                    ..style(12.0, 600, theme.text)
+                },
             );
-            hits.push(HitRegion { rect: b, action: Action::Weather(WeatherAction::EditPlace), drag: false });
+            hits.push(HitRegion {
+                rect: b,
+                action: Action::Weather(WeatherAction::EditPlace),
+                drag: false,
+            });
         }
     }
 
@@ -675,7 +861,13 @@ impl WeatherPanel {
         p.text(
             &w.place,
             RectF {
-                h: if full { 18.0 } else if tiny { 14.0 } else { 15.0 },
+                h: if full {
+                    18.0
+                } else if tiny {
+                    14.0
+                } else {
+                    15.0
+                },
                 ..left
             },
             &style(if full { 12.5 } else { 11.5 }, 600, theme.text),
@@ -683,12 +875,31 @@ impl WeatherPanel {
         p.text(
             &degrees_unit(w.now, f),
             RectF {
-                y: r.y + if full { 17.0 } else if tiny { 13.0 } else { 14.0 },
-                h: if full { 48.0 } else if tiny { 16.0 } else { 28.0 },
+                y: r.y
+                    + if full {
+                        17.0
+                    } else if tiny {
+                        13.0
+                    } else {
+                        14.0
+                    },
+                h: if full {
+                    48.0
+                } else if tiny {
+                    16.0
+                } else {
+                    28.0
+                },
                 ..left
             },
             &style(
-                if full { 38.0 } else if tiny { 18.0 } else { 26.0 },
+                if full {
+                    38.0
+                } else if tiny {
+                    18.0
+                } else {
+                    26.0
+                },
                 600,
                 theme.text,
             ),
@@ -700,7 +911,15 @@ impl WeatherPanel {
             degrees(w.feels, f)
         );
         if full {
-            p.text(&words, RectF { y: r.y + 64.0, h: 16.0, ..left }, &style(11.5, 400, theme.text));
+            p.text(
+                &words,
+                RectF {
+                    y: r.y + 64.0,
+                    h: 16.0,
+                    ..left
+                },
+                &style(11.5, 400, theme.text),
+            );
             if let Some(today) = w.days.first() {
                 let range = format!(
                     "{} {} – {}",
@@ -708,7 +927,15 @@ impl WeatherPanel {
                     degrees(today.low, f),
                     degrees(today.high, f)
                 );
-                p.text(&range, RectF { y: r.y + 80.0, h: 16.0, ..left }, &style(11.5, 400, theme.subtext));
+                p.text(
+                    &range,
+                    RectF {
+                        y: r.y + 80.0,
+                        h: 16.0,
+                        ..left
+                    },
+                    &style(11.5, 400, theme.subtext),
+                );
             }
         } else if tiny {
             let mut line = words;
@@ -748,13 +975,24 @@ impl WeatherPanel {
         };
         super::sky::draw(
             p,
-            RectF { x: r.x + r.w - side, y: r.y + (r.h - side) / 2.0, w: side, h: side },
+            RectF {
+                x: r.x + r.w - side,
+                y: r.y + (r.h - side) / 2.0,
+                w: side,
+                h: side,
+            },
             w.sky,
             w.is_day,
         );
     }
 
-    fn draw_hourly(&mut self, p: &mut Painter, r: RectF, report: &Report, hits: &mut Vec<HitRegion>) {
+    fn draw_hourly(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        report: &Report,
+        hits: &mut Vec<HitRegion>,
+    ) {
         let theme = p.theme.clone();
         let head = RectF { h: 16.0, ..r };
         p.text(
@@ -763,24 +1001,46 @@ impl WeatherPanel {
             &style(11.5, 600, theme.subtext),
         );
 
+        let yahoo = report.source == WeatherSource::Yahoo;
+        let interval = if yahoo { 3 } else { self.interval.max(1) };
+        let intervals: &[u32] = if yahoo { &[3] } else { &[3, 1] };
         let mut right = r.x + r.w;
         let interval_w = 38.0;
-        for hours in [3u32, 1u32] {
+        for &hours in intervals {
             right -= interval_w;
-            let b = RectF { x: right, y: head.y, w: interval_w, h: head.h };
+            let b = RectF {
+                x: right,
+                y: head.y,
+                w: interval_w,
+                h: head.h,
+            };
             let label = if hours == 1 { "1h" } else { "3h" };
-            let selected = self.interval == hours;
-            p.round_rect(b, 5.0, faint(theme.text, if selected { 0x28 } else { TILE_ALPHA }));
+            let selected = interval == hours;
+            p.round_rect(
+                b,
+                5.0,
+                faint(theme.text, if selected { 0x28 } else { TILE_ALPHA }),
+            );
             p.text(
                 label,
                 b,
                 &TextStyle {
-                    color: if selected { theme.accent } else { theme.subtext },
+                    color: if selected {
+                        theme.accent
+                    } else {
+                        theme.subtext
+                    },
                     align: Align::Center,
                     ..style(10.5, 600, theme.text)
                 },
             );
-            hits.push(HitRegion { rect: b, action: Action::Weather(WeatherAction::SetInterval(hours)), drag: false });
+            if !yahoo {
+                hits.push(HitRegion {
+                    rect: b,
+                    action: Action::Weather(WeatherAction::SetInterval(hours)),
+                    drag: false,
+                });
+            }
             right -= 4.0;
         }
 
@@ -788,10 +1048,14 @@ impl WeatherPanel {
             .hours
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i % self.interval.max(1) as usize == 0)
+            .filter(|(i, h)| *i == 0 || h.hour as u32 % interval == 0)
             .map(|(_, h)| h)
             .collect();
-        let row = RectF { y: r.y + 22.0, h: (r.h - 22.0).max(0.0), ..r };
+        let row = RectF {
+            y: r.y + 22.0,
+            h: (r.h - 22.0).max(0.0),
+            ..r
+        };
         self.hour_row = row;
         if hours.is_empty() || row.h < 30.0 {
             self.hour_max_scroll = 0.0;
@@ -801,65 +1065,173 @@ impl WeatherPanel {
         self.hour_max_scroll = (total - row.w).max(0.0);
         self.hour_scroll = self.hour_scroll.clamp(0.0, self.hour_max_scroll);
         if self.hour_max_scroll > 0.0 {
-            let arrow_y = RectF { y: head.y, w: 18.0, h: head.h, ..head };
-            let left = RectF { x: right - 42.0, ..arrow_y };
-            let right_a = RectF { x: right - 20.0, ..arrow_y };
+            let arrow_y = RectF {
+                y: head.y,
+                w: 18.0,
+                h: head.h,
+                ..head
+            };
+            let left = RectF {
+                x: right - 42.0,
+                ..arrow_y
+            };
+            let right_a = RectF {
+                x: right - 20.0,
+                ..arrow_y
+            };
             let on = self.hour_scroll > 0.5;
-            p.icon(GLYPH_BACK, left, 9.0, if on { theme.text } else { faint(theme.subtext, 0x55) });
+            p.icon(
+                GLYPH_BACK,
+                left,
+                9.0,
+                if on {
+                    theme.text
+                } else {
+                    faint(theme.subtext, 0x55)
+                },
+            );
             if on {
-                hits.push(HitRegion { rect: left, action: Action::Weather(WeatherAction::ScrollHours(-1)), drag: false });
+                hits.push(HitRegion {
+                    rect: left,
+                    action: Action::Weather(WeatherAction::ScrollHours(-1)),
+                    drag: false,
+                });
             }
             let on = self.hour_scroll < self.hour_max_scroll - 0.5;
-            p.icon(GLYPH_FORWARD, right_a, 9.0, if on { theme.text } else { faint(theme.subtext, 0x55) });
+            p.icon(
+                GLYPH_FORWARD,
+                right_a,
+                9.0,
+                if on {
+                    theme.text
+                } else {
+                    faint(theme.subtext, 0x55)
+                },
+            );
             if on {
-                hits.push(HitRegion { rect: right_a, action: Action::Weather(WeatherAction::ScrollHours(1)), drag: false });
+                hits.push(HitRegion {
+                    rect: right_a,
+                    action: Action::Weather(WeatherAction::ScrollHours(1)),
+                    drag: false,
+                });
             }
         }
 
-        let small = |size, color| TextStyle { size, weight: 500, color, ..TextStyle::default() };
+        let small = |size, color| TextStyle {
+            size,
+            weight: 500,
+            color,
+            ..TextStyle::default()
+        };
+        let f = fahrenheit(self.units, &report.country);
         p.push_clip(row);
         for (i, h) in hours.iter().enumerate() {
             let x = row.x + i as f32 * (CARD_W + CARD_GAP) - self.hour_scroll;
             if x + CARD_W < row.x || x > row.x + row.w {
                 continue;
             }
-            let card = RectF { x, y: row.y, w: CARD_W, h: row.h };
+            let card = RectF {
+                x,
+                y: row.y,
+                w: CARD_W,
+                h: row.h,
+            };
             let now = i == 0;
-            p.round_rect(card, 10.0, faint(if now { theme.accent } else { theme.text }, if now { 0x28 } else { TILE_ALPHA }));
-            let time = if now { i18n::text(key::WEATHER_NOW).to_string() } else { h.time() };
+            p.round_rect(
+                card,
+                10.0,
+                faint(
+                    if now { theme.accent } else { theme.text },
+                    if now { 0x28 } else { TILE_ALPHA },
+                ),
+            );
+            let time = if now {
+                i18n::text(key::WEATHER_NOW).to_string()
+            } else {
+                h.time()
+            };
             p.text(
                 &time,
-                RectF { x: card.x, y: card.y + 6.0, w: card.w, h: 14.0 },
-                &TextStyle { align: Align::Center, ..small(10.5, if now { theme.accent } else { theme.subtext }) },
+                RectF {
+                    x: card.x,
+                    y: card.y + 5.0,
+                    w: card.w,
+                    h: 14.0,
+                },
+                &TextStyle {
+                    align: Align::Center,
+                    ..small(10.5, if now { theme.accent } else { theme.subtext })
+                },
             );
-            let roomy = card.h >= 96.0;
-            let side = if roomy { 32.0 } else { 26.0 };
+            let roomy = card.h >= 108.0;
+            let side = if roomy { 28.0 } else { 26.0 };
             let sky = RectF {
                 x: card.x + (card.w - side) / 2.0,
-                y: card.y + if roomy { 22.0 } else { 20.0 },
+                y: card.y + if roomy { 19.0 } else { 18.0 },
                 w: side,
                 h: side,
             };
             super::sky::draw(p, sky, h.sky, h.is_day);
+            let temp_y = if roomy {
+                card.y + 48.0
+            } else {
+                card.y + card.h - 20.0
+            };
             p.text(
-                &degrees(h.temp, fahrenheit(self.units, &report.country)),
+                &degrees(h.temp, f),
                 RectF {
                     x: card.x,
-                    y: card.y + if roomy { 56.0 } else { card.h - 22.0 },
+                    y: temp_y,
                     w: card.w,
-                    h: 18.0,
+                    h: 17.0,
                 },
-                &TextStyle { align: Align::Center, ..style(13.0, 600, theme.text) },
+                &TextStyle {
+                    align: Align::Center,
+                    ..style(13.0, 600, theme.text)
+                },
             );
             if roomy {
-                let detail = match h.precipitation {
-                    Some(rain) => format!("{rain}%"),
-                    None => format!("{:.0} m/s", h.wind),
-                };
+                let words = weather_words(&h.words, h.sky);
+                let rain = rain_detail(h, report.source);
+                let humidity = h
+                    .humidity
+                    .map(|n| format!("{} {n}%", i18n::text(key::WEATHER_HUMIDITY)))
+                    .unwrap_or_default();
+                let wind = wind_detail(h);
+                let mut y = card.y + 68.0;
+                for line in [words, rain.as_str(), humidity.as_str(), wind.as_str()] {
+                    if line.is_empty() {
+                        continue;
+                    }
+                    p.text(
+                        line,
+                        RectF {
+                            x: card.x + 1.0,
+                            y,
+                            w: card.w - 2.0,
+                            h: 10.0,
+                        },
+                        &TextStyle {
+                            align: Align::Center,
+                            ..small(8.5, theme.subtext)
+                        },
+                    );
+                    y += 11.0;
+                }
+            } else {
+                let words = weather_words(&h.words, h.sky);
                 p.text(
-                    &detail,
-                    RectF { x: card.x, y: card.y + 76.0, w: card.w, h: 14.0 },
-                    &TextStyle { align: Align::Center, ..small(9.5, theme.subtext) },
+                    words,
+                    RectF {
+                        x: card.x + 1.0,
+                        y: card.y + 44.0,
+                        w: card.w - 2.0,
+                        h: 10.0,
+                    },
+                    &TextStyle {
+                        align: Align::Center,
+                        ..small(8.5, theme.subtext)
+                    },
                 );
             }
         }
@@ -868,7 +1240,12 @@ impl WeatherPanel {
 
     fn draw_daily(&self, p: &mut Painter, r: RectF, report: &Report) {
         let theme = p.theme.clone();
-        let days: Vec<&DayAhead> = report.days.iter().take(super::DAYS).collect();
+        let count = if report.source == WeatherSource::Yahoo {
+            super::YAHOO_DAYS
+        } else {
+            super::DAYS
+        };
+        let days: Vec<&DayAhead> = report.days.iter().take(count).collect();
         if days.is_empty() {
             return;
         }
@@ -876,7 +1253,11 @@ impl WeatherPanel {
         let w = ((r.w - gap * (days.len().saturating_sub(1)) as f32) / days.len() as f32).max(0.0);
         let f = fahrenheit(self.units, &report.country);
         for (i, d) in days.iter().enumerate() {
-            let card = RectF { x: r.x + i as f32 * (w + gap), w, ..r };
+            let card = RectF {
+                x: r.x + i as f32 * (w + gap),
+                w,
+                ..r
+            };
             p.round_rect(card, 10.0, faint(theme.text, TILE_ALPHA));
             let roomy = card.h >= 118.0;
             let name = if i == 0 {
@@ -886,17 +1267,35 @@ impl WeatherPanel {
             };
             p.text(
                 &name,
-                RectF { y: card.y + if roomy { 6.0 } else { 4.0 }, h: if roomy { 16.0 } else { 14.0 }, ..card },
-                &TextStyle { align: Align::Center, ..style(11.0, 600, theme.text) },
+                RectF {
+                    y: card.y + if roomy { 6.0 } else { 4.0 },
+                    h: if roomy { 16.0 } else { 14.0 },
+                    ..card
+                },
+                &TextStyle {
+                    align: Align::Center,
+                    ..style(11.0, 600, theme.text)
+                },
             );
             if roomy {
                 p.text(
                     &d.day.text("d MMM"),
-                    RectF { y: card.y + 22.0, h: 14.0, ..card },
-                    &TextStyle { align: Align::Center, ..style(9.5, 400, theme.subtext) },
+                    RectF {
+                        y: card.y + 22.0,
+                        h: 14.0,
+                        ..card
+                    },
+                    &TextStyle {
+                        align: Align::Center,
+                        ..style(9.5, 400, theme.subtext)
+                    },
                 );
             }
-            let sky_h = if roomy { (card.h * 0.32).clamp(24.0, 44.0) } else { 24.0 };
+            let sky_h = if roomy {
+                (card.h * 0.32).clamp(24.0, 44.0)
+            } else {
+                24.0
+            };
             super::sky::draw(
                 p,
                 RectF {
@@ -908,19 +1307,46 @@ impl WeatherPanel {
                 d.sky,
                 true,
             );
+            if card.h >= 132.0 {
+                p.text(
+                    weather_words(&d.words, d.sky),
+                    RectF {
+                        y: card.y + card.h - 54.0,
+                        h: 11.0,
+                        ..card
+                    },
+                    &TextStyle {
+                        align: Align::Center,
+                        ..style(9.0, 400, theme.subtext)
+                    },
+                );
+            }
             let range = format!("{} / {}", degrees(d.low, f), degrees(d.high, f));
             p.text(
                 &range,
-                RectF { y: card.y + card.h - if roomy { 38.0 } else { 20.0 }, h: 16.0, ..card },
-                &TextStyle { align: Align::Center, ..style(11.5, 600, theme.text) },
+                RectF {
+                    y: card.y + card.h - if roomy { 38.0 } else { 20.0 },
+                    h: 16.0,
+                    ..card
+                },
+                &TextStyle {
+                    align: Align::Center,
+                    ..style(11.5, 600, theme.text)
+                },
             );
-            if roomy
-                && let Some(rain) = d.precipitation
-            {
+            if roomy && let Some(rain) = d.precipitation {
+                let detail = format!("{} {rain}%", i18n::text(key::WEATHER_RAIN_SHORT));
                 p.text(
-                    &format!("{rain}%"),
-                    RectF { y: card.y + card.h - 20.0, h: 14.0, ..card },
-                    &TextStyle { align: Align::Center, ..style(9.5, 400, theme.subtext) },
+                    &detail,
+                    RectF {
+                        y: card.y + card.h - 20.0,
+                        h: 14.0,
+                        ..card
+                    },
+                    &TextStyle {
+                        align: Align::Center,
+                        ..style(9.5, 400, theme.subtext)
+                    },
                 );
             }
         }
@@ -931,15 +1357,36 @@ impl WeatherPanel {
         p.round_rect(r, 8.0, faint(theme.accent, 0x30));
         p.text(
             i18n::text(key::AUTH_REQUIRED),
-            RectF { x: r.x + 10.0, w: (r.w - 128.0).max(0.0), ..r },
-            &TextStyle { size: 11.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
+            RectF {
+                x: r.x + 10.0,
+                w: (r.w - 128.0).max(0.0),
+                ..r
+            },
+            &TextStyle {
+                size: 11.0,
+                weight: 600,
+                color: theme.text,
+                ellipsis: true,
+                ..TextStyle::default()
+            },
         );
-        let button = RectF { x: r.x + r.w - 116.0, y: r.y + 3.0, w: 108.0, h: (r.h - 6.0).max(0.0) };
+        let button = RectF {
+            x: r.x + r.w - 116.0,
+            y: r.y + 3.0,
+            w: 108.0,
+            h: (r.h - 6.0).max(0.0),
+        };
         p.round_rect(button, button.h / 2.0, faint(theme.accent, 0x50));
         p.text(
             i18n::text(key::AUTH_OPEN_SITE),
             button,
-            &TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() },
+            &TextStyle {
+                size: 10.5,
+                weight: 600,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
         );
         hits.push(HitRegion {
             rect: button,
@@ -948,10 +1395,20 @@ impl WeatherPanel {
         });
     }
 
-    fn draw_report(&mut self, p: &mut Painter, r: RectF, report: &Report, hits: &mut Vec<HitRegion>) {
+    fn draw_report(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        report: &Report,
+        hits: &mut Vec<HitRegion>,
+    ) {
         let theme = p.theme.clone();
         let mut y = r.y;
-        let current_h = if r.h >= 300.0 { 96.0 } else { (r.h * 0.30).clamp(44.0, 80.0) };
+        let current_h = if r.h >= 300.0 {
+            96.0
+        } else {
+            (r.h * 0.30).clamp(44.0, 80.0)
+        };
         self.draw_current(p, RectF { h: current_h, ..r }, report, &theme);
         y += current_h + GAP;
 
@@ -960,14 +1417,23 @@ impl WeatherPanel {
         let hourly_h = if summary {
             0.0
         } else if left >= 250.0 {
-            124.0
+            136.0
         } else if left >= 175.0 {
             104.0
         } else {
             0.0
         };
         if hourly_h > 0.0 {
-            self.draw_hourly(p, RectF { y, h: hourly_h, ..r }, report, hits);
+            self.draw_hourly(
+                p,
+                RectF {
+                    y,
+                    h: hourly_h,
+                    ..r
+                },
+                report,
+                hits,
+            );
             y += hourly_h + GAP;
         }
         let footer_h = 16.0;
@@ -996,7 +1462,11 @@ impl WeatherPanel {
         }
         p.text(
             &updated,
-            RectF { y: r.y + r.h - footer_h, h: footer_h, ..r },
+            RectF {
+                y: r.y + r.h - footer_h,
+                h: footer_h,
+                ..r
+            },
             &style(10.0, 400, theme.subtext),
         );
     }
@@ -1028,7 +1498,9 @@ impl Panel for WeatherPanel {
             h: (area.h - TOP_H - GAP).max(0.0),
             ..area
         };
-        if self.editing.is_some() && (self.searching || !self.candidates.is_empty() || !self.searched.is_empty()) {
+        if self.editing.is_some()
+            && (self.searching || !self.candidates.is_empty() || !self.searched.is_empty())
+        {
             self.draw_candidates(p, body, hits);
             return;
         }
@@ -1036,7 +1508,9 @@ impl Panel for WeatherPanel {
             self.draw_welcome(p, body, hits);
             return;
         }
-        let Some(place) = self.current().map(str::to_string) else { return };
+        let Some(place) = self.current().map(str::to_string) else {
+            return;
+        };
         match self.reports.get(&place).cloned() {
             Some(report) => {
                 let mut body = body;
@@ -1052,7 +1526,11 @@ impl Panel for WeatherPanel {
                 if self.troubles.get(&place) == Some(&Trouble::AuthRequired) {
                     let banner = RectF { h: 28.0, ..body };
                     self.draw_auth_banner(p, banner, hits);
-                    let rest = RectF { y: body.y + 34.0, h: (body.h - 34.0).max(0.0), ..body };
+                    let rest = RectF {
+                        y: body.y + 34.0,
+                        h: (body.h - 34.0).max(0.0),
+                        ..body
+                    };
                     self.draw_status(p, rest, &place, hits);
                 } else {
                     self.draw_status(p, body, &place, hits)
@@ -1101,7 +1579,8 @@ impl Panel for WeatherPanel {
                 }
             }
             WeatherAction::ScrollHours(direction) => {
-                self.hour_scroll = (self.hour_scroll + direction as f32 * (CARD_W + CARD_GAP) * 3.0)
+                self.hour_scroll = (self.hour_scroll
+                    + direction as f32 * (CARD_W + CARD_GAP) * 3.0)
                     .clamp(0.0, self.hour_max_scroll);
             }
             WeatherAction::OpenAuth => {
@@ -1233,9 +1712,8 @@ impl Panel for WeatherPanel {
         if !self.over_hours || self.hour_max_scroll <= 0.0 {
             return false;
         }
-        self.hour_scroll =
-            (self.hour_scroll - delta as f32 / 120.0 * (CARD_W + CARD_GAP) * 2.0)
-                .clamp(0.0, self.hour_max_scroll);
+        self.hour_scroll = (self.hour_scroll - delta as f32 / 120.0 * (CARD_W + CARD_GAP) * 2.0)
+            .clamp(0.0, self.hour_max_scroll);
         true
     }
 }
@@ -1257,19 +1735,32 @@ mod tests {
     #[ignore = "a picture for the README"]
     fn picture_weather() {
         let day = |n: u8, sky, high, low| DayAhead {
-            day: crate::calendar::dates::Day { year: 2026, month: 12, day: n },
+            day: crate::calendar::dates::Day {
+                year: 2026,
+                month: 12,
+                day: n,
+            },
             sky,
+            words: crate::weather::sky_words(sky).to_string(),
             high,
             low,
             precipitation: Some(20),
         };
         let hour = |hour, sky, temp| HourAhead {
-            day: crate::calendar::dates::Day { year: 2026, month: 12, day: 7 },
+            day: crate::calendar::dates::Day {
+                year: 2026,
+                month: 12,
+                day: 7,
+            },
             hour,
             sky,
             temp,
+            words: crate::weather::sky_words(sky).to_string(),
             precipitation: Some(10),
+            rain_mm: Some(0.2),
+            humidity: Some(60),
             wind: 3.0,
+            wind_dir: "NW".into(),
             is_day: true,
         };
         let report = Report {
@@ -1280,7 +1771,9 @@ mod tests {
             sky: super::super::sky::Sky::Partly,
             words: key::WEATHER_PARTLY_CLOUDY.to_string(),
             is_day: true,
-            hours: (0..24).map(|h| hour(h, super::super::sky::Sky::Partly, 17.0 - h as f32 / 3.0)).collect(),
+            hours: (0..24)
+                .map(|h| hour(h, super::super::sky::Sky::Partly, 17.0 - h as f32 / 3.0))
+                .collect(),
             days: vec![
                 day(7, super::super::sky::Sky::Partly, 19.0, 12.0),
                 day(8, super::super::sky::Sky::Clear, 21.0, 11.0),

@@ -24,6 +24,8 @@ use crate::net::{Net, url_encode};
 
 /// Days shown, today first.
 pub const DAYS: usize = 5;
+/// Yahoo's weekly page has two more days than the other sources.
+pub const YAHOO_DAYS: usize = 7;
 /// Hours shown from the current one.
 pub const HOURS: usize = 24;
 
@@ -34,9 +36,21 @@ pub struct HourAhead {
     pub hour: u8,
     pub sky: Sky,
     pub temp: f32,
+    /// An i18n key for the weather words.
+    #[serde(default)]
+    pub words: String,
+    /// Probability of precipitation, when the source gives one.
     pub precipitation: Option<u8>,
+    /// Millimetres of rain in the hour, when the source gives it.
+    #[serde(default)]
+    pub rain_mm: Option<f32>,
+    #[serde(default)]
+    pub humidity: Option<u8>,
     /// Metres per second.
     pub wind: f32,
+    /// A compass point such as `NNE`, when the source gives a direction.
+    #[serde(default)]
+    pub wind_dir: String,
     pub is_day: bool,
 }
 
@@ -51,6 +65,9 @@ impl HourAhead {
 pub struct DayAhead {
     pub day: Day,
     pub sky: Sky,
+    /// An i18n key for the weather words.
+    #[serde(default)]
+    pub words: String,
     pub high: f32,
     pub low: f32,
     pub precipitation: Option<u8>,
@@ -71,7 +88,7 @@ pub struct Report {
     pub is_day: bool,
     /// The current hour, then the next `HOURS - 1`.
     pub hours: Vec<HourAhead>,
-    /// Today, then the next `DAYS - 1`.
+    /// Today, then the days the source provides (Yahoo has `YAHOO_DAYS`).
     pub days: Vec<DayAhead>,
     /// Local time the answer arrived, "21:04".
     pub updated: String,
@@ -112,20 +129,54 @@ pub fn describe(code: i64) -> (Sky, &'static str) {
     }
 }
 
+/// The generic words for a sky picture, for old cached entries that have no
+/// words of their own.
+pub fn sky_words(sky: Sky) -> &'static str {
+    match sky {
+        Sky::Clear => key::WEATHER_CLEAR,
+        Sky::Partly => key::WEATHER_PARTLY_CLOUDY,
+        Sky::Rain => key::WEATHER_RAIN,
+        Sky::Snow => key::WEATHER_SNOW,
+        Sky::Storm => key::WEATHER_THUNDERSTORM,
+        Sky::Fog => key::WEATHER_FOG,
+        Sky::Cloudy => key::WEATHER_CLOUDY,
+    }
+}
+
+/// `0` is north, `90` east: the sixteen compass points used for wind.
+pub fn compass(degrees: f64) -> &'static str {
+    const POINTS: [&str; 16] = [
+        "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
+        "NW", "NNW",
+    ];
+    let i = ((degrees.rem_euclid(360.0) + 11.25) / 22.5) as usize % 16;
+    POINTS[i]
+}
+
 /// "12°", in the user's unit.
 pub fn degrees(celsius: f32, fahrenheit: bool) -> String {
-    let t = if fahrenheit { celsius * 9.0 / 5.0 + 32.0 } else { celsius };
+    let t = if fahrenheit {
+        celsius * 9.0 / 5.0 + 32.0
+    } else {
+        celsius
+    };
     // Never "-0°".
     format!("{}°", t.round() as i32)
 }
 
 /// "12°C": for the one that stands alone.
 pub fn degrees_unit(celsius: f32, fahrenheit: bool) -> String {
-    format!("{}{}", degrees(celsius, fahrenheit), if fahrenheit { 'F' } else { 'C' })
+    format!(
+        "{}{}",
+        degrees(celsius, fahrenheit),
+        if fahrenheit { 'F' } else { 'C' }
+    )
 }
 
 /// Where people read temperatures in °F.
-const FAHRENHEIT: [&str; 12] = ["US", "PR", "GU", "VI", "AS", "MP", "BS", "KY", "LR", "PW", "FM", "MH"];
+const FAHRENHEIT: [&str; 12] = [
+    "US", "PR", "GU", "VI", "AS", "MP", "BS", "KY", "LR", "PW", "FM", "MH",
+];
 
 /// Whether to show °F: as chosen, or as they do in the place's country.
 /// (Windows' region says little: many keep it American elsewhere.)
@@ -176,14 +227,20 @@ fn parse_candidates(v: &Value) -> Vec<PlaceCandidate> {
                 .iter()
                 .filter_map(|hit| {
                     let text = |key: &str| {
-                        hit.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
+                        hit.get(key)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
                     };
                     Some(PlaceCandidate {
                         name: hit.get("name")?.as_str()?.to_string(),
                         admin1: text("admin1"),
                         country: text("country"),
                         country_code: text("country_code"),
-                        at: (hit.get("latitude")?.as_f64()?, hit.get("longitude")?.as_f64()?),
+                        at: (
+                            hit.get("latitude")?.as_f64()?,
+                            hit.get("longitude")?.as_f64()?,
+                        ),
                     })
                 })
                 .collect()
@@ -194,13 +251,21 @@ fn parse_candidates(v: &Value) -> Vec<PlaceCandidate> {
 /// The best match.
 fn parse_place(v: &Value) -> Option<Place> {
     let first = parse_candidates(v).into_iter().next()?;
-    Some(Place { name: first.name, country: first.country_code, at: first.at })
+    Some(Place {
+        name: first.name,
+        country: first.country_code,
+        at: first.at,
+    })
 }
 
 /// "2026-12-07"
 fn parse_day(s: &str) -> Option<Day> {
     let mut it = s.split('-');
-    let day = Day { year: it.next()?.parse().ok()?, month: it.next()?.parse().ok()?, day: it.next()?.parse().ok()? };
+    let day = Day {
+        year: it.next()?.parse().ok()?,
+        month: it.next()?.parse().ok()?,
+        day: it.next()?.parse().ok()?,
+    };
     ((1..=12).contains(&day.month) && (1..=31).contains(&day.day)).then_some(day)
 }
 
@@ -222,9 +287,11 @@ fn parse_report(place: Place, v: &Value) -> Option<Report> {
     let rain = col("precipitation_probability_max");
     let days = (0..dates.len())
         .filter_map(|i| {
+            let (sky, words) = describe(codes.get(i)?.as_i64()?);
             Some(DayAhead {
                 day: parse_day(dates[i].as_str()?)?,
-                sky: describe(codes.get(i)?.as_i64()?).0,
+                sky,
+                words: words.to_string(),
                 high: highs.get(i)?.as_f64()? as f32,
                 low: lows.get(i)?.as_f64()? as f32,
                 precipitation: rain
@@ -246,7 +313,10 @@ fn parse_report(place: Place, v: &Value) -> Option<Report> {
             let codes = col("weather_code")?;
             let temps = col("temperature_2m")?;
             let rain = col("precipitation_probability");
+            let amounts = col("precipitation");
+            let humidity = col("relative_humidity_2m");
             let winds = col("wind_speed_10m");
+            let directions = col("wind_direction_10m");
             let daylight = col("is_day");
             let hours: Vec<HourAhead> = (0..times.len())
                 .filter_map(|i| {
@@ -254,16 +324,35 @@ fn parse_report(place: Place, v: &Value) -> Option<Report> {
                     if current_hour.is_some_and(|now| (day, hour) < now) {
                         return None;
                     }
+                    let (sky, words) = describe(codes.get(i)?.as_i64()?);
                     Some(HourAhead {
                         day,
                         hour,
-                        sky: describe(codes.get(i)?.as_i64()?).0,
+                        sky,
                         temp: temps.get(i)?.as_f64()? as f32,
+                        words: words.to_string(),
                         precipitation: rain
                             .and_then(|r| r.get(i))
                             .and_then(Value::as_u64)
                             .map(|n| n.min(100) as u8),
-                        wind: winds.and_then(|w| w.get(i)).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                        rain_mm: amounts
+                            .and_then(|r| r.get(i))
+                            .and_then(Value::as_f64)
+                            .map(|n| n.max(0.0) as f32),
+                        humidity: humidity
+                            .and_then(|r| r.get(i))
+                            .and_then(Value::as_u64)
+                            .map(|n| n.min(100) as u8),
+                        wind: winds
+                            .and_then(|w| w.get(i))
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0) as f32,
+                        wind_dir: directions
+                            .and_then(|d| d.get(i))
+                            .and_then(Value::as_f64)
+                            .map(compass)
+                            .unwrap_or_default()
+                            .to_string(),
                         is_day: daylight
                             .and_then(|d| d.get(i))
                             .and_then(Value::as_i64)
@@ -300,7 +389,11 @@ fn now_parts() -> (Day, u8, String) {
     // The Japanese pages' "today" and hourly columns are Japan time.
     let now = chrono::Utc::now().with_timezone(&chrono_tz::Asia::Tokyo);
     (
-        Day { year: now.year(), month: now.month() as u8, day: now.day() as u8 },
+        Day {
+            year: now.year(),
+            month: now.month() as u8,
+            day: now.day() as u8,
+        },
         now.hour() as u8,
         chrono::Local::now().format("%H:%M").to_string(),
     )
@@ -321,14 +414,16 @@ fn look_up(asked: &str) -> Result<Report, Trouble> {
         url_encode(asked)
     );
     let found = get_json(&find, "open-meteo.com")?;
-    let Some(place) = parse_place(&found) else { return Err(Trouble::NoSuchPlace) };
+    let Some(place) = parse_place(&found) else {
+        return Err(Trouble::NoSuchPlace);
+    };
     let (lat, lon) = place.at;
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.2}&longitude={lon:.2}\
          &current=temperature_2m,apparent_temperature,weather_code,is_day\
-         &hourly=temperature_2m,precipitation_probability,weather_code,is_day,wind_speed_10m\
+         &hourly=temperature_2m,precipitation_probability,precipitation,relative_humidity_2m,weather_code,is_day,wind_speed_10m,wind_direction_10m\
          &daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max\
-         &timezone=auto&forecast_days={DAYS}"
+         &timezone=auto&wind_speed_unit=ms&forecast_days={DAYS}"
     );
     let value = get_json(&url, "open-meteo.com")?;
     parse_report(place, &value).ok_or(Trouble::Offline)
@@ -366,7 +461,11 @@ fn yahoo_report(place: &str) -> Result<Report, Trouble> {
         yahoo::Target::Search(query) => {
             let net = Net::new().map_err(|_| Trouble::Offline)?;
             let answer = net
-                .fetch(&yahoo::search_url(&query), "weather.yahoo.co.jp", crate::net::Expect::Html(&["検索結果"]))
+                .fetch(
+                    &yahoo::search_url(&query),
+                    "weather.yahoo.co.jp",
+                    crate::net::Expect::Html(&["検索結果"]),
+                )
                 .map_err(|e| match e {
                     crate::net::FetchError::Auth { .. } => Trouble::AuthRequired,
                     _ => Trouble::Offline,
@@ -412,7 +511,9 @@ fn resolve(place: &str, source: WeatherSource) -> Result<Report, Trouble> {
                     Ok(report)
                 }
                 Err(secondary) => Err(match (primary, secondary) {
-                    (Trouble::AuthRequired, _) | (_, Trouble::AuthRequired) => Trouble::AuthRequired,
+                    (Trouble::AuthRequired, _) | (_, Trouble::AuthRequired) => {
+                        Trouble::AuthRequired
+                    }
                     (Trouble::NoSuchPlace, Trouble::NoSuchPlace) => Trouble::NoSuchPlace,
                     _ => Trouble::Offline,
                 }),
@@ -423,7 +524,12 @@ fn resolve(place: &str, source: WeatherSource) -> Result<Report, Trouble> {
     }
 }
 
-fn after_failure(place: &str, source: WeatherSource, trouble: Trouble, cached: Option<Report>) -> Result<Report, Trouble> {
+fn after_failure(
+    place: &str,
+    source: WeatherSource,
+    trouble: Trouble,
+    cached: Option<Report>,
+) -> Result<Report, Trouble> {
     match cached {
         Some(mut report) => {
             report.cached = true;
@@ -470,38 +576,65 @@ mod tests {
                   "precipitation_probability_max":[40,90]}}"#;
 
     fn london() -> Place {
-        Place { name: "London".into(), country: "GB".into(), at: (51.5, -0.12) }
+        Place {
+            name: "London".into(),
+            country: "GB".into(),
+            at: (51.5, -0.12),
+        }
     }
 
     #[test]
     fn the_unit_is_the_places_own_unless_chosen() {
-        assert!(!fahrenheit(TempUnit::Auto, "IN") && fahrenheit(TempUnit::Auto, "US") && !fahrenheit(TempUnit::Auto, ""));
+        assert!(
+            !fahrenheit(TempUnit::Auto, "IN")
+                && fahrenheit(TempUnit::Auto, "US")
+                && !fahrenheit(TempUnit::Auto, "")
+        );
         assert!(fahrenheit(TempUnit::Fahrenheit, "IN") && !fahrenheit(TempUnit::Celsius, "US"));
-        assert_eq!((degrees_unit(19.4, false), degrees_unit(19.4, true)), ("19°C".into(), "67°F".into()));
+        assert_eq!(
+            (degrees_unit(19.4, false), degrees_unit(19.4, true)),
+            ("19°C".into(), "67°F".into())
+        );
     }
 
     #[test]
     fn reads_the_services_answer() {
         let r = parse_report(london(), &serde_json::from_str(ANSWER).unwrap()).unwrap();
         assert_eq!((r.place.as_str(), r.country.as_str()), ("London", "GB"));
-        assert_eq!((r.now, r.feels, r.words.as_str(), r.is_day), (9.0, 7.1, key::WEATHER_CLOUDY, false));
+        assert_eq!(
+            (r.now, r.feels, r.words.as_str(), r.is_day),
+            (9.0, 7.1, key::WEATHER_CLOUDY, false)
+        );
         assert_eq!(
             r.hours[0],
             HourAhead {
-                day: Day { year: 2026, month: 12, day: 6 },
+                day: Day {
+                    year: 2026,
+                    month: 12,
+                    day: 6
+                },
                 hour: 21,
                 sky: Sky::Cloudy,
                 temp: 9.0,
+                words: key::WEATHER_CLOUDY.to_string(),
                 precipitation: Some(10),
+                rain_mm: None,
+                humidity: None,
                 wind: 3.2,
+                wind_dir: String::new(),
                 is_day: false,
             }
         );
         assert_eq!(
             r.days[1],
             DayAhead {
-                day: Day { year: 2026, month: 12, day: 7 },
+                day: Day {
+                    year: 2026,
+                    month: 12,
+                    day: 7
+                },
                 sky: Sky::Rain,
+                words: key::WEATHER_RAIN.to_string(),
                 high: 8.9,
                 low: -7.4,
                 precipitation: Some(90),
@@ -513,14 +646,23 @@ mod tests {
     #[test]
     fn hourly_starts_at_the_current_hour_and_can_be_filtered() {
         let r = parse_report(london(), &serde_json::from_str(ANSWER).unwrap()).unwrap();
-        assert_eq!(r.hours.iter().map(|h| h.hour).collect::<Vec<_>>(), [21, 22, 0]);
+        assert_eq!(
+            r.hours.iter().map(|h| h.hour).collect::<Vec<_>>(),
+            [21, 22, 0]
+        );
         assert_eq!(r.hours.iter().filter(|h| h.hour % 3 == 0).count(), 2);
     }
 
     #[test]
     fn an_answer_without_a_place_or_weather_is_no_answer() {
-        assert_eq!(parse_place(&serde_json::json!({ "generationtime_ms": 0.1 })), None);
-        assert_eq!(parse_report(london(), &serde_json::json!({ "error": true })), None);
+        assert_eq!(
+            parse_place(&serde_json::json!({ "generationtime_ms": 0.1 })),
+            None
+        );
+        assert_eq!(
+            parse_report(london(), &serde_json::json!({ "error": true })),
+            None
+        );
         let hit = serde_json::json!({ "results": [{ "name": "London", "country_code": "GB", "latitude": 51.5, "longitude": -0.12 }] });
         assert_eq!(parse_place(&hit), Some(london()));
     }
@@ -537,7 +679,6 @@ mod tests {
         assert_eq!(candidates[1].label(), "London, Ontario, Canada");
         assert!(parse_candidates(&serde_json::json!({})).is_empty());
     }
-
 
     #[test]
     fn degrees_round_in_either_unit() {
@@ -570,13 +711,33 @@ mod tests {
             auth_required: false,
             auth_url: String::new(),
         };
-        let got = after_failure("千代田区", WeatherSource::Yahoo, Trouble::AuthRequired, Some(cached.clone())).unwrap();
+        let got = after_failure(
+            "千代田区",
+            WeatherSource::Yahoo,
+            Trouble::AuthRequired,
+            Some(cached.clone()),
+        )
+        .unwrap();
         assert!(got.cached && got.auth_required);
-        assert_eq!(got.auth_url, "https://weather.yahoo.co.jp/weather/jp/13/4410/13101.html");
-        let offline = after_failure("千代田区", WeatherSource::Yahoo, Trouble::Offline, Some(cached)).unwrap();
+        assert_eq!(
+            got.auth_url,
+            "https://weather.yahoo.co.jp/weather/jp/13/4410/13101.html"
+        );
+        let offline = after_failure(
+            "千代田区",
+            WeatherSource::Yahoo,
+            Trouble::Offline,
+            Some(cached),
+        )
+        .unwrap();
         assert!(offline.cached && !offline.auth_required);
         assert_eq!(
-            after_failure("千代田区", WeatherSource::Yahoo, Trouble::AuthRequired, None),
+            after_failure(
+                "千代田区",
+                WeatherSource::Yahoo,
+                Trouble::AuthRequired,
+                None
+            ),
             Err(Trouble::AuthRequired)
         );
     }
@@ -592,7 +753,10 @@ mod tests {
             );
         }
         let r = look_up("London").unwrap();
-        assert_eq!((r.place.as_str(), r.country.as_str(), r.days.len()), ("London", "GB", DAYS));
+        assert_eq!(
+            (r.place.as_str(), r.country.as_str(), r.days.len()),
+            ("London", "GB", DAYS)
+        );
         assert_eq!(r.hours.len(), HOURS);
         assert_eq!(look_up("Qqzzxxyyvv"), Err(Trouble::NoSuchPlace));
     }

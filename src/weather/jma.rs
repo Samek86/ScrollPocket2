@@ -13,31 +13,106 @@ pub struct Candidate {
 }
 
 pub const CANDIDATES: &[Candidate] = &[
-    Candidate { name: "札幌", code: "016000" },
-    Candidate { name: "札幌市中央区", code: "016000" },
-    Candidate { name: "仙台", code: "040000" },
-    Candidate { name: "仙台市青葉区", code: "040000" },
-    Candidate { name: "東京", code: "130000" },
-    Candidate { name: "千代田区", code: "130000" },
-    Candidate { name: "横浜", code: "140000" },
-    Candidate { name: "名古屋", code: "230000" },
-    Candidate { name: "名古屋市中区", code: "230000" },
-    Candidate { name: "津", code: "240000" },
-    Candidate { name: "大津", code: "250000" },
-    Candidate { name: "大津市", code: "250000" },
-    Candidate { name: "京都", code: "260000" },
-    Candidate { name: "京都市中京区", code: "260000" },
-    Candidate { name: "大阪", code: "270000" },
-    Candidate { name: "大阪市北区", code: "270000" },
-    Candidate { name: "神戸", code: "280000" },
-    Candidate { name: "奈良", code: "290000" },
-    Candidate { name: "和歌山", code: "300000" },
-    Candidate { name: "広島", code: "340000" },
-    Candidate { name: "広島市中区", code: "340000" },
-    Candidate { name: "福岡", code: "400000" },
-    Candidate { name: "福岡市中央区", code: "400000" },
-    Candidate { name: "那覇", code: "471000" },
-    Candidate { name: "那覇市", code: "471000" },
+    Candidate {
+        name: "札幌",
+        code: "016000",
+    },
+    Candidate {
+        name: "札幌市中央区",
+        code: "016000",
+    },
+    Candidate {
+        name: "仙台",
+        code: "040000",
+    },
+    Candidate {
+        name: "仙台市青葉区",
+        code: "040000",
+    },
+    Candidate {
+        name: "東京",
+        code: "130000",
+    },
+    Candidate {
+        name: "千代田区",
+        code: "130000",
+    },
+    Candidate {
+        name: "横浜",
+        code: "140000",
+    },
+    Candidate {
+        name: "名古屋",
+        code: "230000",
+    },
+    Candidate {
+        name: "名古屋市中区",
+        code: "230000",
+    },
+    Candidate {
+        name: "津",
+        code: "240000",
+    },
+    Candidate {
+        name: "大津",
+        code: "250000",
+    },
+    Candidate {
+        name: "大津市",
+        code: "250000",
+    },
+    Candidate {
+        name: "京都",
+        code: "260000",
+    },
+    Candidate {
+        name: "京都市中京区",
+        code: "260000",
+    },
+    Candidate {
+        name: "大阪",
+        code: "270000",
+    },
+    Candidate {
+        name: "大阪市北区",
+        code: "270000",
+    },
+    Candidate {
+        name: "神戸",
+        code: "280000",
+    },
+    Candidate {
+        name: "奈良",
+        code: "290000",
+    },
+    Candidate {
+        name: "和歌山",
+        code: "300000",
+    },
+    Candidate {
+        name: "広島",
+        code: "340000",
+    },
+    Candidate {
+        name: "広島市中区",
+        code: "340000",
+    },
+    Candidate {
+        name: "福岡",
+        code: "400000",
+    },
+    Candidate {
+        name: "福岡市中央区",
+        code: "400000",
+    },
+    Candidate {
+        name: "那覇",
+        code: "471000",
+    },
+    Candidate {
+        name: "那覇市",
+        code: "471000",
+    },
 ];
 
 pub fn area_for(place: &str) -> Option<String> {
@@ -46,7 +121,10 @@ pub fn area_for(place: &str) -> Option<String> {
     if code.len() == 6 && code.chars().all(|c| c.is_ascii_digit()) {
         return Some(code.to_string());
     }
-    CANDIDATES.iter().find(|c| c.name == place).map(|c| c.code.to_string())
+    CANDIDATES
+        .iter()
+        .find(|c| c.name == place)
+        .map(|c| c.code.to_string())
 }
 
 pub fn url_for(code: &str) -> String {
@@ -102,14 +180,23 @@ fn area<'a>(series: &'a Value, code: &str) -> Option<&'a Value> {
     let areas = series.get("areas")?.as_array()?;
     areas
         .iter()
-        .find(|a| a.get("area").and_then(|a| a.get("code")).and_then(Value::as_str) == Some(code))
+        .find(|a| {
+            a.get("area")
+                .and_then(|a| a.get("code"))
+                .and_then(Value::as_str)
+                == Some(code)
+        })
         .or_else(|| areas.first())
 }
 
 fn values(area: &Value, key: &str) -> Vec<String> {
     area.get(key)
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(|v| v.as_str().unwrap_or_default().trim().to_string()).collect())
+        .map(|a| {
+            a.iter()
+                .map(|v| v.as_str().unwrap_or_default().trim().to_string())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -130,7 +217,14 @@ struct Slot {
 }
 
 /// Builds a report from the JMA forecast array.
-pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, updated: &str) -> Option<Report> {
+pub fn parse(
+    root: &Value,
+    code: &str,
+    place: &str,
+    today: Day,
+    now_hour: u8,
+    updated: &str,
+) -> Option<Report> {
     let blocks = root.as_array()?;
     let mut slots: std::collections::BTreeMap<(i64, u8), Slot> = std::collections::BTreeMap::new();
     // Today's hours: weather, rain and temperature come in different series.
@@ -172,14 +266,18 @@ pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, up
     let mut hours: Vec<super::HourAhead> = slots
         .into_iter()
         .filter_map(|((day, hour), slot)| {
-            let (sky, _) = describe_text(&slot.text, &slot.code);
+            let (sky, words) = describe_text(&slot.text, &slot.code);
             Some(super::HourAhead {
                 day: Day::from_number(day),
                 hour,
                 sky,
                 temp: slot.temp?,
+                words: words.to_string(),
                 precipitation: slot.rain,
+                rain_mm: None,
+                humidity: None,
                 wind: 0.0,
+                wind_dir: String::new(),
                 is_day: (6..18).contains(&hour),
             })
         })
@@ -198,7 +296,12 @@ pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, up
     // series arrives (it may come in a later block).
     let mut days: Vec<(super::DayAhead, bool, bool)> = Vec::new();
     for block in blocks {
-        for series in block.get("timeSeries").and_then(Value::as_array).into_iter().flatten() {
+        for series in block
+            .get("timeSeries")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let Some(times) = series.get("timeDefines").and_then(Value::as_array) else {
                 continue;
             };
@@ -223,8 +326,13 @@ pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, up
                 };
                 let weather_code = codes.get(i).cloned().unwrap_or_default();
                 let weather_text = weathers.get(i).cloned().unwrap_or_default();
-                let (sky, _) = describe_text(&weather_text, &weather_code);
-                if let Some((existing, real_max, real_min)) = days.iter_mut().find(|(d, _, _)| d.day == day) {
+                let (sky, words) = describe_text(&weather_text, &weather_code);
+                if let Some((existing, real_max, real_min)) =
+                    days.iter_mut().find(|(d, _, _)| d.day == day)
+                {
+                    if existing.words.is_empty() {
+                        existing.words = words.to_string();
+                    }
                     if let Some(max) = max {
                         existing.high = max;
                         *real_max = true;
@@ -238,7 +346,8 @@ pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, up
                         existing.low = temp.unwrap();
                     }
                     if existing.precipitation.is_none() {
-                        existing.precipitation = number(&pops, i).map(|p| p.clamp(0.0, 100.0) as u8);
+                        existing.precipitation =
+                            number(&pops, i).map(|p| p.clamp(0.0, 100.0) as u8);
                     }
                     continue;
                 }
@@ -246,6 +355,7 @@ pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, up
                     super::DayAhead {
                         day,
                         sky,
+                        words: words.to_string(),
                         high,
                         low: min.or(temp).unwrap_or(high),
                         precipitation: number(&pops, i).map(|p| p.clamp(0.0, 100.0) as u8),
@@ -272,15 +382,11 @@ pub fn parse(root: &Value, code: &str, place: &str, today: Day, now_hour: u8, up
         .map(|h| h.sky)
         .or_else(|| days.first().map(|d| d.sky))
         .unwrap_or(Sky::Cloudy);
-    let words = match sky {
-        Sky::Clear => key::WEATHER_CLEAR,
-        Sky::Partly => key::WEATHER_PARTLY_CLOUDY,
-        Sky::Rain => key::WEATHER_RAIN,
-        Sky::Snow => key::WEATHER_SNOW,
-        Sky::Storm => key::WEATHER_THUNDERSTORM,
-        Sky::Fog => key::WEATHER_FOG,
-        Sky::Cloudy => key::WEATHER_CLOUDY,
-    };
+    let words = hours
+        .first()
+        .map(|h| h.words.as_str())
+        .filter(|w| !w.is_empty())
+        .unwrap_or_else(|| super::sky_words(sky));
     Some(Report {
         place: place.to_string(),
         country: "JP".into(),
@@ -306,7 +412,11 @@ mod tests {
     const JSON: &str = include_str!("fixtures/jma_forecast.json");
 
     fn today() -> Day {
-        Day { year: 2026, month: 12, day: 11 }
+        Day {
+            year: 2026,
+            month: 12,
+            day: 11,
+        }
     }
 
     #[test]

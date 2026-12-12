@@ -75,6 +75,7 @@ pub fn text(key: &str) -> &str {
 pub fn text_in(language: Language, key: &str) -> &str {
     let (ja, en, ko) = match key {
         key::SETTINGS_TITLE => ("設定", "Settings", "설정"),
+        key::SETTINGS_OPEN => ("設定を開く", "Open settings", "설정 열기"),
         key::LANGUAGE_LABEL => ("言語", "Language", "언어"),
         key::LANGUAGE_DESC => (
             "設定画面とメニューの表示言語",
@@ -146,16 +147,8 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::STICKY_PURGE => ("完全削除", "Delete forever", "영구 삭제"),
         key::STICKY_ALL => ("すべて", "All", "전체"),
         key::STICKY_TRASH => ("ゴミ箱", "Trash", "휴지통"),
-        key::STICKY_EMPTY => (
-            "付箋がありません",
-            "No sticky notes",
-            "메모지가 없습니다",
-        ),
-        key::STICKY_TRASH_EMPTY => (
-            "ゴミ箱は空です",
-            "Trash is empty",
-            "휴지통이 비었습니다",
-        ),
+        key::STICKY_EMPTY => ("付箋がありません", "No sticky notes", "메모지가 없습니다"),
+        key::STICKY_TRASH_EMPTY => ("ゴミ箱は空です", "Trash is empty", "휴지통이 비었습니다"),
         key::STICKY_SELECT_PROMPT => (
             "付箋を選ぶか、新しく作成してください",
             "Select a note or make a new one",
@@ -227,12 +220,12 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "파일 탐색기에서 열기",
         ),
         key::MEMO_SEND_TODO => ("Todo へ送る", "Send to Todo", "Todo로 보내기"),
-        key::MEMO_SEND_CALENDAR => (
-            "カレンダーへ送る",
-            "Send to Calendar",
-            "캘린더로 보내기",
+        key::MEMO_SEND_CALENDAR => ("カレンダーへ送る", "Send to Calendar", "캘린더로 보내기"),
+        key::MEMO_SENT_TODO => (
+            "Todo に追加しました",
+            "Added to Todo",
+            "Todo에 추가했습니다",
         ),
-        key::MEMO_SENT_TODO => ("Todo に追加しました", "Added to Todo", "Todo에 추가했습니다"),
         key::MEMO_SENT_CALENDAR => (
             "今日の予定に追加しました",
             "Added to today's events",
@@ -264,21 +257,25 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::MEMO_MOVE_LEFT => ("左へ移動", "Move left", "왼쪽으로 이동"),
         key::MEMO_MOVE_RIGHT => ("右へ移動", "Move right", "오른쪽으로 이동"),
         key::MEMO_SHARED => ("共有", "Shared", "공유"),
-        key::MEMO_WORK_FOLDER_OPEN => (
-            "フォルダーを開く",
-            "Open folder",
-            "폴더 열기",
-        ),
+        key::MEMO_WORK_FOLDER_OPEN => ("フォルダーを開く", "Open folder", "폴더 열기"),
         key::TAB_SNIPPET => ("定型文", "Snippets", "상용구"),
         key::TAB_TEXT_TEMPLATE => ("テンプレート", "Templates", "템플릿"),
         key::TAB_CAPTURE => ("キャプチャ", "Capture", "캡처"),
-        key::TEXT_TEMPLATE_SEARCH => ("名前・タグ・本文を検索", "Search name, tags or body", "이름·태그·본문 검색"),
+        key::TEXT_TEMPLATE_SEARCH => (
+            "名前・タグ・本文を検索",
+            "Search name, tags or body",
+            "이름·태그·본문 검색",
+        ),
         key::TEXT_TEMPLATE_NEW => ("新規", "New", "새로 만들기"),
         key::TEXT_TEMPLATE_NEW_MAIL => ("新規メール", "New mail", "새 메일"),
         key::TEXT_TEMPLATE_DEFAULT_NAME => ("新しい定型文", "New template", "새 템플릿"),
         key::TEXT_TEMPLATE_DEFAULT_MAIL => ("新しいメール", "New mail", "새 메일"),
         key::TEXT_TEMPLATE_NAME_HINT => ("テンプレート名", "Template name", "템플릿 이름"),
-        key::TEXT_TEMPLATE_TAGS_HINT => ("タグ（カンマ区切り）", "Tags (comma separated)", "태그(쉼표로 구분)"),
+        key::TEXT_TEMPLATE_TAGS_HINT => (
+            "タグ（カンマ区切り）",
+            "Tags (comma separated)",
+            "태그(쉼표로 구분)",
+        ),
         key::TEXT_TEMPLATE_KIND_GENERAL => ("汎用", "General", "일반"),
         key::TEXT_TEMPLATE_KIND_MAIL => ("メール", "Mail", "메일"),
         key::TEXT_TEMPLATE_BODY => ("本文", "Body", "본문"),
@@ -290,13 +287,29 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TEXT_TEMPLATE_COPY_FULL => ("全文コピー", "Copy all", "전체 복사"),
         key::TEXT_TEMPLATE_INSERT => ("挿入", "Insert", "삽입"),
         key::TEXT_TEMPLATE_DELETE => ("削除", "Delete", "삭제"),
-        key::TEXT_TEMPLATE_DELETE_SURE => ("もう一度で削除", "Press again to delete", "한 번 더 누르면 삭제"),
-        key::TEXT_TEMPLATE_EMPTY => ("テンプレートがありません", "No templates yet", "템플릿이 없습니다"),
-        key::TEXT_TEMPLATE_NO_MATCH => ("一致するテンプレートがありません", "No matching templates", "일치하는 템플릿이 없습니다"),
+        key::TEXT_TEMPLATE_DELETE_SURE => (
+            "もう一度で削除",
+            "Press again to delete",
+            "한 번 더 누르면 삭제",
+        ),
+        key::TEXT_TEMPLATE_EMPTY => (
+            "テンプレートがありません",
+            "No templates yet",
+            "템플릿이 없습니다",
+        ),
+        key::TEXT_TEMPLATE_NO_MATCH => (
+            "一致するテンプレートがありません",
+            "No matching templates",
+            "일치하는 템플릿이 없습니다",
+        ),
         key::TEXT_TEMPLATE_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::TEXT_TEMPLATE_UPDATED => ("更新", "Updated", "업데이트"),
         key::TEXT_TEMPLATE_COPIED => ("コピーしました", "Copied", "복사했습니다"),
-        key::TEXT_TEMPLATE_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
+        key::TEXT_TEMPLATE_COPY_FAILED => (
+            "コピーできませんでした",
+            "Couldn't copy",
+            "복사하지 못했습니다",
+        ),
         key::TEXT_TEMPLATE_INSERTED => ("挿入しました", "Inserted", "삽입했습니다"),
         key::TEXT_TEMPLATE_UNRESOLVED => ("未展開タグ", "Unresolved tags", "해결되지 않은 태그"),
         key::TEXT_TEMPLATE_CATEGORY_ALL => ("すべて", "All", "전체"),
@@ -312,14 +325,26 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CAPTURE_FILTER_ALL => ("すべて", "All", "전체"),
         key::CAPTURE_FILTER_ACTIVE => ("表示中", "Pinned", "표시 중"),
         key::CAPTURE_FILTER_ARCHIVED => ("アーカイブ", "Archived", "보관됨"),
-        key::CAPTURE_ONLY_CLIPBOARD => ("キャプチャ後はクリップボードのみ", "Copy only, no history", "캡처 후 클립보드만"),
+        key::CAPTURE_ONLY_CLIPBOARD => (
+            "キャプチャ後はクリップボードのみ",
+            "Copy only, no history",
+            "캡처 후 클립보드만",
+        ),
         key::CAPTURE_PATH_QUICK_MENU => (
             "Ctrl+ドラッグでパスメニュー",
             "Ctrl+drag path menu",
             "Ctrl+드래그 경로 메뉴",
         ),
-        key::CAPTURE_EMPTY => ("キャプチャ履歴がありません", "No captures yet", "캡처 기록이 없습니다"),
-        key::CAPTURE_NO_MATCH => ("一致するキャプチャがありません", "No matching captures", "일치하는 캡처가 없습니다"),
+        key::CAPTURE_EMPTY => (
+            "キャプチャ履歴がありません",
+            "No captures yet",
+            "캡처 기록이 없습니다",
+        ),
+        key::CAPTURE_NO_MATCH => (
+            "一致するキャプチャがありません",
+            "No matching captures",
+            "일치하는 캡처가 없습니다",
+        ),
         key::CAPTURE_PIN => ("貼る", "Pin", "고정"),
         key::CAPTURE_SHOW => ("表示", "Show", "표시"),
         key::CAPTURE_ORIGINAL_SIZE => ("元のサイズに戻す", "Original size", "원래 크기"),
@@ -330,20 +355,52 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CAPTURE_ARCHIVE => ("格納", "Archive", "보관"),
         key::CAPTURE_COPY => ("コピー", "Copy", "복사"),
         key::CAPTURE_DELETE => ("削除", "Delete", "삭제"),
-        key::CAPTURE_DELETE_SURE => ("もう一度で削除", "Press again to delete", "한 번 더 누르면 삭제"),
+        key::CAPTURE_DELETE_SURE => (
+            "もう一度で削除",
+            "Press again to delete",
+            "한 번 더 누르면 삭제",
+        ),
         key::CAPTURE_COPIED => ("コピーしました", "Copied", "복사했습니다"),
-        key::CAPTURE_COPY_FAILED => ("コピーできませんでした", "Couldn't copy", "복사하지 못했습니다"),
-        key::CAPTURE_SAVED => ("Capture フォルダーに保存しました", "Saved to the Capture folder", "Capture 폴더에 저장했습니다"),
+        key::CAPTURE_COPY_FAILED => (
+            "コピーできませんでした",
+            "Couldn't copy",
+            "복사하지 못했습니다",
+        ),
+        key::CAPTURE_SAVED => (
+            "Capture フォルダーに保存しました",
+            "Saved to the Capture folder",
+            "Capture 폴더에 저장했습니다",
+        ),
         key::CAPTURE_ACTIVE => ("表示中", "Pinned", "표시 중"),
         key::CAPTURE_ARCHIVED => ("アーカイブ", "Archived", "보관됨"),
         key::CAPTURE_UNTITLED => ("キャプチャ", "Capture", "캡처"),
         key::CAPTURE_OPEN_FOLDER => ("フォルダーを開く", "Open folder", "폴더 열기"),
-        key::CAPTURE_COMPARE_NEED_TWO => ("比較する画像を2枚以上表示してください", "Pin at least two captures to compare", "비교할 캡처를 두 개 이상 고정하세요"),
-        key::CAPTURE_FAILED => ("キャプチャできませんでした", "Couldn't capture", "캡처하지 못했습니다"),
-        key::CAPTURE_NO_IMAGE => ("クリップボードに画像がありません", "No image on the clipboard", "클립보드에 이미지가 없습니다"),
+        key::CAPTURE_COMPARE_NEED_TWO => (
+            "比較する画像を2枚以上表示してください",
+            "Pin at least two captures to compare",
+            "비교할 캡처를 두 개 이상 고정하세요",
+        ),
+        key::CAPTURE_FAILED => (
+            "キャプチャできませんでした",
+            "Couldn't capture",
+            "캡처하지 못했습니다",
+        ),
+        key::CAPTURE_NO_IMAGE => (
+            "クリップボードに画像がありません",
+            "No image on the clipboard",
+            "클립보드에 이미지가 없습니다",
+        ),
         key::CAPTURE_PATH_OPENED => ("パスを開きました", "Opened the path", "경로를 열었습니다"),
-        key::CAPTURE_PATH_FAILED => ("パスを開けませんでした", "Couldn't open the path", "경로를 열지 못했습니다"),
-        key::CAPTURE_ONLY_CLIPBOARD_HINT => ("履歴に残さずクリップボードへコピーします", "Copies without adding to history", "기록에 남기지 않고 클립보드에 복사합니다"),
+        key::CAPTURE_PATH_FAILED => (
+            "パスを開けませんでした",
+            "Couldn't open the path",
+            "경로를 열지 못했습니다",
+        ),
+        key::CAPTURE_ONLY_CLIPBOARD_HINT => (
+            "履歴に残さずクリップボードへコピーします",
+            "Copies without adding to history",
+            "기록에 남기지 않고 클립보드에 복사합니다",
+        ),
         key::CAPTURE_REGION_HINT => (
             "ドラッグして範囲を選択 / Esc でキャンセル",
             "Drag to select a region / Esc to cancel",
@@ -382,6 +439,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::WEATHER_FEELS => ("体感", "feels like", "체감"),
         key::WEATHER_TODAY => ("今日", "Today", "오늘"),
         key::WEATHER_NOW => ("現在", "Now", "현재"),
+        key::WEATHER_RAIN_SHORT => ("降水", "Rain", "강수"),
+        key::WEATHER_HUMIDITY => ("湿度", "Humidity", "습도"),
+        key::WEATHER_WIND => ("風", "Wind", "바람"),
         key::WEATHER_HOURLY => ("時間別", "Hourly", "시간별"),
         key::WEATHER_UPDATED => ("更新", "Updated", "업데이트"),
         key::WEATHER_INTERVAL => ("時間別の間隔", "Hourly interval", "시간별 간격"),
@@ -435,7 +495,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "No service information yet",
             "아직 운행 정보가 없습니다",
         ),
-        key::TRAIN_LOADING => ("運行情報を取得しています…", "Fetching service information…", "운행 정보를 가져오는 중…"),
+        key::TRAIN_LOADING => (
+            "運行情報を取得しています…",
+            "Fetching service information…",
+            "운행 정보를 가져오는 중…",
+        ),
         key::TRAIN_CACHED => ("保存した情報", "Saved information", "저장된 정보"),
         key::TRAIN_OFFLINE => (
             "運行情報を取得できませんでした",
@@ -556,11 +620,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
         key::TAB_TIMER => ("タイマー", "Timer", "타이머"),
         key::TAB_CLOCK => ("アナログ時計", "Analog clock", "아날로그 시계"),
-        key::CLOCK_DESKTOP_OPEN => (
-            "デスクトップに表示",
-            "Show on desktop",
-            "바탕 화면에 표시",
-        ),
+        key::CLOCK_DESKTOP_OPEN => ("デスクトップに表示", "Show on desktop", "바탕 화면에 표시"),
         key::CLOCK_DESKTOP_CLOSE => (
             "デスクトップ時計を閉じる",
             "Close desktop clock",
@@ -608,7 +668,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAV_RDP_WIDTH => ("幅", "Width", "너비"),
         key::FAV_RDP_HEIGHT => ("高さ", "Height", "높이"),
         key::FAV_RDP_MULTIMON => ("マルチモニター", "All monitors", "다중 모니터"),
-        key::FAV_RDP_WAIT => ("資格情報削除（秒）", "Credential delete (s)", "자격 증명 삭제(초)"),
+        key::FAV_RDP_WAIT => (
+            "資格情報削除（秒）",
+            "Credential delete (s)",
+            "자격 증명 삭제(초)",
+        ),
         key::FAV_BROWSE => ("参照…", "Browse…", "찾아보기…"),
         key::FAV_SAVE => ("保存", "Save", "저장"),
         key::FAV_CANCEL => ("キャンセル", "Cancel", "취소"),
@@ -645,14 +709,26 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAV_ADD_FILE => ("ファイルを追加", "Add file", "파일 추가"),
         key::FAV_ADD_FOLDER_ITEM => ("フォルダーを追加", "Add folder", "폴더 추가"),
         key::FAV_ADD_URL => ("URL を追加", "Add URL", "URL 추가"),
-        key::FAV_ADD_RDP => ("リモートデスクトップを追加", "Add remote desktop", "원격 데스크톱 추가"),
+        key::FAV_ADD_RDP => (
+            "リモートデスクトップを追加",
+            "Add remote desktop",
+            "원격 데스크톱 추가",
+        ),
         key::FAV_EDIT => ("編集", "Edit", "편집"),
         key::FAV_DUPLICATE => ("複製", "Duplicate", "복제"),
         key::FAV_DELETE => ("削除", "Delete", "삭제"),
         key::FAV_OPEN => ("開く", "Open", "열기"),
-        key::FAV_OPEN_FOLDER => ("フォルダーを開く", "Open containing folder", "파일 위치 열기"),
+        key::FAV_OPEN_FOLDER => (
+            "フォルダーを開く",
+            "Open containing folder",
+            "파일 위치 열기",
+        ),
         key::FAV_COPY_PATH => ("フルパスをコピー", "Copy full path", "전체 경로 복사"),
-        key::FAV_COPY_FOLDER_PATH => ("フォルダーのパスをコピー", "Copy folder path", "폴더 경로 복사"),
+        key::FAV_COPY_FOLDER_PATH => (
+            "フォルダーのパスをコピー",
+            "Copy folder path",
+            "폴더 경로 복사",
+        ),
         key::FAV_MOVE_TO => ("フォルダーへ移動", "Move to folder", "폴더로 이동"),
         key::FAV_PROPERTIES => ("属性", "Properties", "속성"),
         key::FAV_CONFIRM_DELETE_TAB => (
@@ -665,22 +741,46 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Delete this folder and everything in it?",
             "이 폴더와 안의 항목을 모두 삭제할까요?",
         ),
-        key::FAV_CONFIRM_DELETE_ITEM => ("この項目を削除します。", "Delete this item?", "이 항목을 삭제할까요?"),
-        key::FAV_ERROR_NAME => ("表示名を入力してください。", "Enter a name.", "이름을 입력하세요."),
-        key::FAV_ERROR_PATH => ("パスを入力してください。", "Enter a path.", "경로를 입력하세요."),
+        key::FAV_CONFIRM_DELETE_ITEM => (
+            "この項目を削除します。",
+            "Delete this item?",
+            "이 항목을 삭제할까요?",
+        ),
+        key::FAV_ERROR_NAME => (
+            "表示名を入力してください。",
+            "Enter a name.",
+            "이름을 입력하세요.",
+        ),
+        key::FAV_ERROR_PATH => (
+            "パスを入力してください。",
+            "Enter a path.",
+            "경로를 입력하세요.",
+        ),
         key::FAV_ERROR_URL => (
             "http または https の URL を入力してください。",
             "Enter an http or https URL.",
             "http 또는 https URL을 입력하세요.",
         ),
-        key::FAV_ERROR_RDP => ("接続先を入力してください。", "Enter the remote desktop server.", "서버를 입력하세요."),
+        key::FAV_ERROR_RDP => (
+            "接続先を入力してください。",
+            "Enter the remote desktop server.",
+            "서버를 입력하세요.",
+        ),
         key::FAV_ERROR_COLOR => (
             "色は #RRGGBB または #RRGGBBAA で入力してください。",
             "Color must be #RRGGBB or #RRGGBBAA.",
             "색은 #RRGGBB 또는 #RRGGBBAA로 입력하세요.",
         ),
-        key::FAV_ERROR_NUMBER => ("1 以上の数値を入力してください。", "Enter a positive number.", "1 이상의 숫자를 입력하세요."),
-        key::FAV_ERROR_SAVE => ("保存できませんでした", "Couldn't save favorites", "저장하지 못했습니다"),
+        key::FAV_ERROR_NUMBER => (
+            "1 以上の数値を入力してください。",
+            "Enter a positive number.",
+            "1 이상의 숫자를 입력하세요.",
+        ),
+        key::FAV_ERROR_SAVE => (
+            "保存できませんでした",
+            "Couldn't save favorites",
+            "저장하지 못했습니다",
+        ),
         key::FAV_NEW_TAB => ("新しいタブ", "New tab", "새 탭"),
 
         key::SNIPPET_SEARCH => ("検索…", "Search…", "검색…"),
@@ -883,46 +983,138 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::AUDIO_STATE_UNKNOWN => ("不明", "Unknown", "알 수 없음"),
         key::AUDIO_MUTED => ("ミュート", "Muted", "음소거"),
         key::AUDIO_NONE => ("なし", "None", "없음"),
-        key::AUDIO_NO_DEVICES => ("デバイスが見つかりません", "No devices found", "장치를 찾을 수 없습니다"),
+        key::AUDIO_NO_DEVICES => (
+            "デバイスが見つかりません",
+            "No devices found",
+            "장치를 찾을 수 없습니다",
+        ),
         key::AUDIO_APP_AUDIO => ("アプリごとのサウンド", "App audio", "앱 오디오"),
-        key::AUDIO_NO_SESSIONS => ("音声を使用中のアプリはありません", "No apps are using audio", "오디오를 사용하는 앱이 없습니다"),
+        key::AUDIO_NO_SESSIONS => (
+            "音声を使用中のアプリはありません",
+            "No apps are using audio",
+            "오디오를 사용하는 앱이 없습니다",
+        ),
         key::AUDIO_ASSIGN => ("割り当て", "Assign", "할당"),
         key::AUDIO_CHANGE => ("変更", "Change", "변경"),
         key::AUDIO_RESET => ("リセット", "Reset", "재설정"),
         key::AUDIO_SYSTEM_SOUNDS => ("システム サウンド", "System sounds", "시스템 소리"),
         key::AUDIO_UNKNOWN_APP => ("不明なアプリ", "Unknown app", "알 수 없는 앱"),
-        key::AUDIO_APP_ASSIGN_UNSUPPORTED => ("この Windows ではアプリごとのデバイス割り当てを利用できません", "Per-app device assignment isn't available on this Windows build", "이 Windows에서는 앱별 장치 할당을 사용할 수 없습니다"),
+        key::AUDIO_APP_ASSIGN_UNSUPPORTED => (
+            "この Windows ではアプリごとのデバイス割り当てを利用できません",
+            "Per-app device assignment isn't available on this Windows build",
+            "이 Windows에서는 앱별 장치 할당을 사용할 수 없습니다",
+        ),
         key::AUDIO_SESSION_DEFAULT => ("既定のデバイス", "Default device", "기본 장치"),
         key::AUDIO_SESSION_PLAYING => ("使用中", "Active", "사용 중"),
         key::AUDIO_SESSION_INACTIVE => ("待機中", "Inactive", "비활성"),
         key::AUDIO_CHOOSE_DEVICE => ("デバイスを選択", "Choose a device", "장치 선택"),
-        key::AUDIO_USE_DEFAULT => ("既定のデバイスに戻す", "Use the default device", "기본 장치 사용"),
-        key::AUDIO_MIC_PRIVACY => ("マイクのプライバシー", "Microphone privacy", "마이크 개인 정보 보호"),
-        key::AUDIO_MIC_ALLOWED => ("マイクへのアクセスは許可されています", "Microphone access is allowed", "마이크 액세스가 허용되어 있습니다"),
-        key::AUDIO_MIC_BLOCKED => ("Windows の設定でマイクがブロックされています", "Windows settings are blocking the microphone", "Windows 설정에서 마이크를 차단하고 있습니다"),
-        key::AUDIO_MIC_UNKNOWN => ("マイクのプライバシー状態を取得できません", "Microphone privacy status isn't available", "마이크 개인 정보 보호 상태를 가져올 수 없습니다"),
-        key::AUDIO_MIC_NO_APPS => ("マイクを使ったアプリはありません", "No app has used the microphone", "마이크를 사용한 앱이 없습니다"),
+        key::AUDIO_USE_DEFAULT => (
+            "既定のデバイスに戻す",
+            "Use the default device",
+            "기본 장치 사용",
+        ),
+        key::AUDIO_MIC_PRIVACY => (
+            "マイクのプライバシー",
+            "Microphone privacy",
+            "마이크 개인 정보 보호",
+        ),
+        key::AUDIO_MIC_ALLOWED => (
+            "マイクへのアクセスは許可されています",
+            "Microphone access is allowed",
+            "마이크 액세스가 허용되어 있습니다",
+        ),
+        key::AUDIO_MIC_BLOCKED => (
+            "Windows の設定でマイクがブロックされています",
+            "Windows settings are blocking the microphone",
+            "Windows 설정에서 마이크를 차단하고 있습니다",
+        ),
+        key::AUDIO_MIC_UNKNOWN => (
+            "マイクのプライバシー状態を取得できません",
+            "Microphone privacy status isn't available",
+            "마이크 개인 정보 보호 상태를 가져올 수 없습니다",
+        ),
+        key::AUDIO_MIC_NO_APPS => (
+            "マイクを使ったアプリはありません",
+            "No app has used the microphone",
+            "마이크를 사용한 앱이 없습니다",
+        ),
         key::AUDIO_MIC_LEVEL => ("入力レベル", "Input level", "입력 레벨"),
-        key::AUDIO_MIC_LEVEL_UNAVAILABLE => ("入力レベルを取得できません", "Input level isn't available", "입력 레벨을 가져올 수 없습니다"),
+        key::AUDIO_MIC_LEVEL_UNAVAILABLE => (
+            "入力レベルを取得できません",
+            "Input level isn't available",
+            "입력 레벨을 가져올 수 없습니다",
+        ),
         key::AUDIO_MIC_TEST => ("マイクをテスト", "Test microphone", "마이크 테스트"),
         key::AUDIO_TESTING => ("テスト中…", "Testing…", "테스트 중…"),
-        key::AUDIO_TEST_OK => ("マイクは動作しています", "The microphone works", "마이크가 작동합니다"),
-        key::AUDIO_TEST_NO_SIGNAL => ("音が検出されませんでした。マイクと入力レベルを確認してください", "No sound was detected. Check the microphone and its input level", "소리가 감지되지 않았습니다. 마이크와 입력 레벨을 확인하세요"),
-        key::AUDIO_TEST_FAILED => ("テストできませんでした", "The test couldn't run", "테스트를 실행할 수 없습니다"),
+        key::AUDIO_TEST_OK => (
+            "マイクは動作しています",
+            "The microphone works",
+            "마이크가 작동합니다",
+        ),
+        key::AUDIO_TEST_NO_SIGNAL => (
+            "音が検出されませんでした。マイクと入力レベルを確認してください",
+            "No sound was detected. Check the microphone and its input level",
+            "소리가 감지되지 않았습니다. 마이크와 입력 레벨을 확인하세요",
+        ),
+        key::AUDIO_TEST_FAILED => (
+            "テストできませんでした",
+            "The test couldn't run",
+            "테스트를 실행할 수 없습니다",
+        ),
         key::AUDIO_SPEAKER_TEST => ("テストトーンを再生", "Play test tone", "테스트 신호음 재생"),
-        key::AUDIO_TEST_TONE_PLAYED => ("テストトーンを再生しました", "Test tone played", "테스트 신호음을 재생했습니다"),
-        key::AUDIO_OPEN_MIC_SETTINGS => ("Windows のマイク設定を開く", "Open Windows microphone settings", "Windows 마이크 설정 열기"),
+        key::AUDIO_TEST_TONE_PLAYED => (
+            "テストトーンを再生しました",
+            "Test tone played",
+            "테스트 신호음을 재생했습니다",
+        ),
+        key::AUDIO_OPEN_MIC_SETTINGS => (
+            "Windows のマイク設定を開く",
+            "Open Windows microphone settings",
+            "Windows 마이크 설정 열기",
+        ),
         key::AUDIO_DIAGNOSTICS => ("診断", "Diagnostics", "진단"),
-        key::AUDIO_DEFAULTS => ("ロール別の既定デバイス", "Default devices by role", "역할별 기본 장치"),
-        key::AUDIO_NO_WARNINGS => ("問題は見つかりませんでした", "No problems found", "문제가 없습니다"),
-        key::AUDIO_WARN_NO_DEFAULT => ("既定デバイスがありません", "No default device", "기본 장치가 없습니다"),
-        key::AUDIO_WARN_COMM_DEFAULT => ("通信用の既定デバイスが他のロールと異なります", "Communications default differs from other roles", "통신 기본 장치가 다른 역할과 다릅니다"),
+        key::AUDIO_DEFAULTS => (
+            "ロール別の既定デバイス",
+            "Default devices by role",
+            "역할별 기본 장치",
+        ),
+        key::AUDIO_NO_WARNINGS => (
+            "問題は見つかりませんでした",
+            "No problems found",
+            "문제가 없습니다",
+        ),
+        key::AUDIO_WARN_NO_DEFAULT => (
+            "既定デバイスがありません",
+            "No default device",
+            "기본 장치가 없습니다",
+        ),
+        key::AUDIO_WARN_COMM_DEFAULT => (
+            "通信用の既定デバイスが他のロールと異なります",
+            "Communications default differs from other roles",
+            "통신 기본 장치가 다른 역할과 다릅니다",
+        ),
         key::AUDIO_WARN_COMM_DEVICE => ("通信用の既定", "communications default", "통신 기본 장치"),
-        key::AUDIO_WARN_MUTED => ("デバイスがミュートです", "A device is muted", "장치가 음소거되어 있습니다"),
-        key::AUDIO_WARN_DISABLED => ("デバイスが無効または未接続です", "A device is disabled or unplugged", "장치가 사용 안 함 또는 연결 해제 상태입니다"),
-        key::AUDIO_MORE_SETTINGS => ("サウンドの設定をもっと見る", "More sound settings", "추가 소리 설정"),
+        key::AUDIO_WARN_MUTED => (
+            "デバイスがミュートです",
+            "A device is muted",
+            "장치가 음소거되어 있습니다",
+        ),
+        key::AUDIO_WARN_DISABLED => (
+            "デバイスが無効または未接続です",
+            "A device is disabled or unplugged",
+            "장치가 사용 안 함 또는 연결 해제 상태입니다",
+        ),
+        key::AUDIO_MORE_SETTINGS => (
+            "サウンドの設定をもっと見る",
+            "More sound settings",
+            "추가 소리 설정",
+        ),
         key::AUDIO_REFRESH => ("更新", "Refresh", "새로 고침"),
-        key::AUDIO_NOT_AVAILABLE => ("Windows のオーディオを利用できません", "Windows audio isn't available", "Windows 오디오를 사용할 수 없습니다"),
+        key::AUDIO_NOT_AVAILABLE => (
+            "Windows のオーディオを利用できません",
+            "Windows audio isn't available",
+            "Windows 오디오를 사용할 수 없습니다",
+        ),
         key::AUDIO_DEFAULT_TAG => ("既定", "Default", "기본"),
         key::AUDIO_APP_ACCESS_ALLOWED => ("許可", "Allowed", "허용됨"),
         key::AUDIO_APP_ACCESS_DENIED => ("拒否", "Denied", "거부됨"),
@@ -931,11 +1123,31 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::AUDIO_FLOW_RENDER => ("再生", "Playback", "재생"),
         key::AUDIO_FLOW_CAPTURE => ("録音", "Recording", "녹음"),
         key::AUDIO_SPEAKER => ("スピーカー", "Speaker", "스피커"),
-        key::AUDIO_NOT_SUPPORTED => ("この Windows では変更できません", "Windows wouldn't change this setting", "Windows에서 이 설정을 변경할 수 없습니다"),
-        key::AUDIO_ERR_NO_MIC => ("マイクが見つかりません", "No microphone found", "마이크를 찾을 수 없습니다"),
-        key::AUDIO_ERR_NO_SPEAKERS => ("スピーカーが見つかりません", "No speakers found", "스피커를 찾을 수 없습니다"),
-        key::AUDIO_ERR_MUTED => ("スピーカーがミュートです", "Speakers are muted", "스피커가 음소거되어 있습니다"),
-        key::AUDIO_ERR_FORMAT => ("このデバイスの形式には対応していません", "This device's format isn't supported", "이 장치의 형식을 지원하지 않습니다"),
+        key::AUDIO_NOT_SUPPORTED => (
+            "この Windows では変更できません",
+            "Windows wouldn't change this setting",
+            "Windows에서 이 설정을 변경할 수 없습니다",
+        ),
+        key::AUDIO_ERR_NO_MIC => (
+            "マイクが見つかりません",
+            "No microphone found",
+            "마이크를 찾을 수 없습니다",
+        ),
+        key::AUDIO_ERR_NO_SPEAKERS => (
+            "スピーカーが見つかりません",
+            "No speakers found",
+            "스피커를 찾을 수 없습니다",
+        ),
+        key::AUDIO_ERR_MUTED => (
+            "スピーカーがミュートです",
+            "Speakers are muted",
+            "스피커가 음소거되어 있습니다",
+        ),
+        key::AUDIO_ERR_FORMAT => (
+            "このデバイスの形式には対応していません",
+            "This device's format isn't supported",
+            "이 장치의 형식을 지원하지 않습니다",
+        ),
         key::AUDIO_UNKNOWN_DEVICE => ("不明なデバイス", "Unknown device", "알 수 없는 장치"),
         key::VOLUME => ("音量", "Volume", "볼륨"),
         key::MICROPHONE_MUTE => ("マイクのミュート", "Microphone mute", "마이크 음소거"),
@@ -987,11 +1199,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TASK_OFF => ("オフ", "Off", "꺼짐"),
         key::TASK_SOURCE_USER => ("ユーザー", "User", "사용자"),
         key::TASK_SOURCE_ALL_USERS => ("全ユーザー", "All users", "모든 사용자"),
-        key::TASK_SOURCE_FOLDER => (
-            "スタートアップフォルダー",
-            "Startup folder",
-            "시작 폴더",
-        ),
+        key::TASK_SOURCE_FOLDER => ("スタートアップフォルダー", "Startup folder", "시작 폴더"),
         key::TASK_NO_STARTUP => (
             "スタートアップアプリはありません",
             "No startup apps",
@@ -1218,6 +1426,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
 /// 文字列リソースのキー。
 pub mod key {
     pub const SETTINGS_TITLE: &str = "settings.title";
+    pub const SETTINGS_OPEN: &str = "settings.open";
     pub const LANGUAGE_LABEL: &str = "settings.language";
     pub const LANGUAGE_DESC: &str = "settings.language.desc";
     pub const LANGUAGE_JA: &str = "language.ja";
@@ -1405,6 +1614,9 @@ pub mod key {
     pub const WEATHER_FEELS: &str = "weather.feels";
     pub const WEATHER_TODAY: &str = "weather.today";
     pub const WEATHER_NOW: &str = "weather.now";
+    pub const WEATHER_RAIN_SHORT: &str = "weather.rain_short";
+    pub const WEATHER_HUMIDITY: &str = "weather.humidity";
+    pub const WEATHER_WIND: &str = "weather.wind";
     pub const WEATHER_HOURLY: &str = "weather.hourly";
     pub const WEATHER_UPDATED: &str = "weather.updated";
     pub const WEATHER_INTERVAL: &str = "weather.interval";
@@ -1900,6 +2112,13 @@ mod tests {
     }
 
     #[test]
+    fn opening_settings_from_the_pocket_is_translated() {
+        assert_eq!(text_in(Language::Ja, key::SETTINGS_OPEN), "設定を開く");
+        assert_eq!(text_in(Language::En, key::SETTINGS_OPEN), "Open settings");
+        assert_eq!(text_in(Language::Ko, key::SETTINGS_OPEN), "설정 열기");
+    }
+
+    #[test]
     fn audio_detail_strings_are_translated() {
         assert_eq!(text_in(Language::Ja, key::AUDIO_TITLE), "サウンドの詳細");
         assert_eq!(text_in(Language::En, key::AUDIO_TITLE), "Audio details");
@@ -2056,6 +2275,9 @@ mod tests {
                 key::WEATHER_FEELS,
                 key::WEATHER_TODAY,
                 key::WEATHER_NOW,
+                key::WEATHER_RAIN_SHORT,
+                key::WEATHER_HUMIDITY,
+                key::WEATHER_WIND,
                 key::WEATHER_HOURLY,
                 key::WEATHER_UPDATED,
                 key::WEATHER_INTERVAL,
@@ -2213,9 +2435,18 @@ mod tests {
 
     #[test]
     fn clipboard_edit_and_plain_text_strings_are_translated() {
-        assert_eq!(text_in(Language::Ja, key::CLIP_PASTE_PLAIN), "プレーンテキストとして貼り付け");
-        assert_eq!(text_in(Language::En, key::CLIP_PASTE_PLAIN), "Paste as plain text");
-        assert_eq!(text_in(Language::Ko, key::CLIP_PASTE_PLAIN), "일반 텍스트로 붙여넣기");
+        assert_eq!(
+            text_in(Language::Ja, key::CLIP_PASTE_PLAIN),
+            "プレーンテキストとして貼り付け"
+        );
+        assert_eq!(
+            text_in(Language::En, key::CLIP_PASTE_PLAIN),
+            "Paste as plain text"
+        );
+        assert_eq!(
+            text_in(Language::Ko, key::CLIP_PASTE_PLAIN),
+            "일반 텍스트로 붙여넣기"
+        );
         for language in [Language::Ja, Language::En, Language::Ko] {
             for key in [
                 key::CLIP_EDIT,
@@ -2439,7 +2670,10 @@ mod tests {
         assert_eq!(text_in(Language::Ja, key::TAB_CAPTURE), "キャプチャ");
         assert_eq!(text_in(Language::En, key::TAB_CAPTURE), "Capture");
         assert_eq!(text_in(Language::Ko, key::TAB_CAPTURE), "캡처");
-        assert_eq!(text_in(Language::Ja, key::TAB_TEXT_TEMPLATE), "テンプレート");
+        assert_eq!(
+            text_in(Language::Ja, key::TAB_TEXT_TEMPLATE),
+            "テンプレート"
+        );
         assert_eq!(text_in(Language::En, key::TAB_TEXT_TEMPLATE), "Templates");
         assert_eq!(text_in(Language::Ko, key::TAB_TEXT_TEMPLATE), "템플릿");
         for language in [Language::Ja, Language::En, Language::Ko] {

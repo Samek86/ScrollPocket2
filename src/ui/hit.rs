@@ -7,6 +7,8 @@ use crate::panels::PanelId;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     SelectTab(PanelId),
+    /// Open the Settings window from the tab strip's gear.
+    OpenSettings,
     /// The tab strip's arrows: -1 left, +1 right.
     ScrollTabs(i32),
     Task(crate::taskmgr::panel::TaskAction),
@@ -54,7 +56,9 @@ pub fn drag_out(a: &Action) -> Option<Action> {
     use crate::shelf::panel::ShelfAction;
     match a {
         Action::Clip(ClipAction::Copy(id)) => Some(Action::Clip(ClipAction::DragStart(*id))),
-        Action::Shelf(ShelfAction::Show(path)) => Some(Action::Shelf(ShelfAction::Drag(path.clone()))),
+        Action::Shelf(ShelfAction::Show(path)) => {
+            Some(Action::Shelf(ShelfAction::Drag(path.clone())))
+        }
         Action::Shelf(ShelfAction::All) => Some(Action::Shelf(ShelfAction::DragAll)),
         Action::Shelf(ShelfAction::Selected) => Some(Action::Shelf(ShelfAction::DragSelected)),
         _ => None,
@@ -72,16 +76,33 @@ mod tests {
     use crate::layout::RectF;
     use crate::panels::PanelId;
 
-
     fn region(x: f32, id: PanelId) -> HitRegion {
-        HitRegion { rect: RectF { x, y: 0.0, w: 10.0, h: 10.0 }, action: Action::SelectTab(id), drag: false }
+        HitRegion {
+            rect: RectF {
+                x,
+                y: 0.0,
+                w: 10.0,
+                h: 10.0,
+            },
+            action: Action::SelectTab(id),
+            drag: false,
+        }
     }
 
     #[test]
     fn hit_test_last_drawn_wins_and_misses_return_none() {
-        let regions = [region(0.0, PanelId::Calendar), region(5.0, PanelId::Clipboard)];
-        assert_eq!(hit_test(&regions, 7.0, 5.0).unwrap().action, Action::SelectTab(PanelId::Clipboard));
-        assert_eq!(hit_test(&regions, 2.0, 5.0).unwrap().action, Action::SelectTab(PanelId::Calendar));
+        let regions = [
+            region(0.0, PanelId::Calendar),
+            region(5.0, PanelId::Clipboard),
+        ];
+        assert_eq!(
+            hit_test(&regions, 7.0, 5.0).unwrap().action,
+            Action::SelectTab(PanelId::Clipboard)
+        );
+        assert_eq!(
+            hit_test(&regions, 2.0, 5.0).unwrap().action,
+            Action::SelectTab(PanelId::Calendar)
+        );
         assert!(hit_test(&regions, 50.0, 5.0).is_none());
     }
 
@@ -89,7 +110,13 @@ mod tests {
     fn dragging_a_control_slider_reports_that_slider_not_a_seek() {
         use crate::controls::panel::{CtlAction, Slider};
         let vol = Action::Ctl(CtlAction::Slider(Slider::Volume));
-        assert_eq!(drag_action(&vol, 0.4, false), Action::Ctl(CtlAction::Slide(Slider::Volume, 0.4, false)));
-        assert_eq!(drag_action(&vol, 0.7, true), Action::Ctl(CtlAction::Slide(Slider::Volume, 0.7, true)));
+        assert_eq!(
+            drag_action(&vol, 0.4, false),
+            Action::Ctl(CtlAction::Slide(Slider::Volume, 0.4, false))
+        );
+        assert_eq!(
+            drag_action(&vol, 0.7, true),
+            Action::Ctl(CtlAction::Slide(Slider::Volume, 0.7, true))
+        );
     }
 }

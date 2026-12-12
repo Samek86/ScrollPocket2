@@ -16,6 +16,102 @@ const MIN_TAB: f32 = 28.0;
 
 /// Kept free on both sides of the tabs.
 const SIDE: f32 = 44.0;
+/// The scrolling row also leaves room for the settings button at its end.
+const SCROLL_RIGHT: f32 = 84.0;
+
+/// The gear that opens Settings from the pocket.
+pub const SETTINGS_GLYPH: char = '\u{E713}';
+
+/// The settings button at the end of the tab strip.
+pub fn settings_rect(full: RectF) -> RectF {
+    let y = full.y + (TAB_ROW_HEIGHT - TAB_SIZE) / 2.0 + 4.0;
+    RectF {
+        x: full.x + full.w - SIDE + (SIDE - TAB_SIZE) / 2.0,
+        y,
+        w: TAB_SIZE,
+        h: TAB_SIZE,
+    }
+}
+
+/// The scrolling strip's viewport and arrows. The settings button stays
+/// outside them so it never scrolls away.
+fn scroll_geometry(full: RectF) -> (RectF, RectF, RectF) {
+    let y = full.y + (TAB_ROW_HEIGHT - TAB_SIZE) / 2.0 + 4.0;
+    let viewport = RectF {
+        x: full.x + SIDE,
+        y: full.y,
+        w: (full.w - SIDE - SCROLL_RIGHT).max(0.0),
+        h: TAB_ROW_HEIGHT,
+    };
+    let left = RectF {
+        x: full.x + 4.0,
+        y,
+        w: SIDE - 10.0,
+        h: TAB_SIZE,
+    };
+    let right = RectF {
+        x: full.x + full.w - SCROLL_RIGHT + 6.0,
+        y,
+        w: SIDE - 10.0,
+        h: TAB_SIZE,
+    };
+    (viewport, left, right)
+}
+
+fn draw_settings_button(p: &mut Painter, full: RectF, hovered: bool, hits: &mut Vec<HitRegion>) {
+    let r = settings_rect(full);
+    let theme = p.theme.clone();
+    if hovered {
+        p.round_rect(
+            r,
+            8.0,
+            crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x18),
+        );
+    }
+    p.icon(
+        SETTINGS_GLYPH,
+        RectF {
+            h: TAB_SIZE - 6.0,
+            ..r
+        },
+        15.0,
+        if hovered { theme.text } else { theme.subtext },
+    );
+    hits.push(HitRegion {
+        rect: r,
+        action: Action::OpenSettings,
+        drag: false,
+    });
+}
+
+/// The settings button's label, drawn above the panel while it is hovered.
+pub fn draw_settings_tooltip(p: &mut Painter, full: RectF) {
+    use crate::i18n::{self, key};
+    use crate::ui::painter::TextStyle;
+
+    let theme = p.theme.clone();
+    let label = i18n::text(key::SETTINGS_OPEN);
+    let style = TextStyle {
+        size: 11.0,
+        weight: 500,
+        color: theme.text,
+        align: crate::ui::painter::Align::Center,
+        ..TextStyle::default()
+    };
+    let w = (p.text_width(label, &style) + 20.0).clamp(72.0, (full.w - 12.0).max(72.0));
+    let r = RectF {
+        x: full.x + full.w - w - 6.0,
+        y: full.y + TAB_ROW_HEIGHT + 2.0,
+        w,
+        h: 26.0,
+    };
+    p.round_rect(
+        r,
+        8.0,
+        crate::config::Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF0),
+    );
+    p.text(label, r, &style);
+}
 
 /// The scroll state of the tab strip, kept by `App`.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +121,8 @@ pub struct TabBar {
     /// Bring the active tab into view on the next draw (after Ctrl+Tab or a
     /// click). Set again when the order changes.
     pub ensure_active: bool,
+    /// The pointer is over the settings gear, so its label is shown.
+    pub settings_hover: bool,
 }
 
 impl Default for TabBar {
@@ -33,6 +131,7 @@ impl Default for TabBar {
             offset: 0.0,
             max: 0.0,
             ensure_active: true,
+            settings_hover: false,
         }
     }
 }
@@ -90,7 +189,15 @@ pub fn draw_tabs(
             };
             let selected = id == active;
             let color = if selected { theme.text } else { theme.subtext };
-            p.icon(id.glyph(), RectF { h: TAB_SIZE - 6.0, ..r }, 15.0, color);
+            p.icon(
+                id.glyph(),
+                RectF {
+                    h: TAB_SIZE - 6.0,
+                    ..r
+                },
+                15.0,
+                color,
+            );
             if selected {
                 p.round_rect(
                     RectF {
@@ -110,15 +217,11 @@ pub fn draw_tabs(
             });
             x += step;
         }
+        draw_settings_button(p, full, bar.settings_hover, hits);
         return content_area(full);
     }
 
-    let viewport = RectF {
-        x: full.x + SIDE,
-        y: full.y,
-        w: (full.w - 2.0 * SIDE).max(0.0),
-        h: TAB_ROW_HEIGHT,
-    };
+    let (viewport, left, right) = scroll_geometry(full);
     let tab_step = TAB_SIZE + TAB_GAP;
     let content_w = order.len() as f32 * tab_step - TAB_GAP;
     bar.max = (content_w - viewport.w).max(0.0);
@@ -145,18 +248,6 @@ pub fn draw_tabs(
         );
         p.icon(glyph, r, 12.0, theme.subtext);
     };
-    let left = RectF {
-        x: full.x + 4.0,
-        y,
-        w: SIDE - 10.0,
-        h: TAB_SIZE,
-    };
-    let right = RectF {
-        x: full.x + full.w - SIDE + 6.0,
-        y,
-        w: SIDE - 10.0,
-        h: TAB_SIZE,
-    };
     arrow(p, left, '\u{E76B}');
     arrow(p, right, '\u{E76C}');
     hits.push(HitRegion {
@@ -169,6 +260,7 @@ pub fn draw_tabs(
         action: Action::ScrollTabs(1),
         drag: false,
     });
+    draw_settings_button(p, full, bar.settings_hover, hits);
 
     p.push_clip(viewport);
     for (i, &id) in order.iter().enumerate() {
@@ -183,7 +275,15 @@ pub fn draw_tabs(
         };
         let selected = id == active;
         let color = if selected { theme.text } else { theme.subtext };
-        p.icon(id.glyph(), RectF { h: TAB_SIZE - 6.0, ..r }, 15.0, color);
+        p.icon(
+            id.glyph(),
+            RectF {
+                h: TAB_SIZE - 6.0,
+                ..r
+            },
+            15.0,
+            color,
+        );
         if selected {
             p.round_rect(
                 RectF {
@@ -239,6 +339,36 @@ mod tests {
                 (16.0, 46.0, w - 32.0, h - 58.0)
             );
             assert!(area.h >= 442.0);
+        }
+    }
+
+    #[test]
+    fn settings_stays_clear_of_tabs_and_scroll_arrows_at_both_sizes() {
+        for w in [520.0, 900.0] {
+            let full = RectF {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h: 500.0,
+            };
+            let gear = settings_rect(full);
+            assert!(gear.x >= full.x && gear.x + gear.w <= full.x + full.w);
+
+            let (viewport, left, right) = scroll_geometry(full);
+            assert!(left.x + left.w <= viewport.x);
+            assert!(viewport.x + viewport.w <= right.x);
+            assert!(right.x + right.w <= gear.x);
+            assert!(gear.x + gear.w <= full.x + full.w);
+
+            // The fitted row is centred inside the reserved sides, so the
+            // gear cannot cover the last tab.
+            for count in [4, 14, 20] {
+                let (x, step) = row(full, count);
+                if step >= MIN_TAB {
+                    let end = x + count as f32 * step;
+                    assert!(end <= gear.x, "{count} tabs at {w}: {end} > {}", gear.x);
+                }
+            }
         }
     }
 }
