@@ -870,27 +870,27 @@ mod tests {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"),
-            ["controls", "favorites", "calendar", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "shelf", "clipboard", "capture"]
+            ["controls", "calendar", "favorites", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "shelf", "clipboard", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]"),
-            ["calendar", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "capture", "favorites"]
+            ["calendar", "favorites", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"),
-            ["calendar", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "capture", "favorites"]
+            ["calendar", "favorites", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"),
-            ["calendar", "sticky", "snippet", "texttemplate", "timer", "clock", "weather", "train", "tools", "capture", "favorites"]
+            ["calendar", "favorites", "sticky", "snippet", "texttemplate", "timer", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 3"),
-            ["calendar", "sticky", "snippet", "texttemplate", "clock", "weather", "train", "tools", "capture", "favorites"]
+            ["calendar", "favorites", "sticky", "snippet", "texttemplate", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 4"),
-            ["calendar", "sticky", "texttemplate", "clock", "weather", "train", "tools", "capture", "favorites"]
+            ["calendar", "favorites", "sticky", "texttemplate", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 5"),
