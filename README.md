@@ -62,9 +62,9 @@ Windows 11 用の、インストール不要・単一 exe の情報ポケット�
 
 | | |
 |---|---|
-| ![画面上端のピル](docs/screenshots/island.png)<br>画面上端のピル | ![お気に入り](docs/screenshots/favorites.png)<br>お気に入り |
-| ![メモ（Markdownプレビュー）](docs/screenshots/memo.png)<br>メモ（Markdownプレビュー） | ![カレンダー](docs/screenshots/calendar.png)<br>カレンダー |
-| ![クリップボード](docs/screenshots/clipboard.png)<br>クリップボード | ![天気（Yahoo!天気）](docs/screenshots/weather.png)<br>天気（Yahoo!天気） |
+| ![画面上端のピル](docs/screenshots-v22/island.png)<br>画面上端のピル | ![お気に入り](docs/screenshots-v22/favorites.png)<br>お気に入り |
+| ![メモ（Markdownプレビュー）](docs/screenshots-v22/memo.png)<br>メモ（Markdownプレビュー） | ![カレンダー](docs/screenshots-v22/calendar.png)<br>カレンダー |
+| ![クリップボード](docs/screenshots-v22/clipboard.png)<br>クリップボード | ![天気（Yahoo!天気）](docs/screenshots-v22/weather.png)<br>天気（Yahoo!天気） |
 
 ## 動画
 
