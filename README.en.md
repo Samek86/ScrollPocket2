@@ -60,12 +60,11 @@ Tab visibility and order can be changed in **Settings → Tabs**. The pill hides
 
 ## Screenshots
 
-<!-- TODO: add images under docs/screenshots/; the table below will then render them. -->
-<details>
-<summary>Coming soon — images will be added under <code>docs/screenshots/</code></summary>
-
-
-</details>
+| | |
+|---|---|
+| ![The pill at the top of the screen](docs/screenshots/island.png)<br>The pill at the top of the screen | ![Favorites](docs/screenshots/favorites.png)<br>Favorites |
+| ![Memo (Markdown preview)](docs/screenshots/memo.png)<br>Memo (Markdown preview) | ![Calendar](docs/screenshots/calendar.png)<br>Calendar |
+| ![Clipboard](docs/screenshots/clipboard.png)<br>Clipboard | ![Weather (Yahoo!天気)](docs/screenshots/weather.png)<br>Weather (Yahoo!天気) |
 
 ## Video
 

@@ -60,12 +60,11 @@ Windows 11용, 설치 없이 exe 하나로 동작하는 정보 포켓입니다.
 
 ## 스크린샷
 
-<!-- TODO: docs/screenshots/에 이미지를 추가하세요. 아래 표가 그대로 이미지 표시에 쓰입니다. -->
-<details>
-<summary>준비 중 — 이미지는 <code>docs/screenshots/</code>에 추가될 예정입니다</summary>
-
-
-</details>
+| | |
+|---|---|
+| ![화면 상단의 필](docs/screenshots/island.png)<br>화면 상단의 필 | ![즐겨찾기](docs/screenshots/favorites.png)<br>즐겨찾기 |
+| ![메모 (Markdown 미리보기)](docs/screenshots/memo.png)<br>메모 (Markdown 미리보기) | ![캘린더](docs/screenshots/calendar.png)<br>캘린더 |
+| ![클립보드](docs/screenshots/clipboard.png)<br>클립보드 | ![날씨 (Yahoo!天気)](docs/screenshots/weather.png)<br>날씨 (Yahoo!天気) |
 
 ## 동영상
 

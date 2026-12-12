@@ -60,12 +60,11 @@ Windows 11 用の、インストール不要・単一 exe の情報ポケット�
 
 ## スクリーンショット
 
-<!-- TODO: docs/screenshots/ に画像を追加してください。下の表がそのまま画像表示に使えます。 -->
-<details>
-<summary>準備中 — 画像は <code>docs/screenshots/</code> に追加予定です</summary>
-
-
-</details>
+| | |
+|---|---|
+| ![画面上端のピル](docs/screenshots/island.png)<br>画面上端のピル | ![お気に入り](docs/screenshots/favorites.png)<br>お気に入り |
+| ![メモ（Markdownプレビュー）](docs/screenshots/memo.png)<br>メモ（Markdownプレビュー） | ![カレンダー](docs/screenshots/calendar.png)<br>カレンダー |
+| ![クリップボード](docs/screenshots/clipboard.png)<br>クリップボード | ![天気（Yahoo!天気）](docs/screenshots/weather.png)<br>天気（Yahoo!天気） |
 
 ## 動画
 
