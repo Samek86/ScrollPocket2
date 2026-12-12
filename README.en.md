@@ -63,7 +63,7 @@ Tab visibility and order can be changed in **Settings → Tabs**. The pill hides
 | | |
 |---|---|
 | ![The pill at the top of the screen](docs/screenshots-v22/island.png)<br>The pill at the top of the screen | ![Favorites](docs/screenshots-v22/favorites.png)<br>Favorites |
-| ![Memo (Markdown preview)](docs/screenshots-v22/memo.png)<br>Memo (Markdown preview) | ![Calendar](docs/screenshots-v22/calendar.png)<br>Calendar |
+| ![Memo (Markdown preview)](docs/screenshots-v22/memo.png)<br>Memo (Markdown preview) | ![Calendar](docs/screenshots-v23/calendar.png)<br>Calendar |
 | ![Clipboard](docs/screenshots-v22/clipboard.png)<br>Clipboard | ![Weather (Yahoo!天気)](docs/screenshots-v22/weather.png)<br>Weather (Yahoo!天気) |
 
 ## Video

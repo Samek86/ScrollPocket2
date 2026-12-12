@@ -63,7 +63,7 @@ Windows 11용, 설치 없이 exe 하나로 동작하는 정보 포켓입니다.
 | | |
 |---|---|
 | ![화면 상단의 필](docs/screenshots-v22/island.png)<br>화면 상단의 필 | ![즐겨찾기](docs/screenshots-v22/favorites.png)<br>즐겨찾기 |
-| ![메모 (Markdown 미리보기)](docs/screenshots-v22/memo.png)<br>메모 (Markdown 미리보기) | ![캘린더](docs/screenshots-v22/calendar.png)<br>캘린더 |
+| ![메모 (Markdown 미리보기)](docs/screenshots-v22/memo.png)<br>메모 (Markdown 미리보기) | ![캘린더](docs/screenshots-v23/calendar.png)<br>캘린더 |
 | ![클립보드](docs/screenshots-v22/clipboard.png)<br>클립보드 | ![날씨 (Yahoo!天気)](docs/screenshots-v22/weather.png)<br>날씨 (Yahoo!天気) |
 
 ## 동영상
