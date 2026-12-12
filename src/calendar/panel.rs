@@ -624,16 +624,20 @@ impl CalendarPanel {
                 .unwrap_or("");
             let local: Vec<&CalendarEvent> = self.setting.events_on(*d);
             let mut feed_count = 0;
-            let mut first_feed = None;
-            let mut feed_colours = Vec::new();
+            let mut feed_dots = [Rgba(0, 0, 0, 0); 3];
+            let mut feed_dot_count = 0;
+            let mut feed_titles = [(Rgba(0, 0, 0, 0), ""); 2];
+            let mut feed_title_count = 0;
             for (colour, event) in &self.feed_cache {
                 if touches_day(event, *d) {
                     feed_count += 1;
-                    if first_feed.is_none() {
-                        first_feed = Some((colour, event));
+                    if feed_dot_count < 3 {
+                        feed_dots[feed_dot_count] = *colour;
+                        feed_dot_count += 1;
                     }
-                    if feed_colours.len() < 4 {
-                        feed_colours.push(*colour);
+                    if feed_title_count < 2 && !event.title.trim().is_empty() {
+                        feed_titles[feed_title_count] = (*colour, event.title.as_str());
+                        feed_title_count += 1;
                     }
                 }
             }
@@ -642,30 +646,25 @@ impl CalendarPanel {
             let is_picked = *d == self.picked;
             let is_hovered = self.hovered == Some(*d);
             if is_picked {
-                p.round_rect(
+                // Today keeps its circle; the outline says it is picked too.
+                if !is_today {
+                    p.round_rect(
+                        hit,
+                        4.0,
+                        Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x1A),
+                    );
+                }
+                p.round_rect_stroke(
                     hit,
                     4.0,
-                    Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x48),
+                    1.5,
+                    Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x99),
                 );
-            } else if is_today {
+            } else if is_hovered && !is_today {
                 p.round_rect(
                     hit,
                     4.0,
-                    Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x24),
-                );
-            } else if is_hovered {
-                p.round_rect(
-                    hit,
-                    4.0,
-                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x18),
-                );
-            } else if !holiday.is_empty() {
-                p.round_rect(hit, 4.0, Rgba(0xB4, 0x28, 0x3C, 0x18));
-            } else if !local.is_empty() || feed_count > 0 {
-                p.round_rect(
-                    hit,
-                    4.0,
-                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x0C),
+                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x0F),
                 );
             }
             let mut number_colour = if !ours {
@@ -720,7 +719,8 @@ impl CalendarPanel {
             );
             // A holiday is named in the cell when there is room; it is always
             // in the hover card and the day's own column.
-            if !holiday.is_empty() && cw >= 68.0 && ch >= 48.0 {
+            let holiday_line = !holiday.is_empty() && cw >= 68.0 && ch >= 48.0;
+            if holiday_line {
                 p.text(
                     holiday,
                     RectF {
@@ -738,62 +738,120 @@ impl CalendarPanel {
                     },
                 );
             }
-            let titled = cw >= 60.0 && ch >= 50.0;
-            let local_titled = local.iter().find(|e| !e.title.trim().is_empty());
-            let title = local_titled
-                .map(|e| e.title.as_str())
-                .or_else(|| first_feed.map(|(_, e)| e.title.as_str()));
-            if titled {
-                if let Some(title) = title {
-                    let colour = local_titled
-                        .map(|e| category_colour(&e.category))
-                        .or_else(|| first_feed.map(|(c, _)| *c))
-                        .unwrap_or(theme.accent);
+            // Dots say which categories have something; the chips name the
+            // first two when the cell is tall enough.
+            let mut dots = [Rgba(0, 0, 0, 0); 3];
+            let mut dot_count = 0;
+            for event in &local {
+                if dot_count == 3 {
+                    break;
+                }
+                dots[dot_count] = category_colour(&event.category);
+                dot_count += 1;
+            }
+            for colour in feed_dots.iter().take(feed_dot_count) {
+                if dot_count == 3 {
+                    break;
+                }
+                dots[dot_count] = *colour;
+                dot_count += 1;
+            }
+            let dots_top = hit.y + if holiday_line { 36.0 } else { 28.0 };
+            let dots_fit = dots_top + 5.0 <= hit.y + hit.h;
+            if !dots_fit {
+                dot_count = 0;
+            }
+            const CHIP_H: f32 = 13.0;
+            const CHIP_GAP: f32 = 2.0;
+            let chips_top = dots_top + 6.0;
+            let chips_fit = if !dots_fit {
+                0
+            } else if chips_top + 2.0 * CHIP_H + CHIP_GAP <= hit.y + hit.h {
+                2
+            } else if chips_top + CHIP_H <= hit.y + hit.h {
+                1
+            } else {
+                0
+            };
+            let mut chips = [(Rgba(0, 0, 0, 0), ""); 2];
+            let mut chip_count = 0;
+            if chips_fit > 0 {
+                for event in &local {
+                    if chip_count == chips_fit {
+                        break;
+                    }
+                    if !event.title.trim().is_empty() {
+                        chips[chip_count] =
+                            (category_colour(&event.category), event.title.as_str());
+                        chip_count += 1;
+                    }
+                }
+                for (colour, title) in feed_titles.iter().take(feed_title_count) {
+                    if chip_count == chips_fit {
+                        break;
+                    }
+                    chips[chip_count] = (*colour, *title);
+                    chip_count += 1;
+                }
+            }
+            for (k, (colour, title)) in chips.iter().take(chip_count).enumerate() {
+                let chip = RectF {
+                    x: hit.x + 4.0,
+                    y: chips_top + k as f32 * (CHIP_H + CHIP_GAP),
+                    w: hit.w - 8.0,
+                    h: CHIP_H,
+                };
+                p.round_rect(chip, 3.0, Rgba(colour.0, colour.1, colour.2, 0x2E));
+                p.round_rect(RectF { w: 2.0, ..chip }, 1.0, *colour);
+                p.text(
+                    title,
+                    RectF {
+                        x: chip.x + 6.0,
+                        w: chip.w - 9.0,
+                        ..chip
+                    },
+                    &TextStyle {
+                        size: 11.0,
+                        weight: 500,
+                        color: theme.text,
+                        ellipsis: true,
+                        align: Align::Left,
+                        ..TextStyle::default()
+                    },
+                );
+            }
+            let total = local.len() + feed_count;
+            let extra = total.saturating_sub(if chip_count > 0 {
+                chip_count
+            } else {
+                dot_count
+            });
+            let show_extra = dots_fit && dot_count > 0 && extra > 0;
+            if dots_fit && dot_count > 0 {
+                let dots_w = dot_count as f32 * 5.0 + (dot_count as f32 - 1.0) * 2.0;
+                let count_w = if show_extra { 20.0 } else { 0.0 };
+                let group_w = dots_w + if show_extra { 3.0 + count_w } else { 0.0 };
+                let start = hit.x + (hit.w - group_w) / 2.0;
+                for (k, colour) in dots.iter().take(dot_count).enumerate() {
+                    p.circle(start + 2.5 + k as f32 * 7.0, dots_top + 2.5, 2.5, *colour);
+                }
+                if show_extra {
                     p.text(
-                        title,
+                        &format!("+{extra}"),
                         RectF {
-                            x: hit.x + 4.0,
-                            y: hit.y + hit.h - 16.0,
-                            w: hit.w - 8.0,
-                            h: 13.0,
+                            x: start + dots_w + 3.0,
+                            y: dots_top - 2.0,
+                            w: count_w,
+                            h: 10.0,
                         },
                         &TextStyle {
                             size: 9.0,
-                            weight: 500,
-                            color: colour,
+                            color: theme.subtext,
                             ellipsis: true,
-                            align: Align::Center,
+                            align: Align::Left,
                             ..TextStyle::default()
                         },
                     );
-                    let count = local.len() + feed_count;
-                    if count > 1 {
-                        p.text(
-                            &format!("+{}", count - 1),
-                            RectF {
-                                x: hit.x + hit.w - 25.0,
-                                y: hit.y + hit.h - 28.0,
-                                w: 21.0,
-                                h: 11.0,
-                            },
-                            &TextStyle {
-                                size: 8.0,
-                                color: theme.subtext,
-                                align: Align::Right,
-                                ..TextStyle::default()
-                            },
-                        );
-                    }
-                }
-            } else if ch >= 26.0 {
-                let mut dots: Vec<Rgba> =
-                    local.iter().map(|e| category_colour(&e.category)).collect();
-                dots.extend(feed_colours.iter().copied());
-                dots.truncate(4);
-                for (k, c) in dots.iter().enumerate() {
-                    let x =
-                        hit.x + hit.w / 2.0 + (k as f32 - (dots.len() as f32 - 1.0) / 2.0) * 5.0;
-                    p.circle(x, hit.y + hit.h - 6.0, 1.8, *c);
                 }
             }
             hits.push(HitRegion {

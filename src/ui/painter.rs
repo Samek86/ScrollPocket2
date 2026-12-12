@@ -445,6 +445,17 @@ impl Painter<'_> {
         unsafe { self.ctx.FillRoundedRectangle(&rr, &self.brush) }
     }
 
+    /// The outline of a rounded rectangle, `width` DIPs, centred on its edge.
+    pub fn round_rect_stroke(&mut self, r: RectF, radius: f32, width: f32, c: Rgba) {
+        self.set(c);
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(r),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        unsafe { self.ctx.DrawRoundedRectangle(&rr, &self.brush, width, None) }
+    }
+
     /// Clips drawing to `r` until `pop_clip`.
     pub fn push_clip(&mut self, r: RectF) {
         unsafe {
