@@ -38,13 +38,13 @@ jobs:
       - name: リリースビルド
         run: cargo build --release
 
-      - name: exe サイズ確認（性能予算 6MB 以下）
+      - name: exe サイズ確認（性能予算 10MB 以下（Pretendard JP 内蔵のため））
         shell: pwsh
         run: |
           $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
           $mb = [math]::Round($exe.Length / 1MB, 2)
           Write-Host "exe: $($exe.Name) $mb MB"
-          if ($exe.Length -gt 6MB) { throw "性能予算超過: $mb MB > 6 MB" }
+          if ($exe.Length -gt 10MB) { throw "性能予算超過: $mb MB > 10 MB" }
 
       - name: ベータ exe をアーティファクトに保存
         uses: actions/upload-artifact@v4

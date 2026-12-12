@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::UI::Composition::CompositionDrawingSurface;
@@ -24,22 +25,159 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1SolidColorBrush, ID2D1SvgDocument,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteFontCollection,
-    IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_FONT_PROPERTY, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_FULL_NAME,
+    DWRITE_FONT_PROPERTY_ID_WEIGHT, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteFactory3, IDWriteFactory5,
+    IDWriteFontCollection, IDWriteFontSetBuilder, IDWriteInMemoryFontFileLoader, IDWriteTextFormat,
+    IDWriteTextLayout,
 };
 use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
 use windows::Win32::UI::Shell::SHCreateMemStream;
-use windows::core::{BOOL, HSTRING, Interface, Result, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
 use crate::config::{Rgba, Theme};
 use crate::layout::RectF;
 
 /// Drawings are this many units wide and high.
 const SVG_SIDE: f32 = 24.0;
+
+const TEXT_FONT_FAMILY: &str = "Pretendard JP";
+const PRETENDARD_JP_REGULAR: &[u8] = include_bytes!("../../res/fonts/PretendardJP-Regular.otf");
+const PRETENDARD_JP_SEMIBOLD: &[u8] = include_bytes!("../../res/fonts/PretendardJP-SemiBold.otf");
+
+/// The font file loader has to stay registered for as long as the collection
+/// exists, so both live for the process. `OnceLock` also makes registration
+/// happen once, no matter how many windows or text caches are created.
+#[derive(Default)]
+struct CustomFonts {
+    _loader: Option<IDWriteInMemoryFontFileLoader>,
+    collection: Option<IDWriteFontCollection>,
+}
+
+static CUSTOM_FONTS: OnceLock<CustomFonts> = OnceLock::new();
+
+fn add_embedded_font(
+    dwrite: &IDWriteFactory,
+    factory3: &IDWriteFactory3,
+    builder: &IDWriteFontSetBuilder,
+    loader: &IDWriteInMemoryFontFileLoader,
+    bytes: &[u8],
+    full_name: PCWSTR,
+    weight: PCWSTR,
+) -> Option<()> {
+    unsafe {
+        let file = loader
+            .CreateInMemoryFontFileReference(
+                dwrite,
+                bytes.as_ptr().cast(),
+                bytes.len().try_into().ok()?,
+                None::<&windows::core::IUnknown>,
+            )
+            .ok()?;
+        let face = factory3
+            .CreateFontFaceReference(&file, 0, DWRITE_FONT_SIMULATIONS_NONE)
+            .ok()?;
+        // The SemiBold file calls its family "Pretendard JP SemiBold" in the
+        // name table. Give both faces one family here so DirectWrite can choose
+        // between their weights; the font files themselves stay untouched.
+        let properties = [
+            DWRITE_FONT_PROPERTY {
+                propertyId: DWRITE_FONT_PROPERTY_ID_FAMILY_NAME,
+                propertyValue: w!("Pretendard JP"),
+                localeName: w!("en-US"),
+            },
+            DWRITE_FONT_PROPERTY {
+                propertyId: DWRITE_FONT_PROPERTY_ID_FULL_NAME,
+                propertyValue: full_name,
+                localeName: w!("en-US"),
+            },
+            DWRITE_FONT_PROPERTY {
+                propertyId: DWRITE_FONT_PROPERTY_ID_WEIGHT,
+                propertyValue: weight,
+                localeName: PCWSTR::null(),
+            },
+        ];
+        builder.AddFontFaceReference(&face, &properties).ok()
+    }
+}
+
+fn build_font_collection(
+    dwrite: &IDWriteFactory,
+    factory3: &IDWriteFactory3,
+    loader: &IDWriteInMemoryFontFileLoader,
+) -> Option<IDWriteFontCollection> {
+    unsafe {
+        let builder = factory3.CreateFontSetBuilder().ok()?;
+        add_embedded_font(
+            dwrite,
+            factory3,
+            &builder,
+            loader,
+            PRETENDARD_JP_REGULAR,
+            w!("Pretendard JP"),
+            w!("400"),
+        )?;
+        add_embedded_font(
+            dwrite,
+            factory3,
+            &builder,
+            loader,
+            PRETENDARD_JP_SEMIBOLD,
+            w!("Pretendard JP SemiBold"),
+            w!("600"),
+        )?;
+        // Fallback needs system fonts in the collection used by the text
+        // format; otherwise characters outside the subset can have no match.
+        let system_fonts = factory3.GetSystemFontSet().ok()?;
+        builder.AddFontSet(&system_fonts).ok()?;
+        let font_set = builder.CreateFontSet().ok()?;
+        let collection: IDWriteFontCollection = factory3
+            .CreateFontCollectionFromFontSet(&font_set)
+            .ok()?
+            .cast()
+            .ok()?;
+        let family = HSTRING::from(TEXT_FONT_FAMILY);
+        let mut index = 0;
+        let mut exists = BOOL(0);
+        collection
+            .FindFamilyName(&family, &mut index, &mut exists)
+            .ok()?;
+        exists.as_bool().then_some(collection)
+    }
+}
+
+fn load_custom_fonts(dwrite: &IDWriteFactory) -> CustomFonts {
+    let mut fonts = CustomFonts::default();
+    unsafe {
+        let Ok(factory3) = dwrite.cast::<IDWriteFactory3>() else {
+            return fonts;
+        };
+        // The in-memory loader is an IDWriteFactory5 feature.
+        let Ok(factory5) = dwrite.cast::<IDWriteFactory5>() else {
+            return fonts;
+        };
+        let Ok(loader) = factory5.CreateInMemoryFontFileLoader() else {
+            return fonts;
+        };
+        if dwrite.RegisterFontFileLoader(&loader).is_err() {
+            return fonts;
+        }
+        fonts._loader = Some(loader.clone());
+        fonts.collection = build_font_collection(dwrite, &factory3, &loader);
+    }
+    fonts
+}
+
+fn custom_font_collection(dwrite: &IDWriteFactory) -> Option<&'static IDWriteFontCollection> {
+    CUSTOM_FONTS
+        .get_or_init(|| load_custom_fonts(dwrite))
+        .collection
+        .as_ref()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub enum Align {
@@ -234,24 +372,46 @@ impl Painter<'_> {
             return Some(f.clone());
         }
         let families = self.cache.families(self.dwrite);
-        let family = match fam {
-            Family::Text => HSTRING::from(families.text),
-            Family::Icon => HSTRING::from(families.icon),
-            Family::Mono => HSTRING::from("Consolas"),
+        let custom = if fam == Family::Text {
+            custom_font_collection(self.dwrite)
+        } else {
+            None
+        };
+        let (family, collection, format_weight) = match fam {
+            Family::Text if custom.is_some() => (
+                HSTRING::from(TEXT_FONT_FAMILY),
+                custom,
+                if weight <= 500 { 400 } else { 600 },
+            ),
+            Family::Text => (HSTRING::from(families.text), None, weight),
+            Family::Icon => (HSTRING::from(families.icon), None, weight),
+            Family::Mono => (HSTRING::from("Consolas"), None, weight),
         };
         unsafe {
-            let f = self
-                .dwrite
-                .CreateTextFormat(
-                    &family,
+            let mut format = self.dwrite.CreateTextFormat(
+                &family,
+                collection,
+                DWRITE_FONT_WEIGHT(format_weight as i32),
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!("en-us"),
+            );
+            // A custom collection must never cost us text: fall back to the
+            // same system family and weight resolution as before.
+            if format.is_err() && custom.is_some() {
+                let fallback = HSTRING::from(families.text);
+                format = self.dwrite.CreateTextFormat(
+                    &fallback,
                     None,
                     DWRITE_FONT_WEIGHT(weight as i32),
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     size,
                     w!("en-us"),
-                )
-                .ok()?;
+                );
+            }
+            let f = format.ok()?;
             let _ = f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
