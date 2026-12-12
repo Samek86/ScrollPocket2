@@ -1,21 +1,22 @@
-PixelPerch by Rover1218 — https://github.com/Rover1218/PixelPerch  
-With sincere thanks to Rover1218, the original author of PixelPerch, for the foundation on which ScrollPocket2 is built.
+> [!NOTE]
+> With sincere thanks to **Rover1218**, the original author of [PixelPerch](https://github.com/Rover1218/PixelPerch), for the foundation on which ScrollPocket2 is built.
 
-[日本語](README.md) | [English](README.en.md) | [한국어](README.ko.md)
+<p align="center">
+  <sub><a href="README.md">日本語</a> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a></sub>
+</p>
 
 <div align="center">
-
-<img src="res/scrollpocket2-256.png" width="96" height="96" alt="ScrollPocket2 logo">
+  <img src="res/scrollpocket2-256.png" width="120" alt="ScrollPocket2 logo">
 
 # ScrollPocket2
 
-**Your everyday tools, right from the small pill at the top of the screen.**
+**Your everyday tools, one flick away.**
 
 A portable, single-exe information pocket for Windows 11 — no installation required.
 
-[![Latest release](https://img.shields.io/github/v/release/Samek86/ScrollPocket2)](https://github.com/Samek86/ScrollPocket2/releases/latest)
-[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue)](LICENSE)
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
+[![Latest release](https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&style=flat-square)](https://github.com/Samek86/ScrollPocket2/releases/latest)
+[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square)](LICENSE)
+![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
 
 ### [⬇ Download the latest version](https://github.com/Samek86/ScrollPocket2/releases/latest)
 

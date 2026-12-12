@@ -1,11 +1,12 @@
-PixelPerch by Rover1218 — https://github.com/Rover1218/PixelPerch  
-ScrollPocket2 の礎となる PixelPerch を公開してくださった、原作者の Rover1218 氏に心より感謝いたします。
+> [!NOTE]
+> ScrollPocket2 の礎を築いてくださった [PixelPerch](https://github.com/Rover1218/PixelPerch) の原作者 **Rover1218** 氏に、心より感謝いたします。
 
-[日本語](README.md) | [English](README.en.md) | [한국어](README.ko.md)
+<p align="center">
+  <sub><a href="README.md">日本語</a> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a></sub>
+</p>
 
 <div align="center">
-
-<img src="res/scrollpocket2-256.png" width="96" height="96" alt="ScrollPocket2 のロゴ">
+  <img src="res/scrollpocket2-256.png" width="120" alt="ScrollPocket2 のロゴ">
 
 # ScrollPocket2
 
@@ -13,9 +14,9 @@ ScrollPocket2 の礎となる PixelPerch を公開してくださった、原作
 
 Windows 11 用の、インストール不要・単一 exe の情報ポケットです。
 
-[![Latest release](https://img.shields.io/github/v/release/Samek86/ScrollPocket2)](https://github.com/Samek86/ScrollPocket2/releases/latest)
-[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue)](LICENSE)
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
+[![最新リリース](https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&style=flat-square)](https://github.com/Samek86/ScrollPocket2/releases/latest)
+[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square)](LICENSE)
+![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
 
 ### [⬇ 最新版をダウンロード](https://github.com/Samek86/ScrollPocket2/releases/latest)
 
