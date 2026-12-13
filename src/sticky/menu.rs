@@ -1404,6 +1404,16 @@ fn draw_menu(
     p.round_rect_stroke(menu, RADIUS, BORDER, colors.border);
 
     for (index, row) in layout.rows.iter().enumerate() {
+        // Rows are laid out in menu space; the window adds a transparent
+        // shadow margin around the menu, so drawing shifts by SHADOW.
+        let row = &Row {
+            kind: row.kind,
+            rect: RectF {
+                x: row.rect.x + SHADOW,
+                y: row.rect.y + SHADOW,
+                ..row.rect
+            },
+        };
         let item = &items[index];
         match item {
             MenuItem::Separator => {
