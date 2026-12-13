@@ -244,6 +244,30 @@ pub fn read_text(hwnd: HWND) -> Option<String> {
     }
     out
 }
+/// Whether the clipboard has plain text, without reading it.
+pub fn has_text(hwnd: HWND) -> bool {
+    if !open(hwnd) {
+        return false;
+    }
+    let has = unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32) }.is_ok();
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    has
+}
+
+/// The `XamlPackage` on the clipboard, for rich paste into a sticky note.
+pub fn read_xaml_package(hwnd: HWND) -> Option<Vec<u8>> {
+    if !open(hwnd) {
+        return None;
+    }
+    let fmt = format("XamlPackage");
+    let out = unsafe { IsClipboardFormatAvailable(fmt) }.ok().and_then(|_| bytes_of(fmt));
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    out
+}
 /// The image on the clipboard now, even when it was put there by us (the
 /// capture pack's "paste image"). `None` when there is no picture.
 pub fn read_image(hwnd: HWND) -> Option<Vec<u8>> {
@@ -336,6 +360,8 @@ pub enum Payload<'a> {
     Files(&'a [String]),
     /// PNG bytes plus a DIB of the same picture, for apps that want either.
     Image { png: &'a [u8], dib: &'a [u8] },
+    /// Plain text and the same content as a `XamlPackage`, for rich editors.
+    Rich { text: &'a str, xaml_package: &'a [u8] },
 }
 
 /// Replaces the clipboard with `p`, marked as ours so it isn't recorded again.
@@ -354,6 +380,11 @@ pub fn write(hwnd: HWND, p: Payload) -> Result<()> {
             Payload::Image { png, dib } => {
                 set(format("PNG"), png)?;
                 set(CF_DIB.0 as u32, dib)?;
+            }
+            Payload::Rich { text: t, xaml_package } => {
+                let wide: Vec<u8> = t.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
+                set(CF_UNICODETEXT.0 as u32, &wide)?;
+                set(format("XamlPackage"), xaml_package)?;
             }
         }
         set(format(INTERNAL_FORMAT), &[0])

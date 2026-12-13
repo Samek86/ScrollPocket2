@@ -23,20 +23,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetForegroundWindow,
-    GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
-    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
-    IDC_ARROW, IDYES, LWA_ALPHA, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MF_CHECKED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SW_SHOWNOACTIVATE, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
+    GetWindowRect, SetForegroundWindow, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
+    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
+    HWND_TOPMOST, IDC_ARROW, IDYES, LWA_ALPHA, LoadCursorW, MB_ICONQUESTION, MB_YESNO,
+    MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SW_SHOWNOACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
-    SIZE_MINIMIZED, KillTimer, SetTimer,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_THICKFRAME, SIZE_MINIMIZED, KillTimer, SetTimer,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -44,7 +42,8 @@ use super::data::{
     StickyNote, StickyStore, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, MIN_HEIGHT,
     MIN_WIDTH,
 };
-use super::edit::{Editor, Pos};
+use super::edit::{Editor, FormatFlags, Pos};
+use super::menu::{self, ActionItem, FormatPanel, MenuColor, MenuItem};
 use super::palette::{self, ink, ink_soft};
 use super::rich::{Align as DocAlign, Document, ListKind};
 use crate::clipboard::watch::{self, Payload};
@@ -66,15 +65,6 @@ const PAD: f32 = 7.0;
 const RESIZE_BORDER: f32 = 6.0;
 const RADIUS: f32 = 9.0;
 
-// The note menu's commands. Colours have a range of their own.
-const CMD_NEW: usize = 0x1101;
-const CMD_RENAME: usize = 0x1102;
-const CMD_COLLAPSE: usize = 0x1103;
-const CMD_HIDE: usize = 0x1104;
-const CMD_DELETE: usize = 0x1105;
-const CMD_TOPMOST: usize = 0x1106;
-const CMD_KEEP_VISIBLE: usize = 0x1107;
-const CMD_COLOR_BASE: usize = 0x1200;
 
 const COLOR_KEYS: [&str; 6] = [
     crate::i18n::key::STICKY_COLOR_YELLOW,
@@ -85,9 +75,50 @@ const COLOR_KEYS: [&str; 6] = [
     crate::i18n::key::STICKY_COLOR_WHITE,
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuKind {
+    Note,
+    Body,
+}
+
+#[derive(Clone, Debug)]
+struct PendingMenu {
+    id: String,
+    kind: MenuKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormatOp {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Bullets,
+    Numbering,
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
+    ClearFormat,
+}
+
+#[derive(Clone, Debug)]
+enum BodyAction {
+    Undo,
+    Cut,
+    Copy,
+    Paste,
+    PastePlain,
+    Delete,
+    SelectAll,
+    Format(FormatOp),
+    InsertDate,
+    InsertTime,
+    Color(usize),
+}
+
 thread_local! {
     /// Notes whose menu opens once the store borrow has been released.
-    static PENDING_MENUS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static PENDING_MENUS: RefCell<Vec<PendingMenu>> = const { RefCell::new(Vec::new()) };
 }
 
 const TIMER_CARET: usize = 1;
@@ -233,21 +264,6 @@ enum MenuCommand {
     ToggleKeepVisible,
 }
 
-fn menu_command(raw: usize) -> Option<MenuCommand> {
-    match raw {
-        CMD_NEW => Some(MenuCommand::New),
-        CMD_RENAME => Some(MenuCommand::Rename),
-        CMD_COLLAPSE => Some(MenuCommand::ToggleMinimized),
-        CMD_HIDE => Some(MenuCommand::Hide),
-        CMD_DELETE => Some(MenuCommand::Delete),
-        CMD_TOPMOST => Some(MenuCommand::ToggleTopmost),
-        CMD_KEEP_VISIBLE => Some(MenuCommand::ToggleKeepVisible),
-        _ => match raw.checked_sub(CMD_COLOR_BASE) {
-            Some(index) if index < palette::COLORS.len() => Some(MenuCommand::Color(index)),
-            _ => None,
-        },
-    }
-}
 
 /// What a note window tells the island's window.
 #[repr(usize)]
@@ -485,10 +501,30 @@ fn copy_selection(hwnd: HWND, shared: &Shared) -> bool {
         return false;
     }
     let text = text.replace('\n', "\r\n");
+    if let Some(document) = shared.editor.selection_document() {
+        let xaml = super::rich::write_xaml_package(&document);
+        if watch::write(hwnd, Payload::Rich { text: &text, xaml_package: &xaml }).is_ok() {
+            return true;
+        }
+    }
     watch::write(hwnd, Payload::Text(&text)).is_ok()
 }
 
 fn paste_text(hwnd: HWND, shared: &mut Shared) -> bool {
+    if let Some(document) =
+        watch::read_xaml_package(hwnd).and_then(|bytes| super::rich::parse_xaml_package(&bytes))
+    {
+        if !document.plain_text().is_empty() {
+            shared.editor.replace_selection_document(&document);
+            shared.follow_caret = true;
+            shared.caret_on = true;
+            return true;
+        }
+    }
+    paste_plain_text(hwnd, shared)
+}
+
+fn paste_plain_text(hwnd: HWND, shared: &mut Shared) -> bool {
     let Some(text) = watch::read_text(hwnd) else {
         return false;
     };
@@ -1172,7 +1208,7 @@ impl Desktop {
                 }
             }
             WindowMsg::BodyBlur => {}
-            WindowMsg::BodyMenu => self.request_menu(id),
+            WindowMsg::BodyMenu => self.request_menu(id, MenuKind::Body),
             WindowMsg::ToggleMinimized => self.run_menu(store, &id, MenuCommand::ToggleMinimized),
             WindowMsg::ToggleTopmost => self.run_menu(store, &id, MenuCommand::ToggleTopmost),
             WindowMsg::ToggleKeepVisible => {
@@ -1211,7 +1247,7 @@ impl Desktop {
                     self.sync(store, &id);
                 }
             }
-            WindowMsg::Menu => self.request_menu(id),
+            WindowMsg::Menu => self.request_menu(id, MenuKind::Note),
             WindowMsg::TitleCommit => self.commit_title(store, &id),
             WindowMsg::TitleCancel => self.cancel_title(&id),
         }
@@ -1330,11 +1366,11 @@ impl Desktop {
         window.refresh();
     }
 
-    fn request_menu(&self, id: String) {
+    fn request_menu(&self, id: String, kind: MenuKind) {
         PENDING_MENUS.with(|pending| {
             let mut pending = pending.borrow_mut();
-            if !pending.contains(&id) {
-                pending.push(id);
+            if !pending.iter().any(|request| request.id == id && request.kind == kind) {
+                pending.push(PendingMenu { id, kind });
             }
         });
         unsafe {
@@ -1396,113 +1432,541 @@ impl Desktop {
             }
         }
     }
+
+    fn apply_note_format(&mut self, _store: &mut StickyStore, id: &str, op: FormatOp) {
+        if self.windows.get(id).is_some_and(|window| window.shared.minimized) {
+            return;
+        }
+        if let Some(window) = self.windows.get_mut(id) {
+            apply_format_op(&mut window.shared.editor, op);
+        }
+        self.finish_body_action(id, true);
+    }
+
+    fn run_body_action(&mut self, store: &mut StickyStore, id: &str, action: &str) {
+        let Some(action) = body_action(action) else { return };
+        match action {
+            BodyAction::Undo => {
+                let changed = self
+                    .windows
+                    .get_mut(id)
+                    .is_some_and(|window| window.shared.editor.undo());
+                self.finish_body_action(id, changed);
+            }
+            BodyAction::Cut => {
+                let mut changed = false;
+                if let Some(window) = self.windows.get_mut(id) {
+                    if copy_selection(window.hwnd, &window.shared) {
+                        window.shared.editor.delete_selection();
+                        changed = true;
+                    }
+                }
+                self.finish_body_action(id, changed);
+            }
+            BodyAction::Copy => {
+                if let Some(window) = self.windows.get(id) {
+                    copy_selection(window.hwnd, &window.shared);
+                }
+                self.finish_body_action(id, false);
+            }
+            BodyAction::Paste => {
+                let mut changed = false;
+                if let Some(window) = self.windows.get_mut(id) {
+                    changed = paste_text(window.hwnd, &mut window.shared);
+                }
+                self.finish_body_action(id, changed);
+            }
+            BodyAction::PastePlain => {
+                let mut changed = false;
+                if let Some(window) = self.windows.get_mut(id) {
+                    changed = paste_plain_text(window.hwnd, &mut window.shared);
+                }
+                self.finish_body_action(id, changed);
+            }
+            BodyAction::Delete => {
+                if let Some(window) = self.windows.get_mut(id) {
+                    window.shared.editor.delete_selection();
+                }
+                self.finish_body_action(id, true);
+            }
+            BodyAction::SelectAll => {
+                if let Some(window) = self.windows.get_mut(id) {
+                    window.shared.editor.select_all();
+                }
+                self.finish_body_action(id, false);
+            }
+            BodyAction::Format(op) => {
+                if let Some(window) = self.windows.get_mut(id) {
+                    apply_format_op(&mut window.shared.editor, op);
+                }
+                self.finish_body_action(id, true);
+            }
+            BodyAction::InsertDate => {
+                let text = chrono::Local::now().format("%Y/%m/%d").to_string();
+                if let Some(window) = self.windows.get_mut(id) {
+                    window.shared.editor.insert_text(&text);
+                }
+                self.finish_body_action(id, true);
+            }
+            BodyAction::InsertTime => {
+                let text = chrono::Local::now().format("%H:%M").to_string();
+                if let Some(window) = self.windows.get_mut(id) {
+                    window.shared.editor.insert_text(&text);
+                }
+                self.finish_body_action(id, true);
+            }
+            BodyAction::Color(index) => {
+                if let Some(color) = palette::COLORS.get(index) {
+                    store.set_note_color(id, color.key);
+                    let _ = store.save();
+                    self.sync(store, id);
+                }
+                self.finish_body_action(id, false);
+            }
+        }
+    }
+
+    /// Puts focus back in the body and, when the document changed, queues
+    /// the save debounce the keyboard path uses.
+    fn finish_body_action(&mut self, id: &str, changed: bool) {
+        let mut document = None;
+        if let Some(window) = self.windows.get_mut(id) {
+            focus_body(window.hwnd, &mut window.shared);
+            if changed {
+                window.shared.dirty = true;
+                document = Some(window.shared.editor.document().clone());
+            }
+            let _ = window.draw();
+        }
+        if let Some(document) = document {
+            self.pending.insert(id.to_string(), document);
+            self.arm_save_timer();
+        }
+    }
+}
+fn apply_format_op(editor: &mut Editor, op: FormatOp) {
+    match op {
+        FormatOp::Bold => {
+            editor.toggle_bold();
+        }
+        FormatOp::Italic => {
+            editor.toggle_italic();
+        }
+        FormatOp::Underline => {
+            editor.toggle_underline();
+        }
+        FormatOp::Strike => {
+            editor.toggle_strikethrough();
+        }
+        FormatOp::Bullets => editor.toggle_list(ListKind::Bullets),
+        FormatOp::Numbering => editor.toggle_list(ListKind::Numbering),
+        FormatOp::AlignLeft => editor.set_align(DocAlign::Left),
+        FormatOp::AlignCenter => editor.set_align(DocAlign::Center),
+        FormatOp::AlignRight => editor.set_align(DocAlign::Right),
+        FormatOp::ClearFormat => editor.clear_format(),
+    }
 }
 
 unsafe extern "system" fn menu_timer(_hwnd: HWND, _msg: u32, timer: usize, _time: u32) {
     unsafe {
         let _ = KillTimer(None, timer);
     }
-    let pending: Vec<String> = PENDING_MENUS.with(|pending| pending.borrow_mut().drain(..).collect());
-    for id in pending {
-        show_menu_for(id);
+    let pending: Vec<PendingMenu> = PENDING_MENUS.with(|pending| pending.borrow_mut().drain(..).collect());
+    for request in pending {
+        show_menu_for(request);
     }
 }
 
-/// The note's right-click menu, shown without the store borrowed:
-/// `TrackPopupMenu` runs its own message loop.
-fn show_menu_for(id: String) {
-    let Some((island, minimized, topmost, keep_visible, current_color, ask)) =
-        super::with_desktop(|store, desktop| {
-            if !desktop.is_open(&id) {
-                return None;
-            }
-            let note = store.note(&id)?;
-            Some((
-                desktop.island,
-                note.is_minimized,
-                note.is_topmost,
-                note.keep_visible_when_folded,
-                note.color_key.clone(),
-                store.settings().ask_before_delete,
-            ))
+struct NoteMenuSnapshot {
+    dev: RenderDevice,
+    theme: Theme,
+    island: HWND,
+    minimized: bool,
+    topmost: bool,
+    keep_visible: bool,
+    color_key: String,
+    ask: bool,
+}
+
+struct BodyMenuSnapshot {
+    dev: RenderDevice,
+    theme: Theme,
+    note_hwnd: HWND,
+    font_size: f64,
+    color_key: String,
+    has_selection: bool,
+    can_undo: bool,
+    clipboard_text: bool,
+    format: FormatFlags,
+    list: ListKind,
+    align: DocAlign,
+}
+
+#[derive(Clone, Debug)]
+struct NoteMenuState {
+    minimized: bool,
+    topmost: bool,
+    keep_visible: bool,
+    color_key: String,
+}
+
+#[derive(Clone, Debug)]
+struct BodyMenuState {
+    font_size: f64,
+    color_key: String,
+    has_selection: bool,
+    can_undo: bool,
+    clipboard_text: bool,
+    format: FormatFlags,
+    list: ListKind,
+    align: DocAlign,
+}
+
+fn action(
+    id: &str,
+    label: String,
+    gesture: &str,
+    icon: Option<char>,
+    checked: bool,
+    enabled: bool,
+) -> MenuItem {
+    MenuItem::Action(ActionItem {
+        id: id.to_string(),
+        label,
+        gesture: gesture.to_string(),
+        icon,
+        swatch: None,
+        checked,
+        enabled,
+    })
+}
+
+fn note_menu_items(state: &NoteMenuState) -> Vec<MenuItem> {
+    let label = |key| crate::i18n::text(key).to_string();
+    let format_enabled = !state.minimized;
+    let colors = palette::COLORS
+        .iter()
+        .enumerate()
+        .map(|(index, color)| {
+            MenuItem::Action(ActionItem {
+                id: menu::note_color_id(index),
+                label: label(COLOR_KEYS[index]),
+                gesture: String::new(),
+                icon: None,
+                swatch: Some(color.background),
+                checked: color.key.eq_ignore_ascii_case(&state.color_key),
+                enabled: true,
+            })
         })
-        .flatten()
+        .collect();
+    vec![
+        action(menu::NOTE_NEW, label(crate::i18n::key::STICKY_MENU_NEW), "", None, false, true),
+        action(menu::NOTE_RENAME, label(crate::i18n::key::STICKY_MENU_RENAME), "", None, false, true),
+        action(
+            menu::NOTE_COLLAPSE,
+            label(if state.minimized {
+                crate::i18n::key::STICKY_MENU_EXPAND
+            } else {
+                crate::i18n::key::STICKY_MENU_COLLAPSE
+            }),
+            "",
+            None,
+            false,
+            true,
+        ),
+        action(menu::NOTE_HIDE, label(crate::i18n::key::STICKY_HIDE), "", None, false, true),
+        MenuItem::Separator,
+        action(menu::NOTE_DELETE, label(crate::i18n::key::STICKY_DELETE), "", None, false, true),
+        MenuItem::Separator,
+        MenuItem::Submenu {
+            id: "note.color".into(),
+            label: label(crate::i18n::key::STICKY_MENU_COLOR),
+            icon: None,
+            enabled: true,
+            items: colors,
+        },
+        action(
+            menu::NOTE_TOPMOST,
+            label(crate::i18n::key::STICKY_MENU_TOPMOST),
+            "",
+            None,
+            state.topmost,
+            true,
+        ),
+        action(
+            menu::NOTE_KEEP_VISIBLE,
+            label(crate::i18n::key::STICKY_MENU_KEEP_VISIBLE),
+            "",
+            None,
+            state.keep_visible,
+            true,
+        ),
+        MenuItem::Separator,
+        MenuItem::Submenu {
+            id: "note.format".into(),
+            label: label(crate::i18n::key::STICKY_MENU_FORMAT),
+            icon: None,
+            enabled: true,
+            items: vec![
+                action(
+                    menu::NOTE_FORMAT_BOLD,
+                    label(crate::i18n::key::STICKY_MENU_BOLD),
+                    "Ctrl+B",
+                    None,
+                    false,
+                    format_enabled,
+                ),
+                action(
+                    menu::NOTE_FORMAT_ITALIC,
+                    label(crate::i18n::key::STICKY_MENU_ITALIC),
+                    "Ctrl+I",
+                    None,
+                    false,
+                    format_enabled,
+                ),
+                action(
+                    menu::NOTE_FORMAT_UNDERLINE,
+                    label(crate::i18n::key::STICKY_MENU_UNDERLINE),
+                    "Ctrl+U",
+                    None,
+                    false,
+                    format_enabled,
+                ),
+                MenuItem::Separator,
+                action(
+                    menu::NOTE_FORMAT_BULLETS,
+                    label(crate::i18n::key::STICKY_MENU_BULLETS),
+                    "",
+                    None,
+                    false,
+                    format_enabled,
+                ),
+            ],
+        },
+    ]
+}
+
+fn body_menu_items(state: &BodyMenuState) -> Vec<MenuItem> {
+    let label = |key| crate::i18n::text(key).to_string();
+    let enabled = menu::body_enabled(state.has_selection, state.can_undo, state.clipboard_text);
+    let colors = palette::COLORS
+        .iter()
+        .enumerate()
+        .map(|(index, color)| MenuColor {
+            key: color.key.to_string(),
+            name: label(COLOR_KEYS[index]),
+            color: color.background,
+        })
+        .collect();
+    vec![
+        MenuItem::FormatPanel(FormatPanel {
+            font_size: state.font_size,
+            bold: state.format.bold,
+            italic: state.format.italic,
+            underline: state.format.underline,
+            strikethrough: state.format.strikethrough,
+            bullets: state.list == ListKind::Bullets,
+            numbering: state.list == ListKind::Numbering,
+            align_left: state.align == DocAlign::Left,
+            align_center: state.align == DocAlign::Center,
+            align_right: state.align == DocAlign::Right,
+            color_key: state.color_key.clone(),
+            colors,
+        }),
+        MenuItem::Separator,
+        action(menu::BODY_UNDO, label(crate::i18n::key::STICKY_MENU_UNDO), "Ctrl+Z", Some('\u{E7A7}'), false, enabled.undo),
+        MenuItem::Separator,
+        action(menu::BODY_CUT, label(crate::i18n::key::STICKY_MENU_CUT), "Ctrl+X", Some('\u{E8C6}'), false, enabled.cut),
+        action(menu::BODY_COPY, label(crate::i18n::key::STICKY_MENU_COPY), "Ctrl+C", Some('\u{E8C8}'), false, enabled.copy),
+        action(menu::BODY_PASTE, label(crate::i18n::key::STICKY_MENU_PASTE), "Ctrl+V", Some('\u{E77F}'), false, enabled.paste),
+        action(
+            menu::BODY_PASTE_PLAIN,
+            label(crate::i18n::key::STICKY_MENU_PASTE_PLAIN),
+            "Shift+Ctrl+V",
+            Some('\u{F0E3}'),
+            false,
+            enabled.paste_plain,
+        ),
+        action(
+            menu::BODY_DELETE,
+            label(crate::i18n::key::STICKY_MENU_DELETE_SELECTION),
+            "Del",
+            Some('\u{E74D}'),
+            false,
+            enabled.delete,
+        ),
+        MenuItem::Separator,
+        action(
+            menu::BODY_SELECT_ALL,
+            label(crate::i18n::key::STICKY_MENU_SELECT_ALL),
+            "Ctrl+A",
+            Some('\u{E8B3}'),
+            false,
+            enabled.select_all,
+        ),
+        MenuItem::Separator,
+        action(
+            menu::BODY_CLEAR_FORMAT,
+            label(crate::i18n::key::STICKY_MENU_CLEAR_FORMAT),
+            "",
+            Some('\u{E75C}'),
+            false,
+            enabled.clear_format,
+        ),
+    ]
+}
+
+fn show_menu_for(request: PendingMenu) {
+    match request.kind {
+        MenuKind::Note => show_note_menu(request.id),
+        MenuKind::Body => show_body_menu(request.id),
+    }
+}
+
+fn show_note_menu(id: String) {
+    let Some(snapshot) = super::with_desktop(|store, desktop| {
+        if !desktop.is_open(&id) {
+            return None;
+        }
+        let note = store.note(&id)?;
+        Some(NoteMenuSnapshot {
+            dev: desktop.dev.clone(),
+            theme: desktop.theme.clone(),
+            island: desktop.island,
+            minimized: note.is_minimized,
+            topmost: note.is_topmost,
+            keep_visible: note.keep_visible_when_folded,
+            color_key: note.color_key.clone(),
+            ask: store.settings().ask_before_delete,
+        })
+    })
+    .flatten()
     else {
         return;
     };
-    let mut cursor = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut cursor);
-    }
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-    let Ok(colors) = (unsafe { CreatePopupMenu() }) else {
-        unsafe {
-            let _ = DestroyMenu(menu);
-        }
+    let state = NoteMenuState {
+        minimized: snapshot.minimized,
+        topmost: snapshot.topmost,
+        keep_visible: snapshot.keep_visible,
+        color_key: snapshot.color_key.clone(),
+    };
+    let items = note_menu_items(&state);
+    let Some(chosen) = menu::show(&snapshot.dev, &snapshot.theme, snapshot.island, items, |_| {}) else {
         return;
     };
-    unsafe {
-        for (command, key) in [
-            (CMD_NEW, crate::i18n::key::STICKY_MENU_NEW),
-            (CMD_RENAME, crate::i18n::key::STICKY_MENU_RENAME),
-            (
-                CMD_COLLAPSE,
-                if minimized {
-                    crate::i18n::key::STICKY_MENU_EXPAND
-                } else {
-                    crate::i18n::key::STICKY_MENU_COLLAPSE
-                },
-            ),
-            (CMD_HIDE, crate::i18n::key::STICKY_HIDE),
-        ] {
-            let text = windows::core::HSTRING::from(crate::i18n::text(key));
-            let _ = AppendMenuW(menu, MF_STRING, command, PCWSTR(text.as_ptr()));
+    if chosen == menu::NOTE_DELETE && snapshot.ask && !confirm_delete(snapshot.island) {
+        return;
+    }
+    let _ = super::with_desktop(|store, desktop| {
+        if let Some(command) = note_command(&chosen) {
+            desktop.run_menu(store, &id, command);
+        } else if let Some(op) = note_format_op(&chosen) {
+            desktop.apply_note_format(store, &id, op);
         }
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let text = windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::STICKY_DELETE));
-        let _ = AppendMenuW(menu, MF_STRING, CMD_DELETE, PCWSTR(text.as_ptr()));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        for (index, color) in palette::COLORS.iter().enumerate() {
-            let text = windows::core::HSTRING::from(crate::i18n::text(COLOR_KEYS[index]));
-            let flags = if color.key.eq_ignore_ascii_case(&current_color) {
-                MF_STRING | MF_CHECKED
-            } else {
-                MF_STRING | MF_UNCHECKED
-            };
-            let _ = AppendMenuW(colors, flags, CMD_COLOR_BASE + index, PCWSTR(text.as_ptr()));
+    });
+}
+
+fn show_body_menu(id: String) {
+    let Some(snapshot) = super::with_desktop(|store, desktop| {
+        if !desktop.is_open(&id) {
+            return None;
         }
-        let text = windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::STICKY_MENU_COLOR));
-        let _ = AppendMenuW(menu, MF_POPUP, colors.0 as usize, PCWSTR(text.as_ptr()));
-        let text =
-            windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::STICKY_MENU_TOPMOST));
-        let flags = if topmost { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-        let _ = AppendMenuW(menu, flags, CMD_TOPMOST, PCWSTR(text.as_ptr()));
-        let text = windows::core::HSTRING::from(
-            crate::i18n::text(crate::i18n::key::STICKY_MENU_KEEP_VISIBLE),
-        );
-        let flags = if keep_visible { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
-        let _ = AppendMenuW(menu, flags, CMD_KEEP_VISIBLE, PCWSTR(text.as_ptr()));
-        let _ = SetForegroundWindow(island);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            cursor.x,
-            cursor.y,
-            None,
-            island,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        if command.as_bool() {
-            if let Some(command) = menu_command(command.0 as usize) {
-                if command == MenuCommand::Delete && ask && !confirm_delete(island) {
-                    return;
-                }
-                super::with_desktop(|store, desktop| {
-                    desktop.run_menu(store, &id, command);
-                });
-            }
-        }
+        let note = store.note(&id)?;
+        let window = desktop.windows.get(&id)?;
+        let clipboard_text = watch::has_text(desktop.island);
+        Some(BodyMenuSnapshot {
+            dev: desktop.dev.clone(),
+            theme: desktop.theme.clone(),
+            note_hwnd: window.hwnd,
+            font_size: note_font_size(note) as f64,
+            color_key: note.color_key.clone(),
+            has_selection: window.shared.editor.has_selection(),
+            can_undo: window.shared.editor.can_undo(),
+            clipboard_text,
+            format: window.shared.editor.format_at_selection(),
+            list: window.shared.editor.list_at_caret(),
+            align: window.shared.editor.align_at_caret(),
+        })
+    })
+    .flatten()
+    else {
+        return;
+    };
+    let state = BodyMenuState {
+        font_size: snapshot.font_size,
+        color_key: snapshot.color_key.clone(),
+        has_selection: snapshot.has_selection,
+        can_undo: snapshot.can_undo,
+        clipboard_text: snapshot.clipboard_text,
+        format: snapshot.format,
+        list: snapshot.list,
+        align: snapshot.align,
+    };
+    let items = body_menu_items(&state);
+    let live_id = id.clone();
+    let chosen = menu::show(
+        &snapshot.dev,
+        &snapshot.theme,
+        snapshot.note_hwnd,
+        items,
+        move |live| {
+            let menu::LiveAction::FontSizeDelta(delta) = live;
+            let id = live_id.clone();
+            let _ = super::with_desktop(|store, desktop| desktop.change_font(store, &id, delta));
+        },
+    );
+    if let Some(chosen) = chosen {
+        let _ = super::with_desktop(|store, desktop| desktop.run_body_action(store, &id, &chosen));
+    }
+}
+
+fn note_command(id: &str) -> Option<MenuCommand> {
+    match id {
+        menu::NOTE_NEW => Some(MenuCommand::New),
+        menu::NOTE_RENAME => Some(MenuCommand::Rename),
+        menu::NOTE_COLLAPSE => Some(MenuCommand::ToggleMinimized),
+        menu::NOTE_HIDE => Some(MenuCommand::Hide),
+        menu::NOTE_DELETE => Some(MenuCommand::Delete),
+        menu::NOTE_TOPMOST => Some(MenuCommand::ToggleTopmost),
+        menu::NOTE_KEEP_VISIBLE => Some(MenuCommand::ToggleKeepVisible),
+        _ => menu::note_color_index(id)
+            .filter(|index| *index < palette::COLORS.len())
+            .map(MenuCommand::Color),
+    }
+}
+
+fn note_format_op(id: &str) -> Option<FormatOp> {
+    match id {
+        menu::NOTE_FORMAT_BOLD => Some(FormatOp::Bold),
+        menu::NOTE_FORMAT_ITALIC => Some(FormatOp::Italic),
+        menu::NOTE_FORMAT_UNDERLINE => Some(FormatOp::Underline),
+        menu::NOTE_FORMAT_BULLETS => Some(FormatOp::Bullets),
+        _ => None,
+    }
+}
+
+fn body_action(id: &str) -> Option<BodyAction> {
+    match id {
+        menu::BODY_UNDO => Some(BodyAction::Undo),
+        menu::BODY_CUT => Some(BodyAction::Cut),
+        menu::BODY_COPY => Some(BodyAction::Copy),
+        menu::BODY_PASTE => Some(BodyAction::Paste),
+        menu::BODY_PASTE_PLAIN => Some(BodyAction::PastePlain),
+        menu::BODY_DELETE => Some(BodyAction::Delete),
+        menu::BODY_SELECT_ALL => Some(BodyAction::SelectAll),
+        menu::FMT_BOLD => Some(BodyAction::Format(FormatOp::Bold)),
+        menu::FMT_ITALIC => Some(BodyAction::Format(FormatOp::Italic)),
+        menu::FMT_UNDERLINE => Some(BodyAction::Format(FormatOp::Underline)),
+        menu::FMT_STRIKE => Some(BodyAction::Format(FormatOp::Strike)),
+        menu::FMT_BULLETS => Some(BodyAction::Format(FormatOp::Bullets)),
+        menu::FMT_NUMBERING => Some(BodyAction::Format(FormatOp::Numbering)),
+        menu::FMT_ALIGN_LEFT => Some(BodyAction::Format(FormatOp::AlignLeft)),
+        menu::FMT_ALIGN_CENTER => Some(BodyAction::Format(FormatOp::AlignCenter)),
+        menu::FMT_ALIGN_RIGHT => Some(BodyAction::Format(FormatOp::AlignRight)),
+        menu::FMT_DATE => Some(BodyAction::InsertDate),
+        menu::FMT_TIME => Some(BodyAction::InsertTime),
+        menu::BODY_CLEAR_FORMAT => Some(BodyAction::Format(FormatOp::ClearFormat)),
+        _ => menu::fmt_color_index(id).map(BodyAction::Color),
     }
 }
 
@@ -2081,35 +2545,163 @@ impl Drop for StickyWindow {
 mod tests {
     use super::*;
 
-    #[test]
-    fn menu_commands_map_to_actions_and_colours_keep_their_own_range() {
-        assert_eq!(menu_command(CMD_NEW), Some(MenuCommand::New));
-        assert_eq!(menu_command(CMD_RENAME), Some(MenuCommand::Rename));
-        assert_eq!(menu_command(CMD_COLLAPSE), Some(MenuCommand::ToggleMinimized));
-        assert_eq!(menu_command(CMD_HIDE), Some(MenuCommand::Hide));
-        assert_eq!(menu_command(CMD_DELETE), Some(MenuCommand::Delete));
-        assert_eq!(menu_command(CMD_TOPMOST), Some(MenuCommand::ToggleTopmost));
-        assert_eq!(menu_command(CMD_KEEP_VISIBLE), Some(MenuCommand::ToggleKeepVisible));
-        assert_eq!(menu_command(CMD_COLOR_BASE), Some(MenuCommand::Color(0)));
-        assert_eq!(
-            menu_command(CMD_COLOR_BASE + palette::COLORS.len() - 1),
-            Some(MenuCommand::Color(palette::COLORS.len() - 1))
-        );
-        assert_eq!(menu_command(CMD_COLOR_BASE + palette::COLORS.len()), None);
-        assert_eq!(menu_command(0), None);
+    fn menu_ids(items: &[MenuItem]) -> Vec<String> {
+        items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Action(action) => action.id.clone(),
+                MenuItem::Separator => "|".into(),
+                MenuItem::Submenu { id, .. } => id.clone(),
+                MenuItem::FormatPanel(_) => "format".into(),
+            })
+            .collect()
+    }
 
-        let commands = [
-            CMD_NEW,
-            CMD_RENAME,
-            CMD_COLLAPSE,
-            CMD_HIDE,
-            CMD_DELETE,
-            CMD_TOPMOST,
-            CMD_KEEP_VISIBLE,
-        ];
-        for (at, command) in commands.iter().enumerate() {
-            assert!(!commands[at + 1..].contains(command));
-            assert!(*command < CMD_COLOR_BASE);
+    fn action_item<'a>(items: &'a [MenuItem], id: &str) -> &'a ActionItem {
+        items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Action(action) if action.id == id => Some(action),
+                _ => None,
+            })
+            .expect("menu action")
+    }
+
+    fn note_state(minimized: bool) -> NoteMenuState {
+        NoteMenuState {
+            minimized,
+            topmost: true,
+            keep_visible: false,
+            color_key: "Blue".into(),
         }
+    }
+
+    fn body_state() -> BodyMenuState {
+        BodyMenuState {
+            font_size: 15.0,
+            color_key: "Yellow".into(),
+            has_selection: false,
+            can_undo: false,
+            clipboard_text: false,
+            format: FormatFlags::default(),
+            list: ListKind::None,
+            align: DocAlign::Left,
+        }
+    }
+
+    #[test]
+    fn note_menu_model_matches_the_original_order() {
+        let items = note_menu_items(&note_state(false));
+        assert_eq!(
+            menu_ids(&items),
+            [
+                "note.new",
+                "note.rename",
+                "note.collapse",
+                "note.hide",
+                "|",
+                "note.delete",
+                "|",
+                "note.color",
+                "note.topmost",
+                "note.keep_visible",
+                "|",
+                "note.format",
+            ]
+        );
+        assert!(action_item(&items, menu::NOTE_TOPMOST).checked);
+        assert!(!action_item(&items, menu::NOTE_KEEP_VISIBLE).checked);
+        let MenuItem::Submenu { items: colors, .. } = &items[7] else { panic!("colour submenu") };
+        assert_eq!(colors.len(), palette::COLORS.len());
+        assert!(matches!(&colors[1], MenuItem::Action(a) if a.checked && a.swatch.is_some()));
+        let MenuItem::Submenu { items: format, .. } = &items[11] else { panic!("format submenu") };
+        assert_eq!(
+            menu_ids(format),
+            [
+                menu::NOTE_FORMAT_BOLD,
+                menu::NOTE_FORMAT_ITALIC,
+                menu::NOTE_FORMAT_UNDERLINE,
+                "|",
+                menu::NOTE_FORMAT_BULLETS,
+            ]
+        );
+        assert!(format.iter().all(|item| !matches!(item, MenuItem::Action(a) if !a.enabled)));
+    }
+
+    #[test]
+    fn minimized_note_disables_format_and_offers_expand() {
+        let items = note_menu_items(&note_state(true));
+        assert_eq!(action_item(&items, menu::NOTE_COLLAPSE).label, crate::i18n::text(crate::i18n::key::STICKY_MENU_EXPAND));
+        let MenuItem::Submenu { items: format, .. } = &items[11] else { panic!("format submenu") };
+        assert!(format.iter().all(|item| match item {
+            MenuItem::Action(action) => !action.enabled,
+            MenuItem::Separator => true,
+            _ => false,
+        }));
+    }
+
+    #[test]
+    fn body_menu_model_matches_the_original_order_and_enablement() {
+        let mut state = body_state();
+        let items = body_menu_items(&state);
+        assert_eq!(
+            menu_ids(&items),
+            [
+                "format",
+                "|",
+                "body.undo",
+                "|",
+                "body.cut",
+                "body.copy",
+                "body.paste",
+                "body.paste_plain",
+                "body.delete",
+                "|",
+                "body.select_all",
+                "|",
+                "body.clear_format",
+            ]
+        );
+        assert!(!action_item(&items, menu::BODY_UNDO).enabled);
+        assert!(!action_item(&items, menu::BODY_CUT).enabled);
+        assert!(!action_item(&items, menu::BODY_PASTE).enabled);
+        assert!(!action_item(&items, menu::BODY_DELETE).enabled);
+        assert!(!action_item(&items, menu::BODY_CLEAR_FORMAT).enabled);
+        assert!(action_item(&items, menu::BODY_SELECT_ALL).enabled);
+
+        state.has_selection = true;
+        state.can_undo = true;
+        state.clipboard_text = true;
+        let items = body_menu_items(&state);
+        for id in [
+            menu::BODY_UNDO,
+            menu::BODY_CUT,
+            menu::BODY_COPY,
+            menu::BODY_PASTE,
+            menu::BODY_PASTE_PLAIN,
+            menu::BODY_DELETE,
+            menu::BODY_CLEAR_FORMAT,
+        ] {
+            assert!(action_item(&items, id).enabled, "{id}");
+        }
+    }
+
+    #[test]
+    fn menu_action_ids_map_back_to_note_and_body_operations() {
+        assert_eq!(note_command(menu::NOTE_NEW), Some(MenuCommand::New));
+        assert_eq!(note_command(menu::NOTE_RENAME), Some(MenuCommand::Rename));
+        assert_eq!(note_command(menu::NOTE_COLLAPSE), Some(MenuCommand::ToggleMinimized));
+        assert_eq!(note_command(menu::NOTE_HIDE), Some(MenuCommand::Hide));
+        assert_eq!(note_command(menu::NOTE_DELETE), Some(MenuCommand::Delete));
+        assert_eq!(note_command(menu::NOTE_TOPMOST), Some(MenuCommand::ToggleTopmost));
+        assert_eq!(note_command(menu::NOTE_KEEP_VISIBLE), Some(MenuCommand::ToggleKeepVisible));
+        assert_eq!(note_command(&menu::note_color_id(3)), Some(MenuCommand::Color(3)));
+        assert_eq!(note_command("other"), None);
+        assert_eq!(note_format_op(menu::NOTE_FORMAT_BOLD), Some(FormatOp::Bold));
+        assert_eq!(note_format_op(menu::NOTE_FORMAT_BULLETS), Some(FormatOp::Bullets));
+        assert!(matches!(body_action(menu::FMT_STRIKE), Some(BodyAction::Format(FormatOp::Strike))));
+        assert!(matches!(body_action(menu::FMT_ALIGN_RIGHT), Some(BodyAction::Format(FormatOp::AlignRight))));
+        assert!(matches!(body_action("fmt.color.2"), Some(BodyAction::Color(2))));
+        assert!(body_action("unknown").is_none());
     }
 }

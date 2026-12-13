@@ -3,6 +3,7 @@
 pub mod data;
 pub mod desktop;
 pub mod edit;
+pub mod menu;
 pub mod palette;
 pub mod panel;
 pub mod rich;

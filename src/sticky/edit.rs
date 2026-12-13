@@ -150,6 +150,49 @@ impl Editor {
         out
     }
 
+    /// The selected content as a document, with its runs and paragraph
+    /// properties, for a rich clipboard copy. `None` without a selection.
+    pub fn selection_document(&self) -> Option<Document> {
+        let (start, end) = self.selection()?;
+        let mut paragraphs = Vec::new();
+        for index in start.paragraph..=end.paragraph {
+            let paragraph = &self.document.paragraphs[index];
+            let len = paragraph_len(paragraph);
+            let from = if index == start.paragraph { start.offset } else { 0 };
+            let to = if index == end.paragraph { end.offset } else { len };
+            if from >= to {
+                continue;
+            }
+            let mut runs = Vec::new();
+            let mut at = 0;
+            for run in &paragraph.runs {
+                let run_end = at + run.text.len();
+                if run_end > from && at < to {
+                    let a = from.max(at) - at;
+                    let b = to.min(run_end) - at;
+                    let mut piece = run.clone();
+                    piece.text = run.text[a..b].to_string();
+                    if !piece.text.is_empty() {
+                        runs.push(piece);
+                    }
+                }
+                at = run_end;
+            }
+            if !runs.is_empty() {
+                paragraphs.push(Paragraph {
+                    runs,
+                    align: paragraph.align,
+                    list: paragraph.list,
+                });
+            }
+        }
+        if paragraphs.is_empty() {
+            None
+        } else {
+            Some(Document { paragraphs })
+        }
+    }
+
     pub fn set_caret(&mut self, pos: Pos) {
         self.set_caret_inner(pos, false);
     }
@@ -253,6 +296,60 @@ impl Editor {
     /// Plain paste. The inserted text takes the pending/caret formatting.
     pub fn replace_selection_plain(&mut self, text: &str) {
         self.insert_text(text);
+    }
+
+    /// Rich paste: replaces the selection with `document`, keeping the
+    /// inserted runs. The first and last inserted paragraphs continue the
+    /// paragraph the caret is in, so the surrounding text keeps its own
+    /// alignment and list kind.
+    pub fn replace_selection_document(&mut self, document: &Document) {
+        if document.paragraphs.is_empty() {
+            return;
+        }
+        let mut source = document.clone();
+        source.normalize();
+        if source.paragraphs.iter().all(|paragraph| paragraph.runs.is_empty()) {
+            if self.has_selection() {
+                self.checkpoint();
+                self.delete_selection_inner();
+                self.after_edit();
+            }
+            return;
+        }
+        self.checkpoint();
+        self.delete_selection_inner();
+        let at = self.caret;
+        let current = self.document.paragraphs[at.paragraph].clone();
+        let (left, right) = split_runs(&current.runs, at.offset);
+        let count = source.paragraphs.len();
+        let mut inserted = Vec::with_capacity(count);
+        for (index, paragraph) in source.paragraphs.into_iter().enumerate() {
+            let Paragraph { mut runs, align, list } = paragraph;
+            if index == 0 {
+                let mut first = left.clone();
+                first.extend(runs);
+                runs = first;
+            }
+            if index + 1 == count {
+                runs.extend(right.clone());
+            }
+            let (align, list) = if count == 1 || index == 0 || index + 1 == count {
+                (current.align, current.list)
+            } else {
+                (align, list)
+            };
+            inserted.push(Paragraph { runs, align, list });
+        }
+        let right_len: usize = right.iter().map(|run| run.text.len()).sum();
+        let caret_offset = inserted
+            .last()
+            .map(|paragraph| paragraph.runs.iter().map(|run| run.text.len()).sum::<usize>() - right_len)
+            .unwrap_or(at.offset);
+        self.document.paragraphs.splice(at.paragraph..=at.paragraph, inserted);
+        self.caret = Pos { paragraph: at.paragraph + count - 1, offset: caret_offset };
+        self.anchor = self.caret;
+        self.pending = None;
+        self.after_edit();
     }
 
     pub fn backspace(&mut self) {
@@ -1279,5 +1376,67 @@ mod tests {
         assert_eq!(e.caret(), at(1, 1));
         e.move_up(false);
         assert_eq!(e.caret(), at(0, 1));
+    }
+
+    #[test]
+    fn selection_document_keeps_runs_and_paragraph_properties() {
+        let mut e = editor("hello world");
+        e.set_selection(at(0, 0), at(0, 5));
+        e.toggle_bold();
+        e.set_selection(at(0, 2), at(0, 8));
+        let document = e.selection_document().expect("selected document");
+        assert_eq!(document.plain_text(), "llo wo");
+        let runs = &document.paragraphs[0].runs;
+        assert!(runs.iter().any(|run| run.bold && run.text == "llo"));
+        assert!(runs.iter().any(|run| !run.bold && run.text == " wo"));
+        e.set_caret(at(0, 1));
+        assert!(e.selection_document().is_none());
+    }
+
+    #[test]
+    fn rich_paste_merges_runs_and_keeps_the_caret_before_the_tail() {
+        let mut e = editor("hello world");
+        e.set_caret(at(0, 5));
+        let source = Document {
+            paragraphs: vec![
+                Paragraph {
+                    runs: vec![Run { text: " brave".into(), bold: true, ..Run::default() }],
+                    align: Align::Center,
+                    list: ListKind::None,
+                },
+                Paragraph {
+                    runs: vec![Run { text: "new".into(), italic: true, ..Run::default() }],
+                    align: Align::Right,
+                    list: ListKind::Bullets,
+                },
+            ],
+        };
+        e.replace_selection_document(&source);
+        assert_eq!(e.document().plain_text(), "hello brave\nnew world");
+        assert_eq!(e.caret(), at(1, 3));
+        let first = &e.document().paragraphs[0];
+        assert_eq!(first.align, Align::Left);
+        assert!(first.runs.iter().any(|run| run.bold && run.text == " brave"));
+        let last = &e.document().paragraphs[1];
+        assert_eq!(last.align, Align::Left);
+        assert!(last.runs.iter().any(|run| run.italic && run.text == "new"));
+        assert!(last.runs.iter().any(|run| run.text == " world"));
+    }
+
+    #[test]
+    fn rich_paste_replaces_the_selection() {
+        let mut e = editor("hello world");
+        e.set_selection(at(0, 5), at(0, 11));
+        let source = Document {
+            paragraphs: vec![Paragraph {
+                runs: vec![Run { text: " there".into(), underline: true, ..Run::default() }],
+                align: Align::Left,
+                list: ListKind::None,
+            }],
+        };
+        e.replace_selection_document(&source);
+        assert_eq!(e.document().plain_text(), "hello there");
+        assert_eq!(e.caret(), at(0, 11));
+        assert!(e.document().paragraphs[0].runs.iter().any(|run| run.underline && run.text == " there"));
     }
 }
