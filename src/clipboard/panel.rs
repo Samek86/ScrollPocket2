@@ -36,7 +36,7 @@ use crate::render::image::decode_art;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, inline_icon_x, label_button_width_for,
 };
 use crate::ui::textbox::TextBox;
 
@@ -57,6 +57,17 @@ const CLEAR_CONFIRM_MS: u64 = 3000;
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 const WHEEL_STEP: f32 = 60.0;
 const PREVIEW_WHEEL_STEP: f32 = 48.0;
+/// Width of one inline row action icon.
+const ACTION_W: f32 = 26.0;
+/// Distance from the pin icon to the delete icon.
+const ACTION_STEP: f32 = 28.0;
+/// Both action icons, side by side.
+const ACTIONS_W: f32 = ACTION_STEP + ACTION_W;
+/// Space between the preview and the first action icon.
+const ACTION_GAP: f32 = 6.0;
+const TIME_W: f32 = 38.0;
+const PIN_W: f32 = 20.0;
+const ROW_RIGHT: f32 = 8.0;
 
 const GLYPH_TEXT: char = '\u{E8A5}';
 const GLYPH_LINK: char = '\u{E71B}';
@@ -137,6 +148,36 @@ pub fn saved_at_text(at_ms: i64, language: i18n::Language) -> String {
 pub fn clamp_scroll(offset: f32, count: usize, row: f32, gap: f32, view: f32) -> f32 {
     let content = count as f32 * (row + gap) - gap;
     offset.clamp(0.0, (content - view).max(0.0))
+}
+
+fn text_x(r: RectF) -> f32 {
+    r.x + 40.0
+}
+
+fn time_rect(r: RectF) -> RectF {
+    RectF { x: r.x + r.w - ROW_RIGHT - TIME_W, y: r.y, w: TIME_W, h: r.h }
+}
+
+fn pin_slot_rect(r: RectF) -> RectF {
+    let time = time_rect(r);
+    RectF { x: time.x - 4.0 - PIN_W, y: r.y, w: PIN_W, h: r.h }
+}
+
+/// Room for the preview when no action icons are shown. A pinned row keeps
+/// its pin indicator; the old 60px action zone is gone.
+fn idle_text_room(r: RectF, pinned: bool) -> f32 {
+    let right = if pinned { pin_slot_rect(r).x - 6.0 } else { time_rect(r).x - 8.0 };
+    (right - text_x(r)).max(0.0)
+}
+
+/// Room for the preview on the hovered row, leaving the action icons before
+/// the time column.
+fn hover_text_room(r: RectF) -> f32 {
+    (time_rect(r).x - 8.0 - ACTIONS_W - ACTION_GAP - text_x(r)).max(0.0)
+}
+
+fn actions_x(r: RectF, measured: f32) -> f32 {
+    inline_icon_x(text_x(r), measured, hover_text_room(r), ACTION_GAP)
 }
 
 /// The bin clears only on a second click made soon after the first.
@@ -609,12 +650,11 @@ impl ClipPanel {
         };
         p.icon(glyph, icon, 14.0, if it.private { theme.accent } else { theme.subtext });
 
-        // The action column stays reserved while hidden, so the text does not
-        // move when the pointer arrives.
-        let action_zone = 60.0;
-        let pin_slot = RectF { x: r.x + r.w - 8.0 - action_zone - 22.0, y: r.y, w: 20.0, h: r.h };
-        let time = RectF { x: pin_slot.x - 42.0, y: r.y, w: 38.0, h: r.h };
-        let text = RectF { x: r.x + 40.0, y: r.y, w: (time.x - 8.0 - r.x - 40.0).max(0.0), h: r.h };
+        let time = time_rect(r);
+        let pin_slot = pin_slot_rect(r);
+        let tx = text_x(r);
+        let room = if hovered { hover_text_room(r) } else { idle_text_room(r, it.pinned) };
+        let text = RectF { x: tx, y: r.y, w: room, h: r.h };
         let preview = self.row_preview(it);
         let st = TextStyle {
             size: if it.private { 13.0 } else { 12.0 },
@@ -622,6 +662,7 @@ impl ClipPanel {
             color: theme.text,
             ..TextStyle::default()
         };
+        let measured = if hovered { p.text_width(&preview, &st) } else { 0.0 };
         p.text(&preview, text, &st);
 
         let age = TextStyle { size: 10.5, weight: 600, color: theme.subtext, align: Align::Right, mono: true, ..TextStyle::default() };
@@ -634,8 +675,8 @@ impl ClipPanel {
             hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Copy(it.id)), drag: false });
         }
         if hovered {
-            let del = RectF { x: r.x + r.w - 8.0 - 26.0, y: r.y + 8.0, w: 26.0, h: r.h - 16.0 };
-            let pin = RectF { x: del.x - 28.0, w: 26.0, ..del };
+            let pin = RectF { x: actions_x(r, measured), y: r.y + 8.0, w: ACTION_W, h: r.h - 16.0 };
+            let del = RectF { x: pin.x + ACTION_STEP, ..pin };
             p.round_rect(pin, 6.0, faint(theme.text, 0x10));
             p.round_rect(del, 6.0, faint(theme.text, 0x10));
             p.icon(GLYPH_PIN, pin, 12.0, if it.pinned { theme.accent } else { theme.subtext });
@@ -1470,6 +1511,25 @@ mod tests {
         assert!(!clear_confirmed(None, 5_000));
         assert!(clear_confirmed(Some(5_000), 6_000));
         assert!(!clear_confirmed(Some(5_000), 5_000 + CLEAR_CONFIRM_MS + 1));
+    }
+
+    #[test]
+    fn inline_actions_follow_a_short_preview_and_cap_before_the_time() {
+        let r = RectF { x: 0.0, y: 0.0, w: 500.0, h: ROW_H };
+        let room = hover_text_room(r);
+        let short = actions_x(r, 60.0);
+        assert_eq!(short, text_x(r) + 60.0 + ACTION_GAP);
+        let long = actions_x(r, 5_000.0);
+        assert_eq!(long, text_x(r) + room + ACTION_GAP);
+        assert_eq!(long + ACTIONS_W, time_rect(r).x - 8.0);
+    }
+
+    #[test]
+    fn idle_rows_use_the_space_the_action_zone_used_to_reserve() {
+        let r = RectF { x: 0.0, y: 0.0, w: 500.0, h: ROW_H };
+        assert_eq!(idle_text_room(r, false), time_rect(r).x - 8.0 - text_x(r));
+        assert_eq!(idle_text_room(r, true), pin_slot_rect(r).x - 6.0 - text_x(r));
+        assert!(idle_text_room(r, false) > hover_text_room(r));
     }
 
     #[test]

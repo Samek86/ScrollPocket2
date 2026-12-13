@@ -12,7 +12,7 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, inline_icon_x, label_button_width_for,
 };
 
 const GROUP_H: f32 = 26.0;
@@ -25,6 +25,14 @@ const WHEEL_STEP: f32 = 63.0;
 const GROUP_ARROW: f32 = 18.0;
 const GROUP_BUTTON: f32 = 22.0;
 const SHOW_DONE_W: f32 = 54.0;
+/// Width of one inline row action icon.
+const ACTION_W: f32 = 24.0;
+/// Space between the title and the first action icon.
+const ACTION_GAP: f32 = 4.0;
+/// Both action icons, side by side.
+const ACTIONS_W: f32 = 2.0 * ACTION_W;
+/// Breathing room at the right edge of a row.
+const ROW_RIGHT_PAD: f32 = 2.0;
 const DELETE_AGAIN: Duration = Duration::from_secs(3);
 
 const GLYPH_ADD: char = '\u{E710}';
@@ -79,6 +87,8 @@ pub struct TodoPanel {
     group_first: usize,
     list: RectF,
     over_list: bool,
+    /// The row under the pointer, by item id.
+    hovered: Option<String>,
     delete_group_armed: Option<Instant>,
 }
 
@@ -99,6 +109,7 @@ impl TodoPanel {
             group_first: 0,
             list: RectF::default(),
             over_list: false,
+            hovered: None,
             delete_group_armed: None,
         }
     }
@@ -118,6 +129,25 @@ impl TodoPanel {
         } else {
             self.personal = self.store.clone();
         }
+    }
+    /// The item under a point of the list, if the point is on a row.
+    fn item_at(&self, x: f32, y: f32) -> Option<String> {
+        if !self.list.contains(x, y) {
+            return None;
+        }
+        let pitch = ROW_H + ROW_GAP;
+        let into = y - self.list.y + self.scroll;
+        if into < 0.0 {
+            return None;
+        }
+        let at = (into / pitch).floor() as usize;
+        if into - at as f32 * pitch > ROW_H {
+            return None;
+        }
+        let items = self
+            .store
+            .shown_items(self.store.selected_group(), self.store.show_completed());
+        items.get(at).map(|item| item.id().to_string())
     }
 
     /// Reads the shared file only while team mode is on.
@@ -257,6 +287,7 @@ impl TodoPanel {
         if self.store.select_group(groups[next].id()) {
             self.group_first = next;
             self.scroll = 0.0;
+            self.hovered = None;
             self.start_add_task();
             self.save();
         }
@@ -276,6 +307,7 @@ impl TodoPanel {
         if self.store.delete_group(&selected).is_some() {
             self.start_add_task();
             self.group_first = 0;
+            self.hovered = None;
             self.scroll = 0.0;
             self.save();
         }
@@ -437,7 +469,16 @@ impl TodoPanel {
             }
             let done = item.status();
             let title_color = if done { theme.subtext } else { theme.text };
-            let title = title_line(row);
+            let hovered = self.hovered.as_deref() == Some(item.id());
+            let title_style = TextStyle {
+                size: 12.0,
+                weight: if done { 400 } else { 500 },
+                color: title_color,
+                ..TextStyle::default()
+            };
+            let full = title_line(row);
+            let available = if hovered { title_room_with_actions(row.w) } else { full.w };
+            let title = RectF { w: available, ..full };
             // The checkbox shares the title line's vertical centre; the
             // metadata is a second line below it.
             let box_rect = checkbox_rect(row);
@@ -450,27 +491,51 @@ impl TodoPanel {
                 });
             }
 
-            p.text(
-                item.title(),
-                title,
-                &TextStyle { size: 12.0, weight: if done { 400 } else { 500 }, color: title_color, ..TextStyle::default() },
-            );
-            if let Some(visible) = clip_rect(RectF { x: row.x + 28.0, w: row.w - 82.0, ..row }, r) {
+            p.text(item.title(), title, &title_style);
+
+            // The row edits on click, but never through the inline icons.
+            let icons_x = if hovered {
+                let measured = p.text_width(item.title(), &title_style);
+                Some(inline_icon_x(title.x, measured, available, ACTION_GAP))
+            } else {
+                None
+            };
+            let left_end = icons_x.unwrap_or(row.x + row.w);
+            if let Some(visible) = clip_rect(
+                RectF { x: row.x + 28.0, w: (left_end - (row.x + 28.0)).max(0.0), ..row },
+                r,
+            ) {
                 hits.push(HitRegion {
                     rect: visible,
                     action: Action::Todo(TodoAction::Edit(item.id().to_string())),
                     drag: false,
                 });
             }
-
-            let edit = RectF { x: row.x + row.w - 51.0, w: 24.0, ..row };
-            p.icon(GLYPH_EDIT, edit, 10.0, theme.subtext);
-            if let Some(visible) = clip_rect(edit, r) {
-                hits.push(HitRegion {
-                    rect: visible,
-                    action: Action::Todo(TodoAction::Edit(item.id().to_string())),
-                    drag: false,
-                });
+            if let Some(x) = icons_x {
+                let right = x + ACTIONS_W;
+                if let Some(visible) = clip_rect(
+                    RectF { x: right, w: (row.x + row.w - right).max(0.0), ..row },
+                    r,
+                ) {
+                    hits.push(HitRegion {
+                        rect: visible,
+                        action: Action::Todo(TodoAction::Edit(item.id().to_string())),
+                        drag: false,
+                    });
+                }
+                let below = RectF {
+                    x,
+                    y: row.y + 17.0,
+                    w: ACTIONS_W,
+                    h: (row.h - 17.0).max(0.0),
+                };
+                if let Some(visible) = clip_rect(below, r) {
+                    hits.push(HitRegion {
+                        rect: visible,
+                        action: Action::Todo(TodoAction::Edit(item.id().to_string())),
+                        drag: false,
+                    });
+                }
             }
 
             let mut parts = Vec::new();
@@ -498,18 +563,31 @@ impl TodoPanel {
             };
             p.text(
                 &parts.join(" · "),
-                RectF { x: row.x + 30.0, y: row.y + 16.0, w: row.w - 86.0, h: 13.0 },
+                RectF { x: row.x + 30.0, y: row.y + 16.0, w: title_room(row.w), h: 13.0 },
                 &TextStyle { size: 10.0, color: meta_color, ..TextStyle::default() },
             );
 
-            let delete = RectF { x: row.x + row.w - 27.0, w: 24.0, ..row };
-            p.icon(GLYPH_DELETE, delete, 10.0, theme.subtext);
-            if let Some(visible) = clip_rect(delete, r) {
-                hits.push(HitRegion {
-                    rect: visible,
-                    action: Action::Todo(TodoAction::Delete(item.id().to_string())),
-                    drag: false,
-                });
+            if let Some(x) = icons_x {
+                let edit = action_face(row, x);
+                let delete = action_face(row, x + ACTION_W);
+                p.round_rect(edit, 5.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
+                p.round_rect(delete, 5.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
+                p.icon(GLYPH_EDIT, edit, 10.0, theme.subtext);
+                p.icon(GLYPH_DELETE, delete, 10.0, theme.subtext);
+                if let Some(visible) = clip_rect(edit, r) {
+                    hits.push(HitRegion {
+                        rect: visible,
+                        action: Action::Todo(TodoAction::Edit(item.id().to_string())),
+                        drag: false,
+                    });
+                }
+                if let Some(visible) = clip_rect(delete, r) {
+                    hits.push(HitRegion {
+                        rect: visible,
+                        action: Action::Todo(TodoAction::Delete(item.id().to_string())),
+                        drag: false,
+                    });
+                }
             }
         }
         p.pop_clip();
@@ -530,8 +608,23 @@ fn fit_count(widths: &[f32], first: usize, room: f32) -> usize {
     count
 }
 
+/// The title's width on a row: everything right of the checkbox.
+fn title_room(row_w: f32) -> f32 {
+    (row_w - 30.0 - ROW_RIGHT_PAD).max(0.0)
+}
+
+/// The title's width on the hovered row, leaving room for both icons.
+fn title_room_with_actions(row_w: f32) -> f32 {
+    (title_room(row_w) - ACTIONS_W - ACTION_GAP).max(0.0)
+}
+
 fn title_line(row: RectF) -> RectF {
-    RectF { x: row.x + 30.0, y: row.y + 1.0, w: row.w - 86.0, h: 16.0 }
+    RectF { x: row.x + 30.0, y: row.y + 1.0, w: title_room(row.w), h: 16.0 }
+}
+
+/// Where an inline action icon is drawn: on the title line, not the meta line.
+fn action_face(row: RectF, x: f32) -> RectF {
+    RectF { x, y: row.y + 1.0, w: ACTION_W, h: 16.0 }
 }
 
 fn checkbox_rect(row: RectF) -> RectF {
@@ -581,6 +674,8 @@ impl Panel for TodoPanel {
         self.field.text.clear();
         self.mode = EditMode::AddItem;
         self.delete_group_armed = None;
+        self.hovered = None;
+        self.over_list = false;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -625,6 +720,7 @@ impl Panel for TodoPanel {
             TodoAction::SelectGroup(id) => {
                 if self.store.select_group(id) {
                     self.scroll = 0.0;
+                    self.hovered = None;
                     self.start_add_task();
                     self.save();
                 }
@@ -633,6 +729,7 @@ impl Panel for TodoPanel {
             TodoAction::ToggleDoneVisible => {
                 self.store.set_show_completed(!self.store.show_completed());
                 self.scroll = 0.0;
+                self.hovered = None;
                 self.save();
             }
             TodoAction::AddGroup => {
@@ -662,6 +759,9 @@ impl Panel for TodoPanel {
             }
             TodoAction::Delete(id) => {
                 if self.store.delete_item(id) {
+                    if self.hovered.as_deref() == Some(id.as_str()) {
+                        self.hovered = None;
+                    }
                     if matches!(&self.mode, EditMode::RenameItem(editing) if editing == id) {
                         self.start_add_task();
                     }
@@ -679,6 +779,7 @@ impl Panel for TodoPanel {
                 } else {
                     self.personal.clone()
                 };
+                self.hovered = None;
                 self.mode = EditMode::AddItem;
                 self.field.text.clear();
                 self.scroll = 0.0;
@@ -736,7 +837,17 @@ impl Panel for TodoPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
-        false
+        let hovered = self.item_at(x, y);
+        if hovered == self.hovered {
+            return false;
+        }
+        self.hovered = hovered;
+        true
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.over_list = false;
+        self.hovered.take().is_some()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -774,5 +885,18 @@ mod tests {
             assert_eq!(title.h, checkbox.h);
             assert_eq!(title.y + title.h / 2.0, checkbox.y + checkbox.h / 2.0);
         }
+    }
+
+    #[test]
+    fn inline_actions_follow_a_short_title_and_cap_at_the_row_edge() {
+        let row = RectF { x: 10.0, y: 0.0, w: 400.0, h: ROW_H };
+        let title = title_line(row);
+        let available = title_room_with_actions(row.w);
+        let short = inline_icon_x(title.x, 70.0, available, ACTION_GAP);
+        assert_eq!(short, title.x + 70.0 + ACTION_GAP);
+        let long = inline_icon_x(title.x, 5_000.0, available, ACTION_GAP);
+        assert_eq!(long, title.x + available + ACTION_GAP);
+        assert_eq!(long + ACTIONS_W, row.x + row.w - ROW_RIGHT_PAD);
+        assert!(available < title.w, "the hovered row reserves room for the icons");
     }
 }
