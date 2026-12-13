@@ -634,7 +634,7 @@ impl Editor {
             w,
             h,
         };
-        p.round_rect(r, 14.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4));
+        p.round_rect(r, 14.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF));
         p.round_rect(r, 14.0, crate::favorites::panel::faint(theme.text, 0x10));
         let title = match &self.subject {
             Subject::NewItem { .. } => i18n::text(key::FAV_NEW_ITEM),
@@ -947,7 +947,7 @@ impl Editor {
             &TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() },
         );
         let rect = RectF { x: row.x + label_w, y: row.y, w: 64.0, h: row.h };
-        self.button(p, body, hits, rect, if on { "[x]" } else { "[  ]" }, on, action);
+        self.button(p, body, hits, rect, if on { "ON" } else { "OFF" }, on, action);
     }
 
     #[allow(clippy::too_many_arguments)]
