@@ -6,7 +6,7 @@
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::access::AccessItem;
-use super::audio::detail::{AudioWarning, Endpoint, Flow, Role, SessionState, TestEvent};
+use super::audio::detail::{AudioDetails, AudioWarning, Endpoint, EndpointState, Flow, Role, SessionState, TestEvent};
 use super::project::{self, ProjectMode};
 use super::service::{ControlAction, ControlsState, DetailKind, Service};
 use super::system::KEYS_CAST;
@@ -68,6 +68,7 @@ pub enum CtlAction {
     CastRow,
     /// The volume card's sound-details button.
     OpenAudio,
+    AudioToggleNotPresent(Flow),
     AudioSetDefault { flow: Flow, role: Role, id: String },
     AudioPickSession { pid: u32, flow: Flow },
     AudioAssign { pid: u32, flow: Flow, id: String },
@@ -481,8 +482,7 @@ fn role_label(role: Role, short: bool) -> &'static str {
     }
 }
 
-fn endpoint_state_label(state: super::audio::detail::EndpointState) -> &'static str {
-    use super::audio::detail::EndpointState;
+fn endpoint_state_label(state: EndpointState) -> &'static str {
     match state {
         EndpointState::Active => i18n::text(key::AUDIO_STATE_ACTIVE),
         EndpointState::Disabled => i18n::text(key::AUDIO_STATE_DISABLED),
@@ -490,6 +490,22 @@ fn endpoint_state_label(state: super::audio::detail::EndpointState) -> &'static 
         EndpointState::NotPresent => i18n::text(key::AUDIO_STATE_NOT_PRESENT),
         EndpointState::Unknown => i18n::text(key::AUDIO_STATE_UNKNOWN),
     }
+}
+
+fn endpoint_subtitle(e: &Endpoint) -> String {
+    let mut parts = vec![endpoint_state_label(e.state).to_string()];
+    if e.muted == Some(true) {
+        parts.push(i18n::text(key::AUDIO_MUTED).to_string());
+    }
+    if !e.defaults.is_empty() {
+        let roles: Vec<&str> = Role::ALL
+            .into_iter()
+            .filter(|r| e.default_for(*r))
+            .map(|r| role_label(r, true))
+            .collect();
+        parts.push(format!("{}: {}", i18n::text(key::AUDIO_DEFAULT_TAG), roles.join(" / ")));
+    }
+    parts.join(" · ")
 }
 
 fn warning_text(w: &AudioWarning) -> String {
@@ -546,6 +562,8 @@ pub struct ControlsPanel {
     speaker_test_running: bool,
     speaker_test: Option<Result<(), String>>,
     audio_picker: Option<AudioPicker>,
+    /// Not-present endpoints are collapsed per direction until asked for.
+    audio_show_not_present: [bool; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -560,6 +578,7 @@ enum AudioBlock {
     Section(String),
     Note(String),
     Device(String),
+    NotPresent { flow: Flow, count: usize },
     Session { pid: u32, flow: Flow },
     Privacy,
     AppAccess(usize),
@@ -567,6 +586,32 @@ enum AudioBlock {
     Speaker,
     Defaults,
     Warning(usize),
+}
+
+fn flow_slot(flow: Flow) -> usize {
+    match flow {
+        Flow::Render => 0,
+        Flow::Capture => 1,
+    }
+}
+
+/// Devices of one direction, with not-present endpoints behind a toggle.
+fn audio_device_blocks(audio: &AudioDetails, flow: Flow, show_not_present: bool) -> Vec<AudioBlock> {
+    let mut blocks = Vec::new();
+    let present: Vec<&Endpoint> = audio.present(flow).collect();
+    if present.is_empty() {
+        blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_DEVICES).to_string()));
+    } else {
+        blocks.extend(present.into_iter().map(|e| AudioBlock::Device(e.id.clone())));
+    }
+    let missing: Vec<&Endpoint> = audio.not_present(flow).collect();
+    if !missing.is_empty() {
+        blocks.push(AudioBlock::NotPresent { flow, count: missing.len() });
+        if show_not_present {
+            blocks.extend(missing.into_iter().map(|e| AudioBlock::Device(e.id.clone())));
+        }
+    }
+    blocks
 }
 
 impl ControlsPanel {
@@ -594,6 +639,7 @@ impl ControlsPanel {
             speaker_test_running: false,
             speaker_test: None,
             audio_picker: None,
+            audio_show_not_present: [false; 2],
         }
     }
 
@@ -925,19 +971,17 @@ impl ControlsPanel {
             blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NOT_AVAILABLE).to_string()));
         } else {
             blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_PLAYBACK_DEVICES).to_string()));
-            let render: Vec<&Endpoint> = st.audio.for_flow(Flow::Render).collect();
-            if render.is_empty() {
-                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_DEVICES).to_string()));
-            } else {
-                blocks.extend(render.into_iter().map(|e| AudioBlock::Device(e.id.clone())));
-            }
+            blocks.extend(audio_device_blocks(
+                &st.audio,
+                Flow::Render,
+                self.audio_show_not_present[flow_slot(Flow::Render)],
+            ));
             blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_RECORDING_DEVICES).to_string()));
-            let capture: Vec<&Endpoint> = st.audio.for_flow(Flow::Capture).collect();
-            if capture.is_empty() {
-                blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_NO_DEVICES).to_string()));
-            } else {
-                blocks.extend(capture.into_iter().map(|e| AudioBlock::Device(e.id.clone())));
-            }
+            blocks.extend(audio_device_blocks(
+                &st.audio,
+                Flow::Capture,
+                self.audio_show_not_present[flow_slot(Flow::Capture)],
+            ));
             blocks.push(AudioBlock::Section(i18n::text(key::AUDIO_APP_AUDIO).to_string()));
             if !st.audio.per_app_supported {
                 blocks.push(AudioBlock::Note(i18n::text(key::AUDIO_APP_ASSIGN_UNSUPPORTED).to_string()));
@@ -999,6 +1043,7 @@ impl ControlsPanel {
             AudioBlock::Section(_) => 22.0,
             AudioBlock::Note(_) => 30.0,
             AudioBlock::Device(_) => 54.0,
+            AudioBlock::NotPresent { .. } => 30.0,
             AudioBlock::Session { .. } => 48.0,
             AudioBlock::Privacy => 48.0,
             AudioBlock::AppAccess(_) => 36.0,
@@ -1027,48 +1072,58 @@ impl ControlsPanel {
                 let t = TextStyle { size: 11.5, color: theme.subtext, ellipsis: false, ..TextStyle::default() };
                 p.text(text, RectF { x: r.x + 4.0, w: r.w - 8.0, ..r }, &t);
             }
+            AudioBlock::NotPresent { flow, count } => {
+                let open = self.audio_show_not_present[flow_slot(*flow)];
+                p.round_rect(r, 8.0, fade(theme.text, 0x08));
+                let label = format!("{} ({})", i18n::text(key::AUDIO_STATE_NOT_PRESENT), count);
+                let t = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
+                p.text(&label, RectF { x: r.x + 12.0, w: r.w - 40.0, ..r }, &t);
+                let glyph = if open { '\u{E70D}' } else { GLYPH_CHEVRON };
+                p.icon(glyph, RectF { x: r.x + r.w - 28.0, w: 20.0, ..r }, 9.0, theme.subtext);
+                hits.push(HitRegion {
+                    rect: r,
+                    action: Action::Ctl(CtlAction::AudioToggleNotPresent(*flow)),
+                    drag: false,
+                });
+            }
             AudioBlock::Device(id) => {
                 let Some(e) = st.audio.endpoint(id) else { return };
-                p.round_rect(r, 10.0, fade(theme.text, 0x0C));
+                let usable = e.state.usable();
+                p.round_rect(r, 10.0, fade(theme.text, if usable { 0x0C } else { 0x08 }));
                 let compact = r.w < 640.0;
                 let bw = if compact { 52.0 } else { 78.0 };
-                let total = 3.0 * bw + 8.0;
+                let total = if usable { 3.0 * bw + 8.0 } else { 0.0 };
                 let start = r.x + r.w - total - 8.0;
-                let name_color = if e.state.usable() { theme.text } else { theme.subtext };
+                let text_w = (start - r.x - 20.0).max(40.0);
+                let name_color = if usable { theme.text } else { theme.subtext };
                 let title = TextStyle { size: 12.5, weight: 600, color: name_color, ..TextStyle::default() };
-                p.text(&e.name, RectF { x: r.x + 12.0, y: r.y + 5.0, w: (start - r.x - 20.0).max(40.0), h: 18.0 }, &title);
-                let mut sub = vec![endpoint_state_label(e.state)];
-                if e.muted == Some(true) {
-                    sub.push(i18n::text(key::AUDIO_MUTED));
-                }
-                if !e.defaults.is_empty() {
-                    sub.push(i18n::text(key::AUDIO_DEFAULT_TAG));
-                }
+                p.text(&e.name, RectF { x: r.x + 12.0, y: r.y + 5.0, w: text_w, h: 18.0 }, &title);
+                let sub = endpoint_subtitle(e);
                 let st_style = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
-                p.text(&sub.join(" · "), RectF { x: r.x + 12.0, y: r.y + 27.0, w: (start - r.x - 20.0).max(40.0), h: 16.0 }, &st_style);
-                let mut x = start;
-                for role in Role::ALL {
-                    let on = e.default_for(role);
-                    let b = RectF { x, y: r.y + 13.0, w: bw, h: 28.0 };
-                    let (bg, fg) = if on { (theme.accent, ON_ICON) } else { (fade(theme.text, 0x14), theme.text) };
-                    p.round_rect(b, 8.0, bg);
-                    let label = role_label(role, compact);
-                    let rt = TextStyle {
-                        size: if compact { 10.0 } else { 10.5 },
-                        weight: if on { 700 } else { 500 },
-                        color: fg,
-                        align: Align::Center,
-                        ..TextStyle::default()
-                    };
-                    p.text(label, b, &rt);
-                    if e.state.usable() {
+                p.text(&sub, RectF { x: r.x + 12.0, y: r.y + 27.0, w: text_w, h: 16.0 }, &st_style);
+                if usable {
+                    let mut x = start;
+                    for role in Role::ALL {
+                        let on = e.default_for(role);
+                        let b = RectF { x, y: r.y + 13.0, w: bw, h: 28.0 };
+                        let (bg, fg) = if on { (theme.accent, ON_ICON) } else { (fade(theme.text, 0x14), theme.text) };
+                        p.round_rect(b, 8.0, bg);
+                        let label = role_label(role, compact);
+                        let rt = TextStyle {
+                            size: if compact { 10.0 } else { 10.5 },
+                            weight: if on { 700 } else { 500 },
+                            color: fg,
+                            align: Align::Center,
+                            ..TextStyle::default()
+                        };
+                        p.text(label, b, &rt);
                         hits.push(HitRegion {
                             rect: b,
                             action: Action::Ctl(CtlAction::AudioSetDefault { flow: e.flow, role, id: e.id.clone() }),
                             drag: false,
                         });
+                        x += bw + 4.0;
                     }
-                    x += bw + 4.0;
                 }
             }
             AudioBlock::Session { pid, flow } => {
@@ -1257,7 +1312,7 @@ impl ControlsPanel {
     fn draw_audio_picker(&mut self, p: &mut Painter, list: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
         let Some(picker) = self.audio_picker.clone() else { return };
         let theme = p.theme.clone();
-        let endpoints: Vec<&Endpoint> = st.audio.for_flow(picker.flow).collect();
+        let endpoints: Vec<&Endpoint> = st.audio.present(picker.flow).collect();
         let assigned = st
             .audio
             .sessions
@@ -1340,6 +1395,7 @@ impl ControlsPanel {
         self.audio_picker = None;
         if kind == DetailKind::Audio {
             self.audio_meter = None;
+            self.audio_show_not_present = [false; 2];
         }
         self.act(ControlAction::Detail(Some(kind)));
         true
@@ -1350,6 +1406,7 @@ impl ControlsPanel {
         self.pending = None;
         self.audio_picker = None;
         self.audio_meter = None;
+        self.audio_show_not_present = [false; 2];
         self.act(ControlAction::Detail(None));
         true
     }
@@ -1746,6 +1803,11 @@ impl Panel for ControlsPanel {
             CtlAction::OpenAudio => {
                 self.outputs_open = false;
                 self.open_detail(DetailKind::Audio)
+            }
+            CtlAction::AudioToggleNotPresent(flow) => {
+                let slot = flow_slot(*flow);
+                self.audio_show_not_present[slot] = !self.audio_show_not_present[slot];
+                true
             }
             CtlAction::AudioSetDefault { flow, role, id } => {
                 if let Some(st) = &mut self.state {
@@ -2151,5 +2213,94 @@ mod tests {
         let order = present_first(tiles(c.state.as_ref().unwrap()));
         let ids: Vec<TileId> = order.iter().take(5).map(|t| t.id).collect();
         assert_eq!(ids, [TileId::Accessibility, TileId::LiveCaptions, TileId::Cast, TileId::Project, TileId::Wifi]);
+    }
+
+    #[test]
+    fn not_present_devices_are_collapsed_until_expanded() {
+        let audio = AudioDetails {
+            endpoints: vec![
+                Endpoint {
+                    id: "speakers".into(),
+                    name: "Speakers".into(),
+                    flow: Flow::Render,
+                    state: EndpointState::Active,
+                    muted: Some(false),
+                    defaults: vec![Role::Console],
+                },
+                Endpoint {
+                    id: "old".into(),
+                    name: "Old headset".into(),
+                    flow: Flow::Render,
+                    state: EndpointState::NotPresent,
+                    muted: None,
+                    defaults: Vec::new(),
+                },
+            ],
+            ..AudioDetails::default()
+        };
+        let collapsed = audio_device_blocks(&audio, Flow::Render, false);
+        assert_eq!(collapsed.len(), 2);
+        assert!(matches!(&collapsed[0], AudioBlock::Device(id) if id == "speakers"));
+        assert!(matches!(&collapsed[1], AudioBlock::NotPresent { flow: Flow::Render, count: 1 }));
+        let expanded = audio_device_blocks(&audio, Flow::Render, true);
+        assert_eq!(expanded.len(), 3);
+        assert!(matches!(&expanded[2], AudioBlock::Device(id) if id == "old"));
+    }
+
+    #[test]
+    fn only_usable_devices_get_role_buttons() {
+        let audio = AudioDetails {
+            supported: true,
+            endpoints: vec![
+                Endpoint {
+                    id: "speakers".into(),
+                    name: "Speakers".into(),
+                    flow: Flow::Render,
+                    state: EndpointState::Active,
+                    muted: Some(false),
+                    defaults: vec![Role::Console],
+                },
+                Endpoint {
+                    id: "old".into(),
+                    name: "Old headset".into(),
+                    flow: Flow::Render,
+                    state: EndpointState::NotPresent,
+                    muted: None,
+                    defaults: Vec::new(),
+                },
+            ],
+            ..AudioDetails::default()
+        };
+        let st = ControlsState { audio, ..ControlsState::default() };
+        let mut c = ControlsPanel::new();
+        c.state = Some(st.clone());
+        c.audio_show_not_present[flow_slot(Flow::Render)] = true;
+        let mut hits = Vec::new();
+        crate::ui::painter::shot::take("audio-device-roles", 640, 400, |p| {
+            c.draw_audio_main(p, RectF { x: 0.0, y: 0.0, w: 640.0, h: 400.0 }, &st, &mut hits);
+        });
+        let role_ids: Vec<&str> = hits
+            .iter()
+            .filter_map(|h| match &h.action {
+                Action::Ctl(CtlAction::AudioSetDefault { id, .. }) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(role_ids, ["speakers", "speakers", "speakers"]);
+    }
+
+    #[test]
+    fn active_device_subtitle_names_its_default_roles() {
+        let e = Endpoint {
+            id: "speakers".into(),
+            name: "Speakers".into(),
+            flow: Flow::Render,
+            state: EndpointState::Active,
+            muted: Some(false),
+            defaults: vec![Role::Console, Role::Multimedia],
+        };
+        let sub = endpoint_subtitle(&e);
+        assert!(sub.starts_with("Active"), "{sub}");
+        assert!(sub.contains("Default: Std / Media"), "{sub}");
     }
 }

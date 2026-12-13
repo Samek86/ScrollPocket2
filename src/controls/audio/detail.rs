@@ -112,9 +112,36 @@ impl EndpointState {
         }
     }
 
+    /// Order on the sound page: usable devices, then disabled or unplugged
+    /// ones, and endpoints Windows no longer sees last.
+    fn sort_rank(self) -> u8 {
+        match self {
+            EndpointState::Active => 0,
+            EndpointState::Disabled | EndpointState::Unplugged | EndpointState::Unknown => 1,
+            EndpointState::NotPresent => 2,
+        }
+    }
+
+    /// Whether Windows still sees the device. Not-present endpoints are kept
+    /// for diagnostics, but aren't offered for playback or roles.
+    pub fn present(self) -> bool {
+        self != EndpointState::NotPresent
+    }
+
     pub fn usable(self) -> bool {
         self == EndpointState::Active
     }
+ }
+
+/// Puts usable devices first and not-present ones last, each group by name.
+/// Stable, so endpoints that compare equal keep Windows' order.
+pub fn sort_endpoints(endpoints: &mut [Endpoint]) {
+    endpoints.sort_by(|a, b| {
+        a.state
+            .sort_rank()
+            .cmp(&b.state.sort_rank())
+            .then_with(|| a.name.cmp(&b.name))
+    });
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -265,6 +292,16 @@ impl AudioDetails {
     pub fn for_flow(&self, flow: Flow) -> impl Iterator<Item = &Endpoint> {
         self.endpoints.iter().filter(move |e| e.flow == flow)
     }
+
+    /// Endpoints Windows still sees, for the device lists.
+    pub fn present(&self, flow: Flow) -> impl Iterator<Item = &Endpoint> {
+        self.for_flow(flow).filter(|e| e.state.present())
+    }
+
+    /// Endpoints that are gone; kept for diagnostics and shown on request.
+    pub fn not_present(&self, flow: Flow) -> impl Iterator<Item = &Endpoint> {
+        self.for_flow(flow).filter(|e| !e.state.present())
+    }
 }
 
 /// Apps that use the communications endpoint. A mismatch matters most for
@@ -364,6 +401,7 @@ pub fn read_details(audio: Option<&Audio>, procs: &mut ProcReader) -> AudioDetai
     }
     let defaults = read_defaults(enumerator);
     mark_defaults(&mut endpoints, &defaults);
+    sort_endpoints(&mut endpoints);
     let per_app_supported = app_policy::supported();
     let sessions = list_sessions(enumerator, &endpoints, procs, per_app_supported);
     let privacy = mic_privacy();
@@ -1216,5 +1254,59 @@ mod tests {
         mark_defaults(&mut endpoints, &d);
         assert_eq!(endpoints[0].defaults, [Role::Console, Role::Multimedia]);
         assert_eq!(endpoints[1].defaults, [Role::Communications]);
+    }
+    #[test]
+    fn endpoints_are_sorted_usable_first_then_disabled_then_not_present_by_name() {
+        let mut endpoints = vec![
+            endpoint("old-b", "Old B", Flow::Render, EndpointState::NotPresent, None),
+            endpoint("unplugged", "Unplugged", Flow::Render, EndpointState::Unplugged, None),
+            endpoint("zeta", "Zeta", Flow::Render, EndpointState::Active, Some(false)),
+            endpoint("old-a", "Old A", Flow::Render, EndpointState::NotPresent, None),
+            endpoint("disabled", "Disabled", Flow::Render, EndpointState::Disabled, None),
+            endpoint("alpha", "Alpha", Flow::Render, EndpointState::Active, Some(false)),
+        ];
+        sort_endpoints(&mut endpoints);
+        let ids: Vec<&str> = endpoints.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["alpha", "zeta", "disabled", "unplugged", "old-a", "old-b"]);
+    }
+
+    #[test]
+    fn sorting_is_stable_for_endpoints_with_the_same_state_and_name() {
+        let mut endpoints = vec![
+            endpoint("first", "Same", Flow::Render, EndpointState::NotPresent, None),
+            endpoint("second", "Same", Flow::Render, EndpointState::NotPresent, None),
+        ];
+        sort_endpoints(&mut endpoints);
+        let ids: Vec<&str> = endpoints.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["first", "second"]);
+    }
+
+    #[test]
+    fn not_present_endpoints_are_grouped_apart_for_the_device_lists() {
+        let audio = AudioDetails {
+            endpoints: vec![
+                endpoint("speakers", "Speakers", Flow::Render, EndpointState::Active, Some(false)),
+                endpoint("old", "Old headset", Flow::Render, EndpointState::NotPresent, None),
+            ],
+            ..AudioDetails::default()
+        };
+        let present: Vec<&str> = audio.present(Flow::Render).map(|e| e.id.as_str()).collect();
+        let missing: Vec<&str> = audio.not_present(Flow::Render).map(|e| e.id.as_str()).collect();
+        assert_eq!(present, ["speakers"]);
+        assert_eq!(missing, ["old"]);
+    }
+
+    #[test]
+    fn sorting_keeps_default_marks_on_their_endpoints() {
+        let mut endpoints = vec![
+            endpoint("headset", "Headset", Flow::Render, EndpointState::Active, Some(false)),
+            endpoint("speakers", "Speakers", Flow::Render, EndpointState::Active, Some(false)),
+        ];
+        let mut d = defaults();
+        d.render.communications = Some(EndpointRef { id: "headset".into(), name: "Headset".into() });
+        mark_defaults(&mut endpoints, &d);
+        sort_endpoints(&mut endpoints);
+        let headset = endpoints.iter().find(|e| e.id == "headset").unwrap();
+        assert_eq!(headset.defaults, [Role::Communications]);
     }
 }

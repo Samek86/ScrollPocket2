@@ -606,6 +606,17 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
 }
 
+/// The editor sits beside the list, below the toolbar, so the toolbar's
+/// buttons never cover the title or the note.
+fn editor_rect(area: RectF) -> RectF {
+    RectF {
+        x: area.x + LIST_W + GAP,
+        y: area.y + TOOL_H + 6.0,
+        w: (area.w - LIST_W - GAP).max(0.0),
+        h: (area.h - TOOL_H - 6.0).max(0.0),
+    }
+}
+
 impl Panel for StickyPanel {
     fn id(&self) -> PanelId {
         PanelId::Sticky
@@ -641,12 +652,7 @@ impl Panel for StickyPanel {
             h: (area.h - TOOL_H - 6.0).max(0.0),
         };
         self.draw_list(p, list, hits);
-        let editor = RectF {
-            x: area.x + LIST_W + GAP,
-            y: area.y,
-            w: (area.w - LIST_W - GAP).max(0.0),
-            h: area.h,
-        };
+        let editor = editor_rect(area);
         self.draw_editor(p, editor, hits);
     }
 
@@ -845,6 +851,20 @@ mod tests {
         let panel = StickyPanel::new();
         assert!(panel.selected.is_none());
         assert_eq!(panel.filter, StickyFilter::All);
+    }
+
+    #[test]
+    fn the_editor_starts_below_the_toolbar_at_default_and_minimum_sizes() {
+        for (w, h) in [(900.0, 500.0), (520.0, 200.0)] {
+            let area = RectF { x: 0.0, y: 0.0, w, h };
+            let editor = editor_rect(area);
+            let toolbar = RectF { h: TOOL_H, ..area };
+            assert!(editor.y >= toolbar.y + toolbar.h, "{w}x{h}");
+            let title_y = editor.y + if editor.h < 190.0 { 6.0 } else { 10.0 };
+            assert!(title_y >= toolbar.y + toolbar.h, "{w}x{h}");
+            assert!(editor.x + editor.w <= area.x + area.w, "{w}x{h}");
+            assert!(editor.y + editor.h <= area.y + area.h, "{w}x{h}");
+        }
     }
 
     #[test]
