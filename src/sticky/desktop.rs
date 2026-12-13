@@ -8,39 +8,56 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::mem;
 use std::sync::Once;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::DirectWrite::IDWriteTextLayout;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_BACK, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_A, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN,
+    VK_END, VK_ESCAPE, VK_HOME, VK_I, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetForegroundWindow,
-    GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT,
-    HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDYES, LWA_ALPHA,
-    LoadCursorW, MB_ICONQUESTION, MB_YESNO, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SW_SHOWNOACTIVATE, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCLBUTTONDOWN,
-    WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME, SIZE_MINIMIZED, KillTimer, SetTimer,
+    GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDC_ARROW, IDYES, LWA_ALPHA, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MF_CHECKED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SW_SHOWNOACTIVATE, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+    SIZE_MINIMIZED, KillTimer, SetTimer,
 };
 use windows::core::{PCWSTR, Result, w};
 
-use super::data::{StickyNote, StickyStore, MIN_HEIGHT, MIN_WIDTH};
+use super::data::{
+    StickyNote, StickyStore, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, MIN_HEIGHT,
+    MIN_WIDTH,
+};
+use super::edit::{Editor, Pos};
 use super::palette::{self, ink, ink_soft};
+use super::rich::{Align as DocAlign, Document, ListKind};
+use crate::clipboard::watch::{self, Payload};
 use crate::config::{Backdrop, Rgba, Theme};
 use crate::events::WM_APP_STICKY;
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
-use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
+use crate::ui::painter::{
+    Align as PaintAlign, Painter, RichRun, TextCache, TextStyle, draw_on, layout_caret_rect,
+    layout_hit_test, layout_metrics, layout_range_rects,
+};
 
 const CLASS: PCWSTR = w!("ScrollPocket2StickyNote");
 const HEADER_H: f32 = 34.0;
@@ -73,14 +90,135 @@ thread_local! {
     static PENDING_MENUS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
+const TIMER_CARET: usize = 1;
+const CARET_BLINK_MS: u32 = 530;
+const LIST_INDENT: f32 = 22.0;
+const WHEEL_STEP: f32 = 48.0;
+
+#[derive(Clone, Debug)]
+struct ParaGeom {
+    top: f32,
+    height: f32,
+    text_x: f32,
+    width: f32,
+    text: String,
+    layout: Option<IDWriteTextLayout>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BodyGeometry {
+    body: RectF,
+    content_height: f32,
+    paragraphs: Vec<ParaGeom>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeaderButton {
+    Menu,
+    KeepVisible,
+    Pin,
+    Collapse,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HeaderButtons {
+    menu: RectF,
+    keep: RectF,
+    pin: RectF,
+    collapse: RectF,
+    close: RectF,
+}
+
+impl HeaderButtons {
+    fn new(w: f32) -> HeaderButtons {
+        let y = (HEADER_H - BUTTON) / 2.0;
+        let menu = RectF { x: PAD, y, w: BUTTON, h: BUTTON };
+        let close = RectF { x: w - PAD - BUTTON, y, w: BUTTON, h: BUTTON };
+        let collapse = RectF { x: close.x - BUTTON - 2.0, ..close };
+        let pin = RectF { x: collapse.x - BUTTON - 2.0, ..close };
+        let keep = RectF { x: pin.x - BUTTON - 2.0, ..close };
+        HeaderButtons { menu, keep, pin, collapse, close }
+    }
+
+    fn at(&self, x: f32, y: f32) -> Option<HeaderButton> {
+        if self.menu.contains(x, y) {
+            Some(HeaderButton::Menu)
+        } else if self.keep.contains(x, y) {
+            Some(HeaderButton::KeepVisible)
+        } else if self.pin.contains(x, y) {
+            Some(HeaderButton::Pin)
+        } else if self.collapse.contains(x, y) {
+            Some(HeaderButton::Collapse)
+        } else if self.close.contains(x, y) {
+            Some(HeaderButton::Close)
+        } else {
+            None
+        }
+    }
+
+    fn title_rect(&self) -> RectF {
+        let x = self.menu.x + self.menu.w + 6.0;
+        RectF {
+            x,
+            y: 0.0,
+            w: (self.keep.x - 4.0 - x).max(0.0),
+            h: HEADER_H,
+        }
+    }
+}
+
+fn body_rect(w: f32, h: f32) -> RectF {
+    RectF {
+        x: PAD + 3.0,
+        y: HEADER_H + 8.0,
+        w: (w - 2.0 * (PAD + 3.0)).max(0.0),
+        h: (h - HEADER_H - 14.0).max(0.0),
+    }
+}
+
+fn note_font_size(note: &StickyNote) -> f32 {
+    if note.font_size > 0.0 {
+        note.font_size as f32
+    } else {
+        DEFAULT_FONT_SIZE as f32
+    }
+}
+
+fn mouse_xy(lp: LPARAM) -> (f32, f32) {
+    (
+        ((lp.0 & 0xFFFF) as i16) as f32,
+        (((lp.0 >> 16) & 0xFFFF) as i16) as f32,
+    )
+}
+
+#[derive(Default)]
+struct InputResult {
+    handled: bool,
+    changed: bool,
+    redraw: bool,
+    flush: bool,
+    stop_caret: bool,
+}
+
 /// What the window procedure needs without borrowing the store.
 struct Shared {
     island: HWND,
+    /// The title is being renamed (the body is not editable then).
     editing: bool,
     minimized: bool,
     title_edit: String,
     title_fallback: String,
     pending_surrogate: Option<u16>,
+    editor: Editor,
+    font_size: f32,
+    body_focused: bool,
+    caret_on: bool,
+    dragging: bool,
+    scroll: f32,
+    follow_caret: bool,
+    dirty: bool,
+    geometry: BodyGeometry,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +260,15 @@ pub enum WindowMsg {
     Menu = 5,
     TitleCommit = 6,
     TitleCancel = 7,
+    BodyChanged = 8,
+    BodyBlur = 9,
+    BodyMenu = 10,
+    ToggleMinimized = 11,
+    ToggleTopmost = 12,
+    ToggleKeepVisible = 13,
+    FontBigger = 14,
+    FontSmaller = 15,
+    Repaint = 16,
 }
 
 impl WindowMsg {
@@ -134,6 +281,15 @@ impl WindowMsg {
             5 => Some(WindowMsg::Menu),
             6 => Some(WindowMsg::TitleCommit),
             7 => Some(WindowMsg::TitleCancel),
+            8 => Some(WindowMsg::BodyChanged),
+            9 => Some(WindowMsg::BodyBlur),
+            10 => Some(WindowMsg::BodyMenu),
+            11 => Some(WindowMsg::ToggleMinimized),
+            12 => Some(WindowMsg::ToggleTopmost),
+            13 => Some(WindowMsg::ToggleKeepVisible),
+            14 => Some(WindowMsg::FontBigger),
+            15 => Some(WindowMsg::FontSmaller),
+            16 => Some(WindowMsg::Repaint),
             _ => None,
         }
     }
@@ -205,19 +361,268 @@ fn scale_of(hwnd: HWND) -> f32 {
     unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 }
 }
 
-/// DIP rectangles of the header's menu, colour and close buttons.
-fn buttons(w: f32) -> (RectF, RectF, RectF) {
-    let close = RectF { x: w - PAD - BUTTON, y: (HEADER_H - BUTTON) / 2.0, w: BUTTON, h: BUTTON };
-    let color = RectF { x: close.x - BUTTON - 2.0, ..close };
-    let menu = RectF { x: color.x - BUTTON - 2.0, ..close };
-    (menu, color, close)
-}
-
 fn client_size(hwnd: HWND) -> (f32, f32) {
     let mut rc = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rc).ok() };
     let s = scale_of(hwnd);
     ((rc.right - rc.left) as f32 / s, (rc.bottom - rc.top) as f32 / s)
+}
+
+fn key_down(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+/// Appends one UTF-16 code unit from `WM_CHAR` to the body; returns whether
+/// the document changed.
+fn push_body_char(shared: &mut Shared, code: u32) -> bool {
+    if (0xD800..=0xDBFF).contains(&code) {
+        shared.pending_surrogate = Some(code as u16);
+        return false;
+    }
+    let scalar = if (0xDC00..=0xDFFF).contains(&code) {
+        let Some(high) = shared.pending_surrogate.take() else { return false };
+        0x10000 + (((high as u32 - 0xD800) << 10) | (code - 0xDC00))
+    } else {
+        shared.pending_surrogate = None;
+        code
+    };
+    let Some(ch) = char::from_u32(scalar) else { return false };
+    if ch.is_control() {
+        return false;
+    }
+    let mut buf = [0u8; 4];
+    shared.editor.insert_text(ch.encode_utf8(&mut buf));
+    shared.follow_caret = true;
+    shared.caret_on = true;
+    true
+}
+
+fn utf16_to_byte(text: &str, units: u32) -> usize {
+    let mut count = 0u32;
+    for (index, ch) in text.char_indices() {
+        if count >= units {
+            return index;
+        }
+        count += ch.len_utf16() as u32;
+        if count > units {
+            return index;
+        }
+    }
+    text.len()
+}
+
+fn byte_to_utf16(text: &str, offset: usize) -> u32 {
+    let offset = offset.min(text.len());
+    let mut safe = offset;
+    while safe > 0 && !text.is_char_boundary(safe) {
+        safe -= 1;
+    }
+    text[..safe].encode_utf16().count() as u32
+}
+
+/// The caret position nearest a client point of the body, or `None` when the
+/// point is outside it.
+fn hit_position(shared: &Shared, x: f32, y: f32, w: f32, h: f32) -> Option<Pos> {
+    let geometry = &shared.geometry;
+    let body = if geometry.body.w > 0.0 || geometry.body.h > 0.0 {
+        geometry.body
+    } else {
+        body_rect(w, h)
+    };
+    if !body.contains(x, y) {
+        return None;
+    }
+    if geometry.paragraphs.is_empty() {
+        return Some(Pos::default());
+    }
+    let doc_y = y - body.y + shared.scroll;
+    let mut index = 0;
+    for (i, paragraph) in geometry.paragraphs.iter().enumerate() {
+        if doc_y >= paragraph.top {
+            index = i;
+        } else {
+            break;
+        }
+    }
+    let paragraph = &geometry.paragraphs[index];
+    if paragraph.text.is_empty() {
+        return Some(Pos { paragraph: index, offset: 0 });
+    }
+    let local_x = (x - paragraph.text_x).clamp(0.0, paragraph.width.max(1.0));
+    let local_y = (doc_y - paragraph.top).clamp(0.0, (paragraph.height - 0.01).max(0.0));
+    let layout = paragraph.layout.as_ref()?;
+    let units = layout_hit_test(layout, local_x, local_y)?;
+    Some(Pos {
+        paragraph: index,
+        offset: utf16_to_byte(&paragraph.text, units),
+    })
+}
+
+fn selection_contains(shared: &Shared, pos: Pos) -> bool {
+    let Some((start, end)) = shared.editor.selection() else {
+        return false;
+    };
+    (start.paragraph, start.offset) <= (pos.paragraph, pos.offset)
+        && (pos.paragraph, pos.offset) <= (end.paragraph, end.offset)
+}
+
+fn focus_body(hwnd: HWND, shared: &mut Shared) {
+    if shared.minimized {
+        return;
+    }
+    shared.body_focused = true;
+    shared.caret_on = true;
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        SetTimer(Some(hwnd), TIMER_CARET, CARET_BLINK_MS, None);
+    }
+}
+
+fn copy_selection(hwnd: HWND, shared: &Shared) -> bool {
+    let text = shared.editor.selection_text();
+    if text.is_empty() {
+        return false;
+    }
+    let text = text.replace('\n', "\r\n");
+    watch::write(hwnd, Payload::Text(&text)).is_ok()
+}
+
+fn paste_text(hwnd: HWND, shared: &mut Shared) -> bool {
+    let Some(text) = watch::read_text(hwnd) else {
+        return false;
+    };
+    if text.is_empty() {
+        return false;
+    }
+    shared.editor.replace_selection_plain(&text);
+    shared.follow_caret = true;
+    shared.caret_on = true;
+    true
+}
+
+fn page_lines(shared: &Shared) -> usize {
+    let line = (shared.font_size * 1.35).max(8.0);
+    ((shared.geometry.body.h / line).floor() as usize).max(1)
+}
+
+fn handle_body_key(
+    hwnd: HWND,
+    shared: &mut Shared,
+    key: u32,
+    ctrl: bool,
+    shift: bool,
+) -> InputResult {
+    let mut result = InputResult::default();
+    if ctrl {
+        match key {
+            key if key == VK_A.0 as u32 => {
+                shared.editor.select_all();
+                result.handled = true;
+                result.redraw = true;
+                return result;
+            }
+            key if key == VK_C.0 as u32 => {
+                copy_selection(hwnd, shared);
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_X.0 as u32 => {
+                if copy_selection(hwnd, shared) {
+                    shared.editor.delete_selection();
+                    result.changed = true;
+                    result.redraw = true;
+                }
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_V.0 as u32 => {
+                result.changed = paste_text(hwnd, shared);
+                result.redraw = result.changed;
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_Z.0 as u32 => {
+                result.changed = shared.editor.undo();
+                result.redraw = result.changed;
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_Y.0 as u32 => {
+                result.changed = shared.editor.redo();
+                result.redraw = result.changed;
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_B.0 as u32 => {
+                result.changed = shared.editor.toggle_bold();
+                result.redraw = true;
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_I.0 as u32 => {
+                result.changed = shared.editor.toggle_italic();
+                result.redraw = true;
+                result.handled = true;
+                return result;
+            }
+            key if key == VK_U.0 as u32 => {
+                result.changed = shared.editor.toggle_underline();
+                result.redraw = true;
+                result.handled = true;
+                return result;
+            }
+            _ => {}
+        }
+    }
+    match key {
+        key if key == VK_BACK.0 as u32 => {
+            shared.editor.backspace();
+            result.changed = true;
+        }
+        key if key == VK_DELETE.0 as u32 => {
+            shared.editor.delete();
+            result.changed = true;
+        }
+        key if key == VK_LEFT.0 as u32 => shared.editor.move_left(ctrl, shift),
+        key if key == VK_RIGHT.0 as u32 => shared.editor.move_right(ctrl, shift),
+        key if key == VK_UP.0 as u32 => shared.editor.move_up(shift),
+        key if key == VK_DOWN.0 as u32 => shared.editor.move_down(shift),
+        key if key == VK_HOME.0 as u32 => shared.editor.move_home(shift),
+        key if key == VK_END.0 as u32 => shared.editor.move_end(shift),
+        key if key == VK_PRIOR.0 as u32 => {
+            for _ in 0..page_lines(shared) {
+                shared.editor.move_up(shift);
+            }
+        }
+        key if key == VK_NEXT.0 as u32 => {
+            for _ in 0..page_lines(shared) {
+                shared.editor.move_down(shift);
+            }
+        }
+        key if key == VK_RETURN.0 as u32 => {
+            shared.editor.insert_text("
+");
+            result.changed = true;
+        }
+        key if key == VK_TAB.0 as u32 => {
+            shared.editor.insert_text("	");
+            result.changed = true;
+        }
+        key if key == VK_ESCAPE.0 as u32 => {
+            shared.body_focused = false;
+            shared.caret_on = false;
+            shared.pending_surrogate = None;
+            result.flush = true;
+            result.stop_caret = true;
+        }
+        _ => return result,
+    }
+    shared.follow_caret = true;
+    shared.caret_on = true;
+    result.handled = true;
+    result.redraw = true;
+    result
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -247,11 +652,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     (_, _, true, _) => HTTOP,
                     (_, _, _, true) => HTBOTTOM,
                     _ => {
-                        let (menu, color, close) = buttons(w);
-                        let on_button =
-                            menu.contains(x, y) || color.contains(x, y) || close.contains(x, y);
+                        let buttons = HeaderButtons::new(w);
                         let editing = shared_ref(hwnd).is_some_and(|shared| shared.editing);
-                        if y < HEADER_H && !on_button && !editing {
+                        if y < HEADER_H && buttons.at(x, y).is_none() && !editing {
                             HTCAPTION
                         } else {
                             HTCLIENT
@@ -272,8 +675,78 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
-                if shared_ref(hwnd).is_some_and(|shared| shared.editing) {
+                let (x, y) = mouse_xy(lp);
+                let s = scale_of(hwnd);
+                let (x, y) = (x / s, y / s);
+                let (w, h) = client_size(hwnd);
+                let on_body = y >= HEADER_H
+                    && !shared_ref(hwnd).is_some_and(|shared| shared.minimized)
+                    && body_rect(w, h).contains(x, y);
+                if !on_body {
+                    if shared_ref(hwnd).is_some_and(|shared| shared.editing) {
+                        post(hwnd, WindowMsg::TitleCommit);
+                    }
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                let mut commit_title = false;
+                {
+                    let Some(shared) = shared_mut(hwnd) else {
+                        return DefWindowProcW(hwnd, msg, wp, lp);
+                    };
+                    if shared.editing {
+                        commit_title = true;
+                    }
+                    shared.body_focused = true;
+                    shared.caret_on = true;
+                    shared.follow_caret = true;
+                    let select = key_down(VK_SHIFT);
+                    if let Some(pos) = hit_position(shared, x, y, w, h) {
+                        shared.editor.set_caret_pos(pos, select);
+                    }
+                    shared.dragging = true;
+                }
+                if commit_title {
                     post(hwnd, WindowMsg::TitleCommit);
+                }
+                if let Some(shared) = shared_mut(hwnd) {
+                    focus_body(hwnd, shared);
+                }
+                let _ = SetCapture(hwnd);
+                post(hwnd, WindowMsg::Repaint);
+                LRESULT(0)
+            }
+            WM_LBUTTONDBLCLK => {
+                let (x, y) = mouse_xy(lp);
+                let s = scale_of(hwnd);
+                let (x, y) = (x / s, y / s);
+                let (w, h) = client_size(hwnd);
+                if y >= HEADER_H
+                    && !shared_ref(hwnd).is_some_and(|shared| shared.minimized)
+                    && body_rect(w, h).contains(x, y)
+                {
+                    let mut commit_title = false;
+                    {
+                        let Some(shared) = shared_mut(hwnd) else {
+                            return DefWindowProcW(hwnd, msg, wp, lp);
+                        };
+                        if shared.editing {
+                            commit_title = true;
+                        }
+                        shared.body_focused = true;
+                        shared.caret_on = true;
+                        shared.follow_caret = true;
+                        if let Some(pos) = hit_position(shared, x, y, w, h) {
+                            shared.editor.select_word_at(pos);
+                        }
+                    }
+                    if commit_title {
+                        post(hwnd, WindowMsg::TitleCommit);
+                    }
+                    if let Some(shared) = shared_mut(hwnd) {
+                        focus_body(hwnd, shared);
+                    }
+                    post(hwnd, WindowMsg::Repaint);
+                    return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
@@ -283,45 +756,197 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
-            WM_LBUTTONUP => {
-                let (w, _) = client_size(hwnd);
-                let (menu, color, close) = buttons(w);
-                let s = scale_of(hwnd);
-                let (x, y) = (((lp.0 & 0xFFFF) as i16) as f32 / s, (((lp.0 >> 16) & 0xFFFF) as i16) as f32 / s);
-                if close.contains(x, y) {
-                    post(hwnd, WindowMsg::Hide);
-                    return LRESULT(0);
-                }
-                if color.contains(x, y) {
-                    post(hwnd, WindowMsg::CycleColor);
-                    return LRESULT(0);
-                }
-                if menu.contains(x, y) {
-                    post(hwnd, WindowMsg::Menu);
+            WM_NCLBUTTONDBLCLK => {
+                if wp.0 == HTCAPTION as usize {
+                    post(hwnd, WindowMsg::ToggleMinimized);
                     return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
-            WM_RBUTTONUP | WM_NCRBUTTONUP => {
-                post(hwnd, WindowMsg::Menu);
+            WM_LBUTTONUP => {
+                let was_dragging = shared_ref(hwnd).is_some_and(|shared| shared.dragging);
+                if was_dragging {
+                    if let Some(shared) = shared_mut(hwnd) {
+                        shared.dragging = false;
+                    }
+                    let _ = ReleaseCapture();
+                    return LRESULT(0);
+                }
+                let (x, y) = mouse_xy(lp);
+                let s = scale_of(hwnd);
+                let (x, y) = (x / s, y / s);
+                if y < HEADER_H {
+                    let (w, _) = client_size(hwnd);
+                    if let Some(button) = HeaderButtons::new(w).at(x, y) {
+                        let msg = match button {
+                            HeaderButton::Menu => Some(WindowMsg::Menu),
+                            HeaderButton::KeepVisible => Some(WindowMsg::ToggleKeepVisible),
+                            HeaderButton::Pin => Some(WindowMsg::ToggleTopmost),
+                            HeaderButton::Collapse => Some(WindowMsg::ToggleMinimized),
+                            HeaderButton::Close => Some(WindowMsg::Hide),
+                        };
+                        if let Some(msg) = msg {
+                            post(hwnd, msg);
+                        }
+                        return LRESULT(0);
+                    }
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_MOUSEMOVE => {
+                let dragging = shared_ref(hwnd).is_some_and(|shared| shared.dragging);
+                if !dragging {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                if wp.0 & 0x0001 == 0 {
+                    if let Some(shared) = shared_mut(hwnd) {
+                        shared.dragging = false;
+                    }
+                    let _ = ReleaseCapture();
+                    return LRESULT(0);
+                }
+                let (x, y) = mouse_xy(lp);
+                let s = scale_of(hwnd);
+                let (x, y) = (x / s, y / s);
+                let (w, h) = client_size(hwnd);
+                let mut redraw = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    if let Some(pos) = hit_position(shared, x, y, w, h) {
+                        shared.editor.set_caret_pos(pos, true);
+                        shared.follow_caret = true;
+                        shared.caret_on = true;
+                        redraw = true;
+                    }
+                }
+                if redraw {
+                    post(hwnd, WindowMsg::Repaint);
+                }
                 LRESULT(0)
             }
-            WM_CHAR => {
-                let changed = {
+            WM_MOUSEWHEEL => {
+                let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+                let minimized = shared_ref(hwnd).is_some_and(|shared| shared.minimized);
+                if minimized {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                if key_down(VK_CONTROL) {
+                    if delta > 0.0 {
+                        post(hwnd, WindowMsg::FontBigger);
+                    } else if delta < 0.0 {
+                        post(hwnd, WindowMsg::FontSmaller);
+                    }
+                    return LRESULT(0);
+                }
+                let mut redraw = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    if !shared.minimized {
+                        let max = (shared.geometry.content_height - shared.geometry.body.h).max(0.0);
+                        shared.scroll = (shared.scroll - delta * WHEEL_STEP).clamp(0.0, max);
+                        shared.follow_caret = false;
+                        redraw = true;
+                    }
+                }
+                if redraw {
+                    post(hwnd, WindowMsg::Repaint);
+                }
+                LRESULT(0)
+            }
+            WM_RBUTTONUP | WM_NCRBUTTONUP => {
+                if msg == WM_NCRBUTTONUP {
+                    post(hwnd, WindowMsg::Menu);
+                    return LRESULT(0);
+                }
+                let (x, y) = mouse_xy(lp);
+                let s = scale_of(hwnd);
+                let (x, y) = (x / s, y / s);
+                let minimized = shared_ref(hwnd).is_some_and(|shared| shared.minimized);
+                if y < HEADER_H || minimized {
+                    post(hwnd, WindowMsg::Menu);
+                    return LRESULT(0);
+                }
+                let (w, h) = client_size(hwnd);
+                let mut commit_title = false;
+                {
                     let Some(shared) = shared_mut(hwnd) else {
                         return DefWindowProcW(hwnd, msg, wp, lp);
                     };
-                    if !shared.editing {
+                    if shared.editing {
+                        commit_title = true;
+                    }
+                    if let Some(pos) = hit_position(shared, x, y, w, h) {
+                        if !selection_contains(shared, pos) {
+                            shared.editor.set_caret_pos(pos, false);
+                        }
+                    }
+                    shared.follow_caret = true;
+                    shared.caret_on = true;
+                }
+                if commit_title {
+                    post(hwnd, WindowMsg::TitleCommit);
+                }
+                if let Some(shared) = shared_mut(hwnd) {
+                    focus_body(hwnd, shared);
+                }
+                post(hwnd, WindowMsg::Repaint);
+                // Stage 3 replaces this with the body's own menu; the caret
+                // and selection have already been recorded above.
+                post(hwnd, WindowMsg::BodyMenu);
+                LRESULT(0)
+            }
+            WM_CHAR => {
+                let mut title_changed = false;
+                let mut body_changed = false;
+                {
+                    let Some(shared) = shared_mut(hwnd) else {
+                        return DefWindowProcW(hwnd, msg, wp, lp);
+                    };
+                    if shared.editing {
+                        title_changed = push_title_char(shared, wp.0 as u32);
+                    } else if shared.body_focused && !shared.minimized {
+                        body_changed = push_body_char(shared, wp.0 as u32);
+                    } else {
                         return DefWindowProcW(hwnd, msg, wp, lp);
                     }
-                    push_title_char(shared, wp.0 as u32)
-                };
-                if changed {
+                }
+                if body_changed {
+                    post(hwnd, WindowMsg::BodyChanged);
+                }
+                if body_changed {
+                    post(hwnd, WindowMsg::Repaint);
+                } else if title_changed {
                     post(hwnd, WindowMsg::Redraw);
                 }
                 LRESULT(0)
             }
             WM_KEYDOWN => {
+                let ctrl = key_down(VK_CONTROL);
+                let shift = key_down(VK_SHIFT);
+                let body_focused = shared_ref(hwnd)
+                    .is_some_and(|shared| shared.body_focused && !shared.minimized);
+                if body_focused {
+                    let result = {
+                        let Some(shared) = shared_mut(hwnd) else {
+                            return DefWindowProcW(hwnd, msg, wp, lp);
+                        };
+                        handle_body_key(hwnd, shared, wp.0 as u32, ctrl, shift)
+                    };
+                    if result.changed {
+                        post(hwnd, WindowMsg::BodyChanged);
+                    }
+                    if result.flush {
+                        post(hwnd, WindowMsg::BodyBlur);
+                    }
+                    if result.stop_caret {
+                        let _ = KillTimer(Some(hwnd), TIMER_CARET);
+                    }
+                    if result.redraw {
+                        post(hwnd, WindowMsg::Repaint);
+                    }
+                    if result.handled {
+                        return LRESULT(0);
+                    }
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
                 let action = {
                     let Some(shared) = shared_mut(hwnd) else {
                         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -344,9 +969,59 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 LRESULT(0)
             }
+            WM_SETFOCUS => {
+                let mut redraw = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    if shared.body_focused {
+                        shared.caret_on = true;
+                        SetTimer(Some(hwnd), TIMER_CARET, CARET_BLINK_MS, None);
+                        redraw = true;
+                    }
+                }
+                if redraw {
+                    post(hwnd, WindowMsg::Repaint);
+                }
+                LRESULT(0)
+            }
             WM_KILLFOCUS => {
-                if shared_ref(hwnd).is_some_and(|shared| shared.editing) {
+                let mut title = false;
+                let mut body = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    if shared.editing {
+                        title = true;
+                    }
+                    if shared.body_focused {
+                        shared.body_focused = false;
+                        shared.caret_on = false;
+                        shared.dragging = false;
+                        body = true;
+                    }
+                }
+                let _ = KillTimer(Some(hwnd), TIMER_CARET);
+                if title {
                     post(hwnd, WindowMsg::TitleCommit);
+                }
+                if body {
+                    post(hwnd, WindowMsg::BodyBlur);
+                    post(hwnd, WindowMsg::Repaint);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                if wp.0 != TIMER_CARET {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                let mut redraw = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    if shared.body_focused {
+                        shared.caret_on = !shared.caret_on;
+                        redraw = true;
+                    } else {
+                        let _ = KillTimer(Some(hwnd), TIMER_CARET);
+                    }
+                }
+                if redraw {
+                    post(hwnd, WindowMsg::Repaint);
                 }
                 LRESULT(0)
             }
@@ -390,11 +1065,20 @@ pub struct Desktop {
     theme: Theme,
     island: HWND,
     windows: HashMap<String, StickyWindow>,
+    pending: HashMap<String, Document>,
+    save_timer_on: bool,
 }
 
 impl Desktop {
     pub fn new(dev: RenderDevice, theme: Theme, island: HWND) -> Desktop {
-        Desktop { dev, theme, island, windows: HashMap::new() }
+        Desktop {
+            dev,
+            theme,
+            island,
+            windows: HashMap::new(),
+            pending: HashMap::new(),
+            save_timer_on: false,
+        }
     }
 
     pub fn set_theme(&mut self, theme: &Theme) {
@@ -457,12 +1141,45 @@ impl Desktop {
         let Some(msg) = WindowMsg::from_raw(raw) else { return };
         let hwnd = HWND(hwnd as *mut _);
         let Some(id) = self.id_for(hwnd) else { return };
+        if !matches!(
+            msg,
+            WindowMsg::BodyChanged | WindowMsg::Redraw | WindowMsg::Repaint
+        ) {
+            self.flush_saves(store);
+        }
         match msg {
             WindowMsg::Redraw => {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.refresh();
                 }
             }
+            WindowMsg::Repaint => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    let _ = window.draw();
+                }
+            }
+            WindowMsg::BodyChanged => {
+                let document = self
+                    .windows
+                    .get(&id)
+                    .map(|window| window.shared.editor.document().clone());
+                if let Some(document) = document {
+                    self.pending.insert(id.clone(), document);
+                    if let Some(window) = self.windows.get_mut(&id) {
+                        window.shared.dirty = true;
+                    }
+                    self.arm_save_timer();
+                }
+            }
+            WindowMsg::BodyBlur => {}
+            WindowMsg::BodyMenu => self.request_menu(id),
+            WindowMsg::ToggleMinimized => self.run_menu(store, &id, MenuCommand::ToggleMinimized),
+            WindowMsg::ToggleTopmost => self.run_menu(store, &id, MenuCommand::ToggleTopmost),
+            WindowMsg::ToggleKeepVisible => {
+                self.run_menu(store, &id, MenuCommand::ToggleKeepVisible)
+            }
+            WindowMsg::FontBigger => self.change_font(store, &id, 1.0),
+            WindowMsg::FontSmaller => self.change_font(store, &id, -1.0),
             WindowMsg::Geometry => {
                 let mut rc = RECT::default();
                 if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
@@ -500,16 +1217,78 @@ impl Desktop {
         }
     }
 
+    fn arm_save_timer(&mut self) {
+        unsafe {
+            if self.save_timer_on {
+                let _ = KillTimer(Some(self.island), super::SAVE_TIMER_ID);
+            }
+            SetTimer(Some(self.island), super::SAVE_TIMER_ID, 600, None);
+        }
+        self.save_timer_on = true;
+    }
+
+    /// Writes pending body edits. Called by the island's timer, on focus loss,
+    /// and before the window closes or the app ends.
+    pub fn flush_saves(&mut self, store: &mut StickyStore) {
+        if self.save_timer_on {
+            unsafe {
+                let _ = KillTimer(Some(self.island), super::SAVE_TIMER_ID);
+            }
+            self.save_timer_on = false;
+        }
+        if self.pending.is_empty() {
+            return;
+        }
+        let pending = mem::take(&mut self.pending);
+        let ids: Vec<String> = pending.keys().cloned().collect();
+        for (id, document) in pending {
+            store.set_note_document(&id, document);
+        }
+        let _ = store.save();
+        for id in ids {
+            if let Some(note) = store.note(&id).cloned() {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.saved(note);
+                }
+            }
+        }
+    }
+
+    fn change_font(&mut self, store: &mut StickyStore, id: &str, delta: f64) {
+        let Some(note) = store.note(id) else { return };
+        let current = if note.font_size > 0.0 {
+            note.font_size
+        } else {
+            DEFAULT_FONT_SIZE
+        };
+        let next = (current + delta).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        if note.font_size > 0.0 && (next - current).abs() < f64::EPSILON {
+            return;
+        }
+        if let Some(note) = store.note_mut(id) {
+            note.font_size = next;
+        }
+        let _ = store.save();
+        self.sync(store, id);
+    }
+
     fn hide_note(&mut self, store: &mut StickyStore, id: &str) {
+        self.flush_saves(store);
         store.set_note_visible(id, false);
         store.set_note_keep_visible_when_folded(id, false);
         let _ = store.save();
         self.windows.remove(id);
     }
 
-    fn start_title_edit(&mut self, id: &str, clear: bool) {
+    fn start_title_edit(&mut self, store: &mut StickyStore, id: &str, clear: bool) {
+        self.flush_saves(store);
         let Some(window) = self.windows.get_mut(id) else { return };
         window.shared.editing = true;
+        window.shared.body_focused = false;
+        window.shared.caret_on = false;
+        unsafe {
+            let _ = KillTimer(Some(window.hwnd), TIMER_CARET);
+        }
         window.shared.pending_surrogate = None;
         window.shared.title_fallback = if clear { window.note.title.clone() } else { String::new() };
         window.shared.title_edit = if clear { String::new() } else { window.note.title.clone() };
@@ -581,9 +1360,9 @@ impl Desktop {
                 }
                 let _ = store.save();
                 self.open(store, &new_id);
-                self.start_title_edit(&new_id, true);
+                self.start_title_edit(store, &new_id, true);
             }
-            MenuCommand::Rename => self.start_title_edit(id, false),
+            MenuCommand::Rename => self.start_title_edit(store, id, false),
             MenuCommand::ToggleMinimized => {
                 let minimized = store.note(id).is_some_and(|note| note.is_minimized);
                 store.set_note_minimized(id, !minimized);
@@ -786,6 +1565,15 @@ impl StickyWindow {
             title_edit: String::new(),
             title_fallback: String::new(),
             pending_surrogate: None,
+            editor: Editor::new(note.document.clone()),
+            font_size: note_font_size(note),
+            body_focused: false,
+            caret_on: false,
+            dragging: false,
+            scroll: 0.0,
+            follow_caret: false,
+            dirty: false,
+            geometry: BodyGeometry::default(),
         });
         let shared_ptr = (&*shared as *const Shared) as isize;
         let mut window = StickyWindow {
@@ -870,12 +1658,33 @@ impl StickyWindow {
         let resized = (self.size.0 - target.0).abs() > 0.5 || (self.size.1 - target.1).abs() > 0.5;
         self.note = note.clone();
         self.shared.minimized = note.is_minimized;
+        self.shared.font_size = note_font_size(note);
+        if note.is_minimized && self.shared.body_focused {
+            self.shared.body_focused = false;
+            self.shared.caret_on = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_CARET);
+            }
+        }
+        if !self.shared.body_focused
+            && !self.shared.dirty
+            && self.shared.editor.document() != &note.document
+        {
+            self.shared.editor = Editor::new(note.document.clone());
+        }
         self.size = target;
         if resized {
             let _ = self.apply_visual(true);
         } else {
             let _ = self.apply_visual(false);
         }
+    }
+
+    /// The store has the document we sent it; refresh the title and anything
+    /// else derived from it without disturbing a focused editor.
+    fn saved(&mut self, note: StickyNote) {
+        self.shared.dirty = false;
+        self.update_note(&note);
     }
 
     fn refresh(&mut self) {
@@ -897,7 +1706,7 @@ impl StickyWindow {
         }
     }
 
-    fn draw(&self) -> Result<()> {
+    fn draw(&mut self) -> Result<()> {
         let color = palette::get(&self.note.color_key);
         let theme = Theme {
             backdrop: Backdrop::Solid,
@@ -909,9 +1718,21 @@ impl StickyWindow {
         let (w, h) = self.size;
         let note = self.note.clone();
         let editing_title = self.shared.editing.then(|| self.shared.title_edit.clone());
-        let font_size = if note.font_size > 0.0 { note.font_size as f32 } else { 15.0 };
+        let font_size = note_font_size(&note);
+        let accent = self.theme.accent;
+        let shared = &mut self.shared;
         draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
-            draw_note(p, w, h, &note, color.header, font_size, editing_title.as_deref());
+            draw_note(
+                p,
+                w,
+                h,
+                &note,
+                color.header,
+                accent,
+                font_size,
+                editing_title.as_deref(),
+                shared,
+            );
         })
     }
 }
@@ -929,14 +1750,273 @@ fn monitor_scale_for_note(note: &StickyNote) -> f32 {
         .unwrap_or(1.0)
 }
 
+fn paint_align(align: DocAlign) -> PaintAlign {
+    match align {
+        DocAlign::Left => PaintAlign::Left,
+        DocAlign::Center => PaintAlign::Center,
+        DocAlign::Right => PaintAlign::Right,
+    }
+}
+
+/// Lays the document out for `body`, scrolling the caret into view when asked.
+fn build_geometry(
+    p: &mut Painter,
+    body: RectF,
+    document: &Document,
+    font_size: f32,
+    scroll: f32,
+    follow_caret: bool,
+    caret: Pos,
+) -> (BodyGeometry, f32) {
+    let line_height = font_size * 1.35;
+    let mut paragraphs = Vec::new();
+    let mut top = 0.0;
+    for paragraph in &document.paragraphs {
+        let text: String = paragraph.runs.iter().map(|run| run.text.as_str()).collect();
+        let indent = if paragraph.list == ListKind::None {
+            0.0
+        } else {
+            LIST_INDENT
+        };
+        let width = (body.w - indent).max(1.0);
+        let style = TextStyle {
+            size: font_size,
+            color: ink(),
+            align: paint_align(paragraph.align),
+            ellipsis: false,
+            ..TextStyle::default()
+        };
+        let runs: Vec<RichRun> = paragraph
+            .runs
+            .iter()
+            .map(|run| RichRun {
+                text: run.text.clone(),
+                bold: run.bold,
+                italic: run.italic,
+                underline: run.underline,
+                strikethrough: run.strikethrough,
+            })
+            .collect();
+        let layout_runs = if text.is_empty() {
+            vec![RichRun::new("\u{200b}")]
+        } else {
+            runs
+        };
+        let layout = p.rich_layout(&layout_runs, width, &style);
+        let height = layout
+            .as_ref()
+            .map(|layout| layout_metrics(layout).1.max(line_height))
+            .unwrap_or(line_height);
+        paragraphs.push(ParaGeom {
+            top,
+            height,
+            text_x: body.x + indent,
+            width,
+            text,
+            layout,
+        });
+        top += height;
+    }
+    let content_height = top;
+    let max_scroll = (content_height - body.h).max(0.0);
+    let mut scroll = scroll.clamp(0.0, max_scroll);
+    if follow_caret {
+        if let Some(paragraph) = paragraphs.get(caret.paragraph) {
+            if let Some(layout) = paragraph.layout.as_ref() {
+                let local = byte_to_utf16(&paragraph.text, caret.offset);
+                if let Some(caret_rect) = layout_caret_rect(layout, local) {
+                    let top = paragraph.top + caret_rect.y;
+                    let bottom = top + caret_rect.h;
+                    if top - scroll < 0.0 {
+                        scroll = top;
+                    } else if bottom - scroll > body.h {
+                        scroll = bottom - body.h;
+                    }
+                    scroll = scroll.clamp(0.0, max_scroll);
+                }
+            }
+        }
+    }
+    (
+        BodyGeometry {
+            body,
+            content_height,
+            paragraphs,
+        },
+        scroll,
+    )
+}
+
+fn selection_in_paragraph(
+    selection: Option<(Pos, Pos)>,
+    index: usize,
+    len: usize,
+) -> Option<(usize, usize)> {
+    let (start, end) = selection?;
+    if index < start.paragraph || index > end.paragraph {
+        return None;
+    }
+    let from = if index == start.paragraph { start.offset } else { 0 };
+    let to = if index == end.paragraph { end.offset } else { len };
+    (from < to).then_some((from, to))
+}
+
+fn draw_body(
+    p: &mut Painter,
+    w: f32,
+    h: f32,
+    note: &StickyNote,
+    font_size: f32,
+    accent: Rgba,
+    shared: &mut Shared,
+) {
+    let body = body_rect(w, h);
+    if note.is_minimized {
+        shared.geometry = BodyGeometry::default();
+        return;
+    }
+    let caret = shared.editor.caret();
+    let selection = shared.editor.selection();
+    let (geometry, scroll) = build_geometry(
+        p,
+        body,
+        shared.editor.document(),
+        font_size,
+        shared.scroll,
+        shared.follow_caret,
+        caret,
+    );
+    shared.scroll = scroll;
+    shared.follow_caret = false;
+    shared.geometry = geometry;
+
+    let body = shared.geometry.body;
+    let document = shared.editor.document();
+    let geometry = &shared.geometry;
+    p.push_clip(body);
+    let mut number = 0;
+    let mut numbering = false;
+    for (index, paragraph) in geometry.paragraphs.iter().enumerate() {
+        let source = &document.paragraphs[index];
+        let y = body.y + paragraph.top - shared.scroll;
+        let marker = match source.list {
+            ListKind::None => {
+                numbering = false;
+                None
+            }
+            ListKind::Bullets => {
+                numbering = false;
+                Some("\u{2022}".to_string())
+            }
+            ListKind::Numbering => {
+                if numbering {
+                    number += 1;
+                } else {
+                    number = 1;
+                    numbering = true;
+                }
+                Some(format!("{number}."))
+            }
+        };
+        if let Some(marker) = marker {
+            let marker_style = TextStyle {
+                size: font_size,
+                color: ink(),
+                align: PaintAlign::Right,
+                ellipsis: false,
+                ..TextStyle::default()
+            };
+            p.text(
+                &marker,
+                RectF {
+                    x: body.x,
+                    y,
+                    w: (LIST_INDENT - 4.0).max(0.0),
+                    h: font_size * 1.35,
+                },
+                &marker_style,
+            );
+        }
+        if let Some((from, to)) = selection_in_paragraph(selection, index, paragraph.text.len()) {
+            let from = byte_to_utf16(&paragraph.text, from);
+            let to = byte_to_utf16(&paragraph.text, to);
+            if let Some(layout) = paragraph.layout.as_ref() {
+                for rect in layout_range_rects(layout, from, to) {
+                    p.round_rect(
+                        RectF {
+                            x: paragraph.text_x + rect.x,
+                            y: y + rect.y,
+                            w: rect.w,
+                            h: rect.h,
+                        },
+                        1.5,
+                        Rgba(accent.0, accent.1, accent.2, 70),
+                    );
+                }
+            }
+        }
+        if let Some(layout) = paragraph.layout.as_ref() {
+            p.draw_lines(layout, paragraph.text_x, y, ink());
+        }
+        if shared.body_focused && shared.caret_on && caret.paragraph == index {
+            if let Some(layout) = paragraph.layout.as_ref() {
+                let local = byte_to_utf16(&paragraph.text, caret.offset);
+                if let Some(caret_rect) = layout_caret_rect(layout, local) {
+                    let x = (paragraph.text_x + caret_rect.x).min(body.x + body.w - 1.5);
+                    p.round_rect(
+                        RectF {
+                            x,
+                            y: y + caret_rect.y,
+                            w: 1.5,
+                            h: caret_rect.h,
+                        },
+                        0.75,
+                        ink(),
+                    );
+                }
+            }
+        }
+    }
+    p.pop_clip();
+
+    if geometry.content_height > body.h + 0.5 && body.h > 0.0 {
+        let track = RectF {
+            x: body.x + body.w - 3.0,
+            y: body.y + 2.0,
+            w: 3.0,
+            h: (body.h - 4.0).max(0.0),
+        };
+        let max_scroll = (geometry.content_height - body.h).max(0.0);
+        let thumb_h = (track.h * body.h / geometry.content_height).max(20.0);
+        let ratio = if max_scroll <= 0.0 {
+            0.0
+        } else {
+            shared.scroll / max_scroll
+        };
+        let thumb_y = track.y + (track.h - thumb_h).max(0.0) * ratio;
+        p.round_rect(
+            RectF {
+                x: track.x,
+                y: thumb_y,
+                w: track.w,
+                h: thumb_h,
+            },
+            1.5,
+            Rgba(35, 35, 35, 90),
+        );
+    }
+}
+
 fn draw_note(
     p: &mut Painter,
     w: f32,
     h: f32,
     note: &StickyNote,
     header: Rgba,
+    accent: Rgba,
     font_size: f32,
     editing_title: Option<&str>,
+    shared: &mut Shared,
 ) {
     let paper = palette::get(&note.color_key).background;
     p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, RADIUS, paper);
@@ -944,14 +2024,30 @@ fn draw_note(
     // Square off the lower corners of the header strip.
     p.round_rect(RectF { x: 0.0, y: HEADER_H - RADIUS, w, h: RADIUS }, 0.0, header);
 
-    let (menu, color, close) = buttons(w);
-    p.icon('\u{E700}', menu, 12.0, ink());
-    p.circle(color.x + color.w / 2.0, color.y + color.h / 2.0, 7.0, ink_soft());
-    p.circle(color.x + color.w / 2.0, color.y + color.h / 2.0, 5.0, paper);
-    p.icon('\u{E711}', close, 12.0, ink());
+    let buttons = HeaderButtons::new(w);
+    p.icon('\u{E700}', buttons.menu, 12.0, ink());
+    let white = Rgba(255, 255, 255, 255);
+    if note.keep_visible_when_folded {
+        p.round_rect(buttons.keep, 4.0, accent);
+        p.icon('\u{E890}', buttons.keep, 12.0, white);
+    } else {
+        p.icon('\u{E890}', buttons.keep, 12.0, ink());
+    }
+    if note.is_topmost {
+        p.round_rect(buttons.pin, 4.0, accent);
+        p.icon('\u{E718}', buttons.pin, 12.0, white);
+    } else {
+        p.icon('\u{E718}', buttons.pin, 12.0, ink());
+    }
+    p.icon(
+        if note.is_minimized { '\u{E923}' } else { '\u{E921}' },
+        buttons.collapse,
+        12.0,
+        ink(),
+    );
+    p.icon('\u{E711}', buttons.close, 12.0, ink());
 
-    let title_rect =
-        RectF { x: PAD + 2.0, y: 0.0, w: (menu.x - PAD - 8.0).max(0.0), h: HEADER_H };
+    let title_rect = buttons.title_rect();
     let title_style = TextStyle { size: 12.5, weight: 600, color: ink(), ..TextStyle::default() };
     if let Some(edit) = editing_title {
         let input = RectF {
@@ -970,25 +2066,7 @@ fn draw_note(
         p.text(title, title_rect, &title_style);
     }
 
-    let body = RectF {
-        x: PAD + 3.0,
-        y: HEADER_H + 8.0,
-        w: (w - 2.0 * (PAD + 3.0)).max(0.0),
-        h: (h - HEADER_H - 14.0).max(0.0),
-    };
-    if !note.is_minimized && !note.plain_text.is_empty() {
-        let style = TextStyle {
-            size: font_size,
-            color: ink(),
-            ellipsis: false,
-            ..TextStyle::default()
-        };
-        p.push_clip(body);
-        if let Some(lines) = p.lines(&note.plain_text, body.w, &style) {
-            p.draw_lines(&lines, body.x, body.y, ink());
-        }
-        p.pop_clip();
-    }
+    draw_body(p, w, h, note, font_size, accent, shared);
 }
 
 impl Drop for StickyWindow {

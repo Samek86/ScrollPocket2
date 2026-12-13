@@ -2,6 +2,7 @@
 
 pub mod data;
 pub mod desktop;
+pub mod edit;
 pub mod palette;
 pub mod panel;
 pub mod rich;
@@ -19,6 +20,9 @@ pub use panel::StickyPanel;
 
 use crate::config::Theme;
 use crate::render::device::RenderDevice;
+
+/// Island timer that writes desktop body edits after a short pause.
+pub const SAVE_TIMER_ID: usize = 0x5354;
 
 struct State {
     store: Option<StickyStore>,
@@ -111,7 +115,10 @@ pub fn hide_note(id: &str) {
         }
         let _ = store.save();
     });
-    with_desktop(|_, desktop| desktop.close(id));
+    with_desktop(|store, desktop| {
+        desktop.flush_saves(store);
+        desktop.close(id);
+    });
 }
 
 pub fn sync_note(id: &str) {
@@ -120,6 +127,11 @@ pub fn sync_note(id: &str) {
 
 pub fn on_window_message(raw: usize, hwnd: isize) {
     with_desktop(|store, desktop| desktop.on_message(store, raw, hwnd));
+}
+
+/// Writes desktop body edits whose debounce timer has fired.
+pub fn flush_saves() {
+    with_desktop(|store, desktop| desktop.flush_saves(store));
 }
 
 /// Gives a test a known store instead of the user's notes.
@@ -136,7 +148,11 @@ pub fn use_test_store(store: StickyStore) {
 pub fn shutdown() {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        if let Some(store) = state.store.as_ref() {
+        let State { store, desktop } = &mut *state;
+        if let (Some(store), Some(desktop)) = (store.as_mut(), desktop.as_mut()) {
+            desktop.flush_saves(store);
+        }
+        if let Some(store) = store.as_ref() {
             let _ = store.save();
         }
         state.desktop = None;

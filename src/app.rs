@@ -1826,6 +1826,10 @@ impl App {
                 self.route_to_panels(&AppEvent::ClipboardChanged);
                 Some(LRESULT(0))
             }
+            WM_TIMER if wparam.0 == crate::sticky::SAVE_TIMER_ID => {
+                crate::sticky::flush_saves();
+                Some(LRESULT(0))
+            }
             WM_CHAR if self.size == SizeClass::Expanded => {
                 let c = joined(&mut self.half_char, wparam.0 as u16);
                 if c.is_some_and(|c| self.with_active(|p, ctx| p.on_char(c, ctx))) {
