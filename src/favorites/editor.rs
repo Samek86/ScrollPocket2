@@ -634,7 +634,7 @@ impl Editor {
             w,
             h,
         };
-        p.round_rect(r, 14.0, theme.tint);
+        p.round_rect(r, 14.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4));
         p.round_rect(r, 14.0, crate::favorites::panel::faint(theme.text, 0x10));
         let title = match &self.subject {
             Subject::NewItem { .. } => i18n::text(key::FAV_NEW_ITEM),
