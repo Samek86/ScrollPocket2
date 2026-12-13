@@ -1,16 +1,17 @@
-//! The train tab: JR西日本 (近畿) and 阪急, with a refresh button, an
-//! automatic interval, and the last update. A proxy sign-in page is shown
-//! as a banner over the last good data.
+//! The train tab: the lines the user chose, from JR西日本 (近畿) and 阪急.
+//! Each subtab shows one line's running state; the manage view adds, removes
+//! and orders them. A proxy sign-in page is shown as a banner over the last
+//! good data.
 
 use std::collections::HashMap;
 
-use super::{Category, TrainReport, TrainTrouble, source_url};
+use super::{Category, LineEntry, TrainReport, TrainTrouble, line_entries, source_url};
 use crate::config::{Rgba, TrainSource};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
-use crate::settings::edit::{save_key, toml_string};
+use crate::settings::edit::{save_key, toml_array};
 use crate::timer::now_ms;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
@@ -19,24 +20,37 @@ use crate::ui::painter::{
 
 const TOP_H: f32 = 30.0;
 const GAP: f32 = 8.0;
-const ROW_H: f32 = 22.0;
 const BANNER_H: f32 = 28.0;
+const MANAGE_ROW_H: f32 = 30.0;
+const GLYPH_ADD: char = '\u{E710}';
 const GLYPH_REFRESH: char = '\u{E72C}';
 const GLYPH_OPEN: char = '\u{E8A7}';
+const GLYPH_UP: char = '\u{E70E}';
+const GLYPH_DOWN: char = '\u{E70D}';
+const GLYPH_CHECK: char = '\u{E73E}';
+const GLYPH_BACK: char = '\u{E76B}';
+const GLYPH_FORWARD: char = '\u{E76C}';
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrainAction {
-    Source(TrainSource),
+    SelectLine(usize),
+    /// Opens or closes the line picker.
+    Manage,
+    ToggleLine(TrainSource, String),
+    MoveLine(usize, isize),
+    ScrollLines(i32),
     Refresh,
     OpenOfficial,
-    OpenAuth,
+    OpenAuth(TrainSource),
 }
 
 pub struct TrainPanel {
+    /// The operator in the file, used for plain line names and as a fallback.
     source: TrainSource,
     refresh_minutes: u32,
     show_normal: bool,
-    line_filter: Vec<String>,
+    lines: Vec<LineEntry>,
+    selected: usize,
     reports: HashMap<TrainSource, TrainReport>,
     troubles: HashMap<TrainSource, TrainTrouble>,
     pending: usize,
@@ -45,8 +59,13 @@ pub struct TrainPanel {
     retry_at: Option<u64>,
     /// The first-generation file only fills in the tab once.
     legacy_checked: bool,
+    managing: bool,
     scroll: f32,
     max_scroll: f32,
+    sub_scroll: f32,
+    sub_max_scroll: f32,
+    subtab_row: RectF,
+    over_subtabs: bool,
 }
 
 impl Default for TrainPanel {
@@ -63,7 +82,8 @@ impl Default for TrainPanel {
             source: TrainSource::Jr,
             refresh_minutes: 10,
             show_normal: true,
-            line_filter: Vec::new(),
+            lines: Vec::new(),
+            selected: 0,
             reports,
             troubles: HashMap::new(),
             pending: 0,
@@ -71,10 +91,28 @@ impl Default for TrainPanel {
             open: false,
             retry_at: None,
             legacy_checked: false,
+            managing: false,
             scroll: 0.0,
             max_scroll: 0.0,
+            sub_scroll: 0.0,
+            sub_max_scroll: 0.0,
+            subtab_row: RectF::default(),
+            over_subtabs: false,
         }
     }
+}
+
+#[derive(Default)]
+struct TrainTop {
+    height: f32,
+    chips: Vec<(usize, RectF)>,
+    viewport: RectF,
+    left: Option<RectF>,
+    right: Option<RectF>,
+    add: RectF,
+    refresh: RectF,
+    open: RectF,
+    title: Option<RectF>,
 }
 
 impl TrainPanel {
@@ -82,8 +120,16 @@ impl TrainPanel {
         Self::default()
     }
 
-    fn report(&self) -> Option<&TrainReport> {
-        self.reports.get(&self.source)
+    fn current(&self) -> Option<&LineEntry> {
+        self.lines.get(self.selected)
+    }
+
+    fn current_source(&self) -> Option<TrainSource> {
+        self.current().map(|entry| entry.source)
+    }
+
+    fn report_for(&self, source: TrainSource) -> Option<&TrainReport> {
+        self.reports.get(&source)
     }
 
     fn follow(&mut self, ctx: &Ctx) {
@@ -95,7 +141,14 @@ impl TrainPanel {
         self.source = cfg.source;
         self.refresh_minutes = cfg.refresh_minutes;
         self.show_normal = cfg.show_normal;
-        self.line_filter = cfg.lines;
+        let previous = self.current().cloned();
+        self.lines = line_entries(&cfg);
+        if let Some(previous) = previous
+            && let Some(i) = self.lines.iter().position(|entry| *entry == previous)
+        {
+            self.selected = i;
+        }
+        self.selected = self.selected.min(self.lines.len().saturating_sub(1));
     }
 
     fn ask(&mut self, ctx: &Ctx) {
@@ -105,6 +158,107 @@ impl TrainPanel {
         self.pending = 2;
         self.last_ask = now_ms();
         super::fetch_all(ctx.tx.clone());
+    }
+
+    /// Designated lines to show as subtabs. With `show_normal` off, a line
+    /// the operator reports as normal waits in the picker instead.
+    fn subtab_indices(&self) -> Vec<usize> {
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                if self.show_normal {
+                    return true;
+                }
+                let Some(line) = self
+                    .reports
+                    .get(&entry.source)
+                    .and_then(|report| report.lines.iter().find(|line| line.line == entry.line))
+                else {
+                    return true;
+                };
+                !line.normal
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The picker needs both operators' line lists.
+    fn ensure_reports(&mut self, ctx: &Ctx) {
+        if !self.reports.contains_key(&TrainSource::Jr)
+            || !self.reports.contains_key(&TrainSource::Hankyu)
+        {
+            self.ask(ctx);
+        }
+    }
+
+    fn save_lines(&self) {
+        let lines: Vec<String> = self.lines.iter().map(LineEntry::prefixed).collect();
+        if let Err(e) = save_key("train", "lines", &toml_array(&lines)) {
+            crate::log::debug(&e);
+        }
+    }
+
+    fn toggle_line(&mut self, source: TrainSource, line: &str) {
+        if let Some(i) = self
+            .lines
+            .iter()
+            .position(|entry| entry.source == source && entry.line == line)
+        {
+            let previous = self.current().cloned();
+            self.lines.remove(i);
+            if let Some(previous) = previous {
+                if let Some(i) = self.lines.iter().position(|entry| *entry == previous) {
+                    self.selected = i;
+                } else {
+                    self.selected = self.selected.min(self.lines.len().saturating_sub(1));
+                }
+            } else {
+                self.selected = 0;
+            }
+        } else {
+            self.lines.push(LineEntry {
+                source,
+                line: line.to_string(),
+            });
+            self.selected = self.lines.len() - 1;
+        }
+        self.save_lines();
+    }
+
+    fn move_line(&mut self, from: usize, delta: isize) {
+        if from >= self.lines.len() {
+            return;
+        }
+        let to = from as isize + delta;
+        if to < 0 || to >= self.lines.len() as isize {
+            return;
+        }
+        let entry = self.lines.remove(from);
+        self.lines.insert(to as usize, entry);
+        self.selected = to as usize;
+        self.save_lines();
+    }
+
+    /// Designated lines first in their saved order, then every line the
+    /// operators' latest reports offer.
+    fn manage_entries(&self) -> Vec<LineEntry> {
+        let mut out = self.lines.clone();
+        for source in [TrainSource::Jr, TrainSource::Hankyu] {
+            let Some(report) = self.reports.get(&source) else {
+                continue;
+            };
+            for line in &report.lines {
+                let entry = LineEntry {
+                    source,
+                    line: line.line.clone(),
+                };
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+        }
+        out
     }
 
     fn open_url(url: &str) {
@@ -117,7 +271,12 @@ impl TrainPanel {
     }
 
     fn style(size: f32, weight: u16, color: Rgba) -> TextStyle {
-        TextStyle { size, weight, color, ..TextStyle::default() }
+        TextStyle {
+            size,
+            weight,
+            color,
+            ..TextStyle::default()
+        }
     }
 
     fn faint(c: Rgba, a: u8) -> Rgba {
@@ -140,6 +299,18 @@ impl TrainPanel {
         }
     }
 
+    fn source_short(source: TrainSource) -> &'static str {
+        match source {
+            TrainSource::Jr => i18n::text(key::TRAIN_JR_SHORT),
+            TrainSource::Hankyu => i18n::text(key::TRAIN_HANKYU_SHORT),
+        }
+    }
+
+    /// Subtabs name their operator too: both have a 神戸線.
+    fn entry_label(entry: &LineEntry) -> String {
+        format!("{} {}", Self::source_short(entry.source), entry.line)
+    }
+
     fn category_words(category: Category) -> &'static str {
         match category {
             Category::Normal => i18n::text(key::TRAIN_NORMAL),
@@ -149,48 +320,273 @@ impl TrainPanel {
         }
     }
 
-    fn draw_top(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn top_layout(&mut self, p: &Painter, w: f32) -> TrainTop {
+        let mut out = TrainTop {
+            height: TOP_H,
+            ..TrainTop::default()
+        };
+        let mut right = w - 4.0;
+        right -= 26.0;
+        out.open = RectF {
+            x: right,
+            y: 2.0,
+            w: 26.0,
+            h: TOP_H - 4.0,
+        };
+        right -= 4.0 + 26.0;
+        out.refresh = RectF {
+            x: right,
+            y: 2.0,
+            w: 26.0,
+            h: TOP_H - 4.0,
+        };
+        right -= 4.0 + 26.0;
+        out.add = RectF {
+            x: right,
+            y: 2.0,
+            w: 26.0,
+            h: TOP_H - 4.0,
+        };
+        let controls_left = (right - 8.0).max(40.0);
+        let indices = self.subtab_indices();
+        if indices.is_empty() {
+            out.title = Some(RectF {
+                x: 4.0,
+                y: 0.0,
+                w: (controls_left - 8.0).max(0.0),
+                h: TOP_H,
+            });
+            self.sub_scroll = 0.0;
+            self.sub_max_scroll = 0.0;
+            self.subtab_row = RectF::default();
+            return out;
+        }
+        let chip_style = Self::style(11.5, 600, p.theme.text);
+        let widths: Vec<f32> = indices
+            .iter()
+            .map(|&i| {
+                let entry = &self.lines[i];
+                p.text_width(&Self::entry_label(entry), &chip_style) + 18.0
+            })
+            .collect();
+        let total = widths.iter().sum::<f32>() + 4.0 * (widths.len().saturating_sub(1)) as f32;
+        let full = RectF {
+            x: 4.0,
+            y: 0.0,
+            w: (controls_left - 4.0).max(0.0),
+            h: TOP_H,
+        };
+        let overflow = total > full.w;
+        let viewport = if overflow {
+            RectF {
+                x: full.x + 24.0,
+                w: (full.w - 48.0).max(0.0),
+                ..full
+            }
+        } else {
+            full
+        };
+        self.sub_max_scroll = (total - viewport.w).max(0.0);
+        if let Some(selected) = indices.iter().position(|&i| i == self.selected) {
+            let start = widths[..selected].iter().sum::<f32>() + 4.0 * selected as f32;
+            let end = start + widths[selected];
+            if start < self.sub_scroll {
+                self.sub_scroll = start;
+            }
+            if end > self.sub_scroll + viewport.w {
+                self.sub_scroll = end - viewport.w;
+            }
+        }
+        self.sub_scroll = self.sub_scroll.clamp(0.0, self.sub_max_scroll);
+        let mut x = viewport.x - self.sub_scroll;
+        for (i, width) in widths.iter().enumerate() {
+            out.chips.push((
+                indices[i],
+                RectF {
+                    x,
+                    y: 2.0,
+                    w: *width,
+                    h: TOP_H - 4.0,
+                },
+            ));
+            x += width + 4.0;
+        }
+        out.viewport = viewport;
+        if overflow {
+            out.left = Some(RectF {
+                x: full.x,
+                y: 2.0,
+                w: 20.0,
+                h: TOP_H - 4.0,
+            });
+            out.right = Some(RectF {
+                x: full.x + full.w - 20.0,
+                y: 2.0,
+                w: 20.0,
+                h: TOP_H - 4.0,
+            });
+        }
+        self.subtab_row = full;
+        out
+    }
+
+    fn draw_top(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>, layout: &TrainTop) {
         let theme = p.theme.clone();
-        let title_style = Self::style(13.0, 600, theme.text);
-        let title_w = p.text_width(i18n::text(key::TRAIN_TITLE), &title_style);
-        p.text(
-            i18n::text(key::TRAIN_TITLE),
-            RectF { w: title_w, ..r },
-            &title_style,
-        );
-        let mut x = r.x + title_w + 12.0;
-        for (source, label) in [
-            (TrainSource::Jr, key::TRAIN_JR),
-            (TrainSource::Hankyu, key::TRAIN_HANKYU),
-        ] {
-            let selected = self.source == source;
-            let style = TextStyle {
-                size: 10.5,
+        p.round_rect(r, 10.0, Self::faint(theme.text, 0x10));
+        if let Some(title) = layout.title {
+            p.text(
+                i18n::text(key::TRAIN_TITLE),
+                RectF {
+                    x: r.x + title.x,
+                    y: r.y + title.y,
+                    w: title.w,
+                    h: title.h,
+                },
+                &TextStyle {
+                    size: 13.0,
+                    weight: 600,
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+        }
+        let viewport = RectF {
+            x: r.x + layout.viewport.x,
+            y: r.y + layout.viewport.y,
+            w: layout.viewport.w,
+            h: layout.viewport.h,
+        };
+        p.push_clip(viewport);
+        for (i, chip) in &layout.chips {
+            let Some(entry) = self.lines.get(*i) else {
+                continue;
+            };
+            let selected = *i == self.selected;
+            let rect = RectF {
+                x: r.x + chip.x,
+                y: r.y + chip.y,
+                w: chip.w,
+                h: chip.h,
+            };
+            let chip_style = TextStyle {
+                size: 11.5,
                 weight: 600,
-                color: if selected { theme.accent } else { theme.subtext },
+                color: if selected { theme.accent } else { theme.text },
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            let label = i18n::text(label);
-            let w = label_button_width_for(p, label, &style, 8.0, false);
-            let button = RectF { x, w, y: r.y + 2.0, h: r.h - 4.0 };
-            p.round_rect(button, button.h / 2.0, Self::faint(if selected { theme.accent } else { theme.text }, if selected { 0x38 } else { 0x10 }));
-            draw_label_button(p, button, label, &style);
-            hits.push(HitRegion { rect: button, action: Action::Train(TrainAction::Source(source)), drag: false });
-            x += w + 4.0;
+            p.round_rect(
+                rect,
+                rect.h / 2.0,
+                Self::faint(
+                    if selected { theme.accent } else { theme.text },
+                    if selected { 0x38 } else { 0x10 },
+                ),
+            );
+            draw_label_button(p, rect, &Self::entry_label(entry), &chip_style);
+            let x = rect.x.max(viewport.x);
+            let right = (rect.x + rect.w).min(viewport.x + viewport.w);
+            if right > x {
+                hits.push(HitRegion {
+                    rect: RectF {
+                        x,
+                        w: right - x,
+                        ..rect
+                    },
+                    action: Action::Train(TrainAction::SelectLine(*i)),
+                    drag: false,
+                });
+            }
         }
-        let mut right = r.x + r.w;
-        for (glyph, action) in [(GLYPH_REFRESH, TrainAction::Refresh), (GLYPH_OPEN, TrainAction::OpenOfficial)] {
-            right -= 26.0;
-            let button = RectF { x: right, y: r.y + 2.0, w: 26.0, h: r.h - 4.0 };
-            p.round_rect(button, button.h / 2.0, Self::faint(theme.text, 0x10));
-            p.icon(glyph, button, 11.0, theme.subtext);
-            hits.push(HitRegion { rect: button, action: Action::Train(action), drag: false });
-            right -= 4.0;
+        p.pop_clip();
+        if let Some(left) = layout.left {
+            let rect = RectF {
+                x: r.x + left.x,
+                y: r.y + left.y,
+                w: left.w,
+                h: left.h,
+            };
+            p.round_rect(rect, rect.h / 2.0, Self::faint(theme.text, 0x10));
+            p.icon(GLYPH_BACK, rect, 10.0, theme.subtext);
+            hits.push(HitRegion {
+                rect,
+                action: Action::Train(TrainAction::ScrollLines(-1)),
+                drag: false,
+            });
         }
+        if let Some(right) = layout.right {
+            let rect = RectF {
+                x: r.x + right.x,
+                y: r.y + right.y,
+                w: right.w,
+                h: right.h,
+            };
+            p.round_rect(rect, rect.h / 2.0, Self::faint(theme.text, 0x10));
+            p.icon(GLYPH_FORWARD, rect, 10.0, theme.subtext);
+            hits.push(HitRegion {
+                rect,
+                action: Action::Train(TrainAction::ScrollLines(1)),
+                drag: false,
+            });
+        }
+        let add = RectF {
+            x: r.x + layout.add.x,
+            y: r.y + layout.add.y,
+            w: layout.add.w,
+            h: layout.add.h,
+        };
+        p.round_rect(
+            add,
+            add.h / 2.0,
+            Self::faint(if self.managing { theme.accent } else { theme.text }, if self.managing { 0x38 } else { 0x10 }),
+        );
+        p.icon(
+            GLYPH_ADD,
+            add,
+            11.0,
+            if self.managing { theme.accent } else { theme.subtext },
+        );
+        hits.push(HitRegion {
+            rect: add,
+            action: Action::Train(TrainAction::Manage),
+            drag: false,
+        });
+        let refresh = RectF {
+            x: r.x + layout.refresh.x,
+            y: r.y + layout.refresh.y,
+            w: layout.refresh.w,
+            h: layout.refresh.h,
+        };
+        p.round_rect(refresh, refresh.h / 2.0, Self::faint(theme.text, 0x10));
+        p.icon(GLYPH_REFRESH, refresh, 11.0, theme.subtext);
+        hits.push(HitRegion {
+            rect: refresh,
+            action: Action::Train(TrainAction::Refresh),
+            drag: false,
+        });
+        let open = RectF {
+            x: r.x + layout.open.x,
+            y: r.y + layout.open.y,
+            w: layout.open.w,
+            h: layout.open.h,
+        };
+        p.round_rect(open, open.h / 2.0, Self::faint(theme.text, 0x10));
+        p.icon(GLYPH_OPEN, open, 11.0, theme.subtext);
+        hits.push(HitRegion {
+            rect: open,
+            action: Action::Train(TrainAction::OpenOfficial),
+            drag: false,
+        });
     }
 
-    fn draw_auth_banner(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_auth_banner(
+        &self,
+        p: &mut Painter,
+        r: RectF,
+        hits: &mut Vec<HitRegion>,
+        source: TrainSource,
+    ) {
         let theme = p.theme.clone();
         p.round_rect(r, 8.0, Self::faint(theme.accent, 0x30));
         let text = if self.retry_at.is_some() {
@@ -200,119 +596,71 @@ impl TrainPanel {
         };
         p.text(
             text,
-            RectF { x: r.x + 10.0, w: (r.w - 128.0).max(0.0), ..r },
-            &TextStyle { size: 11.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
+            RectF {
+                x: r.x + 10.0,
+                w: (r.w - 128.0).max(0.0),
+                ..r
+            },
+            &TextStyle {
+                size: 11.0,
+                weight: 600,
+                color: theme.text,
+                ellipsis: true,
+                ..TextStyle::default()
+            },
         );
         let label = i18n::text(key::AUTH_OPEN_SITE);
-        let style = TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+        let style = TextStyle {
+            size: 10.5,
+            weight: 600,
+            color: theme.text,
+            align: Align::Center,
+            ..TextStyle::default()
+        };
         let w = label_button_width_for(p, label, &style, 8.0, false);
-        let button = RectF { x: r.x + r.w - 8.0 - w, y: r.y + 3.0, w, h: (r.h - 6.0).max(0.0) };
+        let button = RectF {
+            x: r.x + r.w - 8.0 - w,
+            y: r.y + 3.0,
+            w,
+            h: (r.h - 6.0).max(0.0),
+        };
         p.round_rect(button, button.h / 2.0, Self::faint(theme.accent, 0x50));
         draw_label_button(p, button, label, &style);
         hits.push(HitRegion {
             rect: button,
-            action: Action::Train(TrainAction::OpenAuth),
+            action: Action::Train(TrainAction::OpenAuth(source)),
             drag: false,
         });
     }
 
-    fn visible_lines(&self, report: &TrainReport) -> Vec<super::LineStatus> {
-        let mut lines: Vec<_> = report
-            .lines
-            .iter()
-            .filter(|line| {
-                (self.line_filter.is_empty() || self.line_filter.iter().any(|f| f == &line.line))
-                    && (self.show_normal || !line.normal)
-            })
-            .cloned()
-            .collect();
-        lines.sort_by_key(|l| (l.normal, l.sort));
-        lines
-    }
-
-    fn draw_lines(&mut self, p: &mut Painter, r: RectF, report: &TrainReport) {
+    fn draw_status(&self, p: &mut Painter, r: RectF, source: TrainSource) {
         let theme = p.theme.clone();
-        let lines = self.visible_lines(report);
-        if lines.is_empty() {
-            let text = if report.lines.iter().all(|l| l.normal) {
-                i18n::text(key::TRAIN_NORMAL)
-            } else {
-                i18n::text(key::TRAIN_NO_DATA)
-            };
-            p.text(text, r, &TextStyle { align: Align::Center, ..Self::style(12.0, 400, theme.subtext) });
-            self.max_scroll = 0.0;
-            return;
-        }
-        let columns = if report.source == TrainSource::Jr && r.w >= 470.0 { 2 } else { 1 };
-        let rows = lines.len().div_ceil(columns);
-        let content_h = rows as f32 * ROW_H;
-        self.max_scroll = (content_h - r.h).max(0.0);
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll);
-        let col_w = r.w / columns as f32;
-        p.push_clip(r);
-        for (i, line) in lines.iter().enumerate() {
-            let col = i / rows;
-            let row = i % rows;
-            let y = r.y + row as f32 * ROW_H - self.scroll;
-            if y + ROW_H < r.y || y > r.y + r.h {
-                continue;
+        let text = if self.pending > 0 {
+            i18n::text(key::TRAIN_LOADING)
+        } else {
+            match self.troubles.get(&source) {
+                Some(TrainTrouble::AuthRequired) => i18n::text(key::AUTH_REQUIRED),
+                Some(TrainTrouble::Offline) => i18n::text(key::TRAIN_OFFLINE),
+                None => i18n::text(key::TRAIN_NO_DATA),
             }
-            let rect = RectF { x: r.x + col as f32 * col_w, y, w: col_w, h: ROW_H };
-            if !line.normal {
-                p.round_rect(
-                    RectF { x: rect.x + 1.0, w: (rect.w - 2.0).max(0.0), ..rect },
-                    4.0,
-                    Self::faint(Self::category_color(line.category, &theme), 0x18),
-                );
-            }
-            let color = Self::category_color(line.category, &theme);
-            p.text(
-                &line.line,
-                RectF { x: rect.x + 6.0, w: (rect.w * 0.56 - 8.0).max(0.0), h: rect.h, y: rect.y },
-                &TextStyle {
-                    size: 11.0,
-                    weight: if line.normal { 400 } else { 600 },
-                    color: if line.normal { theme.text } else { color },
-                    ellipsis: true,
-                    ..TextStyle::default()
-                },
-            );
-            let status = if line.normal {
-                Self::category_words(Category::Normal).to_string()
-            } else if line.status.trim().is_empty() {
-                Self::category_words(line.category).to_string()
-            } else {
-                line.status.clone()
-            };
-            p.text(
-                &status,
-                RectF {
-                    x: rect.x + rect.w * 0.56,
-                    w: (rect.w * 0.44 - 6.0).max(0.0),
-                    h: rect.h,
-                    y: rect.y,
-                },
-                &TextStyle {
-                    size: 10.5,
-                    weight: 400,
-                    color,
-                    ellipsis: true,
-                    align: Align::Right,
-                    ..TextStyle::default()
-                },
-            );
-        }
-        p.pop_clip();
-        if self.max_scroll > 0.0 {
-            let track = RectF { x: r.x + r.w - 3.0, w: 3.0, ..r };
-            p.round_rect(track, 1.5, Self::faint(theme.text, 0x10));
-            let thumb_h = (r.h * r.h / content_h).max(20.0);
-            let thumb_y = r.y + (r.h - thumb_h) * (self.scroll / self.max_scroll);
-            p.round_rect(RectF { y: thumb_y, h: thumb_h, ..track }, 1.5, Self::faint(theme.text, 0x40));
-        }
+        };
+        p.text(
+            text,
+            r,
+            &TextStyle {
+                align: Align::Center,
+                ..Self::style(12.0, 400, theme.subtext)
+            },
+        );
     }
 
-    fn draw_report(&mut self, p: &mut Painter, r: RectF, report: &TrainReport) {
+    fn draw_line_detail(
+        &self,
+        p: &mut Painter,
+        r: RectF,
+        entry: &LineEntry,
+        report: &TrainReport,
+    ) {
         let theme = p.theme.clone();
         let mut updated = format!(
             "{} · {} {}",
@@ -327,26 +675,354 @@ impl TrainPanel {
             updated.push_str(&format!(" · {}", i18n::text(key::TRAIN_CACHED)));
         }
         p.text(&updated, RectF { h: 16.0, ..r }, &Self::style(10.5, 400, theme.subtext));
-        let body = RectF { y: r.y + 20.0, h: (r.h - 20.0).max(0.0), ..r };
-        self.draw_lines(p, body, report);
+        let Some(line) = report.lines.iter().find(|line| line.line == entry.line) else {
+            p.text(
+                i18n::text(key::TRAIN_NO_DATA),
+                RectF {
+                    y: r.y + 24.0,
+                    h: (r.h - 24.0).max(0.0),
+                    ..r
+                },
+                &TextStyle {
+                    align: Align::Center,
+                    ..Self::style(12.0, 400, theme.subtext)
+                },
+            );
+            return;
+        };
+        let color = Self::category_color(line.category, &theme);
+        p.text(
+            &line.line,
+            RectF {
+                x: r.x + 4.0,
+                y: r.y + 24.0,
+                w: (r.w - 8.0).max(0.0),
+                h: 26.0,
+            },
+            &Self::style(18.0, 600, theme.text),
+        );
+        let status = if line.normal {
+            Self::category_words(Category::Normal).to_string()
+        } else if line.status.trim().is_empty() {
+            Self::category_words(line.category).to_string()
+        } else {
+            line.status.clone()
+        };
+        let status_style = TextStyle {
+            size: 13.0,
+            weight: 600,
+            color,
+            ellipsis: false,
+            ..TextStyle::default()
+        };
+        let status_w = (r.w - 12.0).max(1.0);
+        let (_, status_h) = p.wrapped_size(&status, status_w, &status_style);
+        p.text(
+            &status,
+            RectF {
+                x: r.x + 6.0,
+                y: r.y + 56.0,
+                w: status_w,
+                h: status_h + 2.0,
+            },
+            &status_style,
+        );
+        if !line.detail.trim().is_empty() {
+            let detail_style = TextStyle {
+                size: 12.0,
+                weight: 400,
+                color: theme.text,
+                ellipsis: false,
+                ..TextStyle::default()
+            };
+            let (_, detail_h) = p.wrapped_size(&line.detail, status_w, &detail_style);
+            p.text(
+                &line.detail,
+                RectF {
+                    x: r.x + 6.0,
+                    y: r.y + 56.0 + status_h + 10.0,
+                    w: status_w,
+                    h: detail_h + 2.0,
+                },
+                &detail_style,
+            );
+        }
     }
 
-    fn draw_status(&self, p: &mut Painter, r: RectF) {
+    fn draw_empty(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let text = if self.pending > 0 {
-            i18n::text(key::TRAIN_LOADING)
-        } else {
-            match self.troubles.get(&self.source) {
-                Some(TrainTrouble::AuthRequired) => i18n::text(key::AUTH_REQUIRED),
-                Some(TrainTrouble::Offline) => i18n::text(key::TRAIN_OFFLINE),
-                None => i18n::text(key::TRAIN_NO_DATA),
-            }
+        let mid = |size, weight, color| TextStyle {
+            align: Align::Center,
+            ..Self::style(size, weight, color)
         };
         p.text(
-            text,
-            r,
-            &TextStyle { align: Align::Center, ..Self::style(12.0, 400, theme.subtext) },
+            i18n::text(key::TRAIN_NO_LINES),
+            RectF {
+                y: r.y + 18.0,
+                h: 24.0,
+                ..r
+            },
+            &mid(15.0, 600, theme.text),
         );
+        let hint_style = TextStyle {
+            align: Align::Center,
+            ellipsis: false,
+            ..Self::style(12.0, 400, theme.subtext)
+        };
+        let hint_w = (r.w - 48.0).max(1.0);
+        let (_, hint_h) = p.wrapped_size(i18n::text(key::TRAIN_NO_LINES_HINT), hint_w, &hint_style);
+        p.text(
+            i18n::text(key::TRAIN_NO_LINES_HINT),
+            RectF {
+                x: r.x + 24.0,
+                y: r.y + 50.0,
+                w: hint_w,
+                h: hint_h + 2.0,
+            },
+            &hint_style,
+        );
+        let label = i18n::text(key::TRAIN_ADD_LINES);
+        let label_style = TextStyle {
+            color: theme.accent,
+            align: Align::Center,
+            ..Self::style(12.5, 600, theme.accent)
+        };
+        let w = label_button_width_for(p, label, &label_style, 14.0, false)
+            .min((r.w - 32.0).max(0.0));
+        let button = RectF {
+            x: r.x + (r.w - w) / 2.0,
+            y: (r.y + 50.0 + hint_h + 14.0).min((r.y + r.h - 36.0).max(r.y)),
+            w,
+            h: 32.0,
+        };
+        p.round_rect(button, button.h / 2.0, Self::faint(theme.accent, 0x38));
+        draw_label_button(p, button, label, &label_style);
+        hits.push(HitRegion {
+            rect: button,
+            action: Action::Train(TrainAction::Manage),
+            drag: false,
+        });
+    }
+
+    fn draw_manage(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let title_style = Self::style(14.0, 600, theme.text);
+        p.text(
+            i18n::text(key::TRAIN_MANAGE_LINES),
+            RectF {
+                x: r.x + 4.0,
+                y: r.y,
+                w: (r.w - 100.0).max(0.0),
+                h: 24.0,
+            },
+            &title_style,
+        );
+        let done_label = i18n::text(key::TRAIN_DONE);
+        let done_style = TextStyle {
+            size: 11.5,
+            weight: 600,
+            color: theme.accent,
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let done_w = label_button_width_for(p, done_label, &done_style, 10.0, false);
+        let done = RectF {
+            x: r.x + r.w - done_w - 4.0,
+            y: r.y,
+            w: done_w,
+            h: 24.0,
+        };
+        p.round_rect(done, done.h / 2.0, Self::faint(theme.accent, 0x28));
+        draw_label_button(p, done, done_label, &done_style);
+        hits.push(HitRegion {
+            rect: done,
+            action: Action::Train(TrainAction::Manage),
+            drag: false,
+        });
+        let hint_style = TextStyle {
+            size: 10.5,
+            weight: 400,
+            color: theme.subtext,
+            ellipsis: false,
+            ..TextStyle::default()
+        };
+        let hint_w = (r.w - 8.0).max(1.0);
+        let (_, hint_h) = p.wrapped_size(i18n::text(key::TRAIN_ORDER_HINT), hint_w, &hint_style);
+        p.text(
+            i18n::text(key::TRAIN_ORDER_HINT),
+            RectF {
+                x: r.x + 4.0,
+                y: r.y + 28.0,
+                w: hint_w,
+                h: hint_h + 2.0,
+            },
+            &hint_style,
+        );
+        let list = RectF {
+            x: r.x,
+            y: r.y + 28.0 + hint_h + 8.0,
+            w: r.w,
+            h: (r.h - 28.0 - hint_h - 8.0).max(0.0),
+        };
+        let entries = self.manage_entries();
+        if entries.is_empty() {
+            let text = if self.pending > 0 {
+                i18n::text(key::TRAIN_LOADING)
+            } else {
+                i18n::text(key::TRAIN_NO_DATA)
+            };
+            p.text(
+                text,
+                list,
+                &TextStyle {
+                    align: Align::Center,
+                    ..Self::style(12.0, 400, theme.subtext)
+                },
+            );
+            self.max_scroll = 0.0;
+            return;
+        }
+        let content_h = entries.len() as f32 * MANAGE_ROW_H;
+        self.max_scroll = (content_h - list.h).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll);
+        p.push_clip(list);
+        for (i, entry) in entries.iter().enumerate() {
+            let y = list.y + i as f32 * MANAGE_ROW_H - self.scroll;
+            if y + MANAGE_ROW_H < list.y || y > list.y + list.h {
+                continue;
+            }
+            let row = RectF {
+                x: list.x,
+                y,
+                w: list.w,
+                h: MANAGE_ROW_H,
+            };
+            let designated = i < self.lines.len();
+            if designated && i == self.selected {
+                p.round_rect(row, 6.0, Self::faint(theme.accent, 0x20));
+            }
+            let action = if designated {
+                TrainAction::SelectLine(i)
+            } else {
+                TrainAction::ToggleLine(entry.source, entry.line.clone())
+            };
+            hits.push(HitRegion {
+                rect: row,
+                action: Action::Train(action),
+                drag: false,
+            });
+            let toggle = RectF {
+                x: row.x + 2.0,
+                y: row.y + 5.0,
+                w: 20.0,
+                h: 20.0,
+            };
+            p.round_rect(
+                toggle,
+                5.0,
+                Self::faint(
+                    if designated { theme.accent } else { theme.text },
+                    if designated { 0x50 } else { 0x18 },
+                ),
+            );
+            if designated {
+                p.icon(GLYPH_CHECK, toggle, 10.0, theme.accent);
+            }
+            hits.push(HitRegion {
+                rect: toggle,
+                action: Action::Train(TrainAction::ToggleLine(
+                    entry.source,
+                    entry.line.clone(),
+                )),
+                drag: false,
+            });
+            let mut right = row.x + row.w - 4.0;
+            if designated {
+                right -= 24.0;
+                let down = RectF {
+                    x: right,
+                    y: row.y + 3.0,
+                    w: 24.0,
+                    h: 24.0,
+                };
+                p.icon(GLYPH_DOWN, down, 11.0, theme.subtext);
+                hits.push(HitRegion {
+                    rect: down,
+                    action: Action::Train(TrainAction::MoveLine(i, 1)),
+                    drag: false,
+                });
+                right -= 26.0;
+                let up = RectF {
+                    x: right,
+                    y: row.y + 3.0,
+                    w: 24.0,
+                    h: 24.0,
+                };
+                p.icon(GLYPH_UP, up, 11.0, theme.subtext);
+                hits.push(HitRegion {
+                    rect: up,
+                    action: Action::Train(TrainAction::MoveLine(i, -1)),
+                    drag: false,
+                });
+            }
+            let source_style = TextStyle {
+                size: 10.5,
+                weight: 400,
+                color: theme.subtext,
+                align: Align::Right,
+                ..TextStyle::default()
+            };
+            let source_w = p
+                .text_width(Self::source_short(entry.source), &source_style)
+                .min(110.0);
+            let label_right = (right - source_w - 8.0).max(row.x + 30.0);
+            p.text(
+                &entry.line,
+                RectF {
+                    x: row.x + 30.0,
+                    y: row.y,
+                    w: (label_right - row.x - 30.0).max(0.0),
+                    h: row.h,
+                },
+                &TextStyle {
+                    size: 12.0,
+                    weight: if designated { 600 } else { 400 },
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            p.text(
+                Self::source_short(entry.source),
+                RectF {
+                    x: label_right,
+                    y: row.y,
+                    w: source_w,
+                    h: row.h,
+                },
+                &source_style,
+            );
+        }
+        p.pop_clip();
+        if self.max_scroll > 0.0 {
+            let track = RectF {
+                x: list.x + list.w - 3.0,
+                w: 3.0,
+                ..list
+            };
+            p.round_rect(track, 1.5, Self::faint(theme.text, 0x10));
+            let thumb_h = (list.h * list.h / content_h).max(20.0);
+            let thumb_y = list.y + (list.h - thumb_h) * (self.scroll / self.max_scroll);
+            p.round_rect(
+                RectF {
+                    y: thumb_y,
+                    h: thumb_h,
+                    ..track
+                },
+                1.5,
+                Self::faint(theme.text, 0x40),
+            );
+        }
     }
 }
 
@@ -366,28 +1042,54 @@ impl Panel for TrainPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        self.managing = false;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.max_scroll = 0.0;
-        let top = RectF { h: TOP_H, ..area };
-        self.draw_top(p, top, hits);
-        let mut body = RectF {
-            y: area.y + TOP_H + GAP,
-            h: (area.h - TOP_H - GAP).max(0.0),
+        let layout = self.top_layout(p, area.w);
+        let top = RectF {
+            h: layout.height,
             ..area
         };
-        let report = self.report().cloned();
+        self.draw_top(p, top, hits, &layout);
+        let mut body = RectF {
+            y: area.y + layout.height + GAP,
+            h: (area.h - layout.height - GAP).max(0.0),
+            ..area
+        };
+        if self.managing {
+            let auth_source = [TrainSource::Jr, TrainSource::Hankyu]
+                .into_iter()
+                .find(|source| {
+                    self.report_for(*source).is_some_and(|r| r.auth_required)
+                        || self.troubles.get(source) == Some(&TrainTrouble::AuthRequired)
+                });
+            if let Some(source) = auth_source {
+                self.draw_auth_banner(p, RectF { h: BANNER_H, ..body }, hits, source);
+                body.y += BANNER_H + 6.0;
+                body.h = (body.h - BANNER_H - 6.0).max(0.0);
+            }
+            self.draw_manage(p, body, hits);
+            return;
+        }
+        if self.lines.is_empty() {
+            self.draw_empty(p, body, hits);
+            return;
+        }
+        let entry = self.lines[self.selected.min(self.lines.len() - 1)].clone();
+        let report = self.report_for(entry.source).cloned();
         let needs_auth = report.as_ref().is_some_and(|r| r.auth_required)
-            || (report.is_none() && self.troubles.get(&self.source) == Some(&TrainTrouble::AuthRequired));
+            || (report.is_none()
+                && self.troubles.get(&entry.source) == Some(&TrainTrouble::AuthRequired));
         if needs_auth {
-            self.draw_auth_banner(p, RectF { h: BANNER_H, ..body }, hits);
+            self.draw_auth_banner(p, RectF { h: BANNER_H, ..body }, hits, entry.source);
             body.y += BANNER_H + 6.0;
             body.h = (body.h - BANNER_H - 6.0).max(0.0);
         }
         match report {
-            Some(report) => self.draw_report(p, body, &report),
-            None => self.draw_status(p, body),
+            Some(report) => self.draw_line_detail(p, body, &entry, &report),
+            None => self.draw_status(p, body, entry.source),
         }
     }
 
@@ -395,25 +1097,36 @@ impl Panel for TrainPanel {
         let Action::Train(a) = a else {
             return false;
         };
-        match *a {
-            TrainAction::Source(source) => {
-                self.source = source;
-                self.scroll = 0.0;
-                if let Err(e) = save_key("train", "source", &toml_string(source.name())) {
-                    crate::log::debug(&e);
-                }
-                if !self.reports.contains_key(&source) {
-                    self.ask(ctx);
+        match a {
+            TrainAction::SelectLine(i) => {
+                if *i < self.lines.len() {
+                    self.selected = *i;
+                    self.scroll = 0.0;
                 }
             }
+            TrainAction::Manage => {
+                self.managing = !self.managing;
+                self.scroll = 0.0;
+                if self.managing {
+                    self.ensure_reports(ctx);
+                }
+            }
+            TrainAction::ToggleLine(source, line) => self.toggle_line(*source, line),
+            TrainAction::MoveLine(i, delta) => self.move_line(*i, *delta),
+            TrainAction::ScrollLines(direction) => {
+                self.sub_scroll = (self.sub_scroll + *direction as f32 * 120.0)
+                    .clamp(0.0, self.sub_max_scroll);
+            }
             TrainAction::Refresh => self.ask(ctx),
-            TrainAction::OpenOfficial => Self::open_url(source_url(self.source)),
-            TrainAction::OpenAuth => {
+            TrainAction::OpenOfficial => {
+                Self::open_url(source_url(self.current_source().unwrap_or(self.source)))
+            }
+            TrainAction::OpenAuth(source) => {
                 let url = self
-                    .report()
+                    .report_for(*source)
                     .map(|r| r.auth_url.clone())
                     .filter(|u| !u.is_empty())
-                    .unwrap_or_else(|| source_url(self.source).to_string());
+                    .unwrap_or_else(|| source_url(*source).to_string());
                 Self::open_url(&url);
                 self.retry_at = Some(now_ms() + 5_000);
             }
@@ -434,7 +1147,7 @@ impl Panel for TrainPanel {
                         self.troubles.insert(*source, *trouble);
                     }
                 }
-                self.source == *source
+                self.managing || self.current_source() == Some(*source)
             }
             AppEvent::TimerTick => {
                 if !self.open {
@@ -462,11 +1175,27 @@ impl Panel for TrainPanel {
         }
     }
 
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        self.over_subtabs = self.subtab_row.contains(x, y);
+        false
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.over_subtabs = false;
+        false
+    }
+
     fn on_wheel(&mut self, delta: i32) -> bool {
-        if self.max_scroll <= 0.0 {
+        if self.over_subtabs && self.sub_max_scroll > 0.0 {
+            self.sub_scroll = (self.sub_scroll - delta as f32 / 120.0 * 80.0)
+                .clamp(0.0, self.sub_max_scroll);
+            return true;
+        }
+        if !self.managing || self.max_scroll <= 0.0 {
             return false;
         }
-        self.scroll = (self.scroll - delta as f32 / 120.0 * ROW_H * 2.0).clamp(0.0, self.max_scroll);
+        self.scroll = (self.scroll - delta as f32 / 120.0 * MANAGE_ROW_H * 2.0)
+            .clamp(0.0, self.max_scroll);
         true
     }
 
@@ -479,7 +1208,61 @@ impl Panel for TrainPanel {
         }
         (self.refresh_minutes > 0).then_some(5_000)
     }
-
 }
 
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::key;
+
+    #[test]
+    fn labels_are_translated() {
+        for language in [
+            crate::i18n::Language::Ja,
+            crate::i18n::Language::En,
+            crate::i18n::Language::Ko,
+        ] {
+            for key in [
+                key::TAB_TRAIN,
+                key::TRAIN_TITLE,
+                key::TRAIN_JR,
+                key::TRAIN_HANKYU,
+                key::TRAIN_REFRESH,
+                key::TRAIN_OPEN_PAGE,
+                key::TRAIN_UPDATED,
+                key::TRAIN_NO_DATA,
+                key::TRAIN_LOADING,
+                key::TRAIN_CACHED,
+                key::TRAIN_OFFLINE,
+                key::TRAIN_NORMAL,
+                key::TRAIN_DELAY,
+                key::TRAIN_SUSPENDED,
+                key::TRAIN_NOTICE,
+                key::TRAIN_SHOW_NORMAL,
+                key::DESC_TRAIN_SHOW_NORMAL,
+                key::TRAIN_REFRESH_INTERVAL,
+                key::DESC_TRAIN_REFRESH_INTERVAL,
+                key::TRAIN_REFRESH_5,
+                key::TRAIN_REFRESH_10,
+                key::TRAIN_REFRESH_30,
+                key::TRAIN_ADD_LINES,
+                key::TRAIN_MANAGE_LINES,
+                key::TRAIN_DONE,
+                key::TRAIN_NO_LINES,
+                key::TRAIN_NO_LINES_HINT,
+                key::TRAIN_JR_SHORT,
+                key::TRAIN_HANKYU_SHORT,
+                key::TRAIN_ORDER_HINT,
+                key::DESC_TRAIN_LINES,
+                key::AUTH_REQUIRED,
+                key::AUTH_OPEN_SITE,
+                key::AUTH_RETRYING,
+            ] {
+                let text = crate::i18n::text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+}
 // The rest of the Panel trait's input hooks keep their defaults.

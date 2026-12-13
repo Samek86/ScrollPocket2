@@ -500,6 +500,70 @@ pub fn source_label(source: TrainSource) -> &'static str {
         TrainSource::Hankyu => "阪急電鉄",
     }
 }
+/// One line in the subtab strip, with the operator it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineEntry {
+    pub source: TrainSource,
+    pub line: String,
+}
+
+impl LineEntry {
+    pub fn parse(text: &str, plain_source: TrainSource) -> Option<Self> {
+        parse_line_entry(text, plain_source)
+    }
+
+    /// The config spelling: `jr:<name>` or `hankyu:<name>`.
+    pub fn prefixed(&self) -> String {
+        format!("{}:{}", self.source.name(), self.line)
+    }
+}
+
+/// Reads one `train.lines` entry. Plain names belong to `plain_source`, the
+/// operator chosen in the file; a prefix naming an unknown operator is
+/// ignored rather than shown under the wrong operator.
+pub fn parse_line_entry(text: &str, plain_source: TrainSource) -> Option<LineEntry> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let Some((operator, line)) = text.split_once(':') else {
+        return Some(LineEntry {
+            source: plain_source,
+            line: text.to_string(),
+        });
+    };
+    let source = match operator {
+        "jr" => TrainSource::Jr,
+        "hankyu" => TrainSource::Hankyu,
+        _ => return None,
+    };
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    Some(LineEntry {
+        source,
+        line: line.to_string(),
+    })
+}
+
+/// Entries in config form, with plain names moved under `source`. Unknown
+/// operators are dropped.
+pub fn migrate_lines(lines: &[String], source: TrainSource) -> Vec<String> {
+    lines
+        .iter()
+        .filter_map(|entry| parse_line_entry(entry, source))
+        .map(|entry| entry.prefixed())
+        .collect()
+}
+
+/// The designated lines of a config, plain names read under its operator.
+pub fn line_entries(cfg: &TrainCfg) -> Vec<LineEntry> {
+    cfg.lines
+        .iter()
+        .filter_map(|entry| parse_line_entry(entry, cfg.source))
+        .collect()
+}
 
 /// Fetches both operators in one background job, so their cache writes cannot
 /// race. An answer is sent for each.
@@ -561,8 +625,8 @@ pub fn legacy_settings() -> Option<(TrainSource, Vec<String>)> {
     legacy_settings_from(&std::fs::read_to_string(path).ok()?)
 }
 
-/// Config, with a first-generation file only filling in a tab that is still
-/// at its defaults (no line filter chosen).
+/// Config with plain line names moved under its operator, and with a
+/// first-generation file only filling in a tab that is still at its defaults.
 pub fn effective_config(cfg: &TrainCfg) -> TrainCfg {
     let mut out = cfg.clone();
     if !out.present
@@ -573,6 +637,7 @@ pub fn effective_config(cfg: &TrainCfg) -> TrainCfg {
         out.source = source;
         out.lines = lines;
     }
+    out.lines = migrate_lines(&out.lines, out.source);
     out
 }
 
@@ -673,6 +738,56 @@ mod tests {
         let (source, lines) = legacy_settings_from(yaml).unwrap();
         assert_eq!(source, TrainSource::Hankyu);
         assert_eq!(lines, ["神戸線", "京都線"]);
+    }
+
+    #[test]
+    fn line_entries_keep_their_operator_and_migrate_plain_names() {
+        assert_eq!(
+            parse_line_entry("神戸線", TrainSource::Hankyu),
+            Some(LineEntry {
+                source: TrainSource::Hankyu,
+                line: "神戸線".into()
+            })
+        );
+        assert_eq!(
+            parse_line_entry("jr:大阪環状線", TrainSource::Hankyu),
+            Some(LineEntry {
+                source: TrainSource::Jr,
+                line: "大阪環状線".into()
+            })
+        );
+        assert_eq!(
+            parse_line_entry("hankyu:神戸線", TrainSource::Jr),
+            Some(LineEntry {
+                source: TrainSource::Hankyu,
+                line: "神戸線".into()
+            })
+        );
+        assert_eq!(parse_line_entry("toei:浅草線", TrainSource::Jr), None);
+        let entry = LineEntry {
+            source: TrainSource::Jr,
+            line: "ＪＲ京都線".into(),
+        };
+        assert_eq!(parse_line_entry(&entry.prefixed(), TrainSource::Hankyu), Some(entry));
+    }
+
+    #[test]
+    fn plain_lines_are_saved_under_the_configured_operator() {
+        let lines = vec![
+            "神戸線".to_string(),
+            "jr:大阪環状線".to_string(),
+            "unknown:line".to_string(),
+        ];
+        assert_eq!(
+            migrate_lines(&lines, TrainSource::Hankyu),
+            ["hankyu:神戸線", "jr:大阪環状線"]
+        );
+        let cfg = TrainCfg {
+            source: TrainSource::Hankyu,
+            lines: vec!["神戸線".into()],
+            ..TrainCfg::default()
+        };
+        assert_eq!(effective_config(&cfg).lines, ["hankyu:神戸線"]);
     }
 
     #[test]

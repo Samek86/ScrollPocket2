@@ -477,8 +477,8 @@ impl WeatherSource {
 pub struct WeatherCfg {
     /// The selected town, as typed; none is asked for while empty.
     pub place: String,
-    /// Saved towns, in the order the arrows walk them. A town may also be a
-    /// Yahoo!天気 URL or `pref/area/city` code.
+    /// Saved towns, in the order the subtab strip shows them. A town may
+    /// also be a Yahoo!天気 URL or `pref/area/city` code.
     pub places: Vec<String>,
     pub units: TempUnit,
     /// Where the forecast comes from unless a place has its own source.
@@ -542,7 +542,8 @@ pub struct TrainCfg {
     pub refresh_minutes: u32,
     /// Show lines that run normally too.
     pub show_normal: bool,
-    /// Only these line names, when not empty.
+    /// Designated lines, in subtab order. New entries are `jr:<name>` or
+    /// `hankyu:<name>`; plain names from older files mean `source`.
     pub lines: Vec<String>,
     /// The file has a `[train]` table. The first generation's settings are
     /// only used while it does not.
