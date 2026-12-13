@@ -18,29 +18,28 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONEAREST, Mo
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_A, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN,
-    VK_END, VK_ESCAPE, VK_HOME, VK_I, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_TAB, VK_U, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VIRTUAL_KEY, VK_A, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_HOME, VK_I, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_U, VK_UP,
+    VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
-    GetWindowRect, SetForegroundWindow, GWLP_USERDATA, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-    HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
-    HWND_TOPMOST, IDC_ARROW, IDYES, LWA_ALPHA, LoadCursorW, MB_ICONQUESTION, MB_YESNO,
-    MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SW_SHOWNOACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
+    GetWindowLongPtrW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
+    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDYES,
+    KillTimer, LWA_ALPHA, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MessageBoxW,
+    PostMessageW, RegisterClassExW, SIZE_MINIMIZED, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCLBUTTONDBLCLK,
-    WM_NCLBUTTONDOWN, WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-    WS_THICKFRAME, SIZE_MINIMIZED, KillTimer, SetTimer,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, Result, w};
 
 use super::data::{
-    StickyNote, StickyStore, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, MIN_HEIGHT,
-    MIN_WIDTH,
+    DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE, MIN_HEIGHT, MIN_WIDTH, StickyNote, StickyStore,
 };
 use super::edit::{Editor, FormatFlags, Pos};
 use super::menu::{self, ActionItem, FormatPanel, MenuColor, MenuItem};
@@ -59,12 +58,22 @@ use crate::ui::painter::{
 };
 
 const CLASS: PCWSTR = w!("ScrollPocket2StickyNote");
-const HEADER_H: f32 = 34.0;
-const BUTTON: f32 = 24.0;
-const PAD: f32 = 7.0;
+const HEADER_H: f32 = 28.0;
+const HEADER_MENU_COL_W: f32 = 28.0;
+const HEADER_TOGGLE_COL_W: f32 = 26.0;
+const HEADER_SIDE_COL_W: f32 = 28.0;
+const HEADER_BUTTON: f32 = 26.0;
+const HEADER_TOGGLE: f32 = 24.0;
+const BODY_PAD: f32 = 7.0;
 const RESIZE_BORDER: f32 = 6.0;
-const RADIUS: f32 = 9.0;
+const RADIUS: f32 = 8.0;
+const TOGGLE_ON: Rgba = Rgba(0x71, 0x60, 0xE8, 0xFF);
+const NOTE_BORDER: Rgba = Rgba(0x00, 0x00, 0x00, 0x55);
+const HEADER_HOVER: Rgba = Rgba(0x00, 0x00, 0x00, 0x22);
+const HEADER_PRESSED: Rgba = Rgba(0x00, 0x00, 0x00, 0x33);
 
+/// From Win32_UI_Controls; defined here to avoid pulling in that feature.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const COLOR_KEYS: [&str; 6] = [
     crate::i18n::key::STICKY_COLOR_YELLOW,
@@ -163,13 +172,46 @@ struct HeaderButtons {
 
 impl HeaderButtons {
     fn new(w: f32) -> HeaderButtons {
-        let y = (HEADER_H - BUTTON) / 2.0;
-        let menu = RectF { x: PAD, y, w: BUTTON, h: BUTTON };
-        let close = RectF { x: w - PAD - BUTTON, y, w: BUTTON, h: BUTTON };
-        let collapse = RectF { x: close.x - BUTTON - 2.0, ..close };
-        let pin = RectF { x: collapse.x - BUTTON - 2.0, ..close };
-        let keep = RectF { x: pin.x - BUTTON - 2.0, ..close };
-        HeaderButtons { menu, keep, pin, collapse, close }
+        // StickyNoteWindow.xaml's header columns: 28, *, 26, 26, 28, 28.
+        let menu = RectF {
+            x: (HEADER_MENU_COL_W - HEADER_BUTTON) / 2.0,
+            y: 1.0,
+            w: HEADER_BUTTON,
+            h: HEADER_BUTTON,
+        };
+        let close_col = w - HEADER_SIDE_COL_W;
+        let close = RectF {
+            x: close_col + (HEADER_SIDE_COL_W - HEADER_BUTTON) / 2.0,
+            y: 1.0,
+            w: HEADER_BUTTON,
+            h: HEADER_BUTTON,
+        };
+        let collapse_col = close_col - HEADER_SIDE_COL_W;
+        let collapse = RectF {
+            x: collapse_col + (HEADER_SIDE_COL_W - HEADER_BUTTON) / 2.0,
+            y: 1.0,
+            w: HEADER_BUTTON,
+            h: HEADER_BUTTON,
+        };
+        let pin = RectF {
+            x: collapse_col - HEADER_TOGGLE_COL_W,
+            y: 2.0,
+            w: HEADER_TOGGLE,
+            h: HEADER_TOGGLE,
+        };
+        let keep = RectF {
+            x: pin.x - HEADER_TOGGLE_COL_W,
+            y: 2.0,
+            w: HEADER_TOGGLE,
+            h: HEADER_TOGGLE,
+        };
+        HeaderButtons {
+            menu,
+            keep,
+            pin,
+            collapse,
+            close,
+        }
     }
 
     fn at(&self, x: f32, y: f32) -> Option<HeaderButton> {
@@ -189,7 +231,7 @@ impl HeaderButtons {
     }
 
     fn title_rect(&self) -> RectF {
-        let x = self.menu.x + self.menu.w + 6.0;
+        let x = HEADER_MENU_COL_W + 2.0;
         RectF {
             x,
             y: 0.0,
@@ -197,15 +239,29 @@ impl HeaderButtons {
             h: HEADER_H,
         }
     }
+
+    fn title_input_rect(&self) -> RectF {
+        let title = self.title_rect();
+        RectF {
+            x: title.x,
+            y: 3.0,
+            w: title.w,
+            h: 22.0,
+        }
+    }
 }
 
 fn body_rect(w: f32, h: f32) -> RectF {
     RectF {
-        x: PAD + 3.0,
-        y: HEADER_H + 8.0,
-        w: (w - 2.0 * (PAD + 3.0)).max(0.0),
-        h: (h - HEADER_H - 14.0).max(0.0),
+        x: BODY_PAD,
+        y: HEADER_H + BODY_PAD,
+        w: (w - 2.0 * BODY_PAD).max(0.0),
+        h: (h - HEADER_H - 2.0 * BODY_PAD).max(0.0),
     }
+}
+
+fn line_height(font_size: f32) -> f32 {
+    14.0f32.max(font_size * 1.25)
 }
 
 fn note_font_size(note: &StickyNote) -> f32 {
@@ -221,6 +277,37 @@ fn mouse_xy(lp: LPARAM) -> (f32, f32) {
         ((lp.0 & 0xFFFF) as i16) as f32,
         (((lp.0 >> 16) & 0xFFFF) as i16) as f32,
     )
+}
+
+fn track_mouse_leave(hwnd: HWND, tracking: &mut bool) {
+    if *tracking {
+        return;
+    }
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    *tracking = unsafe { TrackMouseEvent(&mut tme).is_ok() };
+}
+
+fn header_button_at(w: f32, x: f32, y: f32) -> Option<HeaderButton> {
+    (y < HEADER_H)
+        .then(|| HeaderButtons::new(w).at(x, y))
+        .flatten()
+}
+
+fn header_button_bg(button: HeaderButton, toggled: bool, shared: &Shared) -> Option<Rgba> {
+    if toggled {
+        Some(TOGGLE_ON)
+    } else if shared.pressed_button == Some(button) {
+        Some(HEADER_PRESSED)
+    } else if shared.hover_button == Some(button) {
+        Some(HEADER_HOVER)
+    } else {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -246,6 +333,9 @@ struct Shared {
     body_focused: bool,
     caret_on: bool,
     dragging: bool,
+    hover_button: Option<HeaderButton>,
+    pressed_button: Option<HeaderButton>,
+    tracking_mouse: bool,
     scroll: f32,
     follow_caret: bool,
     dirty: bool,
@@ -263,7 +353,6 @@ enum MenuCommand {
     ToggleTopmost,
     ToggleKeepVisible,
 }
-
 
 /// What a note window tells the island's window.
 #[repr(usize)]
@@ -314,7 +403,9 @@ impl WindowMsg {
 fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -338,7 +429,9 @@ unsafe fn shared_mut<'a>(hwnd: HWND) -> Option<&'a mut Shared> {
 }
 
 fn post(hwnd: HWND, msg: WindowMsg) {
-    let Some(shared) = (unsafe { shared_ref(hwnd) }) else { return };
+    let Some(shared) = (unsafe { shared_ref(hwnd) }) else {
+        return;
+    };
     let island = shared.island;
     if !island.0.is_null() {
         unsafe {
@@ -359,13 +452,17 @@ fn push_title_char(shared: &mut Shared, code: u32) -> bool {
         return false;
     }
     let scalar = if (0xDC00..=0xDFFF).contains(&code) {
-        let Some(high) = shared.pending_surrogate.take() else { return false };
+        let Some(high) = shared.pending_surrogate.take() else {
+            return false;
+        };
         0x10000 + (((high as u32 - 0xD800) << 10) | (code - 0xDC00))
     } else {
         shared.pending_surrogate = None;
         code
     };
-    let Some(ch) = char::from_u32(scalar) else { return false };
+    let Some(ch) = char::from_u32(scalar) else {
+        return false;
+    };
     if ch.is_control() {
         return false;
     }
@@ -381,7 +478,10 @@ fn client_size(hwnd: HWND) -> (f32, f32) {
     let mut rc = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rc).ok() };
     let s = scale_of(hwnd);
-    ((rc.right - rc.left) as f32 / s, (rc.bottom - rc.top) as f32 / s)
+    (
+        (rc.right - rc.left) as f32 / s,
+        (rc.bottom - rc.top) as f32 / s,
+    )
 }
 
 fn key_down(key: VIRTUAL_KEY) -> bool {
@@ -396,13 +496,17 @@ fn push_body_char(shared: &mut Shared, code: u32) -> bool {
         return false;
     }
     let scalar = if (0xDC00..=0xDFFF).contains(&code) {
-        let Some(high) = shared.pending_surrogate.take() else { return false };
+        let Some(high) = shared.pending_surrogate.take() else {
+            return false;
+        };
         0x10000 + (((high as u32 - 0xD800) << 10) | (code - 0xDC00))
     } else {
         shared.pending_surrogate = None;
         code
     };
-    let Some(ch) = char::from_u32(scalar) else { return false };
+    let Some(ch) = char::from_u32(scalar) else {
+        return false;
+    };
     if ch.is_control() {
         return false;
     }
@@ -462,7 +566,10 @@ fn hit_position(shared: &Shared, x: f32, y: f32, w: f32, h: f32) -> Option<Pos> 
     }
     let paragraph = &geometry.paragraphs[index];
     if paragraph.text.is_empty() {
-        return Some(Pos { paragraph: index, offset: 0 });
+        return Some(Pos {
+            paragraph: index,
+            offset: 0,
+        });
     }
     let local_x = (x - paragraph.text_x).clamp(0.0, paragraph.width.max(1.0));
     let local_y = (doc_y - paragraph.top).clamp(0.0, (paragraph.height - 0.01).max(0.0));
@@ -503,7 +610,15 @@ fn copy_selection(hwnd: HWND, shared: &Shared) -> bool {
     let text = text.replace('\n', "\r\n");
     if let Some(document) = shared.editor.selection_document() {
         let xaml = super::rich::write_xaml_package(&document);
-        if watch::write(hwnd, Payload::Rich { text: &text, xaml_package: &xaml }).is_ok() {
+        if watch::write(
+            hwnd,
+            Payload::Rich {
+                text: &text,
+                xaml_package: &xaml,
+            },
+        )
+        .is_ok()
+        {
             return true;
         }
     }
@@ -538,8 +653,7 @@ fn paste_plain_text(hwnd: HWND, shared: &mut Shared) -> bool {
 }
 
 fn page_lines(shared: &Shared) -> usize {
-    let line = (shared.font_size * 1.35).max(8.0);
-    ((shared.geometry.body.h / line).floor() as usize).max(1)
+    ((shared.geometry.body.h / line_height(shared.font_size)).floor() as usize).max(1)
 }
 
 fn handle_body_key(
@@ -637,8 +751,10 @@ fn handle_body_key(
             }
         }
         key if key == VK_RETURN.0 as u32 => {
-            shared.editor.insert_text("
-");
+            shared.editor.insert_text(
+                "
+",
+            );
             result.changed = true;
         }
         key if key == VK_TAB.0 as u32 => {
@@ -667,14 +783,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // The whole window is client area; the header is our title bar.
             WM_NCCALCSIZE if wp.0 != 0 => LRESULT(0),
             WM_NCHITTEST => {
-                let (sx, sy) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+                let (sx, sy) = (
+                    (lp.0 & 0xFFFF) as i16 as i32,
+                    ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+                );
                 let mut rc = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rc);
                 let mut origin = POINT::default();
                 let _ = ClientToScreen(hwnd, &mut origin);
                 let s = scale_of(hwnd);
                 let (x, y) = ((sx - origin.x) as f32 / s, (sy - origin.y) as f32 / s);
-                let (w, h) = ((rc.right - rc.left) as f32 / s, (rc.bottom - rc.top) as f32 / s);
+                let (w, h) = (
+                    (rc.right - rc.left) as f32 / s,
+                    (rc.bottom - rc.top) as f32 / s,
+                );
                 let edge = RESIZE_BORDER;
                 let (left, right) = (x < edge, x >= w - edge);
                 let (top, bottom) = (y < edge, y >= h - edge);
@@ -704,7 +826,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if !info.is_null() {
                     let s = scale_of(hwnd);
                     let minimized = shared_ref(hwnd).is_some_and(|shared| shared.minimized);
-                    let min_h = if minimized { HEADER_H } else { MIN_HEIGHT as f32 };
+                    let min_h = if minimized {
+                        HEADER_H
+                    } else {
+                        MIN_HEIGHT as f32
+                    };
                     (*info).ptMinTrackSize.x = (MIN_WIDTH as f32 * s).round() as i32;
                     (*info).ptMinTrackSize.y = (min_h * s).round() as i32;
                 }
@@ -719,8 +845,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     && !shared_ref(hwnd).is_some_and(|shared| shared.minimized)
                     && body_rect(w, h).contains(x, y);
                 if !on_body {
-                    if shared_ref(hwnd).is_some_and(|shared| shared.editing) {
+                    let button = header_button_at(w, x, y);
+                    let mut commit_title = false;
+                    let mut redraw = false;
+                    if let Some(shared) = shared_mut(hwnd) {
+                        commit_title = shared.editing;
+                        if let Some(button) = button {
+                            shared.hover_button = Some(button);
+                            shared.pressed_button = Some(button);
+                            redraw = true;
+                        }
+                    }
+                    if commit_title {
                         post(hwnd, WindowMsg::TitleCommit);
+                    }
+                    if redraw {
+                        post(hwnd, WindowMsg::Repaint);
                     }
                     return DefWindowProcW(hwnd, msg, wp, lp);
                 }
@@ -811,48 +951,91 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let (x, y) = mouse_xy(lp);
                 let s = scale_of(hwnd);
                 let (x, y) = (x / s, y / s);
-                if y < HEADER_H {
-                    let (w, _) = client_size(hwnd);
-                    if let Some(button) = HeaderButtons::new(w).at(x, y) {
-                        let msg = match button {
-                            HeaderButton::Menu => Some(WindowMsg::Menu),
-                            HeaderButton::KeepVisible => Some(WindowMsg::ToggleKeepVisible),
-                            HeaderButton::Pin => Some(WindowMsg::ToggleTopmost),
-                            HeaderButton::Collapse => Some(WindowMsg::ToggleMinimized),
-                            HeaderButton::Close => Some(WindowMsg::Hide),
-                        };
-                        if let Some(msg) = msg {
-                            post(hwnd, msg);
+                let (w, _) = client_size(hwnd);
+                let button = header_button_at(w, x, y);
+                let mut redraw = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    redraw |= shared.pressed_button.take().is_some();
+                    if let Some(button) = button {
+                        if shared.hover_button != Some(button) {
+                            shared.hover_button = Some(button);
+                            redraw = true;
                         }
-                        return LRESULT(0);
                     }
+                }
+                if let Some(button) = button {
+                    let msg = match button {
+                        HeaderButton::Menu => Some(WindowMsg::Menu),
+                        HeaderButton::KeepVisible => Some(WindowMsg::ToggleKeepVisible),
+                        HeaderButton::Pin => Some(WindowMsg::ToggleTopmost),
+                        HeaderButton::Collapse => Some(WindowMsg::ToggleMinimized),
+                        HeaderButton::Close => Some(WindowMsg::Hide),
+                    };
+                    if let Some(msg) = msg {
+                        post(hwnd, msg);
+                    }
+                    if redraw {
+                        post(hwnd, WindowMsg::Repaint);
+                    }
+                    return LRESULT(0);
+                }
+                if redraw {
+                    post(hwnd, WindowMsg::Repaint);
                 }
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_MOUSEMOVE => {
-                let dragging = shared_ref(hwnd).is_some_and(|shared| shared.dragging);
-                if !dragging {
-                    return DefWindowProcW(hwnd, msg, wp, lp);
-                }
-                if wp.0 & 0x0001 == 0 {
-                    if let Some(shared) = shared_mut(hwnd) {
-                        shared.dragging = false;
-                    }
-                    let _ = ReleaseCapture();
-                    return LRESULT(0);
-                }
                 let (x, y) = mouse_xy(lp);
                 let s = scale_of(hwnd);
                 let (x, y) = (x / s, y / s);
                 let (w, h) = client_size(hwnd);
+                let dragging = shared_ref(hwnd).is_some_and(|shared| shared.dragging);
                 let mut redraw = false;
                 if let Some(shared) = shared_mut(hwnd) {
-                    if let Some(pos) = hit_position(shared, x, y, w, h) {
-                        shared.editor.set_caret_pos(pos, true);
-                        shared.follow_caret = true;
-                        shared.caret_on = true;
-                        redraw = true;
+                    track_mouse_leave(hwnd, &mut shared.tracking_mouse);
+                    if !dragging {
+                        let hover = header_button_at(w, x, y);
+                        if shared.hover_button != hover {
+                            shared.hover_button = hover;
+                            redraw = true;
+                        }
+                        if wp.0 & 0x0001 == 0 {
+                            redraw |= shared.pressed_button.take().is_some();
+                        } else if shared.pressed_button.is_some() && shared.pressed_button != hover
+                        {
+                            shared.pressed_button = None;
+                            redraw = true;
+                        }
                     }
+                }
+                if dragging {
+                    if wp.0 & 0x0001 == 0 {
+                        if let Some(shared) = shared_mut(hwnd) {
+                            shared.dragging = false;
+                        }
+                        let _ = ReleaseCapture();
+                        return LRESULT(0);
+                    }
+                    if let Some(shared) = shared_mut(hwnd) {
+                        if let Some(pos) = hit_position(shared, x, y, w, h) {
+                            shared.editor.set_caret_pos(pos, true);
+                            shared.follow_caret = true;
+                            shared.caret_on = true;
+                            redraw = true;
+                        }
+                    }
+                }
+                if redraw {
+                    post(hwnd, WindowMsg::Repaint);
+                }
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                let mut redraw = false;
+                if let Some(shared) = shared_mut(hwnd) {
+                    shared.tracking_mouse = false;
+                    redraw |= shared.hover_button.take().is_some();
+                    redraw |= shared.pressed_button.take().is_some();
                 }
                 if redraw {
                     post(hwnd, WindowMsg::Repaint);
@@ -876,7 +1059,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let mut redraw = false;
                 if let Some(shared) = shared_mut(hwnd) {
                     if !shared.minimized {
-                        let max = (shared.geometry.content_height - shared.geometry.body.h).max(0.0);
+                        let max =
+                            (shared.geometry.content_height - shared.geometry.body.h).max(0.0);
                         shared.scroll = (shared.scroll - delta * WHEEL_STEP).clamp(0.0, max);
                         shared.follow_caret = false;
                         redraw = true;
@@ -957,8 +1141,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_KEYDOWN => {
                 let ctrl = key_down(VK_CONTROL);
                 let shift = key_down(VK_SHIFT);
-                let body_focused = shared_ref(hwnd)
-                    .is_some_and(|shared| shared.body_focused && !shared.minimized);
+                let body_focused =
+                    shared_ref(hwnd).is_some_and(|shared| shared.body_focused && !shared.minimized);
                 if body_focused {
                     let result = {
                         let Some(shared) = shared_mut(hwnd) else {
@@ -1161,7 +1345,9 @@ impl Desktop {
     }
 
     pub fn sync(&mut self, store: &StickyStore, id: &str) {
-        let Some(window) = self.windows.get_mut(id) else { return };
+        let Some(window) = self.windows.get_mut(id) else {
+            return;
+        };
         let Some(note) = store.note(id) else { return };
         window.update_note(note);
     }
@@ -1174,7 +1360,9 @@ impl Desktop {
     }
 
     pub fn on_message(&mut self, store: &mut StickyStore, raw: usize, hwnd: isize) {
-        let Some(msg) = WindowMsg::from_raw(raw) else { return };
+        let Some(msg) = WindowMsg::from_raw(raw) else {
+            return;
+        };
         let hwnd = HWND(hwnd as *mut _);
         let Some(id) = self.id_for(hwnd) else { return };
         if !matches!(
@@ -1240,7 +1428,9 @@ impl Desktop {
             }
             WindowMsg::Hide => self.hide_note(store, &id),
             WindowMsg::CycleColor => {
-                let next = store.note(&id).map(|note| palette::next(&note.color_key).to_string());
+                let next = store
+                    .note(&id)
+                    .map(|note| palette::next(&note.color_key).to_string());
                 if let Some(next) = next {
                     store.set_note_color(&id, &next);
                     let _ = store.save();
@@ -1318,7 +1508,9 @@ impl Desktop {
 
     fn start_title_edit(&mut self, store: &mut StickyStore, id: &str, clear: bool) {
         self.flush_saves(store);
-        let Some(window) = self.windows.get_mut(id) else { return };
+        let Some(window) = self.windows.get_mut(id) else {
+            return;
+        };
         window.shared.editing = true;
         window.shared.body_focused = false;
         window.shared.caret_on = false;
@@ -1326,8 +1518,16 @@ impl Desktop {
             let _ = KillTimer(Some(window.hwnd), TIMER_CARET);
         }
         window.shared.pending_surrogate = None;
-        window.shared.title_fallback = if clear { window.note.title.clone() } else { String::new() };
-        window.shared.title_edit = if clear { String::new() } else { window.note.title.clone() };
+        window.shared.title_fallback = if clear {
+            window.note.title.clone()
+        } else {
+            String::new()
+        };
+        window.shared.title_edit = if clear {
+            String::new()
+        } else {
+            window.note.title.clone()
+        };
         unsafe {
             let _ = SetForegroundWindow(window.hwnd);
             let _ = SetFocus(Some(window.hwnd));
@@ -1337,7 +1537,9 @@ impl Desktop {
 
     fn commit_title(&mut self, store: &mut StickyStore, id: &str) {
         let (title, fallback) = {
-            let Some(window) = self.windows.get_mut(id) else { return };
+            let Some(window) = self.windows.get_mut(id) else {
+                return;
+            };
             if !window.shared.editing {
                 return;
             }
@@ -1348,14 +1550,20 @@ impl Desktop {
                 std::mem::take(&mut window.shared.title_fallback),
             )
         };
-        let title = if title.is_empty() && !fallback.is_empty() { fallback } else { title };
+        let title = if title.is_empty() && !fallback.is_empty() {
+            fallback
+        } else {
+            title
+        };
         store.set_note_title(id, &title);
         let _ = store.save();
         self.sync(store, id);
     }
 
     fn cancel_title(&mut self, id: &str) {
-        let Some(window) = self.windows.get_mut(id) else { return };
+        let Some(window) = self.windows.get_mut(id) else {
+            return;
+        };
         if !window.shared.editing {
             return;
         }
@@ -1369,7 +1577,10 @@ impl Desktop {
     fn request_menu(&self, id: String, kind: MenuKind) {
         PENDING_MENUS.with(|pending| {
             let mut pending = pending.borrow_mut();
-            if !pending.iter().any(|request| request.id == id && request.kind == kind) {
+            if !pending
+                .iter()
+                .any(|request| request.id == id && request.kind == kind)
+            {
                 pending.push(PendingMenu { id, kind });
             }
         });
@@ -1425,7 +1636,9 @@ impl Desktop {
                 self.sync(store, id);
             }
             MenuCommand::ToggleKeepVisible => {
-                let keep = store.note(id).is_some_and(|note| note.keep_visible_when_folded);
+                let keep = store
+                    .note(id)
+                    .is_some_and(|note| note.keep_visible_when_folded);
                 store.set_note_keep_visible_when_folded(id, !keep);
                 let _ = store.save();
                 self.sync(store, id);
@@ -1434,7 +1647,11 @@ impl Desktop {
     }
 
     fn apply_note_format(&mut self, _store: &mut StickyStore, id: &str, op: FormatOp) {
-        if self.windows.get(id).is_some_and(|window| window.shared.minimized) {
+        if self
+            .windows
+            .get(id)
+            .is_some_and(|window| window.shared.minimized)
+        {
             return;
         }
         if let Some(window) = self.windows.get_mut(id) {
@@ -1444,7 +1661,9 @@ impl Desktop {
     }
 
     fn run_body_action(&mut self, store: &mut StickyStore, id: &str, action: &str) {
-        let Some(action) = body_action(action) else { return };
+        let Some(action) = body_action(action) else {
+            return;
+        };
         match action {
             BodyAction::Undo => {
                 let changed = self
@@ -1571,7 +1790,8 @@ unsafe extern "system" fn menu_timer(_hwnd: HWND, _msg: u32, timer: usize, _time
     unsafe {
         let _ = KillTimer(None, timer);
     }
-    let pending: Vec<PendingMenu> = PENDING_MENUS.with(|pending| pending.borrow_mut().drain(..).collect());
+    let pending: Vec<PendingMenu> =
+        PENDING_MENUS.with(|pending| pending.borrow_mut().drain(..).collect());
     for request in pending {
         show_menu_for(request);
     }
@@ -1660,8 +1880,22 @@ fn note_menu_items(state: &NoteMenuState) -> Vec<MenuItem> {
         })
         .collect();
     vec![
-        action(menu::NOTE_NEW, label(crate::i18n::key::STICKY_MENU_NEW), "", None, false, true),
-        action(menu::NOTE_RENAME, label(crate::i18n::key::STICKY_MENU_RENAME), "", None, false, true),
+        action(
+            menu::NOTE_NEW,
+            label(crate::i18n::key::STICKY_MENU_NEW),
+            "",
+            None,
+            false,
+            true,
+        ),
+        action(
+            menu::NOTE_RENAME,
+            label(crate::i18n::key::STICKY_MENU_RENAME),
+            "",
+            None,
+            false,
+            true,
+        ),
         action(
             menu::NOTE_COLLAPSE,
             label(if state.minimized {
@@ -1674,9 +1908,23 @@ fn note_menu_items(state: &NoteMenuState) -> Vec<MenuItem> {
             false,
             true,
         ),
-        action(menu::NOTE_HIDE, label(crate::i18n::key::STICKY_HIDE), "", None, false, true),
+        action(
+            menu::NOTE_HIDE,
+            label(crate::i18n::key::STICKY_HIDE),
+            "",
+            None,
+            false,
+            true,
+        ),
         MenuItem::Separator,
-        action(menu::NOTE_DELETE, label(crate::i18n::key::STICKY_DELETE), "", None, false, true),
+        action(
+            menu::NOTE_DELETE,
+            label(crate::i18n::key::STICKY_DELETE),
+            "",
+            None,
+            false,
+            true,
+        ),
         MenuItem::Separator,
         MenuItem::Submenu {
             id: "note.color".into(),
@@ -1774,11 +2022,39 @@ fn body_menu_items(state: &BodyMenuState) -> Vec<MenuItem> {
             colors,
         }),
         MenuItem::Separator,
-        action(menu::BODY_UNDO, label(crate::i18n::key::STICKY_MENU_UNDO), "Ctrl+Z", Some('\u{E7A7}'), false, enabled.undo),
+        action(
+            menu::BODY_UNDO,
+            label(crate::i18n::key::STICKY_MENU_UNDO),
+            "Ctrl+Z",
+            Some('\u{E7A7}'),
+            false,
+            enabled.undo,
+        ),
         MenuItem::Separator,
-        action(menu::BODY_CUT, label(crate::i18n::key::STICKY_MENU_CUT), "Ctrl+X", Some('\u{E8C6}'), false, enabled.cut),
-        action(menu::BODY_COPY, label(crate::i18n::key::STICKY_MENU_COPY), "Ctrl+C", Some('\u{E8C8}'), false, enabled.copy),
-        action(menu::BODY_PASTE, label(crate::i18n::key::STICKY_MENU_PASTE), "Ctrl+V", Some('\u{E77F}'), false, enabled.paste),
+        action(
+            menu::BODY_CUT,
+            label(crate::i18n::key::STICKY_MENU_CUT),
+            "Ctrl+X",
+            Some('\u{E8C6}'),
+            false,
+            enabled.cut,
+        ),
+        action(
+            menu::BODY_COPY,
+            label(crate::i18n::key::STICKY_MENU_COPY),
+            "Ctrl+C",
+            Some('\u{E8C8}'),
+            false,
+            enabled.copy,
+        ),
+        action(
+            menu::BODY_PASTE,
+            label(crate::i18n::key::STICKY_MENU_PASTE),
+            "Ctrl+V",
+            Some('\u{E77F}'),
+            false,
+            enabled.paste,
+        ),
         action(
             menu::BODY_PASTE_PLAIN,
             label(crate::i18n::key::STICKY_MENU_PASTE_PLAIN),
@@ -1840,8 +2116,7 @@ fn show_note_menu(id: String) {
             ask: store.settings().ask_before_delete,
         })
     })
-    .flatten()
-    else {
+    .flatten() else {
         return;
     };
     let state = NoteMenuState {
@@ -1851,7 +2126,13 @@ fn show_note_menu(id: String) {
         color_key: snapshot.color_key.clone(),
     };
     let items = note_menu_items(&state);
-    let Some(chosen) = menu::show(&snapshot.dev, &snapshot.theme, snapshot.island, items, |_| {}) else {
+    let Some(chosen) = menu::show(
+        &snapshot.dev,
+        &snapshot.theme,
+        snapshot.island,
+        items,
+        |_| {},
+    ) else {
         return;
     };
     if chosen == menu::NOTE_DELETE && snapshot.ask && !confirm_delete(snapshot.island) {
@@ -1888,8 +2169,7 @@ fn show_body_menu(id: String) {
             align: window.shared.editor.align_at_caret(),
         })
     })
-    .flatten()
-    else {
+    .flatten() else {
         return;
     };
     let state = BodyMenuState {
@@ -1971,7 +2251,8 @@ fn body_action(id: &str) -> Option<BodyAction> {
 }
 
 fn confirm_delete(owner: HWND) -> bool {
-    let text = windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::STICKY_DELETE_CONFIRM));
+    let text =
+        windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::STICKY_DELETE_CONFIRM));
     let caption = windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::STICKY_DELETE));
     unsafe { MessageBoxW(Some(owner), &text, &caption, MB_YESNO | MB_ICONQUESTION) == IDYES }
 }
@@ -1995,10 +2276,18 @@ impl StickyWindow {
         let minimized = note.is_minimized;
         let size = (
             note.width.max(MIN_WIDTH) as f32,
-            if minimized { HEADER_H } else { note.height.max(MIN_HEIGHT) as f32 },
+            if minimized {
+                HEADER_H
+            } else {
+                note.height.max(MIN_HEIGHT) as f32
+            },
         );
         let base = WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED;
-        let ex = if note.is_topmost { base | WS_EX_TOPMOST } else { base };
+        let ex = if note.is_topmost {
+            base | WS_EX_TOPMOST
+        } else {
+            base
+        };
         let hwnd = unsafe {
             CreateWindowExW(
                 ex,
@@ -2034,6 +2323,9 @@ impl StickyWindow {
             body_focused: false,
             caret_on: false,
             dragging: false,
+            hover_button: None,
+            pressed_button: None,
+            tracking_mouse: false,
             scroll: 0.0,
             follow_caret: false,
             dirty: false,
@@ -2071,7 +2363,10 @@ impl StickyWindow {
             accent: color.header,
         };
         self.visual.set_theme(&theme)?;
-        let (w, h) = ((self.size.0 * self.scale).round(), (self.size.1 * self.scale).round());
+        let (w, h) = (
+            (self.size.0 * self.scale).round(),
+            (self.size.1 * self.scale).round(),
+        );
         self.visual.set_shape(
             Vector2 { x: w, y: h },
             Vector2 { x: 0.0, y: 0.0 },
@@ -2101,23 +2396,44 @@ impl StickyWindow {
     }
 
     fn apply_topmost(&self) {
-        let after = if self.note.is_topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let after = if self.note.is_topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 
     fn apply_opacity(&self) {
         let alpha = (self.note.opacity.clamp(0.25, 1.0) * 255.0).round() as u8;
         unsafe {
-            let _ = SetLayeredWindowAttributes(self.hwnd, windows::Win32::Foundation::COLORREF(0), alpha, LWA_ALPHA);
+            let _ = SetLayeredWindowAttributes(
+                self.hwnd,
+                windows::Win32::Foundation::COLORREF(0),
+                alpha,
+                LWA_ALPHA,
+            );
         }
     }
 
     fn update_note(&mut self, note: &StickyNote) {
         let target = (
             note.width.max(MIN_WIDTH) as f32,
-            if note.is_minimized { HEADER_H } else { note.height.max(MIN_HEIGHT) as f32 },
+            if note.is_minimized {
+                HEADER_H
+            } else {
+                note.height.max(MIN_HEIGHT) as f32
+            },
         );
         let resized = (self.size.0 - target.0).abs() > 0.5 || (self.size.1 - target.1).abs() > 0.5;
         self.note = note.clone();
@@ -2185,19 +2501,26 @@ impl StickyWindow {
         let font_size = note_font_size(&note);
         let accent = self.theme.accent;
         let shared = &mut self.shared;
-        draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
-            draw_note(
-                p,
-                w,
-                h,
-                &note,
-                color.header,
-                accent,
-                font_size,
-                editing_title.as_deref(),
-                shared,
-            );
-        })
+        draw_on(
+            self.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.text,
+            &theme,
+            self.scale,
+            |p| {
+                draw_note(
+                    p,
+                    w,
+                    h,
+                    &note,
+                    color.header,
+                    accent,
+                    font_size,
+                    editing_title.as_deref(),
+                    shared,
+                );
+            },
+        )
     }
 }
 
@@ -2205,7 +2528,10 @@ fn monitor_scale_for_note(note: &StickyNote) -> f32 {
     // The saved geometry is in DIPs; the monitor under its top-left corner
     // gives a close scale for the first creation. Once the window exists,
     // GetDpiForWindow is exact (and WM_DPICHANGED keeps it so).
-    let at = POINT { x: note.left.round() as i32, y: note.top.round() as i32 };
+    let at = POINT {
+        x: note.left.round() as i32,
+        y: note.top.round() as i32,
+    };
     let monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
     crate::monitors::info_for(monitor)
         .or_else(crate::monitors::cursor_monitor)
@@ -2232,7 +2558,7 @@ fn build_geometry(
     follow_caret: bool,
     caret: Pos,
 ) -> (BodyGeometry, f32) {
-    let line_height = font_size * 1.35;
+    let line_h = line_height(font_size);
     let mut paragraphs = Vec::new();
     let mut top = 0.0;
     for paragraph in &document.paragraphs {
@@ -2269,8 +2595,8 @@ fn build_geometry(
         let layout = p.rich_layout(&layout_runs, width, &style);
         let height = layout
             .as_ref()
-            .map(|layout| layout_metrics(layout).1.max(line_height))
-            .unwrap_or(line_height);
+            .map(|layout| layout_metrics(layout).1.max(line_h))
+            .unwrap_or(line_h);
         paragraphs.push(ParaGeom {
             top,
             height,
@@ -2320,8 +2646,16 @@ fn selection_in_paragraph(
     if index < start.paragraph || index > end.paragraph {
         return None;
     }
-    let from = if index == start.paragraph { start.offset } else { 0 };
-    let to = if index == end.paragraph { end.offset } else { len };
+    let from = if index == start.paragraph {
+        start.offset
+    } else {
+        0
+    };
+    let to = if index == end.paragraph {
+        end.offset
+    } else {
+        len
+    };
     (from < to).then_some((from, to))
 }
 
@@ -2396,7 +2730,7 @@ fn draw_body(
                     x: body.x,
                     y,
                     w: (LIST_INDENT - 4.0).max(0.0),
-                    h: font_size * 1.35,
+                    h: line_height(font_size),
                 },
                 &marker_style,
             );
@@ -2426,15 +2760,15 @@ fn draw_body(
             if let Some(layout) = paragraph.layout.as_ref() {
                 let local = byte_to_utf16(&paragraph.text, caret.offset);
                 if let Some(caret_rect) = layout_caret_rect(layout, local) {
-                    let x = (paragraph.text_x + caret_rect.x).min(body.x + body.w - 1.5);
+                    let x = (paragraph.text_x + caret_rect.x).min(body.x + body.w - 1.0);
                     p.round_rect(
                         RectF {
                             x,
                             y: y + caret_rect.y,
-                            w: 1.5,
+                            w: 1.0,
                             h: caret_rect.h,
                         },
-                        0.75,
+                        0.5,
                         ink(),
                     );
                 }
@@ -2445,9 +2779,9 @@ fn draw_body(
 
     if geometry.content_height > body.h + 0.5 && body.h > 0.0 {
         let track = RectF {
-            x: body.x + body.w - 3.0,
+            x: body.x + body.w - 4.0 - 1.0,
             y: body.y + 2.0,
-            w: 3.0,
+            w: 4.0,
             h: (body.h - 4.0).max(0.0),
         };
         let max_scroll = (geometry.content_height - body.h).max(0.0);
@@ -2465,8 +2799,8 @@ fn draw_body(
                 w: track.w,
                 h: thumb_h,
             },
-            1.5,
-            Rgba(35, 35, 35, 90),
+            2.0,
+            Rgba(35, 35, 35, 70),
         );
     }
 }
@@ -2483,54 +2817,134 @@ fn draw_note(
     shared: &mut Shared,
 ) {
     let paper = palette::get(&note.color_key).background;
-    p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, RADIUS, paper);
-    p.round_rect(RectF { x: 0.0, y: 0.0, w, h: HEADER_H }, RADIUS, header);
+    p.round_rect(
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        RADIUS,
+        paper,
+    );
+    p.round_rect(
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h: HEADER_H,
+        },
+        RADIUS,
+        header,
+    );
     // Square off the lower corners of the header strip.
-    p.round_rect(RectF { x: 0.0, y: HEADER_H - RADIUS, w, h: RADIUS }, 0.0, header);
+    p.round_rect(
+        RectF {
+            x: 0.0,
+            y: HEADER_H - RADIUS,
+            w,
+            h: RADIUS,
+        },
+        0.0,
+        header,
+    );
 
     let buttons = HeaderButtons::new(w);
-    p.icon('\u{E700}', buttons.menu, 12.0, ink());
+    for (button, rect, toggled) in [
+        (HeaderButton::Menu, buttons.menu, false),
+        (
+            HeaderButton::KeepVisible,
+            buttons.keep,
+            note.keep_visible_when_folded,
+        ),
+        (HeaderButton::Pin, buttons.pin, note.is_topmost),
+        (HeaderButton::Collapse, buttons.collapse, false),
+        (HeaderButton::Close, buttons.close, false),
+    ] {
+        if let Some(color) = header_button_bg(button, toggled, shared) {
+            p.round_rect(rect, 4.0, color);
+        }
+    }
+
+    p.icon('\u{E700}', buttons.menu, 13.0, ink());
     let white = Rgba(255, 255, 255, 255);
     if note.keep_visible_when_folded {
-        p.round_rect(buttons.keep, 4.0, accent);
-        p.icon('\u{E890}', buttons.keep, 12.0, white);
+        p.icon('\u{E890}', buttons.keep, 13.0, white);
     } else {
-        p.icon('\u{E890}', buttons.keep, 12.0, ink());
+        p.icon('\u{E890}', buttons.keep, 13.0, ink());
     }
     if note.is_topmost {
-        p.round_rect(buttons.pin, 4.0, accent);
-        p.icon('\u{E718}', buttons.pin, 12.0, white);
+        p.icon('\u{E718}', buttons.pin, 13.0, white);
     } else {
-        p.icon('\u{E718}', buttons.pin, 12.0, ink());
+        p.icon('\u{E718}', buttons.pin, 13.0, ink());
     }
     p.icon(
-        if note.is_minimized { '\u{E923}' } else { '\u{E921}' },
+        if note.is_minimized {
+            '\u{E923}'
+        } else {
+            '\u{E921}'
+        },
         buttons.collapse,
-        12.0,
+        13.0,
         ink(),
     );
-    p.icon('\u{E711}', buttons.close, 12.0, ink());
+    p.icon('\u{E711}', buttons.close, 13.0, ink());
 
     let title_rect = buttons.title_rect();
-    let title_style = TextStyle { size: 12.5, weight: 600, color: ink(), ..TextStyle::default() };
+    let title_style = TextStyle {
+        size: 12.0,
+        weight: 600,
+        color: ink(),
+        ..TextStyle::default()
+    };
     if let Some(edit) = editing_title {
-        let input = RectF {
-            x: title_rect.x - 3.0,
-            y: 5.0,
-            w: (title_rect.w + 3.0).max(0.0),
-            h: HEADER_H - 10.0,
-        };
+        let input = buttons.title_input_rect();
         p.round_rect(input, 4.0, Rgba(255, 255, 255, 80));
-        p.text(if edit.is_empty() { " " } else { edit }, title_rect, &title_style);
-        let max_x = (title_rect.x + title_rect.w - 2.0).max(title_rect.x);
-        let caret_x = (title_rect.x + p.text_width(edit, &title_style) + 1.0).min(max_x);
-        p.round_rect(RectF { x: caret_x, y: 9.0, w: 1.0, h: HEADER_H - 18.0 }, 0.5, ink());
+        p.round_rect_stroke(input, 4.0, 1.0, NOTE_BORDER);
+        let text_rect = RectF {
+            x: input.x + 2.0,
+            w: (input.w - 4.0).max(0.0),
+            ..title_rect
+        };
+        p.text(
+            if edit.is_empty() { " " } else { edit },
+            text_rect,
+            &title_style,
+        );
+        let max_x = (input.x + input.w - 2.0).max(input.x);
+        let caret_x = (input.x + 3.0 + p.text_width(edit, &title_style)).min(max_x);
+        let caret_h = 16.0;
+        p.round_rect(
+            RectF {
+                x: caret_x,
+                y: input.y + (input.h - caret_h) / 2.0,
+                w: 1.0,
+                h: caret_h,
+            },
+            0.5,
+            ink(),
+        );
     } else {
-        let title = if note.title.trim().is_empty() { " " } else { note.title.as_str() };
+        let title = if note.title.trim().is_empty() {
+            " "
+        } else {
+            note.title.as_str()
+        };
         p.text(title, title_rect, &title_style);
     }
 
     draw_body(p, w, h, note, font_size, accent, shared);
+    p.round_rect_stroke(
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        RADIUS,
+        1.0,
+        NOTE_BORDER,
+    );
 }
 
 impl Drop for StickyWindow {
@@ -2611,10 +3025,14 @@ mod tests {
         );
         assert!(action_item(&items, menu::NOTE_TOPMOST).checked);
         assert!(!action_item(&items, menu::NOTE_KEEP_VISIBLE).checked);
-        let MenuItem::Submenu { items: colors, .. } = &items[7] else { panic!("colour submenu") };
+        let MenuItem::Submenu { items: colors, .. } = &items[7] else {
+            panic!("colour submenu")
+        };
         assert_eq!(colors.len(), palette::COLORS.len());
         assert!(matches!(&colors[1], MenuItem::Action(a) if a.checked && a.swatch.is_some()));
-        let MenuItem::Submenu { items: format, .. } = &items[11] else { panic!("format submenu") };
+        let MenuItem::Submenu { items: format, .. } = &items[11] else {
+            panic!("format submenu")
+        };
         assert_eq!(
             menu_ids(format),
             [
@@ -2625,14 +3043,23 @@ mod tests {
                 menu::NOTE_FORMAT_BULLETS,
             ]
         );
-        assert!(format.iter().all(|item| !matches!(item, MenuItem::Action(a) if !a.enabled)));
+        assert!(
+            format
+                .iter()
+                .all(|item| !matches!(item, MenuItem::Action(a) if !a.enabled))
+        );
     }
 
     #[test]
     fn minimized_note_disables_format_and_offers_expand() {
         let items = note_menu_items(&note_state(true));
-        assert_eq!(action_item(&items, menu::NOTE_COLLAPSE).label, crate::i18n::text(crate::i18n::key::STICKY_MENU_EXPAND));
-        let MenuItem::Submenu { items: format, .. } = &items[11] else { panic!("format submenu") };
+        assert_eq!(
+            action_item(&items, menu::NOTE_COLLAPSE).label,
+            crate::i18n::text(crate::i18n::key::STICKY_MENU_EXPAND)
+        );
+        let MenuItem::Submenu { items: format, .. } = &items[11] else {
+            panic!("format submenu")
+        };
         assert!(format.iter().all(|item| match item {
             MenuItem::Action(action) => !action.enabled,
             MenuItem::Separator => true,
@@ -2690,18 +3117,133 @@ mod tests {
     fn menu_action_ids_map_back_to_note_and_body_operations() {
         assert_eq!(note_command(menu::NOTE_NEW), Some(MenuCommand::New));
         assert_eq!(note_command(menu::NOTE_RENAME), Some(MenuCommand::Rename));
-        assert_eq!(note_command(menu::NOTE_COLLAPSE), Some(MenuCommand::ToggleMinimized));
+        assert_eq!(
+            note_command(menu::NOTE_COLLAPSE),
+            Some(MenuCommand::ToggleMinimized)
+        );
         assert_eq!(note_command(menu::NOTE_HIDE), Some(MenuCommand::Hide));
         assert_eq!(note_command(menu::NOTE_DELETE), Some(MenuCommand::Delete));
-        assert_eq!(note_command(menu::NOTE_TOPMOST), Some(MenuCommand::ToggleTopmost));
-        assert_eq!(note_command(menu::NOTE_KEEP_VISIBLE), Some(MenuCommand::ToggleKeepVisible));
-        assert_eq!(note_command(&menu::note_color_id(3)), Some(MenuCommand::Color(3)));
+        assert_eq!(
+            note_command(menu::NOTE_TOPMOST),
+            Some(MenuCommand::ToggleTopmost)
+        );
+        assert_eq!(
+            note_command(menu::NOTE_KEEP_VISIBLE),
+            Some(MenuCommand::ToggleKeepVisible)
+        );
+        assert_eq!(
+            note_command(&menu::note_color_id(3)),
+            Some(MenuCommand::Color(3))
+        );
         assert_eq!(note_command("other"), None);
         assert_eq!(note_format_op(menu::NOTE_FORMAT_BOLD), Some(FormatOp::Bold));
-        assert_eq!(note_format_op(menu::NOTE_FORMAT_BULLETS), Some(FormatOp::Bullets));
-        assert!(matches!(body_action(menu::FMT_STRIKE), Some(BodyAction::Format(FormatOp::Strike))));
-        assert!(matches!(body_action(menu::FMT_ALIGN_RIGHT), Some(BodyAction::Format(FormatOp::AlignRight))));
-        assert!(matches!(body_action("fmt.color.2"), Some(BodyAction::Color(2))));
+        assert_eq!(
+            note_format_op(menu::NOTE_FORMAT_BULLETS),
+            Some(FormatOp::Bullets)
+        );
+        assert!(matches!(
+            body_action(menu::FMT_STRIKE),
+            Some(BodyAction::Format(FormatOp::Strike))
+        ));
+        assert!(matches!(
+            body_action(menu::FMT_ALIGN_RIGHT),
+            Some(BodyAction::Format(FormatOp::AlignRight))
+        ));
+        assert!(matches!(
+            body_action("fmt.color.2"),
+            Some(BodyAction::Color(2))
+        ));
         assert!(body_action("unknown").is_none());
+    }
+
+    #[test]
+    fn header_buttons_follow_the_original_columns() {
+        let buttons = HeaderButtons::new(260.0);
+        assert_eq!(
+            buttons.menu,
+            RectF {
+                x: 1.0,
+                y: 1.0,
+                w: 26.0,
+                h: 26.0
+            }
+        );
+        assert_eq!(
+            buttons.keep,
+            RectF {
+                x: 152.0,
+                y: 2.0,
+                w: 24.0,
+                h: 24.0
+            }
+        );
+        assert_eq!(
+            buttons.pin,
+            RectF {
+                x: 178.0,
+                y: 2.0,
+                w: 24.0,
+                h: 24.0
+            }
+        );
+        assert_eq!(
+            buttons.collapse,
+            RectF {
+                x: 205.0,
+                y: 1.0,
+                w: 26.0,
+                h: 26.0
+            }
+        );
+        assert_eq!(
+            buttons.close,
+            RectF {
+                x: 233.0,
+                y: 1.0,
+                w: 26.0,
+                h: 26.0
+            }
+        );
+        assert_eq!(
+            buttons.title_rect(),
+            RectF {
+                x: 30.0,
+                y: 0.0,
+                w: 118.0,
+                h: 28.0
+            }
+        );
+        assert_eq!(
+            buttons.title_input_rect(),
+            RectF {
+                x: 30.0,
+                y: 3.0,
+                w: 118.0,
+                h: 22.0
+            }
+        );
+    }
+
+    #[test]
+    fn body_rect_has_seven_dip_margins_on_every_side() {
+        let body = body_rect(260.0, 200.0);
+        assert_eq!(
+            body,
+            RectF {
+                x: 7.0,
+                y: 35.0,
+                w: 246.0,
+                h: 158.0
+            }
+        );
+        assert_eq!(260.0 - (body.x + body.w), 7.0);
+        assert_eq!(200.0 - (body.y + body.h), 7.0);
+    }
+
+    #[test]
+    fn body_line_height_matches_the_original_minimum() {
+        assert_eq!(line_height(10.0), 14.0);
+        assert_eq!(line_height(12.0), 15.0);
+        assert_eq!(line_height(20.0), 25.0);
     }
 }
