@@ -46,7 +46,7 @@ use super::menu::{self, ActionItem, FormatPanel, MenuColor, MenuItem};
 use super::palette::{self, ink, ink_soft};
 use super::rich::{Align as DocAlign, Document, ListKind};
 use crate::clipboard::watch::{self, Payload};
-use crate::config::{Backdrop, Rgba, Theme};
+use crate::config::{Backdrop, MAIN_COLOR_DEEP, Rgba, Theme};
 use crate::events::WM_APP_STICKY;
 use crate::layout::RectF;
 use crate::log;
@@ -67,7 +67,6 @@ const HEADER_TOGGLE: f32 = 24.0;
 const BODY_PAD: f32 = 7.0;
 const RESIZE_BORDER: f32 = 6.0;
 const RADIUS: f32 = 8.0;
-const TOGGLE_ON: Rgba = Rgba(0x71, 0x60, 0xE8, 0xFF);
 const NOTE_BORDER: Rgba = Rgba(0x00, 0x00, 0x00, 0x55);
 const HEADER_HOVER: Rgba = Rgba(0x00, 0x00, 0x00, 0x22);
 const HEADER_PRESSED: Rgba = Rgba(0x00, 0x00, 0x00, 0x33);
@@ -300,7 +299,7 @@ fn header_button_at(w: f32, x: f32, y: f32) -> Option<HeaderButton> {
 
 fn header_button_bg(button: HeaderButton, toggled: bool, shared: &Shared) -> Option<Rgba> {
     if toggled {
-        Some(TOGGLE_ON)
+        Some(MAIN_COLOR_DEEP)
     } else if shared.pressed_button == Some(button) {
         Some(HEADER_PRESSED)
     } else if shared.hover_button == Some(button) {
