@@ -159,6 +159,28 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::STICKY_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::STICKY_VISIBLE => ("表示中", "On desktop", "바탕 화면에 표시 중"),
         key::STICKY_HIDDEN => ("非表示", "Hidden", "숨김"),
+        key::STICKY_MENU_NEW => ("新規付箋", "New sticky note", "새 메모지"),
+        key::STICKY_MENU_RENAME => ("タイトル変更", "Rename", "제목 변경"),
+        key::STICKY_MENU_COLLAPSE => ("折りたたみ", "Collapse", "접기"),
+        key::STICKY_MENU_EXPAND => ("展開", "Expand", "펼치기"),
+        key::STICKY_MENU_COLOR => ("色", "Color", "색"),
+        key::STICKY_MENU_TOPMOST => ("最前面に固定", "Keep on top", "항상 위에 고정"),
+        key::STICKY_MENU_KEEP_VISIBLE => (
+            "メインウィンドウ格納時も表示を残す",
+            "Keep visible when the main window is tucked away",
+            "메인 창을 접어도 표시 유지",
+        ),
+        key::STICKY_DELETE_CONFIRM => (
+            "この付箋を削除しますか？",
+            "Delete this sticky note?",
+            "이 메모지를 삭제할까요?",
+        ),
+        key::STICKY_COLOR_YELLOW => ("黄色", "Yellow", "노란색"),
+        key::STICKY_COLOR_BLUE => ("青", "Blue", "파란색"),
+        key::STICKY_COLOR_GREEN => ("緑", "Green", "초록색"),
+        key::STICKY_COLOR_PINK => ("ピンク", "Pink", "분홍색"),
+        key::STICKY_COLOR_PURPLE => ("紫", "Purple", "보라색"),
+        key::STICKY_COLOR_WHITE => ("白", "White", "흰색"),
         key::MEMO_SEARCH => ("検索…", "Search…", "검색…"),
         key::MEMO_SEARCHING => ("検索中…", "Searching…", "검색 중…"),
         key::MEMO_SEARCH_RESULTS => ("検索結果", "Search results", "검색 결과"),
@@ -1471,6 +1493,20 @@ pub mod key {
     pub const STICKY_UNTITLED: &str = "sticky.untitled";
     pub const STICKY_VISIBLE: &str = "sticky.visible";
     pub const STICKY_HIDDEN: &str = "sticky.hidden";
+    pub const STICKY_MENU_NEW: &str = "sticky.menu_new";
+    pub const STICKY_MENU_RENAME: &str = "sticky.menu_rename";
+    pub const STICKY_MENU_COLLAPSE: &str = "sticky.menu_collapse";
+    pub const STICKY_MENU_EXPAND: &str = "sticky.menu_expand";
+    pub const STICKY_MENU_COLOR: &str = "sticky.menu_color";
+    pub const STICKY_MENU_TOPMOST: &str = "sticky.menu_topmost";
+    pub const STICKY_MENU_KEEP_VISIBLE: &str = "sticky.menu_keep_visible";
+    pub const STICKY_DELETE_CONFIRM: &str = "sticky.delete_confirm";
+    pub const STICKY_COLOR_YELLOW: &str = "sticky.color_yellow";
+    pub const STICKY_COLOR_BLUE: &str = "sticky.color_blue";
+    pub const STICKY_COLOR_GREEN: &str = "sticky.color_green";
+    pub const STICKY_COLOR_PINK: &str = "sticky.color_pink";
+    pub const STICKY_COLOR_PURPLE: &str = "sticky.color_purple";
+    pub const STICKY_COLOR_WHITE: &str = "sticky.color_white";
     pub const MEMO_SEARCH: &str = "memo.search";
     pub const MEMO_SEARCHING: &str = "memo.searching";
     pub const MEMO_SEARCH_RESULTS: &str = "memo.search_results";
@@ -2630,6 +2666,20 @@ mod tests {
                 key::STICKY_UNTITLED,
                 key::STICKY_VISIBLE,
                 key::STICKY_HIDDEN,
+                key::STICKY_MENU_NEW,
+                key::STICKY_MENU_RENAME,
+                key::STICKY_MENU_COLLAPSE,
+                key::STICKY_MENU_EXPAND,
+                key::STICKY_MENU_COLOR,
+                key::STICKY_MENU_TOPMOST,
+                key::STICKY_MENU_KEEP_VISIBLE,
+                key::STICKY_DELETE_CONFIRM,
+                key::STICKY_COLOR_YELLOW,
+                key::STICKY_COLOR_BLUE,
+                key::STICKY_COLOR_GREEN,
+                key::STICKY_COLOR_PINK,
+                key::STICKY_COLOR_PURPLE,
+                key::STICKY_COLOR_WHITE,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
