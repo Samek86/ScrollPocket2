@@ -170,6 +170,23 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Keep visible when the main window is tucked away",
             "메인 창을 접어도 표시 유지",
         ),
+        key::STICKY_MENU_FORMAT => ("書式", "Format", "서식"),
+        key::STICKY_MENU_BOLD => ("太字", "Bold", "굵게"),
+        key::STICKY_MENU_ITALIC => ("斜体", "Italic", "기울임꼴"),
+        key::STICKY_MENU_UNDERLINE => ("下線", "Underline", "밑줄"),
+        key::STICKY_MENU_BULLETS => ("箇条書き", "Bulleted list", "글머리 기호"),
+        key::STICKY_MENU_UNDO => ("元に戻す", "Undo", "실행 취소"),
+        key::STICKY_MENU_CUT => ("切り取り", "Cut", "잘라내기"),
+        key::STICKY_MENU_COPY => ("コピー", "Copy", "복사"),
+        key::STICKY_MENU_PASTE => ("貼り付け", "Paste", "붙여넣기"),
+        key::STICKY_MENU_PASTE_PLAIN => ("書式なしで貼り付け", "Paste as plain text", "서식 없이 붙여넣기"),
+        key::STICKY_MENU_DELETE_SELECTION => ("削除", "Delete", "삭제"),
+        key::STICKY_MENU_SELECT_ALL => ("すべて選択", "Select all", "모두 선택"),
+        key::STICKY_MENU_CLEAR_FORMAT => ("書式をクリア", "Clear formatting", "서식 지우기"),
+        key::STICKY_FORMAT_SIZE => ("サイズ", "Size", "크기"),
+        key::STICKY_FORMAT_STYLE => ("スタイル", "Style", "스타일"),
+        key::STICKY_FORMAT_PARAGRAPH => ("段落", "Paragraph", "단락"),
+        key::STICKY_FORMAT_INSERT => ("挿入", "Insert", "삽입"),
         key::STICKY_DELETE_CONFIRM => (
             "この付箋を削除しますか？",
             "Delete this sticky note?",
@@ -1531,6 +1548,23 @@ pub mod key {
     pub const STICKY_MENU_TOPMOST: &str = "sticky.menu_topmost";
     pub const STICKY_MENU_KEEP_VISIBLE: &str = "sticky.menu_keep_visible";
     pub const STICKY_DELETE_CONFIRM: &str = "sticky.delete_confirm";
+    pub const STICKY_MENU_FORMAT: &str = "sticky.menu_format";
+    pub const STICKY_MENU_BOLD: &str = "sticky.menu_bold";
+    pub const STICKY_MENU_ITALIC: &str = "sticky.menu_italic";
+    pub const STICKY_MENU_UNDERLINE: &str = "sticky.menu_underline";
+    pub const STICKY_MENU_BULLETS: &str = "sticky.menu_bullets";
+    pub const STICKY_MENU_UNDO: &str = "sticky.menu_undo";
+    pub const STICKY_MENU_CUT: &str = "sticky.menu_cut";
+    pub const STICKY_MENU_COPY: &str = "sticky.menu_copy";
+    pub const STICKY_MENU_PASTE: &str = "sticky.menu_paste";
+    pub const STICKY_MENU_PASTE_PLAIN: &str = "sticky.menu_paste_plain";
+    pub const STICKY_MENU_DELETE_SELECTION: &str = "sticky.menu_delete_selection";
+    pub const STICKY_MENU_SELECT_ALL: &str = "sticky.menu_select_all";
+    pub const STICKY_MENU_CLEAR_FORMAT: &str = "sticky.menu_clear_format";
+    pub const STICKY_FORMAT_SIZE: &str = "sticky.format_size";
+    pub const STICKY_FORMAT_STYLE: &str = "sticky.format_style";
+    pub const STICKY_FORMAT_PARAGRAPH: &str = "sticky.format_paragraph";
+    pub const STICKY_FORMAT_INSERT: &str = "sticky.format_insert";
     pub const STICKY_COLOR_YELLOW: &str = "sticky.color_yellow";
     pub const STICKY_COLOR_BLUE: &str = "sticky.color_blue";
     pub const STICKY_COLOR_GREEN: &str = "sticky.color_green";
@@ -2714,6 +2748,23 @@ mod tests {
                 key::STICKY_MENU_COLOR,
                 key::STICKY_MENU_TOPMOST,
                 key::STICKY_MENU_KEEP_VISIBLE,
+                key::STICKY_MENU_FORMAT,
+                key::STICKY_MENU_BOLD,
+                key::STICKY_MENU_ITALIC,
+                key::STICKY_MENU_UNDERLINE,
+                key::STICKY_MENU_BULLETS,
+                key::STICKY_MENU_UNDO,
+                key::STICKY_MENU_CUT,
+                key::STICKY_MENU_COPY,
+                key::STICKY_MENU_PASTE,
+                key::STICKY_MENU_PASTE_PLAIN,
+                key::STICKY_MENU_DELETE_SELECTION,
+                key::STICKY_MENU_SELECT_ALL,
+                key::STICKY_MENU_CLEAR_FORMAT,
+                key::STICKY_FORMAT_SIZE,
+                key::STICKY_FORMAT_STYLE,
+                key::STICKY_FORMAT_PARAGRAPH,
+                key::STICKY_FORMAT_INSERT,
                 key::STICKY_DELETE_CONFIRM,
                 key::STICKY_COLOR_YELLOW,
                 key::STICKY_COLOR_BLUE,

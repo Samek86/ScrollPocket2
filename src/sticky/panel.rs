@@ -67,6 +67,9 @@ pub struct StickyPanel {
     filter: StickyFilter,
     title: Field,
     body: TextBox,
+    /// The body as last read from or written to the store, so a desktop edit
+    /// is adopted instead of being overwritten by a stale editor.
+    body_loaded: String,
     scroll: f32,
     list: RectF,
     title_rect: RectF,
@@ -87,6 +90,7 @@ impl StickyPanel {
             filter: StickyFilter::All,
             title: Field::default(),
             body: TextBox::default(),
+            body_loaded: String::new(),
             scroll: 0.0,
             list: RectF::default(),
             title_rect: RectF::default(),
@@ -139,10 +143,12 @@ impl StickyPanel {
             Some(note) => {
                 self.title.text = note.title;
                 self.body.set(&note.plain_text);
+                self.body_loaded = note.plain_text;
             }
             None => {
                 self.title.text.clear();
                 self.body.set("");
+                self.body_loaded.clear();
             }
         }
     }
@@ -150,7 +156,10 @@ impl StickyPanel {
     fn sync_editor(&mut self) {
         let Some(id) = self.selected.clone() else { return };
         let (title, body) = (self.title.text.clone(), self.body.text().to_string());
-        let mut changed = false;
+        let body_active = self.body.keys.active();
+        let local_body = self.body_loaded.replace("\r\n", "\n").replace('\r', "\n");
+        let mut wrote = false;
+        let mut adopted = None;
         with_store(|store| {
             let Some(note) = store.note(&id) else { return };
             let title_changed = note.title != title;
@@ -158,13 +167,25 @@ impl StickyPanel {
             let body_changed = old_body.trim() != body.trim();
             if title_changed {
                 store.set_note_title(&id, &title);
+                wrote = true;
             }
             if body_changed {
-                store.set_note_text(&id, &title, &body);
+                if !body_active && local_body.trim() == body.trim() {
+                    // The desktop body changed under us; take it rather than
+                    // writing the stale text back.
+                    adopted = Some(old_body);
+                } else {
+                    store.set_note_text(&id, &title, &body);
+                    wrote = true;
+                }
             }
-            changed = title_changed || body_changed;
         });
-        if changed {
+        if let Some(text) = adopted {
+            self.body.set(&text);
+            self.body_loaded = text;
+        }
+        if wrote {
+            self.body_loaded = body;
             self.dirty = true;
             if let Some(note) = with_store(|store| store.note(&id).cloned()) {
                 if !note.is_title_custom {

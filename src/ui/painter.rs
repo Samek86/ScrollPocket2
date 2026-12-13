@@ -25,15 +25,17 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1SolidColorBrush, ID2D1SvgDocument,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_PROPERTY, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME, DWRITE_FONT_PROPERTY_ID_FULL_NAME,
-    DWRITE_FONT_PROPERTY_ID_WEIGHT, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_FONT_LINE_GAP_USAGE_DEFAULT, DWRITE_FONT_PROPERTY, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME,
+    DWRITE_FONT_PROPERTY_ID_FULL_NAME, DWRITE_FONT_PROPERTY_ID_WEIGHT,
+    DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_HIT_TEST_METRICS,
+    DWRITE_LINE_SPACING, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_MEASURING_MODE_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteFactory3, IDWriteFactory5,
-    IDWriteFontCollection, IDWriteFontSetBuilder, IDWriteInMemoryFontFileLoader, IDWriteTextFormat,
-    IDWriteTextLayout,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteFactory3,
+    IDWriteFactory5, IDWriteFontCollection, IDWriteFontSetBuilder,
+    IDWriteInMemoryFontFileLoader, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout3,
 };
 use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
 use windows::Win32::UI::Shell::SHCreateMemStream;
@@ -342,6 +344,88 @@ fn d2d_rect(r: RectF) -> D2D_RECT_F {
     }
 }
 
+/// One run of a rich text layout: text plus the formatting the sticky body
+/// and other rich surfaces need. The painter owns nothing here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RichRun {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+}
+
+impl RichRun {
+    pub fn new(text: impl Into<String>) -> RichRun {
+        RichRun {
+            text: text.into(),
+            ..RichRun::default()
+        }
+    }
+}
+
+/// Width and height of `layout` in DIPs.
+pub fn layout_metrics(layout: &IDWriteTextLayout) -> (f32, f32) {
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    match unsafe { layout.GetMetrics(&mut metrics) } {
+        Ok(()) => (metrics.widthIncludingTrailingWhitespace, metrics.height),
+        Err(_) => (0.0, 0.0),
+    }
+}
+
+/// The text position nearest a point of a layout, in UTF-16 code units.
+pub fn layout_hit_test(layout: &IDWriteTextLayout, x: f32, y: f32) -> Option<u32> {
+    let (mut trailing, mut inside, mut metrics) =
+        (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+    unsafe { layout.HitTestPoint(x, y, &mut trailing, &mut inside, &mut metrics) }.ok()?;
+    Some(metrics.textPosition + if trailing.as_bool() { metrics.length } else { 0 })
+}
+
+/// The caret rectangle for a UTF-16 text position in a layout.
+pub fn layout_caret_rect(layout: &IDWriteTextLayout, position: u32) -> Option<RectF> {
+    let (mut x, mut y, mut metrics) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+    unsafe { layout.HitTestTextPosition(position, false, &mut x, &mut y, &mut metrics) }.ok()?;
+    Some(RectF {
+        x,
+        y,
+        w: 1.5,
+        h: metrics.height,
+    })
+}
+
+/// One rectangle per line fragment of a UTF-16 range in a layout.
+pub fn layout_range_rects(layout: &IDWriteTextLayout, from: u32, to: u32) -> Vec<RectF> {
+    if to <= from {
+        return Vec::new();
+    }
+    let mut count = 0u32;
+    let _ = unsafe {
+        layout.HitTestTextRange(from, to - from, 0.0, 0.0, None, &mut count)
+    };
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut found = vec![DWRITE_HIT_TEST_METRICS::default(); count as usize];
+    let mut actual = 0u32;
+    if unsafe {
+        layout.HitTestTextRange(from, to - from, 0.0, 0.0, Some(&mut found), &mut actual)
+    }
+    .is_err()
+    {
+        return Vec::new();
+    }
+    found
+        .iter()
+        .take(actual as usize)
+        .map(|m| RectF {
+            x: m.left,
+            y: m.top,
+            w: m.width.max(2.0),
+            h: m.height,
+        })
+        .collect()
+}
+
 pub struct Painter<'a> {
     pub ctx: ID2D1DeviceContext,
     pub theme: &'a Theme,
@@ -596,6 +680,74 @@ impl Painter<'_> {
                 .ok()?;
             Some(layout)
         }
+    }
+
+    /// A wrapped layout of formatted runs, for the sticky body and other
+    /// rich text. Line height is about 1.35 times the font size.
+    pub fn rich_layout(&self, runs: &[RichRun], w: f32, st: &TextStyle) -> Option<IDWriteTextLayout> {
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        let fam = if st.mono { Family::Mono } else { Family::Text };
+        let format = self.format(st.size, st.weight, fam, st.align, false)?;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&wide, &format, w.max(1.0), 1_000_000.0)
+                .ok()?;
+            layout
+                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+                .ok()?;
+            if let Ok(layout3) = layout.cast::<IDWriteTextLayout3>() {
+                let spacing = DWRITE_LINE_SPACING {
+                    method: DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                    height: st.size * 1.35,
+                    baseline: st.size * 1.12,
+                    leadingBefore: 0.0,
+                    fontLineGapUsage: DWRITE_FONT_LINE_GAP_USAGE_DEFAULT,
+                };
+                let _ = layout3.SetLineSpacing(&spacing);
+            }
+            let mut at = 0u32;
+            for run in runs {
+                let len = run.text.encode_utf16().count() as u32;
+                if len == 0 {
+                    continue;
+                }
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: at,
+                    length: len,
+                };
+                if run.bold {
+                    let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT(700), range);
+                }
+                if run.italic {
+                    let _ = layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range);
+                }
+                if run.underline {
+                    let _ = layout.SetUnderline(true, range);
+                }
+                if run.strikethrough {
+                    let _ = layout.SetStrikethrough(true, range);
+                }
+                at += len;
+            }
+            Some(layout)
+        }
+    }
+
+    /// The text position nearest a point of `layout` (UTF-16 code units).
+    pub fn hit_test(&self, layout: &IDWriteTextLayout, x: f32, y: f32) -> Option<u32> {
+        layout_hit_test(layout, x, y)
+    }
+
+    /// The caret rectangle for a UTF-16 text position of `layout`.
+    pub fn caret_rect(&self, layout: &IDWriteTextLayout, position: u32) -> Option<RectF> {
+        layout_caret_rect(layout, position)
+    }
+
+    /// Selection rectangles for a UTF-16 range of `layout`.
+    pub fn selection_rects(&self, layout: &IDWriteTextLayout, from: u32, to: u32) -> Vec<RectF> {
+        layout_range_rects(layout, from, to)
     }
 
     pub fn draw_lines(&mut self, lines: &IDWriteTextLayout, x: f32, y: f32, c: Rgba) {
