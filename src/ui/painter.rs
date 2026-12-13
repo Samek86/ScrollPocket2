@@ -248,6 +248,12 @@ pub fn label_button_width_for(
     label_button_width_padded(p.text_width(label, style), pad_x, icon)
 }
 
+/// X of a row's first inline action icon: just after `measured` text, capped
+/// at `available`, the text width that leaves room for the icons.
+pub fn inline_icon_x(text_x: f32, measured: f32, available: f32, gap: f32) -> f32 {
+    text_x + measured.max(0.0).min(available.max(0.0)) + gap
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 
 enum Family {
@@ -1358,6 +1364,14 @@ mod tests {
             label_button_width(10.0, true) - label_button_width(10.0, false),
             LABEL_BUTTON_ICON_SLOT + LABEL_BUTTON_ICON_GAP
         );
+    }
+
+    #[test]
+    fn inline_icons_follow_short_text_and_stop_at_the_cap() {
+        assert_eq!(inline_icon_x(40.0, 50.0, 200.0, 4.0), 94.0);
+        assert_eq!(inline_icon_x(40.0, 500.0, 200.0, 4.0), 244.0);
+        assert_eq!(inline_icon_x(40.0, -5.0, 200.0, 4.0), 44.0);
+        assert_eq!(inline_icon_x(40.0, 50.0, -1.0, 4.0), 44.0);
     }
 
     #[test]
