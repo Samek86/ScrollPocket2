@@ -22,6 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
     GetMessageW, GetWindowLongPtrW, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
     MSG, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE,
@@ -703,6 +704,17 @@ impl Session {
         let hwnd = self.levels[0].hwnd;
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // The note itself is topmost too; re-raise so the menu is never
+            // drawn underneath the note it belongs to.
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
             SetCapture(hwnd);
@@ -935,6 +947,15 @@ impl Session {
         if let Some(level) = self.levels.get(child_depth) {
             unsafe {
                 let _ = ShowWindow(level.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    level.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
             }
         }
     }
