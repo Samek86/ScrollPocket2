@@ -67,7 +67,7 @@ thread_local! {
                 tint: crate::config::Rgba(0, 0, 0, 0xFF),
                 text: crate::config::Rgba(0xFF, 0xFF, 0xFF, 0xFF),
                 subtext: crate::config::Rgba(0xFF, 0xFF, 0xFF, 0x99),
-                accent: crate::config::Rgba(0x2B, 0xE4, 0xEA, 0xFF),
+                accent: crate::config::MAIN_COLOR,
             },
             island: HWND(std::ptr::null_mut()),
             tx: None,

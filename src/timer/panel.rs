@@ -15,7 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_ESCAPE, VIRTUAL_
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use super::{AlarmClock, ClockTime, Mode, Phase, TimerSetting, TimerState, now_ms, remaining_text};
-use crate::config::Rgba;
+use crate::config::{MAIN_COLOR, Rgba};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -34,7 +34,6 @@ const RING_W: f32 = 8.0;
 const BACKGROUND_TICK_MS: u32 = 500;
 const WARNING: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
 const PAUSED: Rgba = Rgba(0xE4, 0xE4, 0x00, 0xFF);
-const ACCENT: Rgba = Rgba(0x2B, 0xE4, 0xEA, 0xFF);
 const WHITE_DIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x99);
 const GLYPH_BACK: char = '\u{E76B}';
 const GLYPH_FORWARD: char = '\u{E76C}';
@@ -896,11 +895,11 @@ impl Panel for TimerPanel {
         let color = if matches!(self.state.timer.state, super::State::Done) {
             if self.state.flash_on(now) { WARNING } else { WHITE_DIM }
         } else if self.state.is_running() {
-            ACCENT
+            MAIN_COLOR
         } else if matches!(self.state.timer.state, super::State::Paused { .. }) {
             PAUSED
         } else if self.store.alarm_enabled && self.alarm_clock.next.is_some() {
-            return Some(StripIndicator { glyph: GLYPH_TIMER, color: ACCENT });
+            return Some(StripIndicator { glyph: GLYPH_TIMER, color: MAIN_COLOR });
         } else {
             return None;
         };

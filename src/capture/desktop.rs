@@ -35,7 +35,7 @@ use windows::core::{PCWSTR, w};
 use super::data::CaptureItem;
 use super::ink;
 use super::{CaptureStatus, CaptureStore};
-use crate::config::{Backdrop, Rgba, Theme};
+use crate::config::{Backdrop, MAIN_COLOR, Rgba, Theme};
 use crate::events::{EventSender, WM_APP_CAPTURE};
 use crate::layout::{RectF, RectI};
 use crate::log;
@@ -1022,11 +1022,11 @@ fn draw_pin(
         let (glyph, color) = match msg {
             WindowMsg::Archive => ('\u{E711}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
             WindowMsg::Opacity => ('\u{E7B3}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
-            WindowMsg::Topmost if item.is_topmost() => ('\u{E718}', Rgba(0x2B, 0xE4, 0xEA, 0xFF)),
+            WindowMsg::Topmost if item.is_topmost() => ('\u{E718}', MAIN_COLOR),
             WindowMsg::Topmost => ('\u{E718}', Rgba(0xFF, 0xFF, 0xFF, 0x99)),
             WindowMsg::Copy => ('\u{E8C8}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
             WindowMsg::Compare => ('\u{E7C5}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
-            WindowMsg::Pen if inking => ('\u{E70F}', Rgba(0x2B, 0xE4, 0xEA, 0xFF)),
+            WindowMsg::Pen if inking => ('\u{E70F}', MAIN_COLOR),
             WindowMsg::Pen => ('\u{E70F}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
             _ => ('\u{E712}', Rgba(0xFF, 0xFF, 0xFF, 0xFF)),
         };

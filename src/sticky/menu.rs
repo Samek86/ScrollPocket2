@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use super::palette;
-use crate::config::{Backdrop, Rgba, Theme};
+use crate::config::{Backdrop, MAIN_COLOR_DEEP, Rgba, Theme};
 use crate::i18n::{self, key};
 use crate::layout::{RectF, RectI};
 use crate::log;
@@ -257,7 +257,7 @@ impl MenuColors {
         // theme has white text, so this also covers custom themes.
         let t = theme.text;
         let luminance = 0.299 * t.0 as f32 + 0.587 * t.1 as f32 + 0.114 * t.2 as f32;
-        let main = Rgba(0x71, 0x60, 0xE8, 0xFF);
+        let main = MAIN_COLOR_DEEP;
         if luminance < 128.0 {
             MenuColors {
                 bg: Rgba(0xF3, 0xF0, 0xE9, 0xFF),

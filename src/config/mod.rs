@@ -239,7 +239,12 @@ pub struct Theme {
     pub accent: Rgba,
 }
 
-const ACCENT: Rgba = Rgba(0x2B, 0xE4, 0xEA, 0xFF);
+/// メインカラー。黒い背景の上の文字・アイコン・アクセントに使う鮮やかなシアン。
+/// 初代の紫を直書きせず、この定数を使う。
+pub const MAIN_COLOR: Rgba = Rgba(0x2B, 0xE4, 0xEA, 0xFF);
+
+/// メインカラーの深い色。白文字が乗る面や明るい背景の上で使う。
+pub const MAIN_COLOR_DEEP: Rgba = Rgba(0x12, 0x83, 0x8F, 0xFF);
 const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
 const WHITE_DIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x99);
 const INK: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xFF);
@@ -253,7 +258,7 @@ impl Default for Theme {
             tint: Rgba(0x1C, 0x1C, 0x1E, 0x80),
             text: WHITE,
             subtext: WHITE_DIM,
-            accent: ACCENT,
+            accent: MAIN_COLOR,
         }
     }
 }
@@ -343,7 +348,7 @@ fn builtin_themes() -> [(&'static str, Theme); 9] {
                 tint: Rgba(0xF2, 0xF2, 0xF7, 0xB3),
                 text: INK,
                 subtext: INK_DIM,
-                accent: ACCENT,
+                accent: MAIN_COLOR,
             },
         ),
         ("ocean", glass((0x0B, 0x25, 0x3B), Rgba(0x66, 0xCC, 0xFF, 0xFF))),
