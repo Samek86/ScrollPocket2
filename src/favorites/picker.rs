@@ -53,15 +53,13 @@ fn pick_paths(hwnd: HWND, target: PickTarget) -> windows::core::Result<Vec<Strin
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
-        if matches!(target, PickTarget::NewFolder | PickTarget::EditorFolder) {
+        if target == PickTarget::EditorFolder {
             options |= FOS_PICKFOLDERS;
         } else {
             options |= FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
         }
         dialog.SetOptions(options)?;
         let title = HSTRING::from(match target {
-            PickTarget::NewFile => "Add a file to favorites",
-            PickTarget::NewFolder => "Add a folder to favorites",
             PickTarget::EditorPath => "Choose the target",
             PickTarget::EditorFolder => "Choose a folder",
             PickTarget::EditorIcon => "Choose an icon",

@@ -37,8 +37,6 @@ pub enum News {
 /// What a file/folder dialog is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickTarget {
-    NewFile,
-    NewFolder,
     EditorPath,
     EditorFolder,
     EditorIcon,

@@ -706,14 +706,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAV_DELETE_FOLDER => ("フォルダーを削除", "Delete folder", "폴더 삭제"),
         key::FAV_MOVE_UP => ("上へ移動", "Move up", "위로 이동"),
         key::FAV_MOVE_DOWN => ("下へ移動", "Move down", "아래로 이동"),
-        key::FAV_ADD_FILE => ("ファイルを追加", "Add file", "파일 추가"),
-        key::FAV_ADD_FOLDER_ITEM => ("フォルダーを追加", "Add folder", "폴더 추가"),
-        key::FAV_ADD_URL => ("URL を追加", "Add URL", "URL 추가"),
-        key::FAV_ADD_RDP => (
-            "リモートデスクトップを追加",
-            "Add remote desktop",
-            "원격 데스크톱 추가",
-        ),
+        key::FAV_ADD => ("追加", "Add", "추가"),
         key::FAV_EDIT => ("編集", "Edit", "편집"),
         key::FAV_DUPLICATE => ("複製", "Duplicate", "복제"),
         key::FAV_DELETE => ("削除", "Delete", "삭제"),
@@ -1770,10 +1763,7 @@ pub mod key {
     pub const FAV_DELETE_FOLDER: &str = "favorites.delete_folder";
     pub const FAV_MOVE_UP: &str = "favorites.move_up";
     pub const FAV_MOVE_DOWN: &str = "favorites.move_down";
-    pub const FAV_ADD_FILE: &str = "favorites.add_file";
-    pub const FAV_ADD_FOLDER_ITEM: &str = "favorites.add_folder_item";
-    pub const FAV_ADD_URL: &str = "favorites.add_url";
-    pub const FAV_ADD_RDP: &str = "favorites.add_rdp";
+    pub const FAV_ADD: &str = "favorites.add";
     pub const FAV_EDIT: &str = "favorites.edit";
     pub const FAV_DUPLICATE: &str = "favorites.duplicate";
     pub const FAV_DELETE: &str = "favorites.delete";
@@ -2178,8 +2168,12 @@ mod tests {
         assert_eq!(text_in(Language::Ja, key::TAB_FAVORITES), "お気に入り");
         assert_eq!(text_in(Language::En, key::TAB_FAVORITES), "Favorites");
         assert_eq!(text_in(Language::Ko, key::TAB_FAVORITES), "즐겨찾기");
+        assert_eq!(text_in(Language::Ja, key::FAV_ADD), "追加");
+        assert_eq!(text_in(Language::En, key::FAV_ADD), "Add");
+        assert_eq!(text_in(Language::Ko, key::FAV_ADD), "추가");
         for language in [Language::Ja, Language::En, Language::Ko] {
             for key in [
+                key::FAV_ADD,
                 key::FAVORITES_SEARCH,
                 key::FAVORITES_EMPTY,
                 key::FAVORITES_NO_ITEMS,
