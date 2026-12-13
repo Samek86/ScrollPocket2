@@ -948,6 +948,18 @@ impl StickyStore {
         }
     }
 
+    pub fn set_note_keep_visible_when_folded(&mut self, id: &str, keep: bool) {
+        if let Some(note) = self.note_mut(id) {
+            note.keep_visible_when_folded = keep;
+        }
+    }
+
+    pub fn set_note_minimized(&mut self, id: &str, minimized: bool) {
+        if let Some(note) = self.note_mut(id) {
+            note.is_minimized = minimized;
+        }
+    }
+
     pub fn delete_note(&mut self, id: &str) {
         let now = now_stamp();
         if let Some(note) = self.note_mut(id) {
