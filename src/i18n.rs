@@ -491,6 +491,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Yahoo! Weather is the default; Open-Meteo is used when it fails",
             "Yahoo! 날씨를 기본으로 하고 실패하면 Open-Meteo를 사용합니다",
         ),
+        key::DESC_WEATHER_PLACES => (
+            "天気タブの ＋ で場所を追加し、編集・削除もそこでできます",
+            "Add places with + in the Weather tab; edit or remove them there too",
+            "날씨 탭의 +로 장소를 추가하고 편집·삭제도 할 수 있습니다",
+        ),
         key::WEATHER_SOURCE_YAHOO => ("Yahoo!天気", "Yahoo! Weather", "Yahoo! 날씨"),
         key::WEATHER_SOURCE_OPENMETEO => ("Open-Meteo", "Open-Meteo", "Open-Meteo"),
         key::WEATHER_SOURCE_JMA => ("気象庁", "Japan Meteorological Agency", "일본 기상청"),
@@ -512,6 +517,31 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TRAIN_REFRESH => ("更新", "Refresh", "새로 고침"),
         key::TRAIN_OPEN_PAGE => ("公式ページを開く", "Open official page", "공식 페이지 열기"),
         key::TRAIN_UPDATED => ("更新", "Updated", "업데이트"),
+        key::TRAIN_ADD_LINES => ("路線を追加", "Add lines", "노선 추가"),
+        key::TRAIN_MANAGE_LINES => ("路線を選ぶ", "Choose lines", "노선 선택"),
+        key::TRAIN_DONE => ("完了", "Done", "완료"),
+        key::TRAIN_NO_LINES => (
+            "表示する路線が選ばれていません",
+            "No lines chosen yet",
+            "선택한 노선이 없습니다",
+        ),
+        key::TRAIN_NO_LINES_HINT => (
+            "「路線を追加」から、JR西日本と阪急の路線を好きな順に並べられます",
+            "Add JR West and Hankyu lines, then put them in your order",
+            "「노선 추가」에서 JR 서일본과 한큐 노선을 원하는 순서로 추가할 수 있습니다",
+        ),
+        key::TRAIN_JR_SHORT => ("JR", "JR", "JR"),
+        key::TRAIN_HANKYU_SHORT => ("阪急", "Hankyu", "한큐"),
+        key::TRAIN_ORDER_HINT => (
+            "上に表示した順に並びます。矢印で順番を変えられます",
+            "Shown in this order; use the arrows to reorder",
+            "위에 표시된 순서로 나타납니다. 화살표로 순서를 바꿀 수 있습니다",
+        ),
+        key::DESC_TRAIN_LINES => (
+            "電車タブで JR西日本と阪急の路線を選び、表示順を決められます",
+            "Choose JR West and Hankyu lines and their order in the Train tab",
+            "열차 탭에서 JR 서일본과 한큐 노선을 고르고 표시 순서를 정할 수 있습니다",
+        ),
         key::TRAIN_NO_DATA => (
             "運行情報はまだありません",
             "No service information yet",
@@ -534,9 +564,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TRAIN_NOTICE => ("お知らせ", "Notice", "안내"),
         key::TRAIN_SHOW_NORMAL => ("平常の路線も表示", "Show normal lines", "정상 노선도 표시"),
         key::DESC_TRAIN_SHOW_NORMAL => (
-            "オフのときは遅延やお知らせのある路線だけを表示します",
-            "Off shows only lines with delays or notices",
-            "끄면 지연이나 안내가 있는 노선만 표시합니다",
+            "路線の追加一覧で、平常運転の路線も表示します",
+            "Show lines with normal service in the line picker too",
+            "노선 추가 목록에서 정상 운행 노선도 표시합니다",
         ),
         key::TRAIN_REFRESH_INTERVAL => (
             "電車情報の自動更新",
@@ -1665,6 +1695,7 @@ pub mod key {
     pub const WEATHER_THUNDERSTORM: &str = "weather.thunderstorm";
     pub const WEATHER_SOURCE: &str = "weather.source";
     pub const DESC_WEATHER_SOURCE: &str = "weather.source.desc";
+    pub const DESC_WEATHER_PLACES: &str = "weather.places.desc";
     pub const WEATHER_SOURCE_YAHOO: &str = "weather.source.yahoo";
     pub const WEATHER_SOURCE_OPENMETEO: &str = "weather.source.openmeteo";
     pub const WEATHER_SOURCE_JMA: &str = "weather.source.jma";
@@ -1678,6 +1709,15 @@ pub mod key {
     pub const TRAIN_REFRESH: &str = "train.refresh";
     pub const TRAIN_OPEN_PAGE: &str = "train.open_page";
     pub const TRAIN_UPDATED: &str = "train.updated";
+    pub const TRAIN_ADD_LINES: &str = "train.add_lines";
+    pub const TRAIN_MANAGE_LINES: &str = "train.manage_lines";
+    pub const TRAIN_DONE: &str = "train.done";
+    pub const TRAIN_NO_LINES: &str = "train.no_lines";
+    pub const TRAIN_NO_LINES_HINT: &str = "train.no_lines.hint";
+    pub const TRAIN_JR_SHORT: &str = "train.jr_short";
+    pub const TRAIN_HANKYU_SHORT: &str = "train.hankyu_short";
+    pub const TRAIN_ORDER_HINT: &str = "train.order_hint";
+    pub const DESC_TRAIN_LINES: &str = "train.lines.desc";
     pub const TRAIN_NO_DATA: &str = "train.no_data";
     pub const TRAIN_LOADING: &str = "train.loading";
     pub const TRAIN_CACHED: &str = "train.cached";
@@ -2327,6 +2367,7 @@ mod tests {
                 key::WEATHER_THUNDERSTORM,
                 key::WEATHER_SOURCE,
                 key::DESC_WEATHER_SOURCE,
+                key::DESC_WEATHER_PLACES,
                 key::WEATHER_SOURCE_YAHOO,
                 key::WEATHER_SOURCE_OPENMETEO,
                 key::WEATHER_SOURCE_JMA,

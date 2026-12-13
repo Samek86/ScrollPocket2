@@ -91,7 +91,14 @@ fn tab_rows(cfg: &Config) -> Vec<Row> {
     names
         .into_iter()
         .filter_map(|name| {
-            PanelId::from_config_name(name).map(|id| row(id.title_in(cfg.language), "", Control::Panel(id.config_name())))
+            PanelId::from_config_name(name).map(|id| {
+                let desc = match id {
+                    PanelId::Weather => i18n::text_in(cfg.language, key::DESC_WEATHER_PLACES),
+                    PanelId::Train => i18n::text_in(cfg.language, key::DESC_TRAIN_LINES),
+                    _ => "",
+                };
+                row(id.title_in(cfg.language), desc, Control::Panel(id.config_name()))
+            })
         })
         .collect()
 }

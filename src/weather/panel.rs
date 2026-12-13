@@ -1,13 +1,13 @@
 //! The Weather tab: the current sky, the next hours and the next days.
 //!
-//! Several places can be kept; the arrows walk through them. The first
-//! generation's location tabs, source choices and Yahoo/JMA providers are
+//! Several places can be kept; the subtab strip shows them in saved order.
+//! The first generation's location tabs, source choices and Yahoo/JMA providers are
 //! not here; its hourly interval, daily forecast and refresh are.
 use std::collections::{BTreeMap, HashMap};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
 };
 
 use super::{
@@ -36,12 +36,59 @@ const CARD_W: f32 = 66.0;
 const CARD_GAP: f32 = 6.0;
 const TILE_ALPHA: u8 = 0x10;
 
-const GLYPH_BACK: char = '\u{E76B}';
-const GLYPH_FORWARD: char = '\u{E76C}';
 const GLYPH_ADD: char = '\u{E710}';
 const GLYPH_EDIT: char = '\u{E70F}';
 const GLYPH_REMOVE: char = '\u{E74D}';
 const GLYPH_REFRESH: char = '\u{E72C}';
+const GLYPH_BACK: char = '\u{E76B}';
+const GLYPH_FORWARD: char = '\u{E76C}';
+
+/// What the top strip needs: place chips on the left, controls on the right.
+#[derive(Default)]
+struct TopLayout {
+    height: f32,
+    chips: Vec<(usize, RectF)>,
+    add: RectF,
+    edit: Option<RectF>,
+    remove: Option<RectF>,
+    unit: RectF,
+    source: RectF,
+    refresh: RectF,
+    title: Option<RectF>,
+}
+
+/// Places chips left to right, wrapping to a full-width row when one does
+/// not fit beside the controls.
+struct Flow {
+    x: f32,
+    y: f32,
+    right: f32,
+    full_right: f32,
+    row_h: f32,
+}
+
+impl Flow {
+    fn new(right: f32, full_right: f32, row_h: f32) -> Self {
+        Flow { x: 4.0, y: 0.0, right, full_right, row_h }
+    }
+
+    fn put(&mut self, wanted: f32, min: f32, h: f32) -> RectF {
+        if self.right - self.x < min && (self.x > 4.0 || self.right < self.full_right) {
+            self.x = 4.0;
+            self.y += self.row_h;
+            self.right = self.full_right;
+        }
+        let w = wanted.min((self.right - self.x).max(0.0));
+        let r = RectF {
+            x: self.x,
+            y: self.y + (self.row_h - h) / 2.0,
+            w,
+            h,
+        };
+        self.x += w + 4.0;
+        r
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Editing {
@@ -53,6 +100,8 @@ enum Editing {
 pub enum WeatherAction {
     /// The next/previous saved place.
     Step(isize),
+    /// A subtab was clicked.
+    SelectPlace(usize),
     AddPlace,
     EditPlace,
     RemovePlace,
@@ -165,6 +214,11 @@ fn stale(asked: Option<u64>, failed: bool, now: u64) -> bool {
     asked.is_none_or(|t| now.saturating_sub(t) >= keep)
 }
 
+/// The selected subtab after the list changed length.
+fn clamp_selection(selected: usize, len: usize) -> usize {
+    selected.min(len.saturating_sub(1))
+}
+
 fn icon_button(
     p: &mut Painter,
     r: RectF,
@@ -252,13 +306,10 @@ impl WeatherPanel {
         self.units = w.units;
         self.interval = if w.interval == 1 { 1 } else { 3 };
         self.places = w.places.clone();
-        if self.places.is_empty() && !w.place.trim().is_empty() {
-            self.places.push(w.place.trim().to_string());
-        }
         if let Some(i) = self.places.iter().position(|p| p == &w.place) {
             self.selected = i;
         }
-        self.selected = self.selected.min(self.places.len().saturating_sub(1));
+        self.selected = clamp_selection(self.selected, self.places.len());
     }
 
     fn current_source(&self) -> WeatherSource {
@@ -438,7 +489,7 @@ impl WeatherPanel {
         if self.place_sources.remove(&old).is_some() {
             self.save_sources();
         }
-        self.selected = self.selected.min(self.places.len().saturating_sub(1));
+        self.selected = clamp_selection(self.selected, self.places.len());
         self.hour_scroll = 0.0;
         self.save_places();
         self.ask(ctx);
@@ -479,7 +530,97 @@ impl WeatherPanel {
         self.ask(ctx);
     }
 
-    fn draw_locations(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    /// Places the subtab chips and the controls, wrapping chips onto full
+    /// width rows when they meet the controls.
+    fn top_layout(&self, p: &Painter, w: f32) -> TopLayout {
+        let mut out = TopLayout {
+            height: TOP_H,
+            ..TopLayout::default()
+        };
+        if self.editing.is_some() {
+            return out;
+        }
+        let theme = &p.theme;
+        let unit = match self.units {
+            TempUnit::Auto => i18n::text(key::OPT_AUTO),
+            TempUnit::Celsius => "°C",
+            TempUnit::Fahrenheit => "°F",
+        };
+        let unit_style = TextStyle {
+            align: Align::Center,
+            ..style(11.5, 600, theme.text)
+        };
+        let unit_w = label_button_width_for(p, unit, &unit_style, 8.0, false).max(40.0);
+        let source = match self.current_source() {
+            WeatherSource::Yahoo => "Yahoo",
+            WeatherSource::OpenMeteo => "Meteo",
+            WeatherSource::Jma => "JMA",
+        };
+        let source_style = TextStyle {
+            align: Align::Center,
+            ..style(11.0, 600, theme.accent)
+        };
+        let source_w = label_button_width_for(p, source, &source_style, 8.0, false).max(40.0);
+        let mut right = w - 4.0;
+        right -= unit_w;
+        out.unit = RectF {
+            x: right,
+            y: 2.0,
+            w: unit_w,
+            h: TOP_H - 4.0,
+        };
+        right -= 4.0 + source_w;
+        out.source = RectF {
+            x: right,
+            y: 2.0,
+            w: source_w,
+            h: TOP_H - 4.0,
+        };
+        right -= 4.0 + 26.0;
+        out.refresh = RectF {
+            x: right,
+            y: 2.0,
+            w: 26.0,
+            h: TOP_H - 4.0,
+        };
+        let controls_left = (right - 8.0).max(40.0);
+        if self.places.is_empty() {
+            let add_x = (controls_left - 26.0).max(4.0);
+            out.title = Some(RectF {
+                x: 4.0,
+                y: 0.0,
+                w: (add_x - 8.0).max(0.0),
+                h: TOP_H,
+            });
+            out.add = RectF {
+                x: add_x,
+                y: 2.0,
+                w: 26.0,
+                h: TOP_H - 4.0,
+            };
+            return out;
+        }
+        let chip_style = style(11.5, 600, theme.text);
+        let mut flow = Flow::new(controls_left, (w - 4.0).max(controls_left), TOP_H);
+        for (i, place) in self.places.iter().enumerate() {
+            let shown = self.reports.get(place).map_or(place.as_str(), |r| r.place.as_str());
+            let width = p.text_width(shown, &chip_style) + 18.0;
+            out.chips.push((i, flow.put(width, 34.0, 24.0)));
+        }
+        out.add = flow.put(26.0, 26.0, 24.0);
+        out.edit = Some(flow.put(26.0, 26.0, 24.0));
+        out.remove = Some(flow.put(26.0, 26.0, 24.0));
+        out.height = flow.y + TOP_H;
+        out
+    }
+
+    fn draw_locations(
+        &self,
+        p: &mut Painter,
+        r: RectF,
+        hits: &mut Vec<HitRegion>,
+        layout: &TopLayout,
+    ) {
         let theme = p.theme.clone();
         p.round_rect(r, 10.0, faint(theme.text, TILE_ALPHA));
         if self.editing.is_some() {
@@ -492,16 +633,65 @@ impl WeatherPanel {
                 .draw(p, inner, i18n::text(key::WEATHER_PLACE_HINT), 12.5);
             return;
         }
-
-        let mut x = r.x + 4.0;
-        let mut right = r.x + r.w - 4.0;
-        let button = |x: f32, w: f32| RectF {
-            x,
-            y: r.y + 2.0,
-            w,
-            h: r.h - 4.0,
-        };
-
+        if let Some(title) = layout.title {
+            p.text(
+                i18n::text(key::WEATHER_TITLE),
+                RectF {
+                    x: r.x + title.x,
+                    y: r.y + title.y,
+                    w: title.w,
+                    h: title.h,
+                },
+                &TextStyle {
+                    size: 13.0,
+                    weight: 600,
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+        }
+        for (i, chip) in &layout.chips {
+            let Some(place) = self.places.get(*i) else {
+                continue;
+            };
+            let selected = *i == self.selected;
+            let rect = RectF {
+                x: r.x + chip.x,
+                y: r.y + chip.y,
+                w: chip.w,
+                h: chip.h,
+            };
+            let chip_style = TextStyle {
+                size: 11.5,
+                weight: 600,
+                color: if selected { theme.accent } else { theme.text },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            p.round_rect(
+                rect,
+                rect.h / 2.0,
+                faint(
+                    if selected { theme.accent } else { theme.text },
+                    if selected { 0x38 } else { TILE_ALPHA },
+                ),
+            );
+            let shown = self.reports.get(place).map_or(place.as_str(), |r| r.place.as_str());
+            draw_label_button(p, rect, shown, &chip_style);
+            hits.push(HitRegion {
+                rect,
+                action: Action::Weather(WeatherAction::SelectPlace(*i)),
+                drag: false,
+            });
+        }
+        icon_button(p, layout.add, GLYPH_ADD, WeatherAction::AddPlace, hits);
+        if let Some(edit) = layout.edit {
+            icon_button(p, edit, GLYPH_EDIT, WeatherAction::EditPlace, hits);
+        }
+        if let Some(remove) = layout.remove {
+            icon_button(p, remove, GLYPH_REMOVE, WeatherAction::RemovePlace, hits);
+        }
         let unit = match self.units {
             TempUnit::Auto => i18n::text(key::OPT_AUTO),
             TempUnit::Celsius => "°C",
@@ -511,17 +701,13 @@ impl WeatherPanel {
             align: Align::Center,
             ..style(11.5, 600, theme.text)
         };
-        let unit_w = label_button_width_for(p, unit, &unit_style, 8.0, false).max(40.0);
-        right -= unit_w;
-        let unit_r = button(right, unit_w);
-        p.round_rect(unit_r, unit_r.h / 2.0, faint(theme.text, 0x18));
-        draw_label_button(p, unit_r, unit, &unit_style);
+        p.round_rect(layout.unit, layout.unit.h / 2.0, faint(theme.text, 0x18));
+        draw_label_button(p, layout.unit, unit, &unit_style);
         hits.push(HitRegion {
-            rect: unit_r,
+            rect: layout.unit,
             action: Action::Weather(WeatherAction::SwitchUnit),
             drag: false,
         });
-
         let source = match self.current_source() {
             WeatherSource::Yahoo => "Yahoo",
             WeatherSource::OpenMeteo => "Meteo",
@@ -531,95 +717,18 @@ impl WeatherPanel {
             align: Align::Center,
             ..style(11.0, 600, theme.accent)
         };
-        let source_w = label_button_width_for(p, source, &source_style, 8.0, false).max(40.0);
-        right -= 4.0 + source_w;
-        let source_r = button(right, source_w);
-        p.round_rect(source_r, source_r.h / 2.0, faint(theme.accent, 0x28));
-        draw_label_button(p, source_r, source, &source_style);
+        p.round_rect(layout.source, layout.source.h / 2.0, faint(theme.accent, 0x28));
+        draw_label_button(p, layout.source, source, &source_style);
         hits.push(HitRegion {
-            rect: source_r,
+            rect: layout.source,
             action: Action::Weather(WeatherAction::CycleSource),
             drag: false,
         });
-
-        right -= 4.0 + 26.0;
         icon_button(
             p,
-            button(right, 26.0),
+            layout.refresh,
             GLYPH_REFRESH,
             WeatherAction::Refresh,
-            hits,
-        );
-
-        if self.places.is_empty() {
-            p.text(
-                i18n::text(key::WEATHER_TITLE),
-                RectF {
-                    x: x + 8.0,
-                    w: (right - x - 16.0).max(0.0),
-                    ..r
-                },
-                &style(13.0, 600, theme.text),
-            );
-            return;
-        }
-
-        if self.places.len() > 1 {
-            icon_button(
-                p,
-                button(x, 24.0),
-                GLYPH_BACK,
-                WeatherAction::Step(-1),
-                hits,
-            );
-            x += 28.0;
-        }
-        let name = self.current().unwrap_or_default();
-        let shown = self.reports.get(name).map_or(name, |r| r.place.as_str());
-        let reserve = (if self.places.len() > 1 {
-            4.0 * 28.0 + 8.0
-        } else {
-            3.0 * 28.0 + 8.0
-        }) + source_w
-            + 4.0;
-        let name_w = (right - x - reserve).max(40.0);
-        p.text(
-            shown,
-            RectF { x, w: name_w, ..r },
-            &TextStyle {
-                size: 13.0,
-                weight: 600,
-                color: theme.text,
-                ellipsis: true,
-                ..TextStyle::default()
-            },
-        );
-        x += name_w + 4.0;
-        if self.places.len() > 1 {
-            icon_button(
-                p,
-                button(x, 24.0),
-                GLYPH_FORWARD,
-                WeatherAction::Step(1),
-                hits,
-            );
-            x += 28.0;
-        }
-        icon_button(p, button(x, 26.0), GLYPH_ADD, WeatherAction::AddPlace, hits);
-        x += 28.0;
-        icon_button(
-            p,
-            button(x, 26.0),
-            GLYPH_EDIT,
-            WeatherAction::EditPlace,
-            hits,
-        );
-        x += 28.0;
-        icon_button(
-            p,
-            button(x, 26.0),
-            GLYPH_REMOVE,
-            WeatherAction::RemovePlace,
             hits,
         );
     }
@@ -1482,11 +1591,15 @@ impl Panel for WeatherPanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.hour_row = RectF::default();
         self.hour_max_scroll = 0.0;
-        let top = RectF { h: TOP_H, ..area };
-        self.draw_locations(p, top, hits);
+        let layout = self.top_layout(p, area.w);
+        let top = RectF {
+            h: layout.height,
+            ..area
+        };
+        self.draw_locations(p, top, hits, &layout);
         let body = RectF {
-            y: area.y + TOP_H + GAP,
-            h: (area.h - TOP_H - GAP).max(0.0),
+            y: area.y + layout.height + GAP,
+            h: (area.h - layout.height - GAP).max(0.0),
             ..area
         };
         if self.editing.is_some()
@@ -1534,6 +1647,14 @@ impl Panel for WeatherPanel {
         let Action::Weather(a) = a else { return false };
         match *a {
             WeatherAction::Step(delta) => self.step(delta, ctx),
+            WeatherAction::SelectPlace(i) => {
+                if i < self.places.len() {
+                    self.selected = i;
+                    self.hour_scroll = 0.0;
+                    self.save_places();
+                    self.ask(ctx);
+                }
+            }
             WeatherAction::AddPlace => self.start_editing(Editing::New, ctx.hwnd),
             WeatherAction::EditPlace => {
                 if self.selected < self.places.len() {
@@ -1667,7 +1788,17 @@ impl Panel for WeatherPanel {
 
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
         if self.editing.is_none() {
-            return false;
+            return match key {
+                VK_LEFT => {
+                    self.step(-1, ctx);
+                    true
+                }
+                VK_RIGHT => {
+                    self.step(1, ctx);
+                    true
+                }
+                _ => false,
+            };
         }
         match key {
             VK_RETURN => self.submit_edit(ctx),
@@ -1712,6 +1843,13 @@ impl Panel for WeatherPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtab_selection_is_clamped_when_the_list_shrinks() {
+        assert_eq!(clamp_selection(1, 3), 1);
+        assert_eq!(clamp_selection(4, 3), 2);
+        assert_eq!(clamp_selection(4, 0), 0);
+    }
 
     #[test]
     fn weather_is_asked_again_after_half_an_hour_or_sooner_after_a_failure() {
