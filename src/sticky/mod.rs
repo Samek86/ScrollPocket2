@@ -4,6 +4,7 @@ pub mod data;
 pub mod desktop;
 pub mod palette;
 pub mod panel;
+pub mod rich;
 
 use std::cell::RefCell;
 

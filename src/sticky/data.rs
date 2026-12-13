@@ -4,9 +4,9 @@
 //! Both are read and written whole. Unknown keys stay in `raw` mappings at
 //! every level, so a newer first-generation file can pass through this
 //! version without losing fields. A note's text lives in its `PlainText`
-//! property and in `<vault>\<id>\body.txt`; the rich `body.xamlpackage`
-//! is left alone until the text is edited, then removed so the first
-//! generation shows the new plain text instead of its old formatting.
+//! property, in `<vault>\<id>\body.txt`, and as a rich document in
+//! `<vault>\<id>\body.xamlpackage`; the package is read when it is there
+//! and written again on every save.
 
 use std::collections::HashSet;
 use std::io;
@@ -19,6 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_yaml::{Mapping, Number, Value};
 
 use crate::{kept, log};
+use super::rich::{self, Document};
 
 pub const CONFIG_DIR: &str = "Config";
 pub const FILE_NAME: &str = "StickyNoteSetting.yaml";
@@ -216,6 +217,8 @@ pub struct StickyNote {
     pub notebook_id: String,
     pub title: String,
     pub plain_text: String,
+    /// Not part of the YAML: the formatted body kept in `body.xamlpackage`.
+    pub document: Document,
     pub body_format: String,
     pub create_time: String,
     pub update_time: String,
@@ -250,6 +253,7 @@ impl Default for StickyNote {
             notebook_id: DEFAULT_NOTEBOOK_ID.to_string(),
             title: String::new(),
             plain_text: String::new(),
+            document: Document::default(),
             body_format: "XamlPackage".to_string(),
             create_time: now.clone(),
             update_time: now,
@@ -281,11 +285,13 @@ impl Default for StickyNote {
 impl StickyNote {
     pub fn from_mapping(map: &Mapping, fallback_id: &str) -> StickyNote {
         let now = now_stamp();
+        let plain_text = string_of(field(map, "PlainText"));
         let mut note = StickyNote {
             id: string_of(field(map, "ID")),
             notebook_id: string_of(field(map, "NotebookId")),
             title: string_of(field(map, "Title")),
-            plain_text: string_of(field(map, "PlainText")),
+            plain_text: plain_text.clone(),
+            document: Document::from_plain_text(&plain_text),
             body_format: string_of(field(map, "BodyFormat")),
             create_time: text_of(field(map, "CreateTime"))
                 .filter(|s| !s.trim().is_empty())
@@ -793,23 +799,41 @@ impl StickyStore {
             .join("body.xamlpackage")
     }
 
-    /// Metadata's PlainText is what the first generation keeps in step with
-    /// the body. An older/damaged file may only have `body.txt`; use it then.
+    /// The package is what the first generation shows when it can read it;
+    /// its `PlainText` stays as it is until the note is saved. A package that
+    /// is missing or damaged falls back to the metadata, then `body.txt`.
     fn read_body_fallbacks(&mut self) {
-        if self.vault.as_os_str().is_empty() {
-            return;
-        }
-        let missing: Vec<(usize, PathBuf)> = self
-            .notes
-            .iter()
-            .enumerate()
-            .filter(|(_, note)| note.plain_text.is_empty())
-            .map(|(i, note)| (i, self.body_path(&note.id)))
-            .collect();
-        for (i, path) in missing {
-            if let Ok(text) = std::fs::read_to_string(path) {
-                self.notes[i].plain_text = text.trim().to_string();
+        let has_vault = !self.vault.as_os_str().is_empty();
+        for index in 0..self.notes.len() {
+            if !has_vault {
+                let text = self.notes[index].plain_text.clone();
+                self.notes[index].document = Document::from_plain_text(&text);
+                continue;
             }
+            let id = self.notes[index].id.clone();
+            let package_path = self.rich_body_path(&id);
+            let package = std::fs::read(&package_path);
+            let parsed = match &package {
+                Ok(bytes) => rich::parse_xaml_package(bytes),
+                Err(_) => None,
+            };
+            if package.is_ok() && parsed.is_none() {
+                log::debug(&format!("reading {} failed", package_path.display()));
+            }
+            if let Some(document) = parsed {
+                if self.notes[index].plain_text.is_empty() {
+                    self.notes[index].plain_text = document.plain_text();
+                }
+                self.notes[index].document = document;
+                continue;
+            }
+            if self.notes[index].plain_text.is_empty() {
+                if let Ok(text) = std::fs::read_to_string(self.body_path(&id)) {
+                    self.notes[index].plain_text = text.trim().to_string();
+                }
+            }
+            let text = self.notes[index].plain_text.clone();
+            self.notes[index].document = Document::from_plain_text(&text);
         }
     }
 
@@ -860,6 +884,7 @@ impl StickyStore {
             notebook_id: DEFAULT_NOTEBOOK_ID.to_string(),
             title: String::new(),
             plain_text: text.trim().to_string(),
+            document: Document::from_plain_text(text),
             body_format: "XamlPackage".to_string(),
             create_time: now.clone(),
             update_time: now.clone(),
@@ -886,6 +911,7 @@ impl StickyStore {
         let Some(note) = self.note_mut(id) else { return };
         note.title = title.to_string();
         note.plain_text = body.trim().to_string();
+        note.document = Document::from_plain_text(body);
         note.body_format = "XamlPackage".to_string();
         note.update_time = now;
         if !note.is_title_custom {
@@ -893,6 +919,23 @@ impl StickyStore {
         }
         let write = note.id.clone();
         self.write_body(&write, body);
+    }
+
+    /// Replaces the formatted body, and the plain text derived from it.
+    pub fn set_note_document(&mut self, id: &str, document: Document) {
+        let now = now_stamp();
+        let Some(note) = self.note_mut(id) else { return };
+        let mut document = document;
+        document.normalize();
+        let plain = document.plain_text();
+        note.plain_text = plain.trim().to_string();
+        note.document = document;
+        note.body_format = "XamlPackage".to_string();
+        note.update_time = now;
+        if !note.is_title_custom {
+            note.title = create_title(&plain, &note.create_time);
+        }
+        self.write_body(id, &plain);
     }
 
     pub fn set_note_title(&mut self, id: &str, title: &str) {
@@ -1006,25 +1049,20 @@ impl StickyStore {
         if self.vault.as_os_str().is_empty() {
             return;
         }
-        let Some(note) = self.note(id) else {
-            let folder = self.vault.join(note_folder_name(id));
-            if std::fs::create_dir_all(&folder).is_ok() {
-                let _ = std::fs::write(folder.join("body.txt"), body);
-            }
-            return;
-        };
-        let _ = note;
         let folder = self.vault.join(note_folder_name(id));
         if let Err(e) = std::fs::create_dir_all(&folder) {
             log::debug(&format!("making {} failed: {e}", folder.display()));
             return;
         }
-        if let Err(e) = std::fs::write(folder.join("body.txt"), body) {
-            log::debug(&format!("writing {}\\body.txt failed: {e}", folder.display()));
+        let text_path = folder.join("body.txt");
+        if let Err(e) = kept::write(&text_path, body.as_bytes().to_vec()) {
+            log::debug(&format!("writing {} failed: {e}", text_path.display()));
         }
-        // The old XamlPackage would win over PlainText when the first
-        // generation opens the note again. Let it fall back to the text.
-        let _ = std::fs::remove_file(self.rich_body_path(id));
+        let Some(note) = self.note(id) else { return };
+        let package_path = self.rich_body_path(id);
+        if let Err(e) = kept::write(&package_path, rich::write_xaml_package(&note.document)) {
+            log::debug(&format!("writing {} failed: {e}", package_path.display()));
+        }
     }
 
     pub fn to_yaml(&self) -> Result<String, String> {
@@ -1190,6 +1228,7 @@ FutureTopLevel:
         assert_eq!(note.id, "9b7e7a2e-9a4f-4a1f-8e5e-1e2a1f0a9b7c");
         assert_eq!(note.title, "Shopping");
         assert_eq!(note.plain_text, "milk and eggs");
+        assert_eq!(note.document.plain_text(), "milk and eggs");
         assert_eq!(note.color_key, "Blue");
         assert_eq!(note.opacity, 0.8);
         assert_eq!(note.left, 42.5);
@@ -1276,5 +1315,123 @@ FutureTopLevel:
             note_folder_name("9B7E7A2E-9A4F-4A1F-8E5E-1E2A1F0A9B7C"),
             "9b7e7a2e9a4f4a1f8e5e1e2a1f0a9b7c"
         );
+    }
+    fn rich_sample() -> Document {
+        use crate::sticky::rich::{Align, ListKind, Paragraph, Run};
+        Document {
+            paragraphs: vec![
+                Paragraph {
+                    runs: vec![
+                        Run { text: "Rich title".to_string(), bold: true, ..Run::default() },
+                        Run {
+                            text: " and italic".to_string(),
+                            italic: true,
+                            ..Run::default()
+                        },
+                    ],
+                    align: Align::Center,
+                    list: ListKind::None,
+                },
+                Paragraph {
+                    runs: vec![Run::new("bullet")],
+                    align: Align::Left,
+                    list: ListKind::Bullets,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_rich_body_in_the_vault_loads_and_is_saved_again() {
+        use crate::sticky::rich::{self, Align, ListKind, Paragraph, Run};
+        let dir = std::env::temp_dir()
+            .join(format!("scrollpocket2-sticky-rich-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(CONFIG_DIR).join(FILE_NAME);
+        let vault = dir.join(VAULT_DIR);
+        let id = "9b7e7a2e-9a4f-4a1f-8e5e-1e2a1f0a9b7c";
+        let folder = vault.join(note_folder_name(id));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("body.xamlpackage"), rich::write_xaml_package(&rich_sample()))
+            .unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "StickyNoteDataList:\n  {id}:\n    ID: {id}\n    NotebookId: {DEFAULT_NOTEBOOK_ID}\n    Title: old\n    PlainText: old words\n    BodyFormat: XamlPackage\n    CreateTime: 2026-12-02T15:35:00\n    UpdateTime: 2026-12-02T15:35:00\n"
+            ),
+        )
+        .unwrap();
+
+        let mut store = StickyStore::load(&file, &vault);
+        let note = store.note(id).unwrap();
+        assert_eq!(note.document, rich_sample().normalized());
+        // Loading shows the package but leaves the YAML text until a save.
+        assert_eq!(note.plain_text, "old words");
+
+        let updated = Document {
+            paragraphs: vec![
+                Paragraph {
+                    runs: vec![
+                        Run::new("New first line"),
+                        Run { text: " bold".to_string(), bold: true, ..Run::default() },
+                    ],
+                    align: Align::Left,
+                    list: ListKind::None,
+                },
+                Paragraph {
+                    runs: vec![Run::new("item")],
+                    align: Align::Left,
+                    list: ListKind::Bullets,
+                },
+            ],
+        };
+        store.set_note_document(id, updated.clone());
+        let note = store.note(id).unwrap();
+        assert_eq!(note.plain_text, updated.plain_text().trim());
+        assert_eq!(note.title, "New first line bold");
+        let package = std::fs::read(folder.join("body.xamlpackage")).unwrap();
+        assert_eq!(rich::parse_xaml_package(&package).unwrap(), updated.normalized());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("body.txt")).unwrap(),
+            updated.plain_text()
+        );
+
+        store.save().unwrap();
+        let again = StickyStore::load(&file, &vault);
+        let note = again.note(id).unwrap();
+        assert_eq!(note.document, updated.normalized());
+        assert_eq!(note.plain_text, updated.plain_text().trim());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_package_fills_plain_text_that_is_empty_in_the_yaml() {
+        use crate::sticky::rich;
+        let dir = std::env::temp_dir()
+            .join(format!("scrollpocket2-sticky-rich-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(CONFIG_DIR).join(FILE_NAME);
+        let vault = dir.join(VAULT_DIR);
+        let id = "9b7e7a2e-9a4f-4a1f-8e5e-1e2a1f0a9b7c";
+        let folder = vault.join(note_folder_name(id));
+        std::fs::create_dir_all(&folder).unwrap();
+        let document = rich_sample();
+        std::fs::write(folder.join("body.xamlpackage"), rich::write_xaml_package(&document))
+            .unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            format!(
+                "StickyNoteDataList:\n  {id}:\n    ID: {id}\n    NotebookId: {DEFAULT_NOTEBOOK_ID}\n    Title: old\n    PlainText:\n    BodyFormat: XamlPackage\n"
+            ),
+        )
+        .unwrap();
+
+        let store = StickyStore::load(&file, &vault);
+        let note = store.note(id).unwrap();
+        assert_eq!(note.document, document.normalized());
+        assert_eq!(note.plain_text, document.plain_text());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
