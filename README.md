@@ -75,7 +75,7 @@ exe ひとつで動作し、インストーラーも管理者権限も不要で�
 
 音量、出力デバイス、マイク、明るさ、Wi-Fi、Bluetooth などをポケットから操作できます。詳細サウンド画面では、役割ごとの既定デバイス（コンソール / マルチメディア / 通信）、アプリごとの出力先、マイクのプライバシーとレベル、テスト音と診断まで扱えます。Teams のスピーカー / マイクが Windows のクイック設定で直らないときのための画面です。
 
-<p align="center"><img src="docs/screenshots-v25/controls.png" alt="クイック設定と詳細オーディオ" width="760"></p>
+<p align="center"><img src="docs/screenshots-v26/controls.png" alt="クイック設定と詳細オーディオ" width="760"></p>
 
 ### 9. 付箋と時計
 

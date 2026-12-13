@@ -75,7 +75,7 @@ exe 하나로 동작하며 설치도 관리자 권한도 필요 없습니다. �
 
 볼륨·출력 장치·마이크·밝기·Wi-Fi·Bluetooth 등을 포켓에서 조작합니다. 상세 사운드 화면에서는 역할별 기본 장치(콘솔/멀티미디어/통신), 앱별 출력 할당, 마이크 개인정보와 레벨, 테스트 음과 진단까지 다룹니다. Windows 빠른 설정으로 안 고쳐지는 Teams 스피커/마이크 문제를 위한 화면입니다.
 
-<p align="center"><img src="docs/screenshots-v25/controls.png" alt="빠른 설정과 상세 오디오" width="760"></p>
+<p align="center"><img src="docs/screenshots-v26/controls.png" alt="빠른 설정과 상세 오디오" width="760"></p>
 
 ### 9. 부전과 시계
 

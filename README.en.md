@@ -75,7 +75,7 @@ Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): curren
 
 Volume, output devices, microphone, brightness, Wi-Fi, Bluetooth and more from the pocket. The detailed sound screen covers per-role default devices (console / multimedia / communications), per-app output assignment, mic privacy and level, test tones and diagnostics — for the Teams speaker/mic problems Windows quick settings cannot fix.
 
-<p align="center"><img src="docs/screenshots-v25/controls.png" alt="Quick settings and detailed audio" width="760"></p>
+<p align="center"><img src="docs/screenshots-v26/controls.png" alt="Quick settings and detailed audio" width="760"></p>
 
 ### 9. Sticky notes and clock
 
