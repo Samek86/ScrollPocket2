@@ -13,7 +13,9 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::settings::edit::{save_key, toml_string};
 use crate::timer::now_ms;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const TOP_H: f32 = 30.0;
 const GAP: f32 = 8.0;
@@ -149,32 +151,33 @@ impl TrainPanel {
 
     fn draw_top(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
+        let title_style = Self::style(13.0, 600, theme.text);
+        let title_w = p.text_width(i18n::text(key::TRAIN_TITLE), &title_style);
         p.text(
             i18n::text(key::TRAIN_TITLE),
-            RectF { w: 86.0, ..r },
-            &Self::style(13.0, 600, theme.text),
+            RectF { w: title_w, ..r },
+            &title_style,
         );
-        let mut x = r.x + 90.0;
-        for (source, label, width) in [
-            (TrainSource::Jr, key::TRAIN_JR, 104.0),
-            (TrainSource::Hankyu, key::TRAIN_HANKYU, 64.0),
+        let mut x = r.x + title_w + 12.0;
+        for (source, label) in [
+            (TrainSource::Jr, key::TRAIN_JR),
+            (TrainSource::Hankyu, key::TRAIN_HANKYU),
         ] {
-            let button = RectF { x, w: width, y: r.y + 2.0, h: r.h - 4.0 };
             let selected = self.source == source;
+            let style = TextStyle {
+                size: 10.5,
+                weight: 600,
+                color: if selected { theme.accent } else { theme.subtext },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let label = i18n::text(label);
+            let w = label_button_width_for(p, label, &style, 8.0, false);
+            let button = RectF { x, w, y: r.y + 2.0, h: r.h - 4.0 };
             p.round_rect(button, button.h / 2.0, Self::faint(if selected { theme.accent } else { theme.text }, if selected { 0x38 } else { 0x10 }));
-            p.text(
-                i18n::text(label),
-                button,
-                &TextStyle {
-                    size: 10.5,
-                    weight: 600,
-                    color: if selected { theme.accent } else { theme.subtext },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, button, label, &style);
             hits.push(HitRegion { rect: button, action: Action::Train(TrainAction::Source(source)), drag: false });
-            x += width + 4.0;
+            x += w + 4.0;
         }
         let mut right = r.x + r.w;
         for (glyph, action) in [(GLYPH_REFRESH, TrainAction::Refresh), (GLYPH_OPEN, TrainAction::OpenOfficial)] {
@@ -200,13 +203,12 @@ impl TrainPanel {
             RectF { x: r.x + 10.0, w: (r.w - 128.0).max(0.0), ..r },
             &TextStyle { size: 11.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
         );
-        let button = RectF { x: r.x + r.w - 116.0, y: r.y + 3.0, w: 108.0, h: (r.h - 6.0).max(0.0) };
+        let label = i18n::text(key::AUTH_OPEN_SITE);
+        let style = TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+        let w = label_button_width_for(p, label, &style, 8.0, false);
+        let button = RectF { x: r.x + r.w - 8.0 - w, y: r.y + 3.0, w, h: (r.h - 6.0).max(0.0) };
         p.round_rect(button, button.h / 2.0, Self::faint(theme.accent, 0x50));
-        p.text(
-            i18n::text(key::AUTH_OPEN_SITE),
-            button,
-            &TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() },
-        );
+        draw_label_button(p, button, label, &style);
         hits.push(HitRegion {
             rect: button,
             action: Action::Train(TrainAction::OpenAuth),

@@ -20,7 +20,9 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 200.0;
@@ -468,7 +470,9 @@ impl TextTemplatePanel {
     fn draw_search(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let add_w = 30.0;
-        let mail_w = 42.0;
+        let mail_label = i18n::text(key::TEXT_TEMPLATE_KIND_MAIL);
+        let mail_style = TextStyle { size: 10.0, color: theme.accent, align: Align::Center, ..TextStyle::default() };
+        let mail_w = label_button_width_for(p, mail_label, &mail_style, 8.0, false);
         let search = RectF { x: area.x, y: area.y, w: (area.w - add_w - mail_w - 8.0).max(40.0), h: SEARCH_H };
         self.search_rect = search;
         p.round_rect(search, search.h / 2.0, faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }));
@@ -494,11 +498,7 @@ impl TextTemplatePanel {
         });
         let mail = RectF { x: add.x + add.w + 4.0, y: area.y, w: mail_w, h: SEARCH_H };
         p.round_rect(mail, mail.h / 2.0, faint(theme.text, 0x1C));
-        p.text(
-            i18n::text(key::TEXT_TEMPLATE_KIND_MAIL),
-            mail,
-            &TextStyle { size: 10.0, color: theme.accent, align: Align::Center, ..TextStyle::default() },
-        );
+        draw_label_button(p, mail, mail_label, &mail_style);
         hits.push(HitRegion {
             rect: mail,
             action: Action::TextTemplate(TextTemplateAction::NewMail),
@@ -512,25 +512,19 @@ impl TextTemplatePanel {
             (Some(TemplateKind::General), key::TEXT_TEMPLATE_KIND_GENERAL),
             (Some(TemplateKind::Mail), key::TEXT_TEMPLATE_KIND_MAIL),
         ] {
-            let w = match category {
-                None => 52.0,
-                Some(TemplateKind::General) => 56.0,
-                Some(TemplateKind::Mail) => 56.0,
-            };
-            let rect = RectF { x, y, w, h: FILTER_H };
             let on = self.category == category;
+            let style = TextStyle {
+                size: 10.5,
+                weight: if on { 600 } else { 400 },
+                color: if on { theme.accent } else { theme.subtext },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let label = i18n::text(label);
+            let w = label_button_width_for(p, label, &style, 8.0, false);
+            let rect = RectF { x, y, w, h: FILTER_H };
             p.round_rect(rect, rect.h / 2.0, faint(theme.text, if on { 0x2A } else { 0x10 }));
-            p.text(
-                i18n::text(label),
-                rect,
-                &TextStyle {
-                    size: 10.5,
-                    weight: if on { 600 } else { 400 },
-                    color: if on { theme.accent } else { theme.subtext },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, rect, label, &style);
             hits.push(HitRegion {
                 rect,
                 action: Action::TextTemplate(TextTemplateAction::SetCategory(category)),
@@ -639,26 +633,25 @@ impl TextTemplatePanel {
             (TemplateKind::General, key::TEXT_TEMPLATE_KIND_GENERAL),
             (TemplateKind::Mail, key::TEXT_TEMPLATE_KIND_MAIL),
         ] {
-            let rect = RectF { x: kx, y: kind_y, w: 62.0, h: FILTER_H };
             let on = self.kind == kind;
+            let style = TextStyle {
+                size: 10.5,
+                weight: if on { 600 } else { 400 },
+                color: if on { theme.accent } else { theme.subtext },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let label = i18n::text(label);
+            let w = label_button_width_for(p, label, &style, 8.0, false);
+            let rect = RectF { x: kx, y: kind_y, w, h: FILTER_H };
             p.round_rect(rect, rect.h / 2.0, faint(theme.text, if on { 0x2A } else { 0x10 }));
-            p.text(
-                i18n::text(label),
-                rect,
-                &TextStyle {
-                    size: 10.5,
-                    weight: if on { 600 } else { 400 },
-                    color: if on { theme.accent } else { theme.subtext },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, rect, label, &style);
             hits.push(HitRegion {
                 rect,
                 action: Action::TextTemplate(TextTemplateAction::SetKind(kind)),
                 drag: false,
             });
-            kx += 66.0;
+            kx += w + 4.0;
         }
         let tags = RectF {
             x: kx + 4.0,
@@ -726,7 +719,14 @@ impl TextTemplatePanel {
                     w: area.w - 2.0 * PAD,
                     h: FIELD_H,
                 };
-                let copy_w = 52.0;
+                let copy_label = i18n::text(key::TEXT_TEMPLATE_COPY);
+                let copy_style = TextStyle {
+                    size: 10.0,
+                    color: theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                };
+                let copy_w = label_button_width_for(p, copy_label, &copy_style, 6.0, false);
                 let label_w = 52.0;
                 let input = RectF {
                     x: row.x + label_w,
@@ -807,16 +807,7 @@ impl TextTemplatePanel {
                     h: row.h,
                 };
                 p.round_rect(copy, copy.h / 2.0, faint(theme.text, 0x12));
-                p.text(
-                    i18n::text(key::TEXT_TEMPLATE_COPY),
-                    copy,
-                    &TextStyle {
-                        size: 10.0,
-                        color: theme.text,
-                        align: Align::Center,
-                        ..TextStyle::default()
-                    },
-                );
+                draw_label_button(p, copy, copy_label, &copy_style);
                 if let Some(rect) = clip_rect(copy, self.fields_area) {
                     hits.push(HitRegion {
                         rect,
@@ -842,10 +833,18 @@ impl TextTemplatePanel {
                 if self.body.keys.active() { 0x1C } else { 0x10 },
             ),
         );
+        let copy_label = i18n::text(key::TEXT_TEMPLATE_COPY);
+        let copy_style = TextStyle {
+            size: 10.0,
+            color: theme.text,
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let copy_w = label_button_width_for(p, copy_label, &copy_style, 6.0, false);
         let inner = RectF {
             x: body.x + 8.0,
             y: body.y + 6.0,
-            w: (body.w - 78.0).max(0.0),
+            w: (body.w - copy_w - 24.0).max(0.0),
             h: (body.h - 12.0).max(0.0),
         };
         self.body
@@ -858,13 +857,13 @@ impl TextTemplatePanel {
             });
         }
         let copy_body = RectF {
-            x: body.x + body.w - 62.0,
+            x: body.x + body.w - 8.0 - copy_w,
             y: body.y + 5.0,
-            w: 54.0,
+            w: copy_w,
             h: 22.0,
         };
         self.copy_body_rect = clip_rect(copy_body, self.fields_area).unwrap_or_default();
-        small_button(p, copy_body, i18n::text(key::TEXT_TEMPLATE_COPY));
+        small_button(p, copy_body, copy_label);
         if let Some(rect) = clip_rect(copy_body, self.fields_area) {
             hits.push(HitRegion {
                 rect,
@@ -896,11 +895,32 @@ impl TextTemplatePanel {
             },
         );
         let mut right = area.x + area.w - PAD;
-        for (w, label, action) in [
-            (66.0, key::TEXT_TEMPLATE_DELETE, TextTemplateAction::Delete),
-            (66.0, key::TEXT_TEMPLATE_INSERT, TextTemplateAction::Insert),
-            (86.0, key::TEXT_TEMPLATE_COPY_FULL, TextTemplateAction::CopyFull),
-        ] {
+        let specs = [
+            (key::TEXT_TEMPLATE_DELETE, TextTemplateAction::Delete),
+            (key::TEXT_TEMPLATE_INSERT, TextTemplateAction::Insert),
+            (key::TEXT_TEMPLATE_COPY_FULL, TextTemplateAction::CopyFull),
+        ];
+        let widths: Vec<f32> = specs
+            .iter()
+            .map(|(label, action)| {
+                let armed = *action == TextTemplateAction::Delete
+                    && self.delete_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN);
+                let label = if armed {
+                    i18n::text(key::TEXT_TEMPLATE_DELETE_SURE)
+                } else {
+                    i18n::text(*label)
+                };
+                let style = TextStyle {
+                    size: 10.5,
+                    weight: if armed { 600 } else { 500 },
+                    color: if armed { DANGER } else { theme.text },
+                    align: Align::Center,
+                    ..TextStyle::default()
+                };
+                label_button_width_for(p, label, &style, 8.0, false)
+            })
+            .collect();
+        for ((label, action), w) in specs.into_iter().zip(widths) {
             right -= w;
             let rect = RectF { x: right, y: foot_y, w, h: FOOT_H };
             let armed = action == TextTemplateAction::Delete
@@ -908,16 +928,18 @@ impl TextTemplatePanel {
             if armed {
                 p.round_rect(rect, rect.h / 2.0, faint(DANGER, 0x33));
             }
-            p.text(
-                if armed { i18n::text(key::TEXT_TEMPLATE_DELETE_SURE) } else { i18n::text(label) },
+            let style = TextStyle {
+                size: 10.5,
+                weight: if armed { 600 } else { 500 },
+                color: if armed { DANGER } else { theme.text },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            draw_label_button(
+                p,
                 rect,
-                &TextStyle {
-                    size: 10.5,
-                    weight: if armed { 600 } else { 500 },
-                    color: if armed { DANGER } else { theme.text },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
+                if armed { i18n::text(key::TEXT_TEMPLATE_DELETE_SURE) } else { i18n::text(label) },
+                &style,
             );
             hits.push(HitRegion { rect, action: Action::TextTemplate(action), drag: false });
             right -= 6.0;
@@ -928,9 +950,10 @@ impl TextTemplatePanel {
 fn small_button(p: &mut Painter, rect: RectF, label: &str) {
     let theme = p.theme.clone();
     p.round_rect(rect, rect.h / 2.0, faint(theme.text, 0x12));
-    p.text(
-        label,
+    draw_label_button(
+        p,
         rect,
+        label,
         &TextStyle { size: 10.0, color: theme.text, align: Align::Center, ..TextStyle::default() },
     );
 }

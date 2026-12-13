@@ -16,7 +16,9 @@ use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::device::RenderDevice;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const GAP: f32 = 8.0;
 const HEADER_H: f32 = 30.0;
@@ -279,23 +281,25 @@ impl CapturePanel {
         let fh = if short { 22.0 } else { FILTER_H };
         let gap = if short { 4.0 } else { 6.0 };
         let specs = [
-            (72.0, key::CAPTURE_REGION, CaptureAction::Region),
-            (82.0, key::CAPTURE_WINDOW, CaptureAction::Window),
-            (82.0, key::CAPTURE_FULLSCREEN, CaptureAction::Fullscreen),
-            (96.0, key::CAPTURE_IMAGE_FILE, CaptureAction::OpenImage),
-            (108.0, key::CAPTURE_CLIPBOARD_IMAGE, CaptureAction::ClipboardImage),
-            (84.0, key::CAPTURE_OPEN_PATH, CaptureAction::OpenPath),
-            (84.0, key::CAPTURE_BRING_ALL, CaptureAction::BringAll),
+            (key::CAPTURE_REGION, CaptureAction::Region),
+            (key::CAPTURE_WINDOW, CaptureAction::Window),
+            (key::CAPTURE_FULLSCREEN, CaptureAction::Fullscreen),
+            (key::CAPTURE_IMAGE_FILE, CaptureAction::OpenImage),
+            (key::CAPTURE_CLIPBOARD_IMAGE, CaptureAction::ClipboardImage),
+            (key::CAPTURE_OPEN_PATH, CaptureAction::OpenPath),
+            (key::CAPTURE_BRING_ALL, CaptureAction::BringAll),
         ];
         let mut x = area.x;
         let mut y = area.y;
-        for (w, label, action) in specs {
+        for (label, action) in specs {
+            let label = i18n::text(label);
+            let w = button_width(p, label, false);
             if x > area.x && x + w > area.x + area.w {
                 x = area.x;
                 y += hh + gap;
             }
             let rect = RectF { x, y, w, h: hh };
-            draw_button(p, rect, i18n::text(label), false);
+            draw_button(p, rect, label, false);
             hits.push(HitRegion {
                 rect,
                 action: Action::Capture(action),
@@ -305,27 +309,27 @@ impl CapturePanel {
         }
 
         let filter_y = y + hh + gap;
-        let filter_w = if short { 64.0 } else { 78.0 };
-        let filter_step = if short { 68.0 } else { 84.0 };
         let mut x = area.x;
         for (filter, label) in [
             (CaptureFilter::All, key::CAPTURE_FILTER_ALL),
             (CaptureFilter::Active, key::CAPTURE_FILTER_ACTIVE),
             (CaptureFilter::Archived, key::CAPTURE_FILTER_ARCHIVED),
         ] {
+            let label = i18n::text(label);
+            let w = button_width(p, label, self.filter == filter);
             let rect = RectF {
                 x,
                 y: filter_y,
-                w: filter_w,
+                w,
                 h: fh,
             };
-            draw_button(p, rect, i18n::text(label), self.filter == filter);
+            draw_button(p, rect, label, self.filter == filter);
             hits.push(HitRegion {
                 rect,
                 action: Action::Capture(CaptureAction::SetFilter(filter)),
                 drag: false,
             });
-            x += filter_step;
+            x += w + gap;
         }
         let only = RectF {
             x: x + 6.0,
@@ -369,31 +373,23 @@ impl CapturePanel {
             action: Action::Capture(CaptureAction::TogglePathQuickMenu),
             drag: false,
         });
-        let right_w = if short {
-            60.0 + 60.0 + 54.0 + 12.0
-        } else {
-            78.0 + 78.0 + 66.0 + 12.0
-        };
+        let actions = vec![
+            (key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
+            (key::CAPTURE_COMPARE, CaptureAction::Compare),
+            (key::CAPTURE_REFRESH, CaptureAction::Refresh),
+        ];
+        let widths: Vec<f32> = actions
+            .iter()
+            .map(|(label, _)| button_width(p, i18n::text(*label), false))
+            .collect();
+        let right_w = widths.iter().sum::<f32>() + 2.0 * 6.0;
         let wrapped = path_menu.x + path_menu.w + 6.0 + right_w > area.x + area.w;
         let (mut right, right_y) = if wrapped {
             (area.x + area.w, filter_y + fh + 4.0)
         } else {
             (area.x + area.w, filter_y)
         };
-        let actions = if short {
-            [
-                (60.0, key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
-                (60.0, key::CAPTURE_COMPARE, CaptureAction::Compare),
-                (54.0, key::CAPTURE_REFRESH, CaptureAction::Refresh),
-            ]
-        } else {
-            [
-                (78.0, key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
-                (78.0, key::CAPTURE_COMPARE, CaptureAction::Compare),
-                (66.0, key::CAPTURE_REFRESH, CaptureAction::Refresh),
-            ]
-        };
-        for (w, label, action) in actions {
+        for ((label, action), w) in actions.into_iter().zip(widths) {
             right -= w;
             let rect = RectF {
                 x: right,
@@ -478,7 +474,11 @@ impl CapturePanel {
                 (key::CAPTURE_ARCHIVE, CaptureAction::Archive(row.id.clone())),
                 (key::CAPTURE_DELETE, CaptureAction::Delete(row.id.clone())),
             ];
-            let buttons_w = 4.0 * 52.0 + 3.0 * 4.0;
+            let widths: Vec<f32> = labels
+                .iter()
+                .map(|(label, _)| button_width(p, i18n::text(*label), false))
+                .collect();
+            let buttons_w = widths.iter().sum::<f32>() + 3.0 * 4.0;
             p.text(
                 &row.name,
                 RectF {
@@ -509,11 +509,12 @@ impl CapturePanel {
                     ..TextStyle::default()
                 },
             );
-            for (i, (label, action)) in labels.into_iter().enumerate() {
+            let mut x = card.x + card.w - buttons_w;
+            for ((label, action), w) in labels.into_iter().zip(widths) {
                 let rect = RectF {
-                    x: card.x + card.w - buttons_w + i as f32 * 56.0,
+                    x,
                     y: card.y + 11.0,
-                    w: 52.0,
+                    w,
                     h: 22.0,
                 };
                 draw_button(p, rect, i18n::text(label), false);
@@ -524,6 +525,7 @@ impl CapturePanel {
                         drag: false,
                     });
                 }
+                x += w + 4.0;
             }
         }
         p.pop_clip();
@@ -658,21 +660,26 @@ fn fit_rect(outer: RectF, width: u32, height: u32) -> RectF {
     RectF { x: outer.x + (outer.w - w) / 2.0, y: outer.y + (outer.h - h) / 2.0, w, h }
 }
 
+fn button_style(active: bool) -> TextStyle {
+    TextStyle {
+        size: 11.0,
+        weight: if active { 600 } else { 500 },
+        align: Align::Center,
+        ..TextStyle::default()
+    }
+}
+
+fn button_width(p: &Painter, label: &str, active: bool) -> f32 {
+    label_button_width_for(p, label, &button_style(active), 8.0, false)
+}
+
 fn draw_button(p: &mut Painter, rect: RectF, label: &str, active: bool) {
     let theme = p.theme.clone();
     let bg = if active { faint(theme.accent, 0x33) } else { faint(theme.text, 0x12) };
     p.round_rect(rect, rect.h / 2.0, bg);
-    p.text(
-        label,
-        rect,
-        &TextStyle {
-            size: 11.0,
-            weight: if active { 600 } else { 500 },
-            color: if active { theme.accent } else { theme.text },
-            align: Align::Center,
-            ..TextStyle::default()
-        },
-    );
+    let mut style = button_style(active);
+    style.color = if active { theme.accent } else { theme.text };
+    draw_label_button(p, rect, label, &style);
 }
 
 fn draw_checkbox(p: &mut Painter, rect: RectF, on: bool, label: &str) {

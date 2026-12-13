@@ -15,7 +15,9 @@ use crate::layout::RectF;
 use crate::panels::Ctx;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const PAD: f32 = 16.0;
@@ -517,9 +519,10 @@ impl Editor {
             (crate::config::Rgba(t.0, t.1, t.2, 0x18), theme.text)
         };
         p.round_rect(r, 7.0, fill);
-        p.text(
-            label,
+        draw_label_button(
+            p,
             r,
+            label,
             &TextStyle {
                 size: 12.0,
                 weight: 600,
@@ -641,9 +644,19 @@ impl Editor {
         // Date, with first generation's Today and Tomorrow shortcuts.
         label(p, y, i18n::text(key::CALENDAR_DATE));
         let date = row(y);
-        let shortcuts_w = 110.0;
+        let shortcut_style = TextStyle {
+            size: 12.0,
+            weight: 600,
+            ..TextStyle::default()
+        };
+        let today_label = i18n::text(key::CALENDAR_TODAY);
+        let tomorrow_label = i18n::text(key::CALENDAR_TOMORROW);
+        let today_w = label_button_width_for(p, today_label, &shortcut_style, 10.0, false);
+        let tomorrow_w =
+            label_button_width_for(p, tomorrow_label, &shortcut_style, 10.0, false);
+        let shortcuts_w = today_w + 4.0 + tomorrow_w;
         let main = RectF {
-            w: date.w - shortcuts_w - 6.0,
+            w: (date.w - shortcuts_w - 6.0).max(0.0),
             ..date
         };
         self.value_box(p, main, self.focus == Focus::Date);
@@ -691,13 +704,14 @@ impl Editor {
         let mut shortcut = RectF {
             x: main.x + main.w + 6.0,
             y: date.y,
-            w: 52.0,
+            w: today_w,
             h: date.h,
         };
-        self.button(p, shortcut, i18n::text(key::CALENDAR_TODAY), false);
+        self.button(p, shortcut, today_label, false);
         Self::hit(hits, shortcut, EditorAction::Today);
-        shortcut.x += 56.0;
-        self.button(p, shortcut, i18n::text(key::CALENDAR_TOMORROW), false);
+        shortcut.x += today_w + 4.0;
+        shortcut.w = tomorrow_w;
+        self.button(p, shortcut, tomorrow_label, false);
         Self::hit(hits, shortcut, EditorAction::Tomorrow);
         y += ROW;
 
@@ -1031,25 +1045,33 @@ impl Editor {
         );
         Self::hit(hits, close, EditorAction::Close);
 
-        let button_w = 96.0;
         let gap = 10.0;
+        let cancel_label = i18n::text(key::CALENDAR_CANCEL);
+        let save_label = i18n::text(key::CALENDAR_SAVE);
+        let button_style = TextStyle {
+            size: 12.0,
+            weight: 600,
+            ..TextStyle::default()
+        };
+        let cancel_w = label_button_width_for(p, cancel_label, &button_style, 10.0, false);
+        let save_w = label_button_width_for(p, save_label, &button_style, 10.0, false);
         let buttons = RectF {
-            x: r.x + (r.w - button_w * 2.0 - gap) / 2.0,
+            x: r.x + (r.w - cancel_w - save_w - gap) / 2.0,
             y: r.y + r.h - BUTTON_H - 10.0,
-            w: button_w * 2.0 + gap,
+            w: cancel_w + save_w + gap,
             h: BUTTON_H,
         };
         let cancel = RectF {
-            w: button_w,
+            w: cancel_w,
             ..buttons
         };
         let save = RectF {
-            x: buttons.x + button_w + gap,
-            w: button_w,
+            x: buttons.x + cancel_w + gap,
+            w: save_w,
             ..buttons
         };
-        self.button(p, cancel, i18n::text(key::CALENDAR_CANCEL), false);
-        self.button(p, save, i18n::text(key::CALENDAR_SAVE), true);
+        self.button(p, cancel, cancel_label, false);
+        self.button(p, save, save_label, true);
         Self::hit(hits, cancel, EditorAction::Close);
         Self::hit(hits, save, EditorAction::Save);
     }

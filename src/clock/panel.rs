@@ -10,7 +10,9 @@ use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const TOOL_H: f32 = 28.0;
 const DIGITAL_H: f32 = 66.0;
@@ -34,34 +36,31 @@ impl ClockPanel {
     fn draw_toolbar(&self, p: &mut Painter, area: RectF, settings: &ClockSettings, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = area.x;
-        let mut button = |p: &mut Painter, w: f32, label: &str, action: ClockAction, on: bool| {
+        let mut button = |p: &mut Painter, label: &str, action: ClockAction, on: bool| {
+            let style = TextStyle {
+                size: 11.0,
+                weight: if on { 600 } else { 400 },
+                color: if on { theme.accent } else { theme.text },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let w = label_button_width_for(p, label, &style, 8.0, false);
             let r = RectF { x, y: area.y, w, h: area.h };
             p.round_rect(r, area.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x12 }));
-            p.text(
-                label,
-                r,
-                &TextStyle {
-                    size: 11.0,
-                    weight: if on { 600 } else { 400 },
-                    color: if on { theme.accent } else { theme.text },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, r, label, &style);
             hits.push(HitRegion { rect: r, action: Action::Clock(action), drag: false });
             x += w + 5.0;
         };
         button(
             p,
-            152.0,
             i18n::text(if desktop_is_open() { key::CLOCK_DESKTOP_CLOSE } else { key::CLOCK_DESKTOP_OPEN }),
             ClockAction::ToggleDesktop,
             desktop_is_open(),
         );
-        button(p, 56.0, i18n::text(key::CLOCK_SECOND), ClockAction::ToggleSecond, settings.second_hand);
-        button(p, 64.0, i18n::text(key::CLOCK_SMOOTH), ClockAction::ToggleSmooth, settings.smooth);
-        button(p, 56.0, i18n::text(key::CLOCK_NUMBERS), ClockAction::ToggleNumbers, settings.numbers);
-        button(p, 52.0, i18n::text(key::CLOCK_DATE), ClockAction::ToggleDate, settings.date);
+        button(p, i18n::text(key::CLOCK_SECOND), ClockAction::ToggleSecond, settings.second_hand);
+        button(p, i18n::text(key::CLOCK_SMOOTH), ClockAction::ToggleSmooth, settings.smooth);
+        button(p, i18n::text(key::CLOCK_NUMBERS), ClockAction::ToggleNumbers, settings.numbers);
+        button(p, i18n::text(key::CLOCK_DATE), ClockAction::ToggleDate, settings.date);
     }
 }
 

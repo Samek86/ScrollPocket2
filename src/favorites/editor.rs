@@ -12,7 +12,9 @@ use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const ROW_H: f32 = 27.0;
 const GAP: f32 = 6.0;
@@ -806,10 +808,33 @@ impl Editor {
                 &TextStyle { size: 10.5, color: Rgba(0xFF, 0x8A, 0x80, 0xFF), ..TextStyle::default() },
             );
         }
-        let cancel = RectF { x: r.x + r.w - 14.0 - 78.0, y: footer_y, w: 78.0, h: 26.0 };
-        let save = RectF { x: cancel.x - 84.0, y: footer_y, w: 78.0, h: 26.0 };
-        self.button(p, r, hits, save, i18n::text(key::FAV_SAVE), true, super::panel::FavAction::EditorSave);
-        self.button(p, r, hits, cancel, i18n::text(key::FAV_CANCEL), false, super::panel::FavAction::EditorCancel);
+        let save_label = i18n::text(key::FAV_SAVE);
+        let cancel_label = i18n::text(key::FAV_CANCEL);
+        let save_style = TextStyle {
+            size: 10.5,
+            weight: 600,
+            ..TextStyle::default()
+        };
+        let cancel_style = TextStyle {
+            size: 10.5,
+            ..TextStyle::default()
+        };
+        let save_w = label_button_width_for(p, save_label, &save_style, 8.0, false);
+        let cancel_w = label_button_width_for(p, cancel_label, &cancel_style, 8.0, false);
+        let cancel = RectF {
+            x: r.x + r.w - 14.0 - cancel_w,
+            y: footer_y,
+            w: cancel_w,
+            h: 26.0,
+        };
+        let save = RectF {
+            x: cancel.x - 6.0 - save_w,
+            y: footer_y,
+            w: save_w,
+            h: 26.0,
+        };
+        self.button(p, r, hits, save, save_label, true, super::panel::FavAction::EditorSave);
+        self.button(p, r, hits, cancel, cancel_label, false, super::panel::FavAction::EditorCancel);
     }
 
     fn caption(&self, p: &mut Painter, body: RectF, y: &mut f32, text: &str) {
@@ -856,7 +881,15 @@ impl Editor {
             RectF { x: row.x, y: row.y, w: label_w - 6.0, h: row.h },
             &TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() },
         );
-        let button_w = if button.is_some() { 74.0 } else { 0.0 };
+        let button_w = if let Some((label, _)) = button {
+            let style = TextStyle {
+                size: 10.5,
+                ..TextStyle::default()
+            };
+            label_button_width_for(p, label, &style, 8.0, false)
+        } else {
+            0.0
+        };
         let field_rect = RectF {
             x: row.x + label_w,
             y: row.y,
@@ -919,8 +952,14 @@ impl Editor {
             }
             x += 22.0;
         }
-        let rect = RectF { x, y: row_y + 2.0, w: 58.0, h: 18.0 };
-        self.button(p, body, hits, rect, i18n::text(key::FAV_DEFAULT_COLOR), false, super::panel::FavAction::EditorColor(None));
+        let label = i18n::text(key::FAV_DEFAULT_COLOR);
+        let style = TextStyle {
+            size: 10.5,
+            ..TextStyle::default()
+        };
+        let w = label_button_width_for(p, label, &style, 8.0, false);
+        let rect = RectF { x, y: row_y + 2.0, w, h: 18.0 };
+        self.button(p, body, hits, rect, label, false, super::panel::FavAction::EditorColor(None));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -968,9 +1007,10 @@ impl Editor {
                 6.0,
                 if on { crate::favorites::panel::faint(theme.accent, 0x44) } else { crate::favorites::panel::faint(theme.text, 0x18) },
             );
-            p.text(
-                label,
+            draw_label_button(
+                p,
                 rect,
+                label,
                 &TextStyle {
                     size: 10.5,
                     weight: if on { 600 } else { 400 },

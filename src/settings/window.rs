@@ -48,7 +48,10 @@ use crate::import::{ImportReport, SourceKind};
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
-use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
+use crate::ui::painter::{
+    Align, Painter, TextCache, TextStyle, draw_label_button, draw_on,
+    label_button_width_for,
+};
 use crate::team::{self, Connection};
 use crate::ui::field::Field;
 
@@ -559,12 +562,14 @@ impl Win {
                 let last = self.cfg.tabs.len().saturating_sub(1);
                 let can_up = at.is_some_and(|i| i > 0);
                 let can_down = at.is_some_and(|i| i < last);
-                let down_x = right - 42.0 - 8.0 - TAB_BUTTON_W;
-                let up_x = down_x - 8.0 - TAB_BUTTON_W;
                 let up_label = i18n::text_in(self.cfg.language, key::UP);
                 let down_label = i18n::text_in(self.cfg.language, key::DOWN);
-                let up = order_button(p, up_x, cy, up_label, can_up);
-                let down = order_button(p, down_x, cy, down_label, can_down);
+                let down_w = button_width(p, down_label);
+                let up_w = button_width(p, up_label);
+                let down_x = right - 42.0 - 8.0 - down_w;
+                let up_x = down_x - 8.0 - up_w;
+                let up = order_button(p, up_x, cy, up_w, up_label, can_up);
+                let down = order_button(p, down_x, cy, down_w, down_label, can_down);
                 if can_up {
                     hits.push((up, Hit::MoveTab(name, -1)));
                 }
@@ -574,17 +579,22 @@ impl Win {
             }
             Control::Choice { table, key, options, get } => {
                 let cur = get(&self.cfg);
-                let mut x = right - options.iter().map(|(_, l)| seg_w(l)).sum::<f32>() - 6.0;
+                let mut x = right
+                    - options
+                        .iter()
+                        .map(|(_, l)| seg_w(p, l))
+                        .sum::<f32>()
+                    - 6.0;
                 let bg = RectF { x: x - 3.0, y: cy - 16.0, w: right - x + 3.0, h: 32.0 };
                 p.round_rect(bg, 16.0, faint(0x10));
                 for (v, l) in options.iter() {
-                    let s = RectF { x, y: cy - 13.0, w: seg_w(l), h: 26.0 };
+                    let s = RectF { x, y: cy - 13.0, w: seg_w(p, l), h: 26.0 };
                     let on = *v == cur;
                     if on {
                         p.round_rect(s, 13.0, faint(0x2A));
                     }
                     let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: if on { WHITE } else { faint(0xA8) }, align: Align::Center, ..TextStyle::default() };
-                    p.text(l, s, &st);
+                    draw_label_button(p, s, l, &st);
                     hits.push((s, Hit::Choice(table, key, v)));
                     x += s.w;
                 }
@@ -602,7 +612,7 @@ impl Win {
             }
             Control::ResetPosition => {
                 let label = i18n::text_in(self.cfg.language, key::RESET_POSITION_BUTTON);
-                let b = button(p, right - button_width(label), cy - 15.0, label);
+                let b = button(p, right - button_width(p, label), cy - 15.0, label);
                 hits.push((b, Hit::ResetPosition));
             }
             Control::Themes => self.draw_themes(p, r, hits),
@@ -941,8 +951,6 @@ impl Win {
 /// The top part of a row (where label and control sit) for rows without a description.
 const TOP_ROW_H: f32 = 52.0;
 
-/// タブの並べ替えボタンの幅。
-const TAB_BUTTON_W: f32 = 58.0;
 
 /// Theme cards.
 const CARD_W: f32 = 104.0;
@@ -966,8 +974,13 @@ fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
     }
 }
 
-fn seg_w(label: &str) -> f32 {
-    26.0 + label.chars().count() as f32 * 6.8
+fn seg_w(p: &Painter, label: &str) -> f32 {
+    let style = TextStyle {
+        size: 12.0,
+        weight: 600,
+        ..TextStyle::default()
+    };
+    label_button_width_for(p, label, &style, 10.0, false)
 }
 
 /// An on/off switch with its right edge at `right`; returns its rect.
@@ -1080,28 +1093,31 @@ fn draw_buttons<const N: usize>(p: &mut Painter, mut x: f32, y: f32, all: [(&str
 }
 
 /// The width `button` needs for `label`.
-fn button_width(label: &str) -> f32 {
-    // 日本語は 1 文字が英字より広いので、文字種で幅を見積もる。
-    let text_w: f32 = label.chars().map(|c| if c.is_ascii() { 6.9 } else { 12.0 }).sum();
-    26.0 + text_w
+fn button_width(p: &Painter, label: &str) -> f32 {
+    let style = TextStyle {
+        size: 12.0,
+        weight: 600,
+        ..TextStyle::default()
+    };
+    label_button_width_for(p, label, &style, 13.0, false)
 }
 
 /// A pill button at (`x`, `y`); returns where it is.
 fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
-    let b = RectF { x, y, w: button_width(label), h: 30.0 };
+    let b = RectF { x, y, w: button_width(p, label), h: 30.0 };
     p.round_rect(b, 15.0, faint(0x1C));
     let st = TextStyle { size: 12.0, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
-    p.text(label, b, &st);
+    draw_label_button(p, b, label, &st);
     b
 }
 
 /// タブの上下移動ボタン。押せないときは色を落とす。
-fn order_button(p: &mut Painter, x: f32, cy: f32, label: &str, enabled: bool) -> RectF {
-    let b = RectF { x, y: cy - 15.0, w: TAB_BUTTON_W, h: 30.0 };
+fn order_button(p: &mut Painter, x: f32, cy: f32, w: f32, label: &str, enabled: bool) -> RectF {
+    let b = RectF { x, y: cy - 15.0, w, h: 30.0 };
     p.round_rect(b, 15.0, if enabled { faint(0x1C) } else { faint(0x0A) });
     let color = if enabled { WHITE } else { faint(0x50) };
     let st = TextStyle { size: 12.0, weight: 600, color, align: Align::Center, ..TextStyle::default() };
-    p.text(label, b, &st);
+    draw_label_button(p, b, label, &st);
     b
 }
 

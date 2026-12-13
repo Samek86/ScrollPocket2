@@ -21,7 +21,9 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::image::exe_icon;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskView {
@@ -391,7 +393,8 @@ impl TaskPanel {
         };
         p.text(&label, name, &st);
         if ending {
-            self.draw_end_controls(p, RectF { x: right - 146.0, w: 146.0, ..r }, hits);
+            let w = end_controls_width(p, &self.end).min(r.w);
+            self.draw_end_controls(p, RectF { x: right - w, w, ..r }, hits);
             return;
         }
         let cpu_c = if row.cpu >= 50.0 { C_HOT } else { theme.text };
@@ -432,22 +435,25 @@ impl TaskPanel {
         };
         let sub = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
         p.text(source, RectF { x: r.x + r.w * 0.48, y: r.y, w: r.w * 0.24, h: r.h }, &sub);
-        let toggle = RectF { x: right - 100.0, y: r.y + 1.0, w: 62.0, h: r.h - 2.0 };
         if entry.can_toggle() {
             let on = entry.enabled;
-            p.round_rect(toggle, toggle.h / 2.0, faint(if on { theme.accent } else { theme.text }, if on { 0x33 } else { 0x10 }));
             let label = if on { i18n::text(key::TASK_ON) } else { i18n::text(key::TASK_OFF) };
-            let c = if on { theme.accent } else { theme.subtext };
-            let st = TextStyle { size: 10.5, weight: 600, color: c, align: Align::Center, ..TextStyle::default() };
-            p.text(label, toggle, &st);
+            let st = TextStyle { size: 10.5, weight: 600, color: if on { theme.accent } else { theme.subtext }, align: Align::Center, ..TextStyle::default() };
+            let w = label_button_width_for(p, label, &st, 8.0, false);
+            let toggle = RectF { x: right - 38.0 - w, y: r.y + 1.0, w, h: r.h - 2.0 };
+            p.round_rect(toggle, toggle.h / 2.0, faint(if on { theme.accent } else { theme.text }, if on { 0x33 } else { 0x10 }));
+            draw_label_button(p, toggle, label, &st);
             hits.push(HitRegion {
                 rect: toggle,
                 action: Action::Task(TaskAction::ToggleStartup(index)),
                 drag: false,
             });
         } else {
+            let label = i18n::text(key::TASK_ADMIN);
             let st = TextStyle { size: 9.5, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
-            p.text(i18n::text(key::TASK_ADMIN), toggle, &st);
+            let w = label_button_width_for(p, label, &st, 8.0, false);
+            let toggle = RectF { x: right - 38.0 - w, y: r.y + 1.0, w, h: r.h - 2.0 };
+            draw_label_button(p, toggle, label, &st);
         }
         if let Some(path) = &entry.path {
             let open = RectF { x: right - 34.0, y: r.y + 1.0, w: 30.0, h: r.h - 2.0 };
@@ -463,32 +469,53 @@ impl TaskPanel {
     /// Confirm / Closing… / Force end, and Cancel, right-aligned in `r`.
     fn draw_end_controls(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let cancel = RectF { x: r.x + r.w - 54.0, y: r.y + 1.0, w: 54.0, h: r.h - 2.0 };
+        let cancel_w = end_button_width(p, "Cancel");
+        let cancel = RectF { x: r.x + r.w - cancel_w, y: r.y + 1.0, w: cancel_w, h: r.h - 2.0 };
         let pill = |p: &mut Painter, rect: RectF, label: &str, bg: Rgba, fg: Rgba| {
             p.round_rect(rect, rect.h / 2.0, bg);
             let st = TextStyle { size: 11.0, weight: 600, color: fg, align: Align::Center, ..TextStyle::default() };
-            p.text(label, rect, &st);
+            draw_label_button(p, rect, label, &st);
         };
         pill(p, cancel, "Cancel", faint(theme.text, 0x1A), theme.text);
         hits.push(HitRegion { rect: cancel, action: Action::Task(TaskAction::Cancel), drag: false });
-        let main = |w: f32| RectF { x: cancel.x - 6.0 - w, w, ..cancel };
         match &self.end {
             EndState::Confirm { .. } => {
-                let b = main(48.0);
+                let w = end_button_width(p, "End");
+                let b = RectF { x: cancel.x - 6.0 - w, w, ..cancel };
                 pill(p, b, "End", C_DANGER, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
                 hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ConfirmEnd), drag: false });
             }
             EndState::OfferForce { .. } => {
-                let b = main(78.0);
+                let w = end_button_width(p, "Force end");
+                let b = RectF { x: cancel.x - 6.0 - w, w, ..cancel };
                 pill(p, b, "Force end", C_DANGER, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
                 hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ForceEnd), drag: false });
             }
             _ => {
+                let w = end_button_width(p, "Closing…");
                 let st = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
-                p.text("Closing…", main(78.0), &st);
+                p.text("Closing…", RectF { x: cancel.x - 6.0 - w, w, ..cancel }, &st);
             }
         }
     }
+}
+
+fn end_button_width(p: &Painter, label: &str) -> f32 {
+    let style = TextStyle {
+        size: 11.0,
+        weight: 600,
+        ..TextStyle::default()
+    };
+    label_button_width_for(p, label, &style, 8.0, false)
+}
+
+fn end_controls_width(p: &Painter, end: &EndState) -> f32 {
+    let main = match end {
+        EndState::Confirm { .. } => "End",
+        EndState::OfferForce { .. } => "Force end",
+        _ => "Closing…",
+    };
+    end_button_width(p, "Cancel") + 6.0 + end_button_width(p, main)
 }
 
 impl Panel for TaskPanel {

@@ -15,7 +15,10 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
 use crate::shelf::show_in_folder;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_icon_label_button, draw_label_button,
+    label_button_width_for,
+};
 
 const GAP: f32 = 8.0;
 const PAD: f32 = 14.0;
@@ -192,7 +195,7 @@ impl ToolsPanel {
                 p.icon(GLYPH_FILES, RectF { h: 30.0, ..inner }, 20.0, theme.subtext);
                 let mid = TextStyle { align: Align::Center, ..soft };
                 p.text(trouble.unwrap_or("Drop pictures, videos or documents here"), line(34.0), &mid);
-                let w = 124.0;
+                let w = label_button_width_for(p, "Choose files", &button_style(), 10.0, false);
                 button(p, RectF { x: foot.x + (foot.w - w) / 2.0, w, ..foot }, None, "Choose files", ToolAction::Choose, hits);
             }
             Work::Ready { kind, files } => {
@@ -209,7 +212,7 @@ impl ToolsPanel {
                 let (mut x, mut y) = (inner.x, inner.y + 46.0);
                 let offers = convert::offers(*kind, files, self.engine).into_iter().map(|to| (to.label(), ToolAction::Convert(to)));
                 for (label, action) in offers.chain(missing.then_some(("Get LibreOffice", ToolAction::GetLibre))) {
-                    let w = p.text_width(label, &name).ceil() + 2.0 * CHIP_PAD;
+                    let w = label_button_width_for(p, label, &name, CHIP_PAD, false);
                     if x + w > inner.x + inner.w {
                         (x, y) = (inner.x, y + CHIP_H + 6.0);
                     }
@@ -222,7 +225,8 @@ impl ToolsPanel {
                 let how_far = format!("To {}  ·  {}%", to.label(), (part * 100.0) as u32);
                 p.text(trouble.unwrap_or(&how_far), line(20.0), &soft);
                 p.progress(RectF { y: inner.y + 44.0, h: 6.0, ..inner }, *part, theme.accent);
-                button(p, RectF { w: 86.0, ..foot }, None, "Cancel", ToolAction::Cancel, hits);
+                let w = label_button_width_for(p, "Cancel", &button_style(), 10.0, false);
+                button(p, RectF { w, ..foot }, None, "Cancel", ToolAction::Cancel, hits);
             }
             Work::Done(o) => {
                 corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits);
@@ -259,18 +263,25 @@ fn corner(p: &mut Painter, r: RectF, glyph: char, size: f32, a: ToolAction, hits
     hits.push(HitRegion { rect: b, action: Action::Tool(a), drag: false });
 }
 
+fn button_style() -> TextStyle {
+    TextStyle {
+        size: 12.5,
+        weight: 600,
+        align: Align::Center,
+        ..TextStyle::default()
+    }
+}
+
 fn button(p: &mut Painter, r: RectF, glyph: Option<char>, label: &str, a: ToolAction, hits: &mut Vec<HitRegion>) {
     let theme = p.theme.clone();
     p.round_rect(r, r.h / 2.0, faint(theme.text, BUTTON_ALPHA));
-    let st = TextStyle { size: 12.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+    let st = TextStyle {
+        color: theme.text,
+        ..button_style()
+    };
     match glyph {
-        Some(g) => {
-            let w = p.text_width(label, &st).ceil() + 1.0;
-            let x = r.x + (r.w - w - 22.0) / 2.0;
-            p.icon(g, RectF { x, w: 16.0, ..r }, 14.0, theme.text);
-            p.text(label, RectF { x: x + 22.0, w, ..r }, &st);
-        }
-        None => p.text(label, r, &st),
+        Some(g) => draw_icon_label_button(p, r, g, label, &st, 14.0, theme.text),
+        None => draw_label_button(p, r, label, &st),
     }
     hits.push(HitRegion { rect: r, action: Action::Tool(a), drag: false });
 }

@@ -11,7 +11,9 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const GROUP_H: f32 = 26.0;
 const SCOPE_H: f32 = 26.0;
@@ -169,14 +171,14 @@ impl TodoPanel {
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            let w = p.text_width(label, &style) + 20.0;
+            let w = label_button_width_for(p, label, &style, 10.0, false);
             let chip = RectF { x, y: r.y, w, h: r.h };
             p.round_rect(
                 chip,
                 chip.h / 2.0,
                 crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x28 } else { 0x10 }),
             );
-            p.text(label, chip, &style);
+            draw_label_button(p, chip, label, &style);
             if enabled {
                 hits.push(HitRegion {
                     rect: chip,
@@ -293,7 +295,7 @@ impl TodoPanel {
         let label = TextStyle { size: 11.0, color: theme.text, align: Align::Center, ..TextStyle::default() };
         let widths: Vec<f32> = groups
             .iter()
-            .map(|g| (p.text_width(g.title(), &label) + 18.0).clamp(34.0, 92.0))
+            .map(|g| label_button_width_for(p, g.title(), &label, 9.0, false).clamp(34.0, 92.0))
             .collect();
         let mut count = fit_count(&widths, self.group_first, room);
         if selected >= self.group_first + count {
@@ -328,7 +330,7 @@ impl TodoPanel {
             let on = i == selected;
             p.round_rect(chip, chip.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x24 } else { 0x10 }));
             let color = if on { theme.text } else { theme.subtext };
-            p.text(group.title(), RectF { x: chip.x + 5.0, w: chip.w - 10.0, ..chip }, &TextStyle { color, weight: if on { 600 } else { 400 }, ..label });
+            draw_label_button(p, chip, group.title(), &TextStyle { color, weight: if on { 600 } else { 400 }, ..label });
             hits.push(HitRegion { rect: chip, action: Action::Todo(TodoAction::SelectGroup(group.id().to_string())), drag: false });
             x += chip.w + 3.0;
         }

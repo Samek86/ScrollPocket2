@@ -16,7 +16,9 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 176.0;
@@ -354,6 +356,22 @@ impl SnippetPanel {
         self.body.draw(p, body_inner, i18n::text(key::SNIPPET_BODY_HINT), TEXT);
 
         let small = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
+        let armed = self.delete_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN);
+        let delete_label =
+            i18n::text(if armed { key::SNIPPET_DELETE_SURE } else { key::SNIPPET_DELETE });
+        let delete_style = TextStyle {
+            size: 11.0,
+            weight: if armed { 600 } else { 400 },
+            color: if armed { DANGER } else { theme.subtext },
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let delete_w = label_button_width_for(p, delete_label, &delete_style, 8.0, false);
+        let delete = RectF {
+            x: foot.x + foot.w - delete_w,
+            w: delete_w,
+            ..foot
+        };
         let copied = self.copied_at.is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS);
         if copied {
             let (message, color) = if self.copied_ok {
@@ -363,7 +381,7 @@ impl SnippetPanel {
             };
             p.text(
                 i18n::text(message),
-                RectF { w: (foot.w - 84.0).max(0.0), ..foot },
+                RectF { w: (foot.w - delete_w - 8.0).max(0.0), ..foot },
                 &TextStyle { color, weight: 600, ..small },
             );
         } else if let Some(snippet) = self.store.snippet(&id) {
@@ -371,28 +389,16 @@ impl SnippetPanel {
             if !updated.is_empty() {
                 p.text(
                     &format!("{} {updated}", i18n::text(key::SNIPPET_UPDATED)),
-                    RectF { w: (foot.w - 84.0).max(0.0), ..foot },
+                    RectF { w: (foot.w - delete_w - 8.0).max(0.0), ..foot },
                     &small,
                 );
             }
         }
 
-        let armed = self.delete_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN);
-        let delete = RectF { x: foot.x + foot.w - 76.0, w: 76.0, ..foot };
         if armed {
             p.round_rect(delete, delete.h / 2.0, faint(DANGER, 0x33));
         }
-        p.text(
-            i18n::text(if armed { key::SNIPPET_DELETE_SURE } else { key::SNIPPET_DELETE }),
-            delete,
-            &TextStyle {
-                size: 11.0,
-                weight: if armed { 600 } else { 400 },
-                color: if armed { DANGER } else { theme.subtext },
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
+        draw_label_button(p, delete, delete_label, &delete_style);
         hits.push(HitRegion { rect: delete, action: Action::Snippet(SnippetAction::Delete), drag: false });
     }
 }

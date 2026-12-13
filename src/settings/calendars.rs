@@ -4,7 +4,9 @@
 use crate::calendar::feeds::{self, Check, Feed};
 use crate::config::Rgba;
 use crate::layout::RectF;
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 /// Where the link is found: the name, the settings page, and the steps.
 pub struct Provider {
@@ -99,11 +101,12 @@ pub fn draw(p: &mut Painter, r: RectF, chosen: usize, hits: &mut Vec<(RectF, Cal
     let mut x = x0;
     let y = r.y + FIRST;
     for (i, pr) in PROVIDERS.iter().enumerate() {
-        let s = RectF { x, y, w: 26.0 + pr.name.len() as f32 * 7.2, h: 28.0 };
         let on = i == chosen;
-        p.round_rect(s, 14.0, faint(if on { 0x2A } else { 0x10 }));
         let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: faint(if on { 0xFF } else { 0xA8 }), align: Align::Center, ..TextStyle::default() };
-        p.text(pr.name, s, &st);
+        let w = label_button_width_for(p, pr.name, &st, 13.0, false);
+        let s = RectF { x, y, w, h: 28.0 };
+        p.round_rect(s, 14.0, faint(if on { 0x2A } else { 0x10 }));
+        draw_label_button(p, s, pr.name, &st);
         hits.push((s, CalHit::Provider(i)));
         x += s.w + 6.0;
     }
@@ -147,9 +150,15 @@ mod tests {
         crate::ui::painter::shot::take("settings-calendars", 640, height(2) as u32, |p| {
             let mut hits = Vec::new();
             let mut button = |p: &mut Painter, x: f32, y: f32, label: &str| {
-                let b = RectF { x, y, w: 26.0 + label.len() as f32 * 6.9, h: 30.0 };
+                let style = TextStyle { size: 12.0, weight: 600, color: faint(0xFF), align: Align::Center, ..TextStyle::default() };
+                let b = RectF {
+                    x,
+                    y,
+                    w: label_button_width_for(p, label, &style, 13.0, false),
+                    h: 30.0,
+                };
                 p.round_rect(b, 15.0, faint(0x1C));
-                p.text(label, b, &TextStyle { size: 12.0, weight: 600, color: faint(0xFF), align: Align::Center, ..TextStyle::default() });
+                draw_label_button(p, b, label, &style);
                 b
             };
             draw(p, RectF { x: 0.0, y: 0.0, w: 640.0, h: height(2) }, 0, &mut hits, &mut button);

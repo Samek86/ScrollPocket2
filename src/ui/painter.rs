@@ -210,9 +210,46 @@ impl Default for TextStyle {
             mono: false,
         }
     }
+
+}
+
+/// Horizontal breathing room on each side of an auto-width label button.
+pub const LABEL_BUTTON_PAD_X: f32 = 10.0;
+/// The icon column reserved by an icon+label button.
+pub const LABEL_BUTTON_ICON_SLOT: f32 = 18.0;
+/// Space between the icon column and the label.
+pub const LABEL_BUTTON_ICON_GAP: f32 = 6.0;
+
+/// Pure width math for a pill button: the text, padding, and an optional
+/// icon column. `text_width` is what [`Painter::text_width`] returned.
+pub fn label_button_width(text_width: f32, icon: bool) -> f32 {
+    label_button_width_padded(text_width, LABEL_BUTTON_PAD_X, icon)
+}
+
+/// [`label_button_width`] with the horizontal padding chosen by the caller.
+pub fn label_button_width_padded(text_width: f32, pad_x: f32, icon: bool) -> f32 {
+    text_width.max(0.0).ceil()
+        + 2.0 * pad_x
+        + if icon {
+            LABEL_BUTTON_ICON_SLOT + LABEL_BUTTON_ICON_GAP
+        } else {
+            0.0
+        }
+}
+
+/// [`label_button_width_padded`] for `label` in `style`.
+pub fn label_button_width_for(
+    p: &Painter,
+    label: &str,
+    style: &TextStyle,
+    pad_x: f32,
+    icon: bool,
+) -> f32 {
+    label_button_width_padded(p.text_width(label, style), pad_x, icon)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+
 enum Family {
     Text,
     Icon,
@@ -931,6 +968,42 @@ impl Painter<'_> {
     }
 }
 
+/// A text label centred in `r`. The caller draws the button's background
+/// and hit rectangle.
+pub fn draw_label_button(p: &mut Painter, r: RectF, label: &str, style: &TextStyle) {
+    let centered = TextStyle {
+        align: Align::Center,
+        ..*style
+    };
+    p.text(label, r, &centered);
+}
+
+/// An icon and its label, centred as one group in `r`. `icon_size` is the
+/// glyph size inside the reserved 18 DIP icon column.
+pub fn draw_icon_label_button(
+    p: &mut Painter,
+    r: RectF,
+    glyph: char,
+    label: &str,
+    style: &TextStyle,
+    icon_size: f32,
+    icon_color: Rgba,
+) {
+    let text_w = p.text_width(label, style).ceil();
+    let group_w = text_w + LABEL_BUTTON_ICON_SLOT + LABEL_BUTTON_ICON_GAP;
+    let icon = RectF {
+        x: r.x + (r.w - group_w) / 2.0,
+        w: LABEL_BUTTON_ICON_SLOT,
+        ..r
+    };
+    let text = RectF {
+        x: icon.x + LABEL_BUTTON_ICON_SLOT + LABEL_BUTTON_ICON_GAP,
+        w: text_w,
+        ..r
+    };
+    p.icon(glyph, icon, icon_size, icon_color);
+    draw_label_button(p, text, label, style);
+}
 /// Draws without a window, for tests; a picture of it is kept in the folder
 /// NP_SHOTS names (as BGRA, "name-WxH.raw").
 #[cfg(test)]
@@ -1268,6 +1341,23 @@ mod tests {
         f: &dyn Fn(&mut Painter),
     ) -> Vec<u8> {
         shot::drawn(dev, (W, H), scale, offset, Rgba(0, 0, 0, 0), f)
+    }
+    #[test]
+    fn label_button_width_counts_text_padding_and_the_icon_slot() {
+        assert_eq!(label_button_width(10.2, false), 31.0);
+        assert_eq!(label_button_width(10.2, true), 55.0);
+        assert_eq!(label_button_width_padded(10.2, 7.5, false), 26.0);
+        assert_eq!(label_button_width_padded(10.2, 7.5, true), 50.0);
+        assert_eq!(label_button_width(-4.0, false), LABEL_BUTTON_PAD_X * 2.0);
+    }
+
+    #[test]
+    fn label_button_icon_slot_is_eighteen_plus_the_gap() {
+        assert_eq!(LABEL_BUTTON_ICON_SLOT, 18.0);
+        assert_eq!(
+            label_button_width(10.0, true) - label_button_width(10.0, false),
+            LABEL_BUTTON_ICON_SLOT + LABEL_BUTTON_ICON_GAP
+        );
     }
 
     #[test]

@@ -25,7 +25,10 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::image::upload_pbgra;
 use crate::tools::panel::fitted;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_icon_label_button, draw_label_button,
+    label_button_width_for,
+};
 use crate::{kept, log, tools};
 
 const HEAD: f32 = 26.0;
@@ -349,14 +352,14 @@ impl ShelfPanel {
         let mut right = r.x + r.w;
         let mut pill = |p: &mut Painter, glyph: Option<char>, label: &str, a: ShelfAction| {
             let mid = TextStyle { size: 12.0, align: Align::Center, ..st };
-            let icon = if glyph.is_some() { 20.0 } else { 0.0 };
-            let tw = p.text_width(label, &mid).ceil() + 1.0;
-            let b = RectF { x: right - tw - icon - 24.0, w: tw + icon + 24.0, ..r };
+            let w = label_button_width_for(p, label, &mid, 12.0, glyph.is_some());
+            let b = RectF { x: right - w, w, ..r };
             p.round_rect(b, b.h / 2.0, faint(theme.text, 0x1C));
             if let Some(g) = glyph {
-                p.icon(g, RectF { x: b.x + 12.0, w: 14.0, ..b }, 12.0, theme.accent);
+                draw_icon_label_button(p, b, g, label, &mid, 12.0, theme.accent);
+            } else {
+                draw_label_button(p, b, label, &mid);
             }
-            p.text(label, RectF { x: b.x + 12.0 + icon, w: tw, ..b }, &mid);
             hits.push(HitRegion { rect: b, action: Action::Shelf(a), drag: false });
             right = b.x - GAP;
         };
@@ -397,10 +400,10 @@ impl ShelfPanel {
         let st = TextStyle { size: 11.5, weight: 600, color: theme.text, ..TextStyle::default() };
         let mut x = r.x + 4.0;
         let mut button = |p: &mut Painter, label: &str, a: ShelfAction| {
-            let tw = p.text_width(label, &st).ceil() + 1.0;
-            let b = RectF { x, w: tw + 20.0, ..r };
+            let w = label_button_width_for(p, label, &st, 10.0, false);
+            let b = RectF { x, w, ..r };
             p.round_rect(b, b.h / 2.0, faint(theme.text, 0x1C));
-            p.text(label, RectF { x: b.x + 10.0, w: tw, ..b }, &st);
+            draw_label_button(p, b, label, &st);
             hits.push(HitRegion { rect: b, action: Action::Shelf(a), drag: false });
             x = b.x + b.w + GAP;
         };
@@ -428,10 +431,10 @@ impl ShelfPanel {
         if missing > 0 {
             let st = TextStyle { size: 11.0, weight: 600, color: theme.text, ..TextStyle::default() };
             let label = format!("{} ({missing})", i18n::text(key::SHELF_REMOVE_MISSING));
-            let tw = p.text_width(&label, &st).ceil() + 1.0;
-            let b = RectF { x: right - tw - 20.0, w: tw + 20.0, ..r };
+            let w = label_button_width_for(p, &label, &st, 10.0, false);
+            let b = RectF { x: right - w, w, ..r };
             p.round_rect(b, b.h / 2.0, faint(theme.text, 0x1C));
-            p.text(&label, RectF { x: b.x + 10.0, w: tw, ..b }, &st);
+            draw_label_button(p, b, &label, &st);
             hits.push(HitRegion { rect: b, action: Action::Shelf(ShelfAction::RemoveMissing), drag: false });
             right = b.x - GAP;
         }

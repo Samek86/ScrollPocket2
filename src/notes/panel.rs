@@ -21,7 +21,9 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_icon_label_button, draw_label_button, label_button_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const GAP: f32 = 10.0;
@@ -1888,7 +1890,18 @@ impl NotesPanel {
             w: r.w - 2.0 * PAD,
             h: 28.0,
         };
-        let toggle_w = 84.0;
+        let toggle_label = i18n::text(if self.preview {
+            key::MEMO_EDIT
+        } else {
+            key::MEMO_PREVIEW
+        });
+        let toggle_style = TextStyle {
+            size: 11.5,
+            color: theme.text,
+            ..TextStyle::default()
+        };
+        let toggle_w =
+            label_button_width_for(p, toggle_label, &toggle_style, 12.0, true);
         let toggle = RectF {
             x: header.x + header.w - toggle_w,
             y: header.y,
@@ -1918,38 +1931,18 @@ impl NotesPanel {
                 },
             );
             p.round_rect(toggle, toggle.h / 2.0, faint(theme.text, 0x1C));
-            p.icon(
+            draw_icon_label_button(
+                p,
+                toggle,
                 if self.preview {
                     GLYPH_EDIT
                 } else {
                     GLYPH_PREVIEW
                 },
-                RectF {
-                    x: toggle.x + 7.0,
-                    y: toggle.y,
-                    w: 18.0,
-                    h: toggle.h,
-                },
+                toggle_label,
+                &toggle_style,
                 11.0,
                 theme.accent,
-            );
-            p.text(
-                i18n::text(if self.preview {
-                    key::MEMO_EDIT
-                } else {
-                    key::MEMO_PREVIEW
-                }),
-                RectF {
-                    x: toggle.x + 27.0,
-                    y: toggle.y,
-                    w: toggle.w - 32.0,
-                    h: toggle.h,
-                },
-                &TextStyle {
-                    size: 11.5,
-                    color: theme.text,
-                    ..TextStyle::default()
-                },
             );
             hits.push(HitRegion {
                 rect: toggle,
@@ -2034,6 +2027,31 @@ impl NotesPanel {
             color: theme.subtext,
             ..TextStyle::default()
         };
+        let font_button_style = TextStyle {
+            size: 10.5,
+            color: theme.subtext,
+            ..TextStyle::default()
+        };
+        let small_w = label_button_width_for(p, "A-", &font_button_style, 6.0, false);
+        let large_w = label_button_width_for(p, "A+", &font_button_style, 6.0, false);
+        let font_large = RectF {
+            x: foot.x + foot.w - 2.0 - large_w,
+            y: foot.y,
+            w: large_w,
+            h: foot.h,
+        };
+        let font_value = RectF {
+            x: font_large.x - 2.0 - 38.0,
+            y: foot.y,
+            w: 38.0,
+            h: foot.h,
+        };
+        let font_small = RectF {
+            x: font_value.x - 2.0 - small_w,
+            y: foot.y,
+            w: small_w,
+            h: foot.h,
+        };
         if self.selected.is_some() {
             let (status, color) = if let Some(note) = &self.status_note {
                 (note.as_str(), if self.save_failed { DANGER } else { theme.subtext })
@@ -2055,7 +2073,7 @@ impl NotesPanel {
                 RectF {
                     x: foot.x,
                     y: foot.y,
-                    w: foot.w - 112.0,
+                    w: (font_small.x - foot.x - 8.0).max(0.0),
                     h: foot.h,
                 },
                 &TextStyle {
@@ -2065,36 +2083,9 @@ impl NotesPanel {
                 },
             );
         }
-        let font_small = RectF {
-            x: foot.x + foot.w - 104.0,
-            y: foot.y,
-            w: 30.0,
-            h: foot.h,
-        };
-        let font_value = RectF {
-            x: foot.x + foot.w - 72.0,
-            y: foot.y,
-            w: 38.0,
-            h: foot.h,
-        };
-        let font_large = RectF {
-            x: foot.x + foot.w - 32.0,
-            y: foot.y,
-            w: 30.0,
-            h: foot.h,
-        };
         p.round_rect(font_small, 7.0, faint(theme.text, 0x12));
         p.round_rect(font_large, 7.0, faint(theme.text, 0x12));
-        p.text(
-            "A-",
-            font_small,
-            &TextStyle {
-                size: 10.5,
-                color: theme.subtext,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
+        draw_label_button(p, font_small, "A-", &font_button_style);
         p.text(
             &format!("{:.0}", self.settings.font_size),
             font_value,
@@ -2105,16 +2096,7 @@ impl NotesPanel {
                 ..TextStyle::default()
             },
         );
-        p.text(
-            "A+",
-            font_large,
-            &TextStyle {
-                size: 10.5,
-                color: theme.subtext,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
+        draw_label_button(p, font_large, "A+", &font_button_style);
         hits.push(HitRegion {
             rect: font_small,
             action: Action::Note(NoteAction::FontSmaller),
@@ -2199,43 +2181,39 @@ impl NotesPanel {
             action: Action::Note(NoteAction::FocusPrompt),
             drag: false,
         });
+        let cancel_label = i18n::text(key::MEMO_CANCEL);
+        let ok_label = i18n::text(key::MEMO_OK);
+        let cancel_style = TextStyle {
+            size: 11.5,
+            color: theme.subtext,
+            ..TextStyle::default()
+        };
+        let ok_style = TextStyle {
+            size: 11.5,
+            weight: 600,
+            color: theme.text,
+            ..TextStyle::default()
+        };
+        let cancel_w = label_button_width_for(p, cancel_label, &cancel_style, 12.0, false);
+        let ok_w = label_button_width_for(p, ok_label, &ok_style, 12.0, false);
         let cancel = RectF {
-            x: r.x + r.w - 14.0 - 78.0,
+            x: r.x + r.w - 14.0 - cancel_w,
             y: r.y + r.h - 40.0,
-            w: 78.0,
+            w: cancel_w,
             h: 26.0,
         };
         let ok = RectF {
-            x: cancel.x - 84.0,
+            x: cancel.x - 6.0 - ok_w,
             y: cancel.y,
-            w: 78.0,
+            w: ok_w,
             h: 26.0,
         };
         prompt.ok_rect = ok;
         prompt.cancel_rect = cancel;
         p.round_rect(ok, 8.0, faint(theme.accent, 0x33));
         p.round_rect(cancel, 8.0, faint(theme.text, 0x18));
-        p.text(
-            i18n::text(key::MEMO_OK),
-            ok,
-            &TextStyle {
-                size: 11.5,
-                weight: 600,
-                color: theme.text,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
-        p.text(
-            i18n::text(key::MEMO_CANCEL),
-            cancel,
-            &TextStyle {
-                size: 11.5,
-                color: theme.subtext,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
+        draw_label_button(p, ok, ok_label, &ok_style);
+        draw_label_button(p, cancel, cancel_label, &cancel_style);
         hits.push(HitRegion {
             rect: ok,
             action: Action::Note(NoteAction::PromptOk),

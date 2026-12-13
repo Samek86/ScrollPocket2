@@ -16,7 +16,9 @@ use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Slider {
@@ -294,8 +296,6 @@ const CARD_RADIUS: f32 = 14.0;
 const TILE_RADIUS: f32 = 10.0;
 const LABEL_H: f32 = 20.0;
 const FOOT_H: f32 = 22.0;
-/// The button under an empty page's text.
-const HELP_W: f32 = 120.0;
 const HELP_H: f32 = 28.0;
 const ROW_H: f32 = 28.0;
 const DETAIL_ROW_H: f32 = 42.0;
@@ -945,8 +945,10 @@ impl ControlsPanel {
         let foot = RectF { y: area.y + area.h - FOOT_H, h: FOOT_H, ..area };
         if self.audio_picker.is_none() {
             let lt = TextStyle { size: 12.0, color: theme.text, ..TextStyle::default() };
-            let lr = RectF { x: foot.x + 4.0, w: 220.0, ..foot };
-            p.text(i18n::text(key::AUDIO_MORE_SETTINGS), lr, &lt);
+            let label = i18n::text(key::AUDIO_MORE_SETTINGS);
+            let w = label_button_width_for(p, label, &lt, 4.0, false);
+            let lr = RectF { x: foot.x + 4.0, w, ..foot };
+            p.text(label, lr, &lt);
             hits.push(HitRegion { rect: lr, action: Action::Ctl(CtlAction::MoreSettings), drag: false });
             let rr = RectF { x: foot.x + foot.w - 26.0, w: 26.0, ..foot };
             p.icon(GLYPH_REFRESH, rr, 12.0, theme.subtext);
@@ -1091,8 +1093,20 @@ impl ControlsPanel {
                 let usable = e.state.usable();
                 p.round_rect(r, 10.0, fade(theme.text, if usable { 0x0C } else { 0x08 }));
                 let compact = r.w < 640.0;
-                let bw = if compact { 52.0 } else { 78.0 };
-                let total = if usable { 3.0 * bw + 8.0 } else { 0.0 };
+                let widths = Role::ALL.map(|role| {
+                    let on = e.default_for(role);
+                    let style = TextStyle {
+                        size: if compact { 10.0 } else { 10.5 },
+                        weight: if on { 700 } else { 500 },
+                        ..TextStyle::default()
+                    };
+                    label_button_width_for(p, role_label(role, compact), &style, 8.0, false)
+                });
+                let total = if usable {
+                    widths.iter().sum::<f32>() + 2.0 * 4.0
+                } else {
+                    0.0
+                };
                 let start = r.x + r.w - total - 8.0;
                 let text_w = (start - r.x - 20.0).max(40.0);
                 let name_color = if usable { theme.text } else { theme.subtext };
@@ -1103,9 +1117,9 @@ impl ControlsPanel {
                 p.text(&sub, RectF { x: r.x + 12.0, y: r.y + 27.0, w: text_w, h: 16.0 }, &st_style);
                 if usable {
                     let mut x = start;
-                    for role in Role::ALL {
+                    for (role, w) in Role::ALL.into_iter().zip(widths) {
                         let on = e.default_for(role);
-                        let b = RectF { x, y: r.y + 13.0, w: bw, h: 28.0 };
+                        let b = RectF { x, y: r.y + 13.0, w, h: 28.0 };
                         let (bg, fg) = if on { (theme.accent, ON_ICON) } else { (fade(theme.text, 0x14), theme.text) };
                         p.round_rect(b, 8.0, bg);
                         let label = role_label(role, compact);
@@ -1116,13 +1130,13 @@ impl ControlsPanel {
                             align: Align::Center,
                             ..TextStyle::default()
                         };
-                        p.text(label, b, &rt);
+                        draw_label_button(p, b, label, &rt);
                         hits.push(HitRegion {
                             rect: b,
                             action: Action::Ctl(CtlAction::AudioSetDefault { flow: e.flow, role, id: e.id.clone() }),
                             drag: false,
                         });
-                        x += bw + 4.0;
+                        x += w + 4.0;
                     }
                 }
             }
@@ -1150,15 +1164,16 @@ impl ControlsPanel {
                 }
                 let ss = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
                 p.text(&sub, RectF { x: r.x + 44.0, y: r.y + 26.0, w: r.w - 150.0, h: 16.0 }, &ss);
-                let b = RectF { x: r.x + r.w - 92.0, y: r.y + 10.0, w: 84.0, h: 28.0 };
-                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
                 let label = if s.assigned_id.is_some() {
                     i18n::text(key::AUDIO_CHANGE)
                 } else {
                     i18n::text(key::AUDIO_ASSIGN)
                 };
                 let bt = TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-                p.text(label, b, &bt);
+                let w = label_button_width_for(p, label, &bt, 8.0, false);
+                let b = RectF { x: r.x + r.w - 8.0 - w, y: r.y + 10.0, w, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                draw_label_button(p, b, label, &bt);
                 hits.push(HitRegion {
                     rect: b,
                     action: Action::Ctl(CtlAction::AudioPickSession { pid: *pid, flow: *flow }),
@@ -1180,10 +1195,12 @@ impl ControlsPanel {
                 };
                 let ss = TextStyle { size: 10.5, color, ..TextStyle::default() };
                 p.text(status, RectF { x: r.x + 12.0, y: r.y + 25.0, w: r.w - 130.0, h: 16.0 }, &ss);
-                let b = RectF { x: r.x + r.w - 100.0, y: r.y + 10.0, w: 88.0, h: 28.0 };
-                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                let label = i18n::text(key::SETTINGS_TITLE);
                 let bt = TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-                p.text(i18n::text(key::SETTINGS_TITLE), b, &bt);
+                let w = label_button_width_for(p, label, &bt, 8.0, false);
+                let b = RectF { x: r.x + r.w - 12.0 - w, y: r.y + 10.0, w, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                draw_label_button(p, b, label, &bt);
                 hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::AudioPrivacy), drag: false });
             }
             AudioBlock::AppAccess(i) => {
@@ -1218,15 +1235,16 @@ impl ControlsPanel {
                 if level > 0.0 {
                     p.round_rect(RectF { w: (bar.w * level).max(4.0), ..bar }, 5.0, theme.accent);
                 }
-                let b = RectF { x: r.x + r.w - 132.0, y: r.y + 20.0, w: 120.0, h: 28.0 };
-                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
                 let label = if self.mic_test_running {
                     i18n::text(key::AUDIO_TESTING)
                 } else {
                     i18n::text(key::AUDIO_MIC_TEST)
                 };
                 let bt = TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-                p.text(label, b, &bt);
+                let w = label_button_width_for(p, label, &bt, 8.0, false);
+                let b = RectF { x: r.x + r.w - 12.0 - w, y: r.y + 20.0, w, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                draw_label_button(p, b, label, &bt);
                 if !self.mic_test_running {
                     hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::AudioMicTest), drag: false });
                 }
@@ -1254,15 +1272,16 @@ impl ControlsPanel {
                     RectF { x: r.x + 12.0, y: r.y + 4.0, w: r.w - 160.0, h: 18.0 },
                     &title,
                 );
-                let b = RectF { x: r.x + r.w - 144.0, y: r.y + 8.0, w: 132.0, h: 28.0 };
-                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
                 let label = if self.speaker_test_running {
                     i18n::text(key::AUDIO_TESTING)
                 } else {
                     i18n::text(key::AUDIO_SPEAKER_TEST)
                 };
                 let bt = TextStyle { size: 10.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-                p.text(label, b, &bt);
+                let w = label_button_width_for(p, label, &bt, 8.0, false);
+                let b = RectF { x: r.x + r.w - 12.0 - w, y: r.y + 8.0, w, h: 28.0 };
+                p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+                draw_label_button(p, b, label, &bt);
                 if !self.speaker_test_running {
                     hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::AudioSpeakerTest), drag: false });
                 }
@@ -1481,7 +1500,8 @@ impl ControlsPanel {
         let foot = RectF { y: area.y + area.h - FOOT_H, h: FOOT_H, ..area };
         let (link, _) = detail_link(kind);
         let lt = TextStyle { size: 12.0, color: theme.text, ..TextStyle::default() };
-        let lr = RectF { x: foot.x + 4.0, w: 220.0, ..foot };
+        let w = label_button_width_for(p, link, &lt, 4.0, false);
+        let lr = RectF { x: foot.x + 4.0, w, ..foot };
         p.text(link, lr, &lt);
         hits.push(HitRegion { rect: lr, action: Action::Ctl(CtlAction::MoreSettings), drag: false });
         if let Some(e) = &st.error {
@@ -1501,9 +1521,11 @@ impl ControlsPanel {
             let Some((label, _)) = detail_help(kind, st) else { return p.text(detail_empty(kind, st), list, &et) };
             let words = RectF { x: list.x + 24.0, w: list.w - 48.0, h: list.h - HELP_H - 8.0, ..list };
             p.text(detail_empty(kind, st), words, &et);
-            let b = RectF { x: list.x + (list.w - HELP_W) / 2.0, y: words.y + words.h, w: HELP_W, h: HELP_H };
+            let help_style = TextStyle { size: 12.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+            let w = label_button_width_for(p, label, &help_style, 12.0, false);
+            let b = RectF { x: list.x + (list.w - w) / 2.0, y: words.y + words.h, w, h: HELP_H };
             p.round_rect(b, HELP_H / 2.0, fade(theme.text, 0x18));
-            p.text(label, b, &TextStyle { size: 12.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() });
+            draw_label_button(p, b, label, &help_style);
             hits.push(HitRegion { rect: b, action: Action::Ctl(CtlAction::Help), drag: false });
             return;
         }
@@ -1590,7 +1612,10 @@ fn draw_row(p: &mut Painter, r: RectF, row: &DetailRow, hits: &mut Vec<HitRegion
     let right_w = match row.control {
         RowControl::None => 0.0,
         RowControl::Switch(_) => 52.0,
-        RowControl::Button(_) => 96.0,
+        RowControl::Button(label) => {
+            let bt = TextStyle { size: 11.5, weight: 600, ..TextStyle::default() };
+            label_button_width_for(p, label, &bt, 8.0, false) + 8.0
+        }
     };
     let text_x = r.x + 44.0;
     let text_w = r.w - 44.0 - right_w - 8.0;
@@ -1615,10 +1640,11 @@ fn draw_row(p: &mut Painter, r: RectF, row: &DetailRow, hits: &mut Vec<HitRegion
             r
         }
         RowControl::Button(label) => {
-            let b = RectF { x: r.x + r.w - 96.0, y: r.y + r.h / 2.0 - 13.0, w: 88.0, h: 26.0 };
-            p.round_rect(b, 8.0, fade(theme.text, 0x1C));
             let bt = TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-            p.text(label, b, &bt);
+            let w = label_button_width_for(p, label, &bt, 8.0, false);
+            let b = RectF { x: r.x + r.w - 8.0 - w, y: r.y + r.h / 2.0 - 13.0, w, h: 26.0 };
+            p.round_rect(b, 8.0, fade(theme.text, 0x1C));
+            draw_label_button(p, b, label, &bt);
             b
         }
     };

@@ -23,7 +23,9 @@ use crate::settings::edit::{save_key, save_keys, toml_array, toml_string};
 use crate::timer::now_ms;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const FRESH_MS: u64 = 30 * 60_000;
 /// After a failure, opening the tab again tries once more.
@@ -505,18 +507,15 @@ impl WeatherPanel {
             TempUnit::Celsius => "°C",
             TempUnit::Fahrenheit => "°F",
         };
-        let unit_w = (p.text_width(unit, &style(11.5, 600, theme.text)) + 16.0).max(40.0);
+        let unit_style = TextStyle {
+            align: Align::Center,
+            ..style(11.5, 600, theme.text)
+        };
+        let unit_w = label_button_width_for(p, unit, &unit_style, 8.0, false).max(40.0);
         right -= unit_w;
         let unit_r = button(right, unit_w);
         p.round_rect(unit_r, unit_r.h / 2.0, faint(theme.text, 0x18));
-        p.text(
-            unit,
-            unit_r,
-            &TextStyle {
-                align: Align::Center,
-                ..style(11.5, 600, theme.text)
-            },
-        );
+        draw_label_button(p, unit_r, unit, &unit_style);
         hits.push(HitRegion {
             rect: unit_r,
             action: Action::Weather(WeatherAction::SwitchUnit),
@@ -528,18 +527,15 @@ impl WeatherPanel {
             WeatherSource::OpenMeteo => "Meteo",
             WeatherSource::Jma => "JMA",
         };
-        let source_w = (p.text_width(source, &style(11.0, 600, theme.text)) + 16.0).max(40.0);
+        let source_style = TextStyle {
+            align: Align::Center,
+            ..style(11.0, 600, theme.accent)
+        };
+        let source_w = label_button_width_for(p, source, &source_style, 8.0, false).max(40.0);
         right -= 4.0 + source_w;
         let source_r = button(right, source_w);
         p.round_rect(source_r, source_r.h / 2.0, faint(theme.accent, 0x28));
-        p.text(
-            source,
-            source_r,
-            &TextStyle {
-                align: Align::Center,
-                ..style(11.0, 600, theme.accent)
-            },
-        );
+        draw_label_button(p, source_r, source, &source_style);
         hits.push(HitRegion {
             rect: source_r,
             action: Action::Weather(WeatherAction::CycleSource),
@@ -688,24 +684,24 @@ impl WeatherPanel {
             y += 28.0;
         }
         if !self.searching && !self.searched.is_empty() {
+            let label = i18n::text(key::WEATHER_USE_TYPED);
+            let label_style = TextStyle {
+                size: 11.0,
+                weight: 600,
+                color: theme.text,
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let w = label_button_width_for(p, label, &label_style, 10.0, false)
+                .min(r.w);
             let button = RectF {
                 x: r.x,
                 y: r.y + r.h - 28.0,
-                w: r.w.min(220.0),
+                w,
                 h: 26.0,
             };
             p.round_rect(button, button.h / 2.0, faint(theme.text, TILE_ALPHA));
-            p.text(
-                i18n::text(key::WEATHER_USE_TYPED),
-                button,
-                &TextStyle {
-                    size: 11.0,
-                    weight: 600,
-                    color: theme.text,
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, button, label, &label_style);
             hits.push(HitRegion {
                 rect: button,
                 action: Action::Weather(WeatherAction::UseTyped),
@@ -756,7 +752,14 @@ impl WeatherPanel {
             },
             &mid(12.0, 400, theme.subtext),
         );
-        let w = 220.0f32.min(r.w - 32.0);
+        let label = i18n::text(key::WEATHER_ADD_PLACE);
+        let label_style = TextStyle {
+            color: theme.accent,
+            align: Align::Center,
+            ..style(12.5, 600, theme.accent)
+        };
+        let w = label_button_width_for(p, label, &label_style, 14.0, false)
+            .min((r.w - 32.0).max(0.0));
         let by = (r.y + side + 72.0).min((r.y + r.h - 36.0).max(r.y));
         let b = RectF {
             x: r.x + (r.w - w) / 2.0,
@@ -765,15 +768,7 @@ impl WeatherPanel {
             h: 32.0,
         };
         p.round_rect(b, b.h / 2.0, faint(theme.accent, 0x38));
-        p.text(
-            i18n::text(key::WEATHER_ADD_PLACE),
-            b,
-            &TextStyle {
-                color: theme.accent,
-                align: Align::Center,
-                ..style(12.5, 600, theme.accent)
-            },
-        );
+        draw_label_button(p, b, label, &label_style);
         hits.push(HitRegion {
             rect: b,
             action: Action::Weather(WeatherAction::AddPlace),
@@ -818,30 +813,30 @@ impl WeatherPanel {
             &mid(if compact { 11.0 } else { 12.0 }, 400, theme.subtext),
         );
         if !loading {
+            let label = i18n::text(key::WEATHER_EDIT_PLACE);
+            let label_style = TextStyle {
+                align: Align::Center,
+                ..style(12.0, 600, theme.text)
+            };
+            let w = label_button_width_for(p, label, &label_style, 12.0, false)
+                .min((r.w - 16.0).max(0.0));
             let b = if compact {
                 RectF {
-                    x: r.x + (r.w - 180.0) / 2.0,
+                    x: r.x + (r.w - w) / 2.0,
                     y: r.y + r.h - 32.0,
-                    w: 180.0,
+                    w,
                     h: 28.0,
                 }
             } else {
                 RectF {
-                    x: r.x + (r.w - 180.0) / 2.0,
+                    x: r.x + (r.w - w) / 2.0,
                     y: r.y + 74.0,
-                    w: 180.0,
+                    w,
                     h: 30.0,
                 }
             };
             p.round_rect(b, b.h / 2.0, faint(theme.text, TILE_ALPHA));
-            p.text(
-                i18n::text(key::WEATHER_EDIT_PLACE),
-                b,
-                &TextStyle {
-                    align: Align::Center,
-                    ..style(12.0, 600, theme.text)
-                },
-            );
+            draw_label_button(p, b, label, &label_style);
             hits.push(HitRegion {
                 rect: b,
                 action: Action::Weather(WeatherAction::EditPlace),
@@ -1005,35 +1000,32 @@ impl WeatherPanel {
         let interval = if yahoo { 3 } else { self.interval.max(1) };
         let intervals: &[u32] = if yahoo { &[3] } else { &[3, 1] };
         let mut right = r.x + r.w;
-        let interval_w = 38.0;
         for &hours in intervals {
-            right -= interval_w;
+            let label = if hours == 1 { "1h" } else { "3h" };
+            let selected = interval == hours;
+            let label_style = TextStyle {
+                color: if selected {
+                    theme.accent
+                } else {
+                    theme.subtext
+                },
+                align: Align::Center,
+                ..style(10.5, 600, theme.text)
+            };
+            let w = label_button_width_for(p, label, &label_style, 6.0, false);
+            right -= w;
             let b = RectF {
                 x: right,
                 y: head.y,
-                w: interval_w,
+                w,
                 h: head.h,
             };
-            let label = if hours == 1 { "1h" } else { "3h" };
-            let selected = interval == hours;
             p.round_rect(
                 b,
                 5.0,
                 faint(theme.text, if selected { 0x28 } else { TILE_ALPHA }),
             );
-            p.text(
-                label,
-                b,
-                &TextStyle {
-                    color: if selected {
-                        theme.accent
-                    } else {
-                        theme.subtext
-                    },
-                    align: Align::Center,
-                    ..style(10.5, 600, theme.text)
-                },
-            );
+            draw_label_button(p, b, label, &label_style);
             if !yahoo {
                 hits.push(HitRegion {
                     rect: b,
@@ -1370,24 +1362,23 @@ impl WeatherPanel {
                 ..TextStyle::default()
             },
         );
+        let label = i18n::text(key::AUTH_OPEN_SITE);
+        let style = TextStyle {
+            size: 10.5,
+            weight: 600,
+            color: theme.text,
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let w = label_button_width_for(p, label, &style, 8.0, false);
         let button = RectF {
-            x: r.x + r.w - 116.0,
+            x: r.x + r.w - 8.0 - w,
             y: r.y + 3.0,
-            w: 108.0,
+            w,
             h: (r.h - 6.0).max(0.0),
         };
         p.round_rect(button, button.h / 2.0, faint(theme.accent, 0x50));
-        p.text(
-            i18n::text(key::AUTH_OPEN_SITE),
-            button,
-            &TextStyle {
-                size: 10.5,
-                weight: 600,
-                color: theme.text,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
+        draw_label_button(p, button, label, &style);
         hits.push(HitRegion {
             rect: button,
             action: Action::Weather(WeatherAction::OpenAuth),

@@ -28,7 +28,9 @@ use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 use crate::{log, shelf};
 
 /// The day's column, and the space between it and the month (DIP).
@@ -242,14 +244,14 @@ impl CalendarPanel {
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            let w = p.text_width(label, &style) + 20.0;
+            let w = label_button_width_for(p, label, &style, 10.0, false);
             let chip = RectF { x, y: r.y, w, h: r.h };
             p.round_rect(
                 chip,
                 chip.h / 2.0,
                 Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x28 } else { 0x10 }),
             );
-            p.text(label, chip, &style);
+            draw_label_button(p, chip, label, &style);
             if enabled {
                 hits.push(HitRegion {
                     rect: chip,
@@ -479,10 +481,19 @@ impl CalendarPanel {
             color: theme.text,
             ..TextStyle::default()
         };
+        let today_style = TextStyle {
+            size: 11.0,
+            weight: 600,
+            color: theme.text,
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let today_w =
+            label_button_width_for(p, i18n::text(key::CALENDAR_TODAY), &today_style, 10.0, false);
         // Today in the middle, the arrows mirrored around it with equal gaps.
         let today = RectF {
-            x: r.x + (r.w - 48.0) / 2.0,
-            w: 48.0,
+            x: r.x + (r.w - today_w) / 2.0,
+            w: today_w,
             y: r.y + 2.0,
             h: r.h - 4.0,
         };
@@ -524,16 +535,11 @@ impl CalendarPanel {
             today.h / 2.0,
             Rgba(theme.text.0, theme.text.1, theme.text.2, 0x1F),
         );
-        p.text(
-            i18n::text(key::CALENDAR_TODAY),
+        draw_label_button(
+            p,
             today,
-            &TextStyle {
-                size: 11.0,
-                weight: 600,
-                color: theme.text,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
+            i18n::text(key::CALENDAR_TODAY),
+            &today_style,
         );
         hits.push(HitRegion {
             rect: today,

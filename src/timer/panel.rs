@@ -24,7 +24,9 @@ use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 
 const TICK_MS: u32 = 250;
 const RING_W: f32 = 8.0;
@@ -272,7 +274,7 @@ impl TimerPanel {
         let labels: Vec<String> = presets.iter().map(|preset| minutes_label(preset.minutes())).collect();
         let widths: Vec<f32> = labels
             .iter()
-            .map(|label| (p.text_width(label, &style) + 18.0).clamp(38.0, 96.0))
+            .map(|label| label_button_width_for(p, label, &style, 9.0, false).clamp(38.0, 96.0))
             .collect();
         let gap = 4.0;
         let total: f32 = widths.iter().sum::<f32>() + gap * (presets.len().saturating_sub(1)) as f32;
@@ -327,7 +329,7 @@ impl TimerPanel {
                 };
                 p.round_rect(chip, chip.h / 2.0, bg);
                 let color = if selected { theme.accent } else { theme.text };
-                p.text(label, chip, &TextStyle { color, align: Align::Center, ..style });
+                draw_label_button(p, chip, label, &TextStyle { color, align: Align::Center, ..style });
                 hits.push(HitRegion {
                     rect: chip,
                     action: Action::Timer(TimerAction::Preset(preset.minutes())),
@@ -349,13 +351,11 @@ impl TimerPanel {
                 (format!("+{}", minutes_label(5)), 5),
             ];
             for (label, delta) in labels {
-                let button = RectF { x, y: row.y, w: 46.0, h: row.h };
+                let style = TextStyle { size: 11.0, weight: 500, color: theme.text, align: Align::Center, ..TextStyle::default() };
+                let w = label_button_width_for(p, &label, &style, 8.0, false);
+                let button = RectF { x, y: row.y, w, h: row.h };
                 p.round_rect(button, button.h / 2.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
-                p.text(
-                    &label,
-                    button,
-                    &TextStyle { size: 11.0, weight: 500, color: theme.text, align: Align::Center, ..TextStyle::default() },
-                );
+                draw_label_button(p, button, &label, &style);
                 hits.push(HitRegion { rect: button, action: Action::Timer(TimerAction::Adjust(delta)), drag: false });
                 x += button.w + 4.0;
             }
@@ -373,8 +373,8 @@ impl TimerPanel {
     }
 
     fn draw_controls(&self, p: &mut Painter, row: RectF, hits: &mut Vec<HitRegion>) {
-        let reset_w = 90.0;
         let gap = 8.0;
+        let reset_w = button_width(p, i18n::text(key::TIMER_RESET));
         let reset = RectF { x: row.x + row.w - reset_w, w: reset_w, ..row };
         let start = RectF { x: row.x, w: (reset.x - gap - row.x).max(0.0), ..row };
         let label = if self.state.is_running() {
@@ -480,21 +480,32 @@ impl TimerPanel {
         );
 
         let gap = 8.0;
-        let save_w = (rows.controls.w * 0.36).clamp(90.0, 150.0);
+        let save_label = i18n::text(key::TIMER_SAVE);
+        let save_w = button_width(p, save_label);
         let save = RectF { w: save_w, ..rows.controls };
-        let toggle = RectF {
-            x: save.x + save.w + gap,
-            w: (rows.controls.w - save.w - gap).max(0.0),
-            ..rows.controls
-        };
-        button(p, save, i18n::text(key::TIMER_SAVE), TimerAction::SaveAlarm, hits, false);
         let label = if self.store.alarm_enabled {
             i18n::text(key::TIMER_ALARM_DISABLE)
         } else {
             i18n::text(key::TIMER_ALARM_ENABLE)
         };
+        let toggle_w = button_width(p, label);
+        let toggle = RectF {
+            x: save.x + save.w + gap,
+            w: toggle_w,
+            ..rows.controls
+        };
+        button(p, save, save_label, TimerAction::SaveAlarm, hits, false);
         button(p, toggle, label, TimerAction::ToggleAlarm, hits, self.store.alarm_enabled);
     }
+}
+
+fn button_width(p: &Painter, label: &str) -> f32 {
+    let style = TextStyle {
+        size: 12.0,
+        weight: 600,
+        ..TextStyle::default()
+    };
+    label_button_width_for(p, label, &style, 10.0, false)
 }
 
 fn button(p: &mut Painter, r: RectF, label: &str, action: TimerAction, hits: &mut Vec<HitRegion>, accent: bool) {
@@ -506,9 +517,10 @@ fn button(p: &mut Painter, r: RectF, label: &str, action: TimerAction, hits: &mu
     };
     p.round_rect(r, r.h / 2.0, bg);
     let color = if accent { theme.accent } else { theme.text };
-    p.text(
-        label,
+    draw_label_button(
+        p,
         r,
+        label,
         &TextStyle { size: 12.0, weight: 600, color, align: Align::Center, ..TextStyle::default() },
     );
     hits.push(HitRegion { rect: r, action: Action::Timer(action), drag: false });

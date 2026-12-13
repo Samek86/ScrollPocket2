@@ -13,7 +13,9 @@ use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 218.0;
@@ -258,58 +260,78 @@ impl StickyPanel {
     fn draw_toolbar(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = area.x;
-        let mut button = |p: &mut Painter, w: f32, label: &str, action: StickyAction, accent: bool| {
+        let mut button = |p: &mut Painter, label: &str, action: StickyAction, accent: bool| {
+            let style = TextStyle {
+                size: 11.5,
+                weight: if accent { 600 } else { 400 },
+                color: if accent { theme.accent } else { theme.text },
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let w = label_button_width_for(p, label, &style, 8.0, false);
             let r = RectF { x, y: area.y, w, h: area.h };
             p.round_rect(r, area.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if accent { 0x26 } else { 0x12 }));
-            p.text(
-                label,
-                r,
-                &TextStyle {
-                    size: 11.5,
-                    weight: if accent { 600 } else { 400 },
-                    color: if accent { theme.accent } else { theme.text },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, r, label, &style);
             hits.push(HitRegion { rect: r, action: Action::Sticky(action), drag: false });
             x += w + 5.0;
         };
-        button(p, 58.0, i18n::text(key::STICKY_NEW), StickyAction::New, true);
+        button(p, i18n::text(key::STICKY_NEW), StickyAction::New, true);
         if self.filter == StickyFilter::Trash {
-            button(p, 58.0, i18n::text(key::STICKY_RESTORE), StickyAction::Restore, false);
-            button(p, 66.0, i18n::text(key::STICKY_PURGE), StickyAction::Purge, false);
+            button(p, i18n::text(key::STICKY_RESTORE), StickyAction::Restore, false);
+            button(p, i18n::text(key::STICKY_PURGE), StickyAction::Purge, false);
         } else {
             let open = self.selected.as_deref().is_some_and(desktop_is_open);
             button(
                 p,
-                74.0,
                 i18n::text(if open { key::STICKY_UNPIN } else { key::STICKY_PIN }),
                 StickyAction::TogglePin,
                 false,
             );
-            button(p, 52.0, i18n::text(key::STICKY_HIDE), StickyAction::Hide, false);
-            button(p, 52.0, i18n::text(key::STICKY_DELETE), StickyAction::Delete, false);
+            button(p, i18n::text(key::STICKY_HIDE), StickyAction::Hide, false);
+            button(p, i18n::text(key::STICKY_DELETE), StickyAction::Delete, false);
         }
         drop(button);
-        let all = RectF { x: area.x + area.w - 112.0, y: area.y, w: 52.0, h: area.h };
-        let trash = RectF { x: all.x + all.w + 4.0, y: area.y, w: 56.0, h: area.h };
+        let all_label = i18n::text(key::STICKY_ALL);
+        let trash_label = i18n::text(key::STICKY_TRASH);
+        let filter_style = |on: bool| TextStyle {
+            size: 11.0,
+            color: if on { theme.accent } else { theme.subtext },
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let all_w = label_button_width_for(
+            p,
+            all_label,
+            &filter_style(self.filter == StickyFilter::All),
+            8.0,
+            false,
+        );
+        let trash_w = label_button_width_for(
+            p,
+            trash_label,
+            &filter_style(self.filter == StickyFilter::Trash),
+            8.0,
+            false,
+        );
+        let trash = RectF {
+            x: area.x + area.w - trash_w,
+            y: area.y,
+            w: trash_w,
+            h: area.h,
+        };
+        let all = RectF {
+            x: trash.x - 4.0 - all_w,
+            y: area.y,
+            w: all_w,
+            h: area.h,
+        };
         for (r, label, filter) in [
-            (all, i18n::text(key::STICKY_ALL), StickyFilter::All),
-            (trash, i18n::text(key::STICKY_TRASH), StickyFilter::Trash),
+            (all, all_label, StickyFilter::All),
+            (trash, trash_label, StickyFilter::Trash),
         ] {
             let on = self.filter == filter;
             p.round_rect(r, r.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x10 }));
-            p.text(
-                label,
-                r,
-                &TextStyle {
-                    size: 11.0,
-                    color: if on { theme.accent } else { theme.subtext },
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, r, label, &filter_style(on));
             hits.push(HitRegion { rect: r, action: Action::Sticky(StickyAction::Filter(filter)), drag: false });
         }
     }
@@ -505,10 +527,17 @@ impl StickyPanel {
 
         if compact {
             let label = format!("{}%", (note.opacity * 100.0).round() as i32);
+            let style = TextStyle {
+                size: 10.5,
+                color: theme.subtext,
+                align: Align::Center,
+                ..TextStyle::default()
+            };
+            let w = label_button_width_for(p, &label, &style, 8.0, false);
             let or = RectF {
-                x: r.x + r.w - PAD - 50.0,
+                x: r.x + r.w - PAD - w,
                 y: foot_y,
-                w: 50.0,
+                w,
                 h: 24.0,
             };
             p.round_rect(
@@ -516,16 +545,7 @@ impl StickyPanel {
                 7.0,
                 crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
             );
-            p.text(
-                &label,
-                or,
-                &TextStyle {
-                    size: 10.5,
-                    color: theme.subtext,
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            draw_label_button(p, or, &label, &style);
             hits.push(HitRegion {
                 rect: or,
                 action: Action::Sticky(StickyAction::CycleOpacity),
@@ -539,25 +559,22 @@ impl StickyPanel {
                 r.x + PAD + 6.0 * 30.0 + 8.0
             };
             for (label, opacity) in [("100%", 1.0f32), ("70%", 0.7), ("40%", 0.4)] {
-                let w = 44.0;
+                let on = (note.opacity as f32 - opacity).abs() < 0.05;
+                let style = TextStyle {
+                    size: 10.5,
+                    color: if on { theme.accent } else { theme.subtext },
+                    align: Align::Center,
+                    ..TextStyle::default()
+                };
+                let w = label_button_width_for(p, label, &style, 8.0, false);
                 let or = RectF {
                     x,
                     y: opacity_y,
                     w,
                     h: 24.0,
                 };
-                let on = (note.opacity as f32 - opacity).abs() < 0.05;
                 p.round_rect(or, 7.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x10 }));
-                p.text(
-                    label,
-                    or,
-                    &TextStyle {
-                        size: 10.5,
-                        color: if on { theme.accent } else { theme.subtext },
-                        align: Align::Center,
-                        ..TextStyle::default()
-                    },
-                );
+                draw_label_button(p, or, label, &style);
                 hits.push(HitRegion {
                     rect: or,
                     action: Action::Sticky(StickyAction::SetOpacity(opacity)),

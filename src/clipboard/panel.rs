@@ -35,7 +35,9 @@ use crate::render::device::RenderDevice;
 use crate::render::image::decode_art;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const HEAD_H: f32 = 26.0;
@@ -511,12 +513,7 @@ impl ClipPanel {
         let theme = p.theme.clone();
         let mut x = r.x;
         for (label, kind) in TABS {
-            let w = 12.0 + label.len() as f32 * 6.6;
-            let pill = RectF { x, y: r.y, w, h: r.h };
             let on = self.tab == kind;
-            if on {
-                p.round_rect(pill, r.h / 2.0, faint(theme.text, 0x1F));
-            }
             let st = TextStyle {
                 size: 11.5,
                 weight: 600,
@@ -524,7 +521,12 @@ impl ClipPanel {
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            p.text(label, pill, &st);
+            let w = label_button_width_for(p, label, &st, 8.0, false);
+            let pill = RectF { x, y: r.y, w, h: r.h };
+            if on {
+                p.round_rect(pill, r.h / 2.0, faint(theme.text, 0x1F));
+            }
+            draw_label_button(p, pill, label, &st);
             hits.push(HitRegion { rect: pill, action: Action::Clip(ClipAction::Tab(kind)), drag: false });
             x += w + 2.0;
         }
@@ -532,10 +534,12 @@ impl ClipPanel {
         let right = r.x + r.w;
         let armed = clear_confirmed(self.clear_armed, tick_ms());
         let clear = if armed {
-            let c = RectF { x: right - 104.0, y: r.y, w: 104.0, h: r.h };
-            p.round_rect(c, r.h / 2.0, faint(DANGER, 0x33));
             let st = TextStyle { size: 10.0, weight: 600, color: DANGER, align: Align::Center, ..TextStyle::default() };
-            p.text(i18n::text(key::CLIP_CLEAR_UNPINNED), c, &st);
+            let label = i18n::text(key::CLIP_CLEAR_UNPINNED);
+            let w = label_button_width_for(p, label, &st, 10.0, false);
+            let c = RectF { x: right - w, y: r.y, w, h: r.h };
+            p.round_rect(c, r.h / 2.0, faint(DANGER, 0x33));
+            draw_label_button(p, c, label, &st);
             c
         } else {
             let c = RectF { x: right - 24.0, y: r.y, w: 24.0, h: r.h };
@@ -814,43 +818,39 @@ impl ClipPanel {
             action: Action::Clip(ClipAction::EditFocus),
             drag: false,
         });
+        let cancel_label = i18n::text(key::MEMO_CANCEL);
+        let ok_label = i18n::text(key::CALENDAR_SAVE);
+        let cancel_style = TextStyle {
+            size: 11.5,
+            color: theme.subtext,
+            ..TextStyle::default()
+        };
+        let ok_style = TextStyle {
+            size: 11.5,
+            weight: 600,
+            color: theme.text,
+            ..TextStyle::default()
+        };
+        let cancel_w = label_button_width_for(p, cancel_label, &cancel_style, 12.0, false);
+        let ok_w = label_button_width_for(p, ok_label, &ok_style, 12.0, false);
         let cancel = RectF {
-            x: r.x + r.w - 14.0 - 86.0,
+            x: r.x + r.w - 14.0 - cancel_w,
             y: r.y + r.h - 40.0,
-            w: 86.0,
+            w: cancel_w,
             h: 26.0,
         };
         let ok = RectF {
-            x: cancel.x - 94.0,
+            x: cancel.x - 8.0 - ok_w,
             y: cancel.y,
-            w: 86.0,
+            w: ok_w,
             h: 26.0,
         };
         edit.ok_rect = ok;
         edit.cancel_rect = cancel;
         p.round_rect(ok, 8.0, faint(theme.accent, 0x33));
         p.round_rect(cancel, 8.0, faint(theme.text, 0x18));
-        p.text(
-            i18n::text(key::CALENDAR_SAVE),
-            ok,
-            &TextStyle {
-                size: 11.5,
-                weight: 600,
-                color: theme.text,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
-        p.text(
-            i18n::text(key::MEMO_CANCEL),
-            cancel,
-            &TextStyle {
-                size: 11.5,
-                color: theme.subtext,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
+        draw_label_button(p, ok, ok_label, &ok_style);
+        draw_label_button(p, cancel, cancel_label, &cancel_style);
         p.text(
             i18n::text(key::CLIP_EDIT_HINT),
             RectF {
