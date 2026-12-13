@@ -40,6 +40,8 @@ const HEAD_H: f32 = 28.0;
 const SCOPE_H: f32 = 26.0;
 const NAMES_H: f32 = 20.0;
 const BUTTON: f32 = 26.0;
+/// Space between the header's arrows and the Today pill.
+const HEAD_GAP: f32 = 2.0;
 /// The mark on the closed island for one that was missed.
 const MISSED: Rgba = Rgba(0xFF, 0xC4, 0x4D, 0xFF);
 const WHEEL_NOTCH: i32 = 120;
@@ -477,7 +479,15 @@ impl CalendarPanel {
             color: theme.text,
             ..TextStyle::default()
         };
-        let title_w = (r.w - 5.0 * BUTTON - 60.0).max(60.0);
+        // Today in the middle, the arrows mirrored around it with equal gaps.
+        let today = RectF {
+            x: r.x + (r.w - 48.0) / 2.0,
+            w: 48.0,
+            y: r.y + 2.0,
+            h: r.h - 4.0,
+        };
+        let years_left = today.x - 2.0 * (BUTTON + HEAD_GAP);
+        let title_w = (years_left - (r.x + 8.0)).max(0.0);
         p.text(
             &text::month_year(self.month.year, self.month.month),
             RectF {
@@ -487,9 +497,9 @@ impl CalendarPanel {
             },
             &title,
         );
-        let mut x = r.x + r.w - BUTTON;
-        // Right to left: next year, next month, today, previous month, previous year.
-        for (symbol, action) in [("»", CalAction::MoveYears(1)), ("›", CalAction::Move(1))] {
+        // Left to right: previous year, previous month.
+        let mut x = years_left;
+        for (symbol, action) in [("«", CalAction::MoveYears(-1)), ("‹", CalAction::Move(-1))] {
             let cell = RectF { x, w: BUTTON, ..r };
             p.text(
                 symbol,
@@ -507,14 +517,8 @@ impl CalendarPanel {
                 action: Action::Cal(action),
                 drag: false,
             });
-            x -= BUTTON;
+            x += BUTTON + HEAD_GAP;
         }
-        let today = RectF {
-            x: x - 48.0,
-            w: 48.0,
-            y: r.y + 2.0,
-            h: r.h - 4.0,
-        };
         p.round_rect(
             today,
             today.h / 2.0,
@@ -536,13 +540,10 @@ impl CalendarPanel {
             action: Action::Cal(CalAction::Today),
             drag: false,
         });
-        x = today.x;
-        for (symbol, action) in [("‹", CalAction::Move(-1)), ("«", CalAction::MoveYears(-1))] {
-            let cell = RectF {
-                x: x - BUTTON,
-                w: BUTTON,
-                ..r
-            };
+        // Next month, next year.
+        let mut x = today.x + today.w + HEAD_GAP;
+        for (symbol, action) in [("›", CalAction::Move(1)), ("»", CalAction::MoveYears(1))] {
+            let cell = RectF { x, w: BUTTON, ..r };
             p.text(
                 symbol,
                 cell,
@@ -559,7 +560,7 @@ impl CalendarPanel {
                 action: Action::Cal(action),
                 drag: false,
             });
-            x -= BUTTON;
+            x += BUTTON + HEAD_GAP;
         }
     }
 
