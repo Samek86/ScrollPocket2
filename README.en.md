@@ -1,158 +1,119 @@
-> [!NOTE]
-> With sincere thanks to **Rover1218**, the original author of [PixelPerch](https://github.com/Rover1218/PixelPerch), for the foundation on which ScrollPocket2 is built.
+<p align="center"><img src="res/scrollpocket2-256.png" width="96" alt="ScrollPocket2"></p>
+
+<h1 align="center">ScrollPocket2</h1>
+
+<p align="center">Your everyday tools, one scroll away from the top of the screen.</p>
+
+<p align="center"><a href="https://github.com/Samek86/ScrollPocket2/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Windows-0284C7?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a></p>
+
+> **ScrollPocket2 is a fork of [PixelPerch](https://github.com/Rover1218/PixelPerch)** by [Rover1218](https://github.com/Rover1218) — original repository: **https://github.com/Rover1218/PixelPerch**
+>
+> With sincere thanks to Rover1218 for the foundation ScrollPocket2 is built on. The PixelPerch copyright and MIT licence notices are kept in [NOTICE](NOTICE).
 
 <p align="center">
-  <sub><a href="README.md">日本語</a> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a></sub>
+  <img src="https://img.shields.io/badge/platform-Windows%2011-0B1220" alt="Platform: Windows 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-0B1220" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/language-Rust-0B1220" alt="Language: Rust">
+  <a href="https://github.com/Samek86/ScrollPocket2/releases/latest"><img src="https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&color=0284C7" alt="Latest release"></a>
 </p>
 
-<div align="center">
-  <img src="res/scrollpocket2-256.png" width="120" alt="ScrollPocket2 logo">
+<p align="center"><a href="README.md">日本語</a> | <strong>English</strong> | <a href="README.ko.md">한국어</a></p>
 
-# ScrollPocket2
+<p align="center"><img src="docs/screenshots-v25/hero.png" alt="ScrollPocket2" width="760"></p>
 
-**Your everyday tools, one flick away.**
+ScrollPocket2 lives at the top of your screen as a small pill. Scroll the wheel at the top edge and a pocket opens: 17 tabs — favorites, memo, calendar, Todo, clipboard, weather, train info and more. It recreates the original ScrollPocket's features on PixelPerch's glass UI.
 
-A portable, single-exe information pocket for Windows 11 — no installation required.
-
-[![Latest release](https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&style=flat-square)](https://github.com/Samek86/ScrollPocket2/releases/latest)
-[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square)](LICENSE)
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
-
-### [⬇ Download the latest version](https://github.com/Samek86/ScrollPocket2/releases/latest)
-
-</div>
-
-The pill at the top of the screen shows the time and date. Scroll the mouse wheel toward you at the top edge, or click the pill, to open Favorites, Memos, Todo, Calendar, Snippets, Text Templates, Clipboard, Weather, Train Info, Timer, Sticky Notes, Clock, Capture, File Shelf, Tools, Quick Settings, and Task Manager.
-
-- **Japanese first.** Switch to English / 한국어 in Settings.
-- **Runs as a single exe.** No installer and no administrator rights needed.
-- **Move in from the original ScrollPocket.** Import a backup folder / zip or `%APPDATA%\ScrollPocket`.
-- **Team use is optional.** When it is off, there is no team UI and no access to a shared folder.
-- **Your data stays on your PC.** No account registration, ads, or usage tracking.
-
-[Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [Opening](#opening) · [Importing original data](#importing-original-data) · [Team mode](#team-mode) · [Data locations](#data-locations) · [Privacy](#privacy) · [Build](#build) · [License](#license)
+One portable executable, no installer, no admin rights. Settings and data live in `%APPDATA%\ScrollPocket2`; there is no account, no ads and no tracking. Japanese is the default UI language, with English and Korean switchable in settings.
 
 ## Features
 
-| Tab | What it does |
-|---|---|
-| **Favorites** | Compatible with the original ScrollPocket `FavoriteData` format. Register apps, files, URLs, and more in tabs and folders, and open them from the list. |
-| **Memos** | Manage Markdown files in `MemoVault` with nested groups. Edit, preview, filter, and send items to Todo / Calendar. Deleted items move to `.trash`. |
-| **Todo** | Manage groups, priorities, due dates, and completion. Switch between personal lists and shared lists in team mode. |
-| **Calendar** | Month view, per-day events, reminders, and Japanese holidays. You can also overlay read-only secret iCal links from Google Calendar, Outlook, and Todoist. |
-| **Snippets** | Copy frequently used short texts with one click. Date tags such as `{TODAY:yyyy/MM/dd}` are supported. |
-| **Text Templates** | Manage general / email templates. Fill in fields such as recipient, subject, and body, then copy or insert; date tags are expanded too. |
-| **Clipboard** | Keeps a history of copied text and images. Pin, filter, paste, and drag out. The number of history entries and recording on / off are configurable. |
-| **Weather** | Defaults to **Yahoo! Weather**. Falls back to Open-Meteo on failure; Japan Meteorological Agency (JMA) data is also available when selected. Supports multiple locations, a 24-hour forecast, and a 5-day forecast. |
-| **Train Info** | Shows official service status for JR West (Kinki area) and Hankyu. Filter lines and auto-refresh while the tab is open. |
-| **Timer** | Countdown, presets, Pomodoro, and alarms at a set time. Can import the original `TimerSetting.yaml`. |
-| **Sticky Notes** | Place colored sticky notes on the desktop. Position, size, color, and opacity are kept and restored on the next launch. |
-| **Clock** | Analog clock with a second hand, digital time, and date. A round desktop clock is also available. |
-| **Capture** | Capture a region, window, or full screen. Save to history, annotate, and pin to the desktop. |
-| **File Shelf (File Pocket)** | Drop files onto the island to hold them, then drag them later to another folder or app. It records locations, not the files themselves. |
-| **Tools** | Convert images, audio, video, PDF, and documents to other formats. Originals are never overwritten. Document conversion requires Microsoft Office or LibreOffice. |
-| **Quick Settings** | Control volume, output device, microphone, display brightness, Wi-Fi, Bluetooth, airplane mode, night mode, and more. The detailed sound screen handles input / output devices, default device roles, per-app output, mic / speaker tests, and diagnostics. |
-| **Task Manager** | Shows CPU, memory, GPU, disk, and network status plus app / process lists. Sort, filter, end tasks, and enable / disable startup apps. |
+### 1. Open with a scroll at the top edge
 
-Tab visibility and order can be changed in **Settings → Tabs**. The pill hides during full-screen display and switches to a slim display under maximized windows.
+Closed, only a small pill with the time and date remains. Scroll the wheel toward you at the very top edge (about 4 px), click the pill, or press **Ctrl+Alt+S** to open; scroll away at the top edge to close. Wheel and shortcut keep working when the pill is hidden, and hover-to-open is optional. It hides for fullscreen apps and shrinks to a thin line over maximised windows.
 
-> **Japan-focused features:** Weather (Yahoo! Weather / JMA / Open-Meteo) and train information (JR West / Hankyu) are Japan-focused. Train information covers Kansai (Kinki) lines only. Weather location search works anywhere, but the Yahoo! Weather and JMA sources are Japan-oriented.
+<p align="center"><img src="docs/screenshots-v25/island.png" alt="Open with a scroll at the top edge" width="760"></p>
 
-## Screenshots
+### 2. Favorites
 
-| | |
-|---|---|
-| ![The pill at the top of the screen](docs/screenshots-v22/island.png)<br>The pill at the top of the screen | ![Favorites](docs/screenshots-v22/favorites.png)<br>Favorites |
-| ![Memo (Markdown preview)](docs/screenshots-v22/memo.png)<br>Memo (Markdown preview) | ![Calendar](docs/screenshots-v24/calendar.png)<br>Calendar |
-| ![Clipboard](docs/screenshots-v22/clipboard.png)<br>Clipboard | ![Weather (Yahoo!天気)](docs/screenshots-v22/weather.png)<br>Weather (Yahoo!天気) |
+Organize folders, files, URLs and remote desktops in tabs and a folder tree, and open them with a click. It reads and writes the original ScrollPocket `FavoriteData` format, so your old data carries over. In team mode, shared `team_*.yaml` favorites appear alongside.
+
+<p align="center"><img src="docs/screenshots-v25/favorites.png" alt="Favorites" width="760"></p>
+
+### 3. Memo
+
+Markdown files in `MemoVault`, organized in nested groups. Editing and in-app preview (no WebView2), filtering, drag-and-drop ordering, and sending items to Todo or Calendar. Deleted items go to `.trash`.
+
+<p align="center"><img src="docs/screenshots-v25/memo.png" alt="Memo" width="760"></p>
+
+### 4. Calendar
+
+Month view with per-day events, Japanese holidays and reminders. Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only.
+
+<p align="center"><img src="docs/screenshots-v25/calendar.png" alt="Calendar" width="760"></p>
+
+### 5. Todo
+
+Groups, priorities, deadlines and completion, with deadline notifications. Switch between personal and team-shared lists; the original `TodoSetting.yaml` format is used as-is.
+
+<p align="center"><img src="docs/screenshots-v25/todo.png" alt="Todo" width="760"></p>
+
+### 6. Clipboard
+
+History of copied text and images with pinning, filtering, plain-text paste and drag-out. History size and recording can be configured; items copied from password managers are stored encrypted.
+
+<p align="center"><img src="docs/screenshots-v25/clipboard.png" alt="Clipboard" width="760"></p>
+
+### 7. Weather and trains (Japan-focused)
+
+Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): current, hourly and 7-day. Train info shows JR West (Kinki area) and Hankyu service status with auto-refresh while the tab is open. Both fetch public pages directly over HTTP — no WebView2. **Weather and train info are Japan-focused features** (trains cover Kinki lines only).
+
+<p align="center"><img src="docs/screenshots-v25/weather.png" alt="Weather and trains (Japan-focused)" width="760"></p>
+
+<p align="center"><img src="docs/screenshots-v25/train.png" alt="Train" width="760"></p>
+
+### 8. Quick settings and detailed audio
+
+Volume, output devices, microphone, brightness, Wi-Fi, Bluetooth and more from the pocket. The detailed sound screen covers per-role default devices (console / multimedia / communications), per-app output assignment, mic privacy and level, test tones and diagnostics — for the Teams speaker/mic problems Windows quick settings cannot fix.
+
+<p align="center"><img src="docs/screenshots-v25/controls.png" alt="Quick settings and detailed audio" width="760"></p>
+
+### 9. Sticky notes and clock
+
+Colored sticky notes pinned to the desktop, restored with position, size, color and opacity on next launch. The analog clock with a second hand can also sit on the desktop as a round widget.
+
+<p align="center"><img src="docs/screenshots-v25/clock.png" alt="Sticky notes and clock" width="760"></p>
+
+### 10. Capture and file pocket
+
+Capture a region, window or the full screen; keep history, draw with a pen, pin to the desktop. The file pocket (shelf) holds dropped files for dragging elsewhere later — it records locations, not copies.
+
+<p align="center"><img src="docs/screenshots-v25/capture.png" alt="Capture and file pocket" width="760"></p>
+
+### 11. Team mode (optional)
+
+Personal mode is the default and team UI stays hidden. Turn it on under **Settings → Team** and point it at a shared file-server folder to share favorites, memo, Todo and calendar. The shared folder is yours; there is no developer server.
+
+### 12. Importing from the original ScrollPocket
+
+Under **Settings → Data & app info → Import original backup**, choose a backup zip, a folder, or the live `%APPDATA%\ScrollPocket` data. If that folder exists, first run asks whether to import. Existing data is backed up to `Backups\BeforeImport_<timestamp>` first.
+
+<sub>Screenshots captured with demo data.</sub>
 
 ## Install
 
-For **Windows 11**. A single exe; no extraction or installation.
+For **Windows 11**. Download `scrollpocket2.exe` from the [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest), put it in any folder and run it. No admin rights needed. It starts at sign-in by default (**Settings → Start with Windows** to turn off).
 
-1. Download `scrollpocket2.exe` from the [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest).
-2. Put it in any folder and run it. No administrator rights needed.
-3. When the pill appears at the top of the screen, you are ready.
+Put an empty `portable.txt` next to the exe for portable mode, keeping settings and history in `data\`. Updating is just replacing the exe.
 
-It starts automatically at sign-in by default. To stop this, right-click the ScrollPocket2 icon in the system tray, open **Settings**, and turn off **Start with Windows**.
+## Data and privacy
 
-To update, place the new exe in the same location and replace the old one. Settings and history remain in the data folder, separate from the exe.
+Settings and history live in **`%APPDATA%\ScrollPocket2`**, cache in `%LOCALAPPDATA%\ScrollPocket2`. No account, ads or trackers; your memos and history are never sent to the developer.
 
-### Carrying the exe and data together
+The app's own network traffic is only weather (Yahoo!天気 / Open-Meteo / JMA), train info (JR West, Hankyu), holidays (Cabinet Office), subscribed calendars you registered, and your team shared folder when team mode is on.
 
-Place an empty `portable.txt` in the same folder as the exe before launching. Settings and history are saved in `data\`, and regenerable cache in `data\cache\`. This mode is convenient when running from USB memory or similar.
+## Building from source
 
-## Opening
-
-| Operation | Action |
-|---|---|
-| Scroll the wheel **toward you** at the top edge of the monitor (about 4 px from the top) | Open |
-| Scroll the wheel **away from you** at the top edge while open | Close |
-| Click the closed pill | Open |
-| `Ctrl+Alt+S` | Open / close |
-
-The top-edge wheel and `Ctrl+Alt+S` work even when the pill is hidden. **Settings → Behavior** also offers "Open on hover". Drag the closed pill along the top edge to change its display position.
-
-## Importing original data
-
-From **Settings → Data & About → Import original backup**, choose one of the following.
-
-- The original ScrollPocket backup **zip**
-- The backup **folder**
-- The original **live data folder** in `%APPDATA%\ScrollPocket`
-
-The zip requires `manifest.txt`. A folder can be read as original live data even without `manifest.txt`. If `%APPDATA%\ScrollPocket` is found, you are asked at first launch whether to import it.
-
-`Config`, `FavoriteData`, `MemoVault`, `StickyNoteVault`, `Capture`, and more are carried over. Data from before the import is not deleted; it is moved aside to `Backups\BeforeImport_<date/time>` in the data folder.
-
-## Team mode
-
-Off by default. Only when using a shared file server, turn it on in **Settings → Team** and specify the shared folder containing `Team.yaml` and the `Packs` folder.
-
-When it is on, favorites `team_*.yaml`, the memos team work folder, and personal / team switching for Todo and Calendar become available. The shared folder is prepared by users themselves, not a developer server.
-
-## Data locations
-
-Normal settings and history are in **`%APPDATA%\ScrollPocket2`**. Regenerable cache is in `%LOCALAPPDATA%\ScrollPocket2`. Open the data folder from **Settings → Data & About**.
-
-| Kind | Location in the data folder |
-|---|---|
-| App settings | `config.toml` |
-| Favorites | `FavoriteData\` |
-| Memos | `MemoVault\`, `Config\MemoSetting.yaml` |
-| Todo | `Config\TodoSetting.yaml` |
-| Calendar, holidays | `Config\CalendarSetting.yaml`, `Config\CalendarHolidayCache.yaml` |
-| Snippets, templates | `Config\SnippetSetting.yaml`, `Config\TextTemplateSetting.yaml` |
-| Timer, sticky notes | `Config\TimerSetting.yaml`, `Config\StickyNoteSetting.yaml`, `StickyNoteVault\` |
-| Clipboard history | `clipboard\` |
-| Capture | `Capture\`, `Config\CaptureSetting.yaml` |
-| File shelf, clock | `shelf.json`, `clock.json` |
-| Subscribed calendar links | `calendars.json` (links are encrypted for the Windows account) |
-| Backup before importing original data | `Backups\` |
-
-The file shelf records only file locations and does not copy the files themselves. Items copied from password managers are encrypted so only your Windows account can read them. There is also a setting to turn this recording off.
-
-## Privacy
-
-ScrollPocket2 has no accounts, ads, or trackers. Memos, events, files, clipboard history, and the like are never sent to the developer.
-
-The main communications made by the app itself are as follows. Weather and train info fetch public information needed for display. No usage analytics or tracking.
-
-| Destination | When | What is sent |
-|---|---|---|
-| **Yahoo! Weather** | When fetching weather from Yahoo! Weather (default) | Location name, region code, or the specified weather page |
-| **Open-Meteo** | On Yahoo! Weather failure, when fetching location candidates, or when selected | Location name, location information needed for the forecast |
-| **Japan Meteorological Agency** | When selected as the weather source | Region code |
-| **JR West, Hankyu** | When opening the Train Info tab, on auto / manual refresh | Public service status request |
-| **Cabinet Office** | When the holiday list is empty, or at the annual update | Public holiday CSV request |
-| **Calendar subscription provider** | Every 30 minutes after registering an iCal link | Calendar fetch request via that link |
-| **Team file server chosen by the user** | Only when team mode is on | Access to team data in the shared folder |
-
-As with normal web traffic, your IP address is visible to these services. Each service's privacy policy applies. When you choose Favorites or "Open official page" in a tab, the browser connects as your own action.
-
-## Build
-
-On Windows, prepare [Rust](https://rustup.rs/) (MSVC toolchain) and Visual Studio C++ build tools.
+On Windows, with [Rust](https://rustup.rs/) (MSVC) and the Visual Studio C++ build tools:
 
 ```powershell
 git clone https://github.com/Samek86/ScrollPocket2
@@ -161,16 +122,6 @@ cargo test
 cargo build --release
 ```
 
-The resulting exe is `target\release\scrollpocket2.exe`. The C runtime is statically linked into the exe, so no separate runtime installation is needed.
+## Licence
 
-## License
-
-**ScrollPocket2** is distributed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for the full text.
-
-This project is developed based on **Rover1218's [PixelPerch](https://github.com/Rover1218/PixelPerch)**. PixelPerch is provided under the **MIT License**, and its copyright and permission notices are kept in [NOTICE](NOTICE).
-
-```text
-PixelPerch
-Copyright (c) 2026 Rover1218
-MIT License
-```
+Distributed under the **GNU General Public License v3.0 (GPL-3.0)**; see [LICENSE](LICENSE). This project is based on **[PixelPerch](https://github.com/Rover1218/PixelPerch) by Rover1218** (MIT License); its notices are kept in [NOTICE](NOTICE).

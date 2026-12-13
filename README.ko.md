@@ -1,158 +1,119 @@
-> [!NOTE]
-> ScrollPocket2의 토대가 된 [PixelPerch](https://github.com/Rover1218/PixelPerch)의 원저작자 **Rover1218** 님께 진심으로 감사드립니다.
+<p align="center"><img src="res/scrollpocket2-256.png" width="96" alt="ScrollPocket2"></p>
+
+<h1 align="center">ScrollPocket2</h1>
+
+<p align="center">화면 상단의 작은 필에서, 평소 도구를 바로.</p>
+
+<p align="center"><a href="https://github.com/Samek86/ScrollPocket2/releases/latest"><img src="https://img.shields.io/badge/Windows용%20다운로드-0284C7?style=for-the-badge&logo=windows&logoColor=white" alt="Windows용 다운로드"></a></p>
+
+> **ScrollPocket2는 [PixelPerch](https://github.com/Rover1218/PixelPerch)의 포크입니다** — 원작자 [Rover1218](https://github.com/Rover1218), 원본 레포: **https://github.com/Rover1218/PixelPerch**
+>
+> ScrollPocket2의 기초를 만들어 주신 Rover1218 님께 진심으로 감사드립니다. PixelPerch의 저작권 표시와 MIT 허가 표시는 [NOTICE](NOTICE)에 유지하고 있습니다.
 
 <p align="center">
-  <sub><a href="README.md">日本語</a> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a></sub>
+  <img src="https://img.shields.io/badge/platform-Windows%2011-0B1220" alt="Platform: Windows 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-0B1220" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/language-Rust-0B1220" alt="Language: Rust">
+  <a href="https://github.com/Samek86/ScrollPocket2/releases/latest"><img src="https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&color=0284C7" alt="Latest release"></a>
 </p>
 
-<div align="center">
-  <img src="res/scrollpocket2-256.png" width="120" alt="ScrollPocket2 로고">
+<p align="center"><a href="README.md">日本語</a> | <a href="README.en.md">English</a> | <strong>한국어</strong></p>
 
-# ScrollPocket2
+<p align="center"><img src="docs/screenshots-v25/hero.png" alt="ScrollPocket2" width="760"></p>
 
-**화면 상단의 작은 필에서, 늘 쓰던 도구를 빠르게.**
+ScrollPocket2는 화면 상단에 작은 필로 상주하는 정보 포켓입니다. 상단에서 마우스 휠을 굴리면 포켓이 열리고, 즐겨찾기·메모·캘린더·Todo·클립보드·날씨·전철 정보 등 17개 탭을 전환해 쓸 수 있습니다. 초대 ScrollPocket의 기능을 PixelPerch의 글래스 UI 위에 재현했습니다.
 
-Windows 11용, 설치 없이 exe 하나로 동작하는 정보 포켓입니다.
-
-[![최신 릴리스](https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&style=flat-square)](https://github.com/Samek86/ScrollPocket2/releases/latest)
-[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue?style=flat-square)](LICENSE)
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
-
-### [⬇ 최신 버전 다운로드](https://github.com/Samek86/ScrollPocket2/releases/latest)
-
-</div>
-
-화면 상단의 필에는 시각과 날짜가 표시됩니다. 상단에서 마우스 휠을 안쪽으로 돌리거나 필을 클릭하면 즐겨찾기, 메모, Todo, 캘린더, 스니펫, 텍스트 템플릿, 클립보드, 날씨, 열차 정보, 타이머, 스티키 노트, 시계, 캡처, 파일 셸프, 도구, 빠른 설정, 작업 관리자가 열립니다.
-
-- **일본어가 기본.** 설정에서 English / 한국어로 전환할 수 있습니다.
-- **exe 하나로 동작.** 설치 프로그램도 관리자 권한도 필요 없습니다.
-- **초대 ScrollPocket에서 이사할 수 있습니다.** 백업 폴더 / zip 또는 `%APPDATA%\ScrollPocket`를 가져올 수 있습니다.
-- **팀 이용도 선택 사항.** 끌 때는 팀용 UI도 공유 폴더 액세스도 없습니다.
-- **데이터는 내 PC에.** 계정 등록, 광고, 사용 상황 추적이 없습니다.
-
-[기능](#기능) · [스크린샷](#스크린샷) · [설치](#설치) · [여는 방법](#여는-방법) · [초대 데이터 가져오기](#초대-데이터-가져오기) · [팀 모드](#팀-모드) · [데이터 저장 위치](#데이터-저장-위치) · [개인정보](#개인정보) · [빌드](#빌드) · [라이선스](#라이선스)
+exe 하나로 동작하며 설치도 관리자 권한도 필요 없습니다. 설정과 데이터는 `%APPDATA%\ScrollPocket2`에 저장되고, 계정·광고·추적은 없습니다. 기본 언어는 일본어이며 설정에서 English / 한국어로 바꿀 수 있습니다.
 
 ## 기능
 
-| 탭 | 내용 |
-|---|---|
-| **즐겨찾기** | 초대 ScrollPocket의 `FavoriteData` 형식을 지원합니다. 탭과 폴더에 앱, 파일, URL 등을 등록하고 목록에서 열 수 있습니다. |
-| **메모** | `MemoVault` 안의 Markdown 파일을 중첩 그룹으로 관리합니다. 편집, 미리보기, 필터링, Todo / 캘린더 보내기를 지원합니다. 삭제한 항목은 `.trash`로 옮겨집니다. |
-| **Todo** | 그룹, 우선순위, 기한, 완료 상태를 관리합니다. 개인용과 팀 모드 시 공유용을 전환할 수 있습니다. |
-| **캘린더** | 월 표시와 날별 일정, 미리 알림, 일본 공휴일을 지원합니다. Google Calendar, Outlook, Todoist의 비밀 iCal 링크를 읽기 전용으로 겹쳐 볼 수도 있습니다. |
-| **스니펫** | 자주 쓰는 짧은 문장을 원클릭으로 복사합니다. `{TODAY:yyyy/MM/dd}` 같은 날짜 태그도 쓸 수 있습니다. |
-| **텍스트 템플릿** | 범용 / 메일 템플릿을 관리합니다. 받는 사람, 제목, 본문 등의 항목을 입력해 복사하거나 삽입할 수 있고, 날짜 태그도 전개됩니다. |
-| **클립보드** | 텍스트와 이미지의 복사 기록을 보관합니다. 고정, 필터링, 붙여넣기, 드래그 아웃이 가능합니다. 기록 수와 기록 켜기 / 끄기도 설정할 수 있습니다. |
-| **날씨** | 기본은 **Yahoo! 날씨**. 실패 시 Open-Meteo, 선택에 따라 일본 기상청 정보도 씁니다. 여러 지점, 24시간 예보, 5일 예보를 지원합니다. |
-| **열차 정보** | JR 서일본(긴키 지역)과 한큐의 공식 운행 정보를 표시합니다. 노선 필터링과 탭을 열어 둔 동안의 자동 업데이트를 지원합니다. |
-| **타이머** | 카운트다운, 프리셋, 뽀모도로, 시각 지정 알람. 초대의 `TimerSetting.yaml`을 가져올 수 있습니다. |
-| **스티키 노트** | 색 있는 점착 메모를 바탕화면에 붙일 수 있습니다. 위치, 크기, 색, 불투명도를 유지하고 다음 시작 시 다시 붙입니다. |
-| **시계** | 초침이 있는 아날로그 시계, 디지털 시각, 날짜를 표시합니다. 둥근 바탕화면 시계도 둘 수 있습니다. |
-| **캡처** | 범위, 창, 전체 화면을 촬영합니다. 기록에 저장, 쓰기, 바탕화면 고정이 가능합니다. |
-| **파일 셸프(파일 포켓)** | 파일을 섬에 드롭해 맡기고, 나중에 다른 폴더나 앱으로 드래그합니다. 파일 자체가 아니라 위치를 기록합니다. |
-| **도구** | 이미지, 오디오, 동영상, PDF, 문서를 다른 형식으로 변환합니다. 원본 파일은 덮어쓰지 않습니다. 문서 변환에는 Microsoft Office 또는 LibreOffice가 필요합니다. |
-| **빠른 설정** | 볼륨, 출력 장치, 마이크, 화면 밝기, Wi-Fi, 블루투스, 비행기 모드, 야간 모드 등을 조작합니다. 상세 사운드 화면에서는 입출력 기기, 기본 장치 역할, 앱별 출력 대상, 마이크 / 스피커 테스트, 진단을 다룹니다. |
-| **작업 관리자** | CPU, 메모리, GPU, 디스크, 네트워크 상태와 앱 / 프로세스 목록을 표시합니다. 정렬, 필터링, 작업 끝내기, 시작 앱 활성화 / 비활성화가 가능합니다. |
+### 1. 상단 휠로 열기
 
-탭 표시 / 숨기기와 순서는 **설정 → 탭**에서 변경할 수 있습니다. 필은 전체 화면 표시 중에는 숨고, 최대화 창 아래에서는 가는 표시로 바뀝니다.
+닫혀 있을 때는 시간과 날짜의 작은 필만 상단에 남습니다. 모니터 상단(약 4px)에서 휠을 앞으로 굴리거나, 필을 클릭하거나, **Ctrl+Alt+S**로 엽니다. 열린 상태에서 상단 휠을 뒤로 굴리면 닫힙니다. 필을 숨겨도 휠과 단축키는 동작하고, 호버로 열기도 설정할 수 있습니다. 전체 화면에서는 숨고, 최대화 창 아래에서는 얇은 표시로 바뀝니다.
 
-> **일본 중심 기능 안내:** 날씨(Yahoo! 날씨 / 일본 기상청 / Open-Meteo)와 열차 정보(JR 서일본・한큐)는 일본 중심입니다. 열차 정보는 긴키(간사이) 노선만 다룹니다. 날씨 지점 검색 자체는 어느 지역에서나 동작하지만, Yahoo! 날씨와 일본 기상청 정보원은 일본 중심입니다.
+<p align="center"><img src="docs/screenshots-v25/island.png" alt="상단 휠로 열기" width="760"></p>
 
-## 스크린샷
+### 2. 즐겨찾기
 
-| | |
-|---|---|
-| ![화면 상단의 필](docs/screenshots-v22/island.png)<br>화면 상단의 필 | ![즐겨찾기](docs/screenshots-v22/favorites.png)<br>즐겨찾기 |
-| ![메모 (Markdown 미리보기)](docs/screenshots-v22/memo.png)<br>메모 (Markdown 미리보기) | ![캘린더](docs/screenshots-v24/calendar.png)<br>캘린더 |
-| ![클립보드](docs/screenshots-v22/clipboard.png)<br>클립보드 | ![날씨 (Yahoo!天気)](docs/screenshots-v22/weather.png)<br>날씨 (Yahoo!天気) |
+폴더·파일·URL·원격 데스크톱을 탭과 폴더 트리로 정리해 클릭으로 엽니다. 초대 ScrollPocket의 `FavoriteData` 형식을 그대로 읽고 쓰므로 기존 데이터를 이어받을 수 있습니다. 팀 모드에서는 `team_*.yaml` 공유 즐겨찾기도 함께 보입니다.
+
+<p align="center"><img src="docs/screenshots-v25/favorites.png" alt="즐겨찾기" width="760"></p>
+
+### 3. 메모
+
+`MemoVault` 안의 Markdown 파일을 중첩 그룹으로 관리합니다. 편집과 앱 내 미리보기(WebView2 불필요), 필터, 드래그 앤 드롭 정렬, Todo/캘린더로 보내기를 지원합니다. 삭제한 항목은 `.trash`로 이동합니다.
+
+<p align="center"><img src="docs/screenshots-v25/memo.png" alt="메모" width="760"></p>
+
+### 4. 캘린더
+
+월 표시와 날짜별 일정, 일본 공휴일, 리마인더를 지원합니다. 오늘은 숫자 원, 선택한 날은 얇은 테두리, 일정은 카테고리 색 점과 칩으로 표시합니다. Google Calendar·Outlook·Todoist의 비밀 iCal 링크를 읽기 전용으로 겹쳐 볼 수도 있습니다.
+
+<p align="center"><img src="docs/screenshots-v25/calendar.png" alt="캘린더" width="760"></p>
+
+### 5. Todo
+
+그룹·우선순위·기한·완료 상태를 관리하고 기한 알림을 보냅니다. 개인용과 팀 공유용을 전환할 수 있으며, 초대의 `TodoSetting.yaml` 형식을 그대로 씁니다.
+
+<p align="center"><img src="docs/screenshots-v25/todo.png" alt="Todo" width="760"></p>
+
+### 6. 클립보드
+
+텍스트와 이미지 복사 히스토리를 유지하고, 핀 고정·필터·서식 없이 붙여넣기·드래그 아웃이 됩니다. 히스토리 상한과 기록 온/오프는 설정할 수 있고, 비밀번호 관리자에서 복사한 항목은 암호화해 저장합니다.
+
+<p align="center"><img src="docs/screenshots-v25/clipboard.png" alt="클립보드" width="760"></p>
+
+### 7. 날씨와 전철 정보 (일본 기준)
+
+날씨는 기본 **Yahoo!天気**(실패 시 Open-Meteo, 선택 시 기상청)에서 현재·시간별·7일 예보를 표시합니다. 전철 정보는 JR西日本(近畿エリア)과 阪急 운행 정보를 표시하며 탭을 연 동안 자동 새로고침합니다. 둘 다 공개 정보를 HTTP로 직접 가져오고 WebView2는 쓰지 않습니다. **날씨와 전철 정보는 일본 기준 기능입니다**(전철은 近畿 노선만).
+
+<p align="center"><img src="docs/screenshots-v25/weather.png" alt="날씨와 전철 정보 (일본 기준)" width="760"></p>
+
+<p align="center"><img src="docs/screenshots-v25/train.png" alt="Train" width="760"></p>
+
+### 8. 빠른 설정과 상세 오디오
+
+볼륨·출력 장치·마이크·밝기·Wi-Fi·Bluetooth 등을 포켓에서 조작합니다. 상세 사운드 화면에서는 역할별 기본 장치(콘솔/멀티미디어/통신), 앱별 출력 할당, 마이크 개인정보와 레벨, 테스트 음과 진단까지 다룹니다. Windows 빠른 설정으로 안 고쳐지는 Teams 스피커/마이크 문제를 위한 화면입니다.
+
+<p align="center"><img src="docs/screenshots-v25/controls.png" alt="빠른 설정과 상세 오디오" width="760"></p>
+
+### 9. 부전과 시계
+
+색상 부전을 데스크톱에 붙이고 위치·크기·색·투명도를 다음 실행 때 복원합니다. 초침 있는 아날로그 시계는 둥근 데스크톱 시계로도 둘 수 있습니다.
+
+<p align="center"><img src="docs/screenshots-v25/clock.png" alt="부전과 시계" width="760"></p>
+
+### 10. 캡처와 파일포켓
+
+영역·창·전체 화면을 캡처해 히스토리 저장, 펜 그리기, 데스크톱 핀 고정이 됩니다. 파일포켓(파일 셸프)은 파일을 드롭해 맡겨 두고 다른 곳으로 드래그할 수 있으며, 파일 본체가 아닌 위치만 기록합니다.
+
+<p align="center"><img src="docs/screenshots-v25/capture.png" alt="캡처와 파일포켓" width="760"></p>
+
+### 11. 팀 모드 (선택)
+
+기본은 개인 모드이고 팀 UI는 보이지 않습니다. **설정 → 팀**에서 켜고 파일서버 공유 폴더를 지정하면 즐겨찾기·메모·Todo·캘린더를 팀과 공유할 수 있습니다. 공유 폴더는 사용자 본인의 것이며 개발자 서버는 없습니다.
+
+### 12. 초대 ScrollPocket에서 가져오기
+
+**설정 → 데이터와 앱 정보 → 초대 백업 가져오기**에서 백업 zip, 폴더, 또는 `%APPDATA%\ScrollPocket` 실데이터를 선택합니다. 그 폴더가 있으면 첫 실행 때 가져올지 묻습니다. 가져오기 전 데이터는 `Backups\BeforeImport_<일시>`에 백업합니다.
+
+<sub>데모 데이터로 촬영한 스크린샷입니다.</sub>
 
 ## 설치
 
-**Windows 11**용입니다. exe 하나뿐이며 압축 해제나 설치가 필요 없습니다.
+**Windows 11**용입니다. [최신 릴리스](https://github.com/Samek86/ScrollPocket2/releases/latest)에서 `scrollpocket2.exe`를 받아 원하는 폴더에 두고 실행하세요. 관리자 권한은 필요 없습니다. 기본으로 로그인 시 자동 시작합니다(**설정 → Windows와 함께 시작**에서 끄기).
 
-1. [최신 릴리스](https://github.com/Samek86/ScrollPocket2/releases/latest)에서 `scrollpocket2.exe`를 다운로드합니다.
-2. 좋아하는 폴더에 두고 실행합니다. 관리자 권한은 필요 없습니다.
-3. 화면 상단에 필이 표시되면 준비 완료입니다.
+exe 옆에 빈 `portable.txt`를 두면 설정과 히스토리를 `data\`에 저장하는 포터블 모드가 됩니다. 업데이트는 exe 교체만으로 됩니다.
 
-기본적으로 로그인할 때 자동 시작합니다. 끄려면 작업 트레이의 ScrollPocket2 아이콘을 오른쪽 클릭해 **설정**을 열고 **Windows와 함께 시작**을 끄세요.
+## 데이터와 개인정보
 
-업데이트할 때는 새 exe를 같은 위치에 덮어쓰면 됩니다. 설정과 기록은 exe와 별도의 데이터 폴더에 남습니다.
+설정과 히스토리는 **`%APPDATA%\ScrollPocket2`**, 캐시는 `%LOCALAPPDATA%\ScrollPocket2`입니다. 계정·광고·추적기가 없고, 메모나 히스토리가 개발자에게 전송되지 않습니다.
 
-### exe와 데이터를 함께 휴대하는 경우
-
-exe와 같은 폴더에 빈 `portable.txt`를 두고 시작하세요. 설정과 기록은 `data\`, 재생성 가능한 캐시는 `data\cache\`에 저장됩니다. USB 메모리 등에서 쓸 때 이 모드가 편리합니다.
-
-## 여는 방법
-
-| 조작 | 동작 |
-|---|---|
-| 모니터 상단(상단에서 약 4px)에서 휠을 **안쪽**으로 돌림 | 열기 |
-| 열려 있을 때 상단에서 휠을 **바깥쪽**으로 돌림 | 닫기 |
-| 닫힌 필 클릭 | 열기 |
-| `Ctrl+Alt+S` | 열기 / 닫기 |
-
-상단 휠과 `Ctrl+Alt+S`는 필을 숨기고 있을 때도 쓸 수 있습니다. **설정 → 동작**에서는 「호버로 열기」도 고를 수 있습니다. 닫힌 필을 상단을 따라 드래그하면 표시 위치를 바꿀 수 있습니다.
-
-## 초대 데이터 가져오기
-
-**설정 → 데이터 및 앱 정보 → 초대 백업 가져오기**에서 다음 중 하나를 고를 수 있습니다.
-
-- 초대 ScrollPocket의 백업 **zip**
-- 백업 **폴더**
-- `%APPDATA%\ScrollPocket`에 있는 초대의 **실데이터 폴더**
-
-zip에는 `manifest.txt`가 필요합니다. 폴더는 `manifest.txt`가 없어도 초대 실데이터로 읽을 수 있습니다. `%APPDATA%\ScrollPocket`가 있으면 처음 시작할 때 가져올지 확인합니다.
-
-`Config`, `FavoriteData`, `MemoVault`, `StickyNoteVault`, `Capture` 등을 가져옵니다. 가져오기 전 데이터는 지우지 않고 데이터 폴더의 `Backups\BeforeImport_<날짜 시간>`으로 옮겨 둡니다.
-
-## 팀 모드
-
-기본적으로 꺼져 있습니다. 공유 파일 서버를 쓰는 경우에만 **설정 → 팀**에서 켜고, `Team.yaml`과 `Packs` 폴더가 있는 공유 폴더를 지정합니다.
-
-켜면 즐겨찾기의 `team_*.yaml`, 메모의 팀 작업 폴더, Todo와 캘린더의 개인 / 팀 전환을 쓸 수 있습니다. 공유 폴더는 사용자가 직접 준비하는 것이며 개발자 서버가 아닙니다.
-
-## 데이터 저장 위치
-
-보통 설정과 기록은 **`%APPDATA%\ScrollPocket2`**에 있습니다. 재생성 가능한 캐시는 `%LOCALAPPDATA%\ScrollPocket2`입니다. **설정 → 데이터 및 앱 정보**에서 데이터 폴더를 열 수 있습니다.
-
-| 종류 | 데이터 폴더 내 위치 |
-|---|---|
-| 앱 설정 | `config.toml` |
-| 즐겨찾기 | `FavoriteData\` |
-| 메모 | `MemoVault\`, `Config\MemoSetting.yaml` |
-| Todo | `Config\TodoSetting.yaml` |
-| 캘린더, 공휴일 | `Config\CalendarSetting.yaml`, `Config\CalendarHolidayCache.yaml` |
-| 스니펫, 템플릿 | `Config\SnippetSetting.yaml`, `Config\TextTemplateSetting.yaml` |
-| 타이머, 스티키 노트 | `Config\TimerSetting.yaml`, `Config\StickyNoteSetting.yaml`, `StickyNoteVault\` |
-| 클립보드 기록 | `clipboard\` |
-| 캡처 | `Capture\`, `Config\CaptureSetting.yaml` |
-| 파일 셸프, 시계 | `shelf.json`, `clock.json` |
-| 구독 캘린더 링크 | `calendars.json` (링크는 Windows 계정용으로 암호화) |
-| 초대 데이터 가져오기 전 대피 | `Backups\` |
-
-파일 셸프는 파일 위치만 기록하고 파일 자체는 복사하지 않습니다. 비밀번호 관리자에서 복사한 항목은 Windows 계정만 읽을 수 있도록 암호화됩니다. 이 기록을 끄는 설정도 있습니다.
-
-## 개인정보
-
-ScrollPocket2에는 계정, 광고, 추적기가 없습니다. 메모, 일정, 파일, 클립보드 기록 등이 개발자에게 전송되지 않습니다.
-
-앱 자체가 하는 주요 통신은 다음과 같습니다. 날씨와 열차 정보는 표시에 필요한 공개 정보를 가져옵니다. 사용 상황 분석이나 추적은 하지 않습니다.
-
-| 연결 대상 | 시기 | 보내지는 것 |
-|---|---|---|
-| **Yahoo! 날씨** | 날씨를 Yahoo! 날씨로 가져올 때(기본) | 지점명, 지역 코드 또는 지정한 날씨 페이지 |
-| **Open-Meteo** | Yahoo! 날씨 실패 시, 지점 후보 취득 또는 선택 시 | 지점명, 예보에 필요한 위치 정보 |
-| **일본 기상청** | 날씨 정보원으로 선택했을 때 | 지역 코드 |
-| **JR 서일본, 한큐** | 열차 정보 탭을 열었을 때, 자동 / 수동 업데이트 시 | 공개 운행 정보 취득 요청 |
-| **내각부** | 공휴일 목록이 비었을 때 또는 연 1회 업데이트 시 | 공개 공휴일 CSV 취득 요청 |
-| **구독 캘린더 제공처** | iCal 링크를 등록한 후 30분마다 | 그 링크에 의한 캘린더 취득 요청 |
-| **사용자가 고른 팀 파일 서버** | 팀 모드가 켜져 있을 때만 | 공유 폴더 내 팀 데이터 액세스 |
-
-이 서비스에는 일반 웹 통신과 마찬가지로 IP 주소가 전달됩니다. 각 서비스의 개인정보 방침이 적용됩니다. 즐겨찾기나 각 탭의 「공식 페이지 열기」 등을 고르면 사용자 조작으로서 브라우저가 접속합니다.
+앱 자체 통신은 날씨(Yahoo!天気/Open-Meteo/기상청), 전철 정보(JR西日本·阪急), 공휴일(내각부), 등록한 구독 캘린더, 팀 모드일 때의 공유 폴더 접근뿐입니다.
 
 ## 빌드
 
-Windows에서 [Rust](https://rustup.rs/)(MSVC 툴체인)와 Visual Studio C++ 빌드 도구를 준비하세요.
+Windows에서 [Rust](https://rustup.rs/)(MSVC)와 Visual Studio C++ 빌드 도구를 준비하세요.
 
 ```powershell
 git clone https://github.com/Samek86/ScrollPocket2
@@ -161,16 +122,6 @@ cargo test
 cargo build --release
 ```
 
-완성된 exe는 `target\release\scrollpocket2.exe`입니다. C 런타임은 exe에 정적으로 링크되므로 별도 런타임을 설치할 필요가 없습니다.
-
 ## 라이선스
 
-**ScrollPocket2**는 **GNU General Public License v3.0(GPL-3.0)**으로 배포됩니다. 전문은 [LICENSE](LICENSE)를 참조하세요.
-
-이 프로젝트는 **Rover1218 님의 [PixelPerch](https://github.com/Rover1218/PixelPerch)**를 바탕으로 개발되었습니다. PixelPerch는 **MIT License**로 제공되며, 그 저작권 표시와 허가 표시는 [NOTICE](NOTICE)에 보존하고 있습니다.
-
-```text
-PixelPerch
-Copyright (c) 2026 Rover1218
-MIT License
-```
+**GNU General Public License v3.0(GPL-3.0)**으로 배포됩니다. 전문은 [LICENSE](LICENSE)를 참조하세요. 이 프로젝트는 **Rover1218 님의 [PixelPerch](https://github.com/Rover1218/PixelPerch)**(MIT License)를 기반으로 하며, 그 표시는 [NOTICE](NOTICE)에 유지하고 있습니다.
