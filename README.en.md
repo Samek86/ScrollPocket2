@@ -30,7 +30,7 @@ The pill at the top of the screen shows the time and date. Scroll the mouse whee
 - **Team use is optional.** When it is off, there is no team UI and no access to a shared folder.
 - **Your data stays on your PC.** No account registration, ads, or usage tracking.
 
-[Features](#features) · [Screenshots](#screenshots) · [Video](#video) · [Install](#install) · [Opening](#opening) · [Importing original data](#importing-original-data) · [Team mode](#team-mode) · [Data locations](#data-locations) · [Privacy](#privacy) · [Build](#build) · [License](#license)
+[Features](#features) · [Screenshots](#screenshots) · [Install](#install) · [Opening](#opening) · [Importing original data](#importing-original-data) · [Team mode](#team-mode) · [Data locations](#data-locations) · [Privacy](#privacy) · [Build](#build) · [License](#license)
 
 ## Features
 
@@ -65,15 +65,6 @@ Tab visibility and order can be changed in **Settings → Tabs**. The pill hides
 | ![The pill at the top of the screen](docs/screenshots-v22/island.png)<br>The pill at the top of the screen | ![Favorites](docs/screenshots-v22/favorites.png)<br>Favorites |
 | ![Memo (Markdown preview)](docs/screenshots-v22/memo.png)<br>Memo (Markdown preview) | ![Calendar](docs/screenshots-v24/calendar.png)<br>Calendar |
 | ![Clipboard](docs/screenshots-v22/clipboard.png)<br>Clipboard | ![Weather (Yahoo!天気)](docs/screenshots-v22/weather.png)<br>Weather (Yahoo!天気) |
-
-## Video
-
-<!-- TODO: add the clip (and a thumbnail if wanted) under docs/video/. -->
-<details>
-<summary>Coming soon — the clip will be added under <code>docs/video/</code></summary>
-
-
-</details>
 
 ## Install
 
