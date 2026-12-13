@@ -61,10 +61,7 @@ pub enum FavAction {
     FocusSearch,
     ClearSearch,
     AddFolder(Option<String>),
-    AddFile,
-    AddFolderItem,
-    AddUrl,
-    AddRdp,
+    AddItem,
     EditFolder(String),
     DeleteFolder(String),
     EditItem(usize),
@@ -137,10 +134,7 @@ enum MenuAction {
     RenameFolder(String),
     DeleteFolder(String),
     MoveFolder(String, isize),
-    AddFile,
-    AddFolderItem,
-    AddUrl,
-    AddRdp,
+    AddItem,
     OpenItem(usize),
     OpenFolder(usize),
     ReadOnly(usize),
@@ -184,7 +178,6 @@ pub struct FavoritesPanel {
     tab_rects: Vec<(RectF, usize)>,
     drag: Option<Drag>,
     drop_hover: Option<DropTarget>,
-    pending_pick_folder: Option<String>,
     status: String,
     /// Team tabs are present only while this is on. `team_root` is resolved
     /// once per open/config change, never while disabled.
@@ -223,7 +216,6 @@ impl FavoritesPanel {
             tab_rects: Vec::new(),
             drag: None,
             drop_hover: None,
-            pending_pick_folder: None,
             status: String::new(),
             team_enabled: false,
             team_root: None,
@@ -752,20 +744,7 @@ impl FavoritesPanel {
             }
             MenuAction::DeleteFolder(id) => self.delete_folder(&id, ctx.hwnd),
             MenuAction::MoveFolder(id, delta) => self.move_folder_relative(&id, delta),
-            MenuAction::AddFile => self.start_pick(super::PickTarget::NewFile, ctx),
-            MenuAction::AddFolderItem => self.start_pick(super::PickTarget::NewFolder, ctx),
-            MenuAction::AddUrl => {
-                if let Some(folder) = self.target_folder() {
-                    let editor = Editor::add_item(&folder, Kind::Url);
-                    self.open_editor(editor, ctx.hwnd);
-                }
-            }
-            MenuAction::AddRdp => {
-                if let Some(folder) = self.target_folder() {
-                    let editor = Editor::add_item(&folder, Kind::RemoteDesktop);
-                    self.open_editor(editor, ctx.hwnd);
-                }
-            }
+            MenuAction::AddItem => self.add_new_item(ctx),
             MenuAction::OpenItem(index) => self.open_item(index, ctx),
             MenuAction::OpenFolder(index) => self.open_containing(index),
             MenuAction::ReadOnly(index) => self.open_with(index, DoubleClickKind::ReadOnlyOpen, ctx),
@@ -800,9 +779,11 @@ impl FavoritesPanel {
         }
     }
 
-    fn start_pick(&mut self, target: super::PickTarget, ctx: &mut Ctx) {
-        self.pending_pick_folder = self.target_folder();
-        picker::pick(ctx.tx.clone(), ctx.hwnd, target);
+    fn add_new_item(&mut self, ctx: &mut Ctx) {
+        if let Some(folder) = self.target_folder() {
+            let editor = Editor::add_item(&folder, Kind::File);
+            self.open_editor(editor, ctx.hwnd);
+        }
     }
 
 
@@ -891,10 +872,7 @@ impl FavoritesPanel {
                     entries.push((i18n::text(key::FAV_PROPERTIES).to_string(), MenuAction::Properties(row.index)));
                 }
             }
-            entries.push((i18n::text(key::FAV_ADD_FILE).to_string(), MenuAction::AddFile));
-            entries.push((i18n::text(key::FAV_ADD_FOLDER_ITEM).to_string(), MenuAction::AddFolderItem));
-            entries.push((i18n::text(key::FAV_ADD_URL).to_string(), MenuAction::AddUrl));
-            entries.push((i18n::text(key::FAV_ADD_RDP).to_string(), MenuAction::AddRdp));
+            entries.push((i18n::text(key::FAV_ADD).to_string(), MenuAction::AddItem));
             if let Some(action) = self.choose_menu(ctx.hwnd, entries) {
                 self.run_menu(action, ctx);
             }
@@ -1046,50 +1024,39 @@ impl FavoritesPanel {
 
     fn draw_search_and_tools(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let labels = [
-            (i18n::text(key::FAV_ADD_FILE), FavAction::AddFile),
-            (i18n::text(key::FAV_ADD_FOLDER_ITEM), FavAction::AddFolderItem),
-            (i18n::text(key::FAV_ADD_URL), FavAction::AddUrl),
-            (i18n::text(key::FAV_ADD_RDP), FavAction::AddRdp),
-        ];
-        let count = labels.len() as f32;
-        let max_w = ((r.w - (count - 1.0) * 4.0) / count).max(30.0);
-        let mut right = r.x + r.w;
-        for (label, action) in labels.iter().rev() {
-            let natural = (p.text_width(
-                label,
-                &TextStyle {
-                    size: 10.5,
-                    ..TextStyle::default()
-                },
-            ) + 16.0)
-                .max(38.0);
-            let w = natural.min(max_w);
-            let button = RectF {
-                x: right - w,
-                y: r.y,
-                w,
-                h: r.h,
-            };
-            p.round_rect(button, 7.0, faint(theme.text, 0x14));
-            p.text(
-                label,
-                button,
-                &TextStyle {
-                    size: 10.5,
-                    color: theme.subtext,
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
-            hits.push(HitRegion {
-                rect: button,
-                action: Action::Fav(action.clone()),
-                drag: false,
-            });
-            right = button.x - 4.0;
-        }
-        let available = (right - r.x - GAP).max(0.0);
+        let label = i18n::text(key::FAV_ADD);
+        let add_w = (p.text_width(
+            label,
+            &TextStyle {
+                size: 10.5,
+                ..TextStyle::default()
+            },
+        ) + 16.0)
+            .max(38.0)
+            .min(r.w);
+        let add = RectF {
+            x: r.x + r.w - add_w,
+            y: r.y,
+            w: add_w,
+            h: r.h,
+        };
+        p.round_rect(add, 7.0, faint(theme.text, 0x14));
+        p.text(
+            label,
+            add,
+            &TextStyle {
+                size: 10.5,
+                color: theme.subtext,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect: add,
+            action: Action::Fav(FavAction::AddItem),
+            drag: false,
+        });
+        let available = (add.x - r.x - 4.0 - GAP).max(0.0);
         if available >= 80.0 {
             let search = RectF {
                 x: r.x,
@@ -1583,20 +1550,7 @@ impl Panel for FavoritesPanel {
                 let editor = Editor::add_folder(parent.clone());
                 self.open_editor(editor, ctx.hwnd);
             }
-            FavAction::AddFile => self.start_pick(super::PickTarget::NewFile, ctx),
-            FavAction::AddFolderItem => self.start_pick(super::PickTarget::NewFolder, ctx),
-            FavAction::AddUrl => {
-                if let Some(folder) = self.target_folder() {
-                    let editor = Editor::add_item(&folder, Kind::Url);
-                    self.open_editor(editor, ctx.hwnd);
-                }
-            }
-            FavAction::AddRdp => {
-                if let Some(folder) = self.target_folder() {
-                    let editor = Editor::add_item(&folder, Kind::RemoteDesktop);
-                    self.open_editor(editor, ctx.hwnd);
-                }
-            }
+            FavAction::AddItem => self.add_new_item(ctx),
             FavAction::EditFolder(id) => {
                 if let Some(folder) = self.tab().and_then(|tab| tab.folder(id)) {
                     let editor = Editor::rename_folder(id, &folder.name, folder.color, &folder.icon);
@@ -1662,29 +1616,14 @@ impl Panel for FavoritesPanel {
                 true
             }
             AppEvent::FavoritePick { target, paths } => {
-                let Some(path) = paths.first() else {
-                    return true;
-                };
-                if let Some(editor) = &mut self.editor {
+                if let (Some(editor), Some(path)) = (&mut self.editor, paths.first()) {
                     match target {
-                        super::PickTarget::EditorPath | super::PickTarget::EditorFolder => editor.set_path(path),
+                        super::PickTarget::EditorPath | super::PickTarget::EditorFolder => {
+                            editor.set_path(path)
+                        }
                         super::PickTarget::EditorIcon => editor.set_icon(path),
-                        _ => {}
                     }
-                    return true;
                 }
-                let folder = self.pending_pick_folder.clone().or_else(|| self.target_folder());
-                let Some(folder) = folder else {
-                    return true;
-                };
-                let kind = if *target == super::PickTarget::NewFolder || std::path::Path::new(path).is_dir() {
-                    Kind::Dir
-                } else {
-                    Kind::File
-                };
-                let mut editor = Editor::add_item(&folder, kind);
-                editor.set_path(path);
-                self.open_editor(editor, ctx.hwnd);
                 true
             }
             _ => false,

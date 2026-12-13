@@ -135,9 +135,10 @@ fn double_label(kind: DoubleClickKind) -> &'static str {
     }
 }
 
-fn field_label(id: FieldId) -> &'static str {
+fn field_label(id: FieldId, kind: Kind) -> &'static str {
     match id {
         FieldId::Name => i18n::text(key::FAV_NAME),
+        FieldId::Path if kind == Kind::Url => i18n::text(key::FAV_KIND_URL),
         FieldId::Path => i18n::text(key::FAV_PATH),
         FieldId::Icon => i18n::text(key::FAV_ICON),
         FieldId::Args => i18n::text(key::FAV_ARGS),
@@ -152,6 +153,34 @@ fn field_label(id: FieldId) -> &'static str {
         FieldId::TabName => i18n::text(key::FAV_TAB_NAME),
         FieldId::TabPassword => i18n::text(key::FAV_TAB_PASSWORD),
     }
+}
+
+/// The rows of an item editor, in the order they are drawn and focused.
+fn visible_fields(kind: Kind, multimon: bool) -> &'static [FieldId] {
+    use FieldId::*;
+    match kind {
+        Kind::Dir => &[Name, Path, Icon, Memo, Color],
+        Kind::File => &[Name, Path, Icon, Args, Memo, Color],
+        Kind::Command => &[Name, Path, Args, Icon, Memo, Color],
+        Kind::Url => &[Name, Path, Icon, Memo, Color],
+        Kind::RemoteDesktop if multimon => &[Name, Server, User, Password, Wait, Icon, Memo, Color],
+        Kind::RemoteDesktop => &[
+            Name, Server, User, Password, Width, Height, Wait, Icon, Memo, Color,
+        ],
+        Kind::Null => &[Name, Memo, Color],
+    }
+}
+
+fn next_field(fields: &[FieldId], current: FieldId) -> Option<FieldId> {
+    if fields.is_empty() {
+        return None;
+    }
+    let next = fields
+        .iter()
+        .position(|&id| id == current)
+        .map(|index| fields[(index + 1) % fields.len()])
+        .unwrap_or(fields[0]);
+    Some(next)
 }
 
 impl Editor {
@@ -298,7 +327,39 @@ impl Editor {
         }
     }
 
+    fn edits_item(&self) -> bool {
+        matches!(
+            &self.subject,
+            Subject::NewItem { .. } | Subject::EditItem { .. }
+        )
+    }
+
+    fn field_visible(&self, id: FieldId) -> bool {
+        !self.edits_item() || visible_fields(self.kind, self.multimon).contains(&id)
+    }
+
+    fn ensure_focus_visible(&mut self, hwnd: HWND) {
+        if !self.edits_item()
+            || self
+                .slots
+                .get(self.focus)
+                .is_some_and(|slot| self.field_visible(slot.id))
+        {
+            return;
+        }
+        let Some(first) = visible_fields(self.kind, self.multimon).first() else {
+            return;
+        };
+        if let Some(index) = self.slots.iter().position(|slot| slot.id == *first) {
+            self.focus = index;
+            self.focus_slot(hwnd);
+        }
+    }
+
     pub fn focus_field(&mut self, id: FieldId, hwnd: HWND) {
+        if !self.field_visible(id) {
+            return;
+        }
         if let Some(index) = self.slots.iter().position(|slot| slot.id == id) {
             self.focus = index;
             self.focus_slot(hwnd);
@@ -350,10 +411,16 @@ impl Editor {
         use super::panel::FavAction;
         match action {
             FavAction::EditorFocus(id) => self.focus_field(*id, hwnd),
-            FavAction::EditorKind(kind) => self.kind = *kind,
+            FavAction::EditorKind(kind) => {
+                self.kind = *kind;
+                self.ensure_focus_visible(hwnd);
+            }
             FavAction::EditorDouble(double) => self.double = *double,
             FavAction::EditorToggleExcel => self.is_excel = !self.is_excel,
-            FavAction::EditorToggleMultimon => self.multimon = !self.multimon,
+            FavAction::EditorToggleMultimon => {
+                self.multimon = !self.multimon;
+                self.ensure_focus_visible(hwnd);
+            }
             FavAction::EditorColor(color) => {
                 self.folder_color = *color;
                 self.set_text(FieldId::Color, color_text(*color));
@@ -385,7 +452,20 @@ impl Editor {
         if self.slots.is_empty() {
             return;
         }
-        self.focus = (self.focus + 1) % self.slots.len();
+        if self.edits_item() {
+            let Some(current) = self.slots.get(self.focus).map(|slot| slot.id) else {
+                return;
+            };
+            let Some(next) = next_field(visible_fields(self.kind, self.multimon), current) else {
+                return;
+            };
+            let Some(index) = self.slots.iter().position(|slot| slot.id == next) else {
+                return;
+            };
+            self.focus = index;
+        } else {
+            self.focus = (self.focus + 1) % self.slots.len();
+        }
         self.focus_slot(hwnd);
     }
 
@@ -510,7 +590,7 @@ impl Editor {
                 item.exists = true;
             }
             _ => {
-                if path.is_empty() {
+                if path.is_empty() && item.kind != Kind::Null {
                     return Err(i18n::text(key::FAV_ERROR_PATH).to_string());
                 }
                 if matches!(item.kind, Kind::Dir | Kind::File) {
@@ -597,71 +677,105 @@ impl Editor {
                 }
                 y += 2.0 * (BUTTON_H + 4.0) + GAP;
 
-                self.field_row(p, body, hits, &mut y, FieldId::Name, label_w);
-                let path_has_button = matches!(self.kind, Kind::Dir | Kind::File);
-                self.field_row_with_button(
-                    p,
-                    body,
-                    hits,
-                    &mut y,
-                    FieldId::Path,
-                    label_w,
-                    path_has_button.then_some((i18n::text(key::FAV_BROWSE), super::panel::FavAction::EditorBrowsePath)),
-                );
-                self.toggle_row(p, body, hits, &mut y, label_w, i18n::text(key::FAV_IS_EXCEL), self.is_excel, super::panel::FavAction::EditorToggleExcel);
-                self.caption(p, body, &mut y, i18n::text(key::FAV_DOUBLE_CLICK));
-                for (n, double) in DoubleClickKind::ALL.iter().copied().enumerate() {
-                    let col = n % 2;
-                    let row = n / 2;
-                    let bw = (body.w - GAP) / 2.0;
-                    let rect = RectF {
-                        x: body.x + col as f32 * (bw + GAP),
-                        y: y + row as f32 * (BUTTON_H + 4.0),
-                        w: bw,
-                        h: BUTTON_H,
-                    };
-                    self.button(
-                        p,
-                        body,
-                        hits,
-                        rect,
-                        double_label(double),
-                        self.double == double,
-                        super::panel::FavAction::EditorDouble(double),
-                    );
-                }
-                y += 2.0 * (BUTTON_H + 4.0) + GAP;
-                self.field_row_with_button(
-                    p,
-                    body,
-                    hits,
-                    &mut y,
-                    FieldId::Icon,
-                    label_w,
-                    Some((i18n::text(key::FAV_BROWSE), super::panel::FavAction::EditorBrowseIcon)),
-                );
-                self.field_row(p, body, hits, &mut y, FieldId::Args, label_w);
-                self.field_row(p, body, hits, &mut y, FieldId::Memo, label_w);
-                self.color_row(p, body, hits, &mut y, label_w);
-                if self.kind == Kind::RemoteDesktop {
-                    self.field_row(p, body, hits, &mut y, FieldId::Server, label_w);
-                    self.field_row(p, body, hits, &mut y, FieldId::User, label_w);
-                    self.field_row(p, body, hits, &mut y, FieldId::Password, label_w);
-                    self.toggle_row(
-                        p,
-                        body,
-                        hits,
-                        &mut y,
-                        label_w,
-                        i18n::text(key::FAV_RDP_MULTIMON),
-                        self.multimon,
-                        super::panel::FavAction::EditorToggleMultimon,
-                    );
-                    if !self.multimon {
-                        self.field_row(p, body, hits, &mut y, FieldId::Width, label_w);
-                        self.field_row(p, body, hits, &mut y, FieldId::Height, label_w);
+                for &field in visible_fields(self.kind, self.multimon) {
+                    match field {
+                        FieldId::Name => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Name, label_w);
+                        }
+                        FieldId::Path => {
+                            let browse = matches!(self.kind, Kind::Dir | Kind::File)
+                                .then_some((i18n::text(key::FAV_BROWSE), super::panel::FavAction::EditorBrowsePath));
+                            self.field_row_with_button(
+                                p, body, hits, &mut y, FieldId::Path, label_w, browse,
+                            );
+                            if self.kind == Kind::File {
+                                self.toggle_row(
+                                    p,
+                                    body,
+                                    hits,
+                                    &mut y,
+                                    label_w,
+                                    i18n::text(key::FAV_IS_EXCEL),
+                                    self.is_excel,
+                                    super::panel::FavAction::EditorToggleExcel,
+                                );
+                                self.caption(p, body, &mut y, i18n::text(key::FAV_DOUBLE_CLICK));
+                                for (n, double) in DoubleClickKind::ALL.iter().copied().enumerate() {
+                                    let col = n % 2;
+                                    let row = n / 2;
+                                    let bw = (body.w - GAP) / 2.0;
+                                    let rect = RectF {
+                                        x: body.x + col as f32 * (bw + GAP),
+                                        y: y + row as f32 * (BUTTON_H + 4.0),
+                                        w: bw,
+                                        h: BUTTON_H,
+                                    };
+                                    self.button(
+                                        p,
+                                        body,
+                                        hits,
+                                        rect,
+                                        double_label(double),
+                                        self.double == double,
+                                        super::panel::FavAction::EditorDouble(double),
+                                    );
+                                }
+                                y += 2.0 * (BUTTON_H + 4.0) + GAP;
+                            }
+                        }
+                        FieldId::Icon => {
+                            self.field_row_with_button(
+                                p,
+                                body,
+                                hits,
+                                &mut y,
+                                FieldId::Icon,
+                                label_w,
+                                Some((
+                                    i18n::text(key::FAV_BROWSE),
+                                    super::panel::FavAction::EditorBrowseIcon,
+                                )),
+                            );
+                        }
+                        FieldId::Args => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Args, label_w);
+                        }
+                        FieldId::Memo => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Memo, label_w);
+                        }
+                        FieldId::Color => {
+                            self.color_row(p, body, hits, &mut y, label_w);
+                        }
+                        FieldId::Server => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Server, label_w);
+                        }
+                        FieldId::User => {
+                            self.field_row(p, body, hits, &mut y, FieldId::User, label_w);
+                        }
+                        FieldId::Password => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Password, label_w);
+                            self.toggle_row(
+                                p,
+                                body,
+                                hits,
+                                &mut y,
+                                label_w,
+                                i18n::text(key::FAV_RDP_MULTIMON),
+                                self.multimon,
+                                super::panel::FavAction::EditorToggleMultimon,
+                            );
+                        }
+                        FieldId::Width => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Width, label_w);
+                        }
+                        FieldId::Height => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Height, label_w);
+                        }
+                        FieldId::Wait => {
+                            self.field_row(p, body, hits, &mut y, FieldId::Wait, label_w);
+                        }
+                        FieldId::TabName | FieldId::TabPassword => {}
                     }
-                    self.field_row(p, body, hits, &mut y, FieldId::Wait, label_w);
                 }
             }
             Subject::NewFolder { .. } | Subject::RenameFolder { .. } => {
@@ -738,7 +852,7 @@ impl Editor {
         }
         let theme = p.theme.clone();
         p.text(
-            field_label(id),
+            field_label(id, self.kind),
             RectF { x: row.x, y: row.y, w: label_w - 6.0, h: row.h },
             &TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() },
         );
@@ -888,4 +1002,79 @@ fn clip(r: RectF, c: RectF) -> Option<RectF> {
         w: right - left,
         h: bottom - top,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_kind_shows_only_its_fields() {
+        use FieldId::*;
+        assert_eq!(
+            visible_fields(Kind::Dir, false),
+            &[Name, Path, Icon, Memo, Color]
+        );
+        assert_eq!(
+            visible_fields(Kind::File, false),
+            &[Name, Path, Icon, Args, Memo, Color]
+        );
+        assert_eq!(
+            visible_fields(Kind::Command, false),
+            &[Name, Path, Args, Icon, Memo, Color]
+        );
+        assert_eq!(
+            visible_fields(Kind::Url, false),
+            &[Name, Path, Icon, Memo, Color]
+        );
+        assert_eq!(visible_fields(Kind::Null, false), &[Name, Memo, Color]);
+    }
+
+    #[test]
+    fn remote_desktop_hides_the_size_for_all_monitors() {
+        use FieldId::*;
+        assert_eq!(
+            visible_fields(Kind::RemoteDesktop, false),
+            &[Name, Server, User, Password, Width, Height, Wait, Icon, Memo, Color]
+        );
+        assert_eq!(
+            visible_fields(Kind::RemoteDesktop, true),
+            &[Name, Server, User, Password, Wait, Icon, Memo, Color]
+        );
+    }
+
+    #[test]
+    fn tab_order_skips_fields_the_kind_does_not_show() {
+        use FieldId::*;
+        let fields = visible_fields(Kind::Command, false);
+        assert_eq!(next_field(fields, Path), Some(Args));
+        assert_eq!(next_field(fields, Color), Some(Name));
+        assert_eq!(next_field(fields, Icon), Some(Memo));
+        assert_eq!(next_field(&[], Name), None);
+    }
+
+    #[test]
+    fn a_null_item_needs_only_a_name() {
+        let mut editor = Editor::add_item("folder", Kind::Null);
+        editor.set_text(FieldId::Name, "Separator".into());
+        let EditValue::Item(item) = editor.commit().expect("a named null item is valid") else {
+            panic!("an item was expected");
+        };
+        assert_eq!(item.kind, Kind::Null);
+        assert_eq!(item.name, "Separator");
+        assert!(item.full_path.is_empty());
+    }
+
+    #[test]
+    fn changing_kind_keeps_values_typed_in_hidden_fields() {
+        let mut editor = Editor::add_item("folder", Kind::File);
+        editor.set_text(FieldId::Name, "Report".into());
+        editor.set_text(FieldId::Path, "C:\\Work\\report.xlsx".into());
+        editor.set_text(FieldId::Args, "/read-only".into());
+        editor.kind = Kind::Null;
+        editor.kind = Kind::File;
+        assert_eq!(editor.text(FieldId::Name), "Report");
+        assert_eq!(editor.text(FieldId::Path), "C:\\Work\\report.xlsx");
+        assert_eq!(editor.text(FieldId::Args), "/read-only");
+    }
 }
