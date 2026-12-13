@@ -12,22 +12,24 @@ use std::sync::Once;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT,
     VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, IsWindow, LoadCursorW, PostQuitMessage, RegisterClassExW, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, TranslateMessage, GWLP_USERDATA,
-    IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, MSG, SW_HIDE, SW_SHOWNOACTIVATE, WM_CLOSE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
+    GetMessageW, GetWindowLongPtrW, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
+    MSG, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE,
     WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{w, PCWSTR};
+use windows::core::{PCWSTR, w};
 
 use super::palette;
 use crate::config::{Backdrop, Rgba, Theme};
@@ -44,13 +46,13 @@ const CLASS: PCWSTR = w!("ScrollPocket2StickyMenu");
 const BORDER: f32 = 1.0;
 const RADIUS: f32 = 4.0;
 const PAD_Y: f32 = 3.0;
-const ITEM_H: f32 = 24.0;
+const ITEM_H: f32 = 23.0;
 const SEPARATOR_H: f32 = 7.0;
 const ICON_COL: f32 = 27.0;
 const ARROW_COL: f32 = 14.0;
 const GESTURE_PAD: f32 = 16.0;
-const FONT_SIZE: f32 = 13.0;
-const GESTURE_SIZE: f32 = 12.0;
+const FONT_SIZE: f32 = 12.0;
+const GESTURE_SIZE: f32 = 11.0;
 const SHADOW: f32 = 12.0;
 const SHADOW_LAYERS: usize = 7;
 
@@ -334,17 +336,45 @@ fn format_layout(rect: RectF) -> FormatLayout {
     let mut labels = [RectF::default(); 5];
     let mut groups = [RectF::default(); 5];
     for i in 0..5 {
-        labels[i] = RectF { x, y: ys[i], w: FP_LABEL_W, h: FP_GROUP_H };
-        groups[i] = RectF { x: group_x, y: ys[i], w: FP_GROUP_W[i], h: FP_GROUP_H };
+        labels[i] = RectF {
+            x,
+            y: ys[i],
+            w: FP_LABEL_W,
+            h: FP_GROUP_H,
+        };
+        groups[i] = RectF {
+            x: group_x,
+            y: ys[i],
+            w: FP_GROUP_W[i],
+            h: FP_GROUP_H,
+        };
     }
     let mut hits = Vec::new();
     let mut button = |id, bx: f32, by: f32, w: f32| {
-        hits.push(FormatHit { id, rect: RectF { x: bx, y: by, w, h: FP_BTN_H } });
+        hits.push(FormatHit {
+            id,
+            rect: RectF {
+                x: bx,
+                y: by,
+                w,
+                h: FP_BTN_H,
+            },
+        });
     };
     // Size: [-] value [+].
     button(FormatHitId::FontMinus, group_x + 1.0, ys[0] + 1.0, FP_BTN_W);
-    let value = RectF { x: group_x + 1.0 + FP_BTN_W, y: ys[0], w: 38.0, h: FP_GROUP_H };
-    button(FormatHitId::FontPlus, value.x + value.w, ys[0] + 1.0, FP_BTN_W);
+    let value = RectF {
+        x: group_x + 1.0 + FP_BTN_W,
+        y: ys[0],
+        w: 38.0,
+        h: FP_GROUP_H,
+    };
+    button(
+        FormatHitId::FontPlus,
+        value.x + value.w,
+        ys[0] + 1.0,
+        FP_BTN_W,
+    );
     // Style.
     for (i, id) in [
         FormatHitId::Bold,
@@ -355,7 +385,12 @@ fn format_layout(rect: RectF) -> FormatLayout {
     .into_iter()
     .enumerate()
     {
-        button(id, group_x + 1.0 + i as f32 * FP_BTN_W, ys[1] + 1.0, FP_BTN_W);
+        button(
+            id,
+            group_x + 1.0 + i as f32 * FP_BTN_W,
+            ys[1] + 1.0,
+            FP_BTN_W,
+        );
     }
     // Paragraph.
     for (i, id) in [
@@ -368,17 +403,40 @@ fn format_layout(rect: RectF) -> FormatLayout {
     .into_iter()
     .enumerate()
     {
-        button(id, group_x + 1.0 + i as f32 * FP_BTN_W, ys[2] + 1.0, FP_BTN_W);
+        button(
+            id,
+            group_x + 1.0 + i as f32 * FP_BTN_W,
+            ys[2] + 1.0,
+            FP_BTN_W,
+        );
     }
     // Insert.
-    for (i, id) in [FormatHitId::InsertDate, FormatHitId::InsertTime].into_iter().enumerate() {
-        button(id, group_x + 1.0 + i as f32 * FP_BTN_W, ys[3] + 1.0, FP_BTN_W);
+    for (i, id) in [FormatHitId::InsertDate, FormatHitId::InsertTime]
+        .into_iter()
+        .enumerate()
+    {
+        button(
+            id,
+            group_x + 1.0 + i as f32 * FP_BTN_W,
+            ys[3] + 1.0,
+            FP_BTN_W,
+        );
     }
     // Colours.
     for i in 0..palette::COLORS.len() {
-        button(FormatHitId::Color(i), group_x + 1.0 + i as f32 * FP_SWATCH_W, ys[4] + 1.0, FP_SWATCH_W);
+        button(
+            FormatHitId::Color(i),
+            group_x + 1.0 + i as f32 * FP_SWATCH_W,
+            ys[4] + 1.0,
+            FP_SWATCH_W,
+        );
     }
-    FormatLayout { labels, groups, value, hits }
+    FormatLayout {
+        labels,
+        groups,
+        value,
+        hits,
+    }
 }
 
 /// Pure width math, so the label-button rule (fit the text, no fixed extra)
@@ -386,7 +444,11 @@ fn format_layout(rect: RectF) -> FormatLayout {
 pub fn level_width(label_w: f32, gesture_w: f32, has_gesture: bool, format_w: f32) -> f32 {
     let row = ICON_COL
         + label_w.max(0.0).ceil()
-        + if has_gesture { gesture_w.max(0.0).ceil() + GESTURE_PAD } else { 0.0 };
+        + if has_gesture {
+            gesture_w.max(0.0).ceil() + GESTURE_PAD
+        } else {
+            0.0
+        };
     row.max(format_w) + BORDER * 2.0
 }
 
@@ -396,8 +458,15 @@ fn build_layout(items: &[MenuItem], label_w: f32, gesture_w: f32) -> Layout {
         MenuItem::Submenu { .. } => false,
         _ => false,
     });
-    let has_format = items.iter().any(|item| matches!(item, MenuItem::FormatPanel(_)));
-    let width = level_width(label_w, gesture_w, has_gesture, if has_format { FP_WIDTH } else { 0.0 });
+    let has_format = items
+        .iter()
+        .any(|item| matches!(item, MenuItem::FormatPanel(_)));
+    let width = level_width(
+        label_w,
+        gesture_w,
+        has_gesture,
+        if has_format { FP_WIDTH } else { 0.0 },
+    );
     let mut rows = Vec::new();
     let mut y = BORDER + PAD_Y;
     for item in items {
@@ -407,11 +476,25 @@ fn build_layout(items: &[MenuItem], label_w: f32, gesture_w: f32) -> Layout {
             MenuItem::Submenu { .. } => (RowKind::Submenu, ITEM_H),
             MenuItem::FormatPanel(_) => (RowKind::Format, FP_HEIGHT),
         };
-        rows.push(Row { kind, rect: RectF { x: BORDER, y, w: width - BORDER * 2.0, h } });
+        rows.push(Row {
+            kind,
+            rect: RectF {
+                x: BORDER,
+                y,
+                w: width - BORDER * 2.0,
+                h,
+            },
+        });
         y += h;
     }
     let height = y + PAD_Y + BORDER;
-    Layout { width, height, rows, gesture_w, has_gesture }
+    Layout {
+        width,
+        height,
+        rows,
+        gesture_w,
+        has_gesture,
+    }
 }
 
 /// Places the menu's top-left at the cursor, flipping to the other side of
@@ -432,7 +515,13 @@ pub fn place_root(cursor: POINT, size: (i32, i32), work: RectI) -> (i32, i32) {
 
 /// A submenu opens to the right of its row, overlapping the parent by one
 /// DIP; near the edge it flips to the left, and upwards when needed.
-fn place_submenu(parent: RectI, item: RectI, size: (i32, i32), work: RectI, scale: f32) -> (i32, i32) {
+fn place_submenu(
+    parent: RectI,
+    item: RectI,
+    size: (i32, i32),
+    work: RectI,
+    scale: f32,
+) -> (i32, i32) {
     let overlap = (1.0 * scale).round() as i32;
     let drop = (3.0 * scale).round() as i32;
     let mut x = parent.right - overlap;
@@ -514,7 +603,9 @@ struct Session {
 fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -530,23 +621,43 @@ fn register_class() {
 fn work_area_at(point: POINT) -> RectI {
     unsafe {
         let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         if GetMonitorInfoW(monitor, &mut info).as_bool() {
             let r = info.rcWork;
-            RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+            RectI {
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+            }
         } else {
-            RectI { left: 0, top: 0, right: 1920, bottom: 1080 }
+            RectI {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            }
         }
     }
 }
 
 fn scale_at(point: POINT) -> f32 {
     let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
-    crate::monitors::info_for(monitor).map(|m| m.scale).unwrap_or(1.0)
+    crate::monitors::info_for(monitor)
+        .map(|m| m.scale)
+        .unwrap_or(1.0)
 }
 
 impl Session {
-    fn new(dev: &RenderDevice, theme: &Theme, owner: HWND, items: Vec<MenuItem>) -> Option<Session> {
+    fn new(
+        dev: &RenderDevice,
+        theme: &Theme,
+        owner: HWND,
+        items: Vec<MenuItem>,
+    ) -> Option<Session> {
         let mut cursor = POINT::default();
         unsafe { GetCursorPos(&mut cursor) }.ok()?;
         let colors = MenuColors::for_theme(theme);
@@ -616,29 +727,50 @@ impl Session {
         let mut label_w: f32 = 0.0;
         let mut gesture_w: f32 = 0.0;
         if let Ok(surface) = self.dev.create_surface(1.0, 1.0) {
-            let label_style = TextStyle { size: FONT_SIZE, ..TextStyle::default() };
-            let gesture_style = TextStyle { size: GESTURE_SIZE, ..TextStyle::default() };
-            let _ = draw_on(&surface, &self.dev.dwrite, &self.text, &self.paint_theme, 1.0, |p| {
-                for item in items {
-                    match item {
-                        MenuItem::Action(a) => {
-                            label_w = label_w.max(p.text_width(&a.label, &label_style));
-                            if !a.gesture.is_empty() {
-                                gesture_w = gesture_w.max(p.text_width(&a.gesture, &gesture_style));
+            let label_style = TextStyle {
+                size: FONT_SIZE,
+                ..TextStyle::default()
+            };
+            let gesture_style = TextStyle {
+                size: GESTURE_SIZE,
+                ..TextStyle::default()
+            };
+            let _ = draw_on(
+                &surface,
+                &self.dev.dwrite,
+                &self.text,
+                &self.paint_theme,
+                1.0,
+                |p| {
+                    for item in items {
+                        match item {
+                            MenuItem::Action(a) => {
+                                label_w = label_w.max(p.text_width(&a.label, &label_style));
+                                if !a.gesture.is_empty() {
+                                    gesture_w =
+                                        gesture_w.max(p.text_width(&a.gesture, &gesture_style));
+                                }
                             }
+                            MenuItem::Submenu { label, .. } => {
+                                label_w =
+                                    label_w.max(p.text_width(label, &label_style) + ARROW_COL);
+                            }
+                            _ => {}
                         }
-                        MenuItem::Submenu { label, .. } => {
-                            label_w = label_w.max(p.text_width(label, &label_style) + ARROW_COL);
-                        }
-                        _ => {}
                     }
-                }
-            });
+                },
+            );
         }
         build_layout(items, label_w.ceil(), gesture_w.ceil())
     }
 
-    fn create_level(&mut self, items: Vec<MenuItem>, layout: Layout, x: i32, y: i32) -> Option<Level> {
+    fn create_level(
+        &mut self,
+        items: Vec<MenuItem>,
+        layout: Layout,
+        x: i32,
+        y: i32,
+    ) -> Option<Level> {
         let scale = self.scale;
         let shadow = (SHADOW * scale).round() as i32;
         let (mw, mh) = self.menu_size(&layout);
@@ -676,7 +808,9 @@ impl Session {
             Ok(visual) => visual,
             Err(e) => {
                 log::debug(&format!("sticky menu visual failed: {e}"));
-                unsafe { let _ = DestroyWindow(hwnd); }
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
                 return None;
             }
         };
@@ -685,17 +819,31 @@ impl Session {
             tint: Rgba(0, 0, 0, 0),
             ..self.paint_theme.clone()
         };
-        let full = Vector2 { x: w as f32, y: h as f32 };
+        let full = Vector2 {
+            x: w as f32,
+            y: h as f32,
+        };
         let placed = visual
             .set_theme(&transparent)
             .and_then(|_| visual.set_shape(full, Vector2 { x: 0.0, y: 0.0 }, 0.0, None, 0.0, false))
             .and_then(|_| visual.resize_content(&self.dev, w as f32, h as f32));
         if let Err(e) = placed {
             log::debug(&format!("sticky menu surface failed: {e}"));
-            unsafe { let _ = DestroyWindow(hwnd); }
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
             return None;
         }
-        let level = Level { hwnd, visual, items, layout, origin, scale, selected: None, hover_format: None };
+        let level = Level {
+            hwnd,
+            visual,
+            items,
+            layout,
+            origin,
+            scale,
+            selected: None,
+            hover_format: None,
+        };
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, self as *mut Session as isize);
         }
@@ -703,13 +851,29 @@ impl Session {
     }
 
     fn redraw(&mut self, depth: usize) {
-        let Some(level) = self.levels.get(depth) else { return };
+        let Some(level) = self.levels.get(depth) else {
+            return;
+        };
         let theme = self.paint_theme.clone();
         let colors = self.colors;
         let scale = level.scale;
-        let _ = draw_on(level.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, scale, |p| {
-            draw_menu(p, &level.items, &level.layout, level.selected, level.hover_format, &colors);
-        });
+        let _ = draw_on(
+            level.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.text,
+            &theme,
+            scale,
+            |p| {
+                draw_menu(
+                    p,
+                    &level.items,
+                    &level.layout,
+                    level.selected,
+                    level.hover_format,
+                    &colors,
+                );
+            },
+        );
     }
 
     fn redraw_all(&mut self) {
@@ -723,14 +887,21 @@ impl Session {
             return;
         }
         for level in self.levels.drain(depth + 1..) {
-            unsafe { let _ = DestroyWindow(level.hwnd); }
+            unsafe {
+                let _ = DestroyWindow(level.hwnd);
+            }
         }
         self.open_path.truncate(depth);
         self.active = self.active.min(depth);
     }
 
     fn open_submenu(&mut self, depth: usize, index: usize) {
-        let Some(MenuItem::Submenu { items, enabled: true, .. }) = self.levels.get(depth).and_then(|l| l.items.get(index)) else {
+        let Some(MenuItem::Submenu {
+            items,
+            enabled: true,
+            ..
+        }) = self.levels.get(depth).and_then(|l| l.items.get(index))
+        else {
             return;
         };
         if self.open_path.get(depth) == Some(&index) && self.levels.len() > depth + 1 {
@@ -762,12 +933,16 @@ impl Session {
         let child_depth = self.levels.len() - 1;
         self.redraw(child_depth);
         if let Some(level) = self.levels.get(child_depth) {
-            unsafe { let _ = ShowWindow(level.hwnd, SW_SHOWNOACTIVATE); }
+            unsafe {
+                let _ = ShowWindow(level.hwnd, SW_SHOWNOACTIVATE);
+            }
         }
     }
 
     fn select(&mut self, depth: usize, index: Option<usize>) -> bool {
-        let Some(level) = self.levels.get_mut(depth) else { return false };
+        let Some(level) = self.levels.get_mut(depth) else {
+            return false;
+        };
         if level.selected == index {
             return false;
         }
@@ -776,7 +951,9 @@ impl Session {
     }
 
     fn set_hover_format(&mut self, depth: usize, id: Option<FormatHitId>) -> bool {
-        let Some(level) = self.levels.get_mut(depth) else { return false };
+        let Some(level) = self.levels.get_mut(depth) else {
+            return false;
+        };
         if level.hover_format == id {
             return false;
         }
@@ -885,7 +1062,12 @@ impl Session {
     }
 
     fn activate_item(&mut self, depth: usize, index: usize) {
-        let Some(item) = self.levels.get(depth).and_then(|l| l.items.get(index)).cloned() else {
+        let Some(item) = self
+            .levels
+            .get(depth)
+            .and_then(|l| l.items.get(index))
+            .cloned()
+        else {
             return;
         };
         match item {
@@ -924,7 +1106,11 @@ impl Session {
         }) else {
             return;
         };
-        let current = if panel.font_size > 0.0 { panel.font_size } else { 15.0 };
+        let current = if panel.font_size > 0.0 {
+            panel.font_size
+        } else {
+            15.0
+        };
         let next = (current + delta).clamp(10.0, 50.0);
         if (next - current).abs() < f64::EPSILON {
             return;
@@ -937,7 +1123,9 @@ impl Session {
     fn move_selection(&mut self, delta: isize) {
         self.hover_key = None;
         let depth = self.active;
-        let Some(level) = self.levels.get(depth) else { return };
+        let Some(level) = self.levels.get(depth) else {
+            return;
+        };
         let enabled: Vec<usize> = level
             .items
             .iter()
@@ -952,7 +1140,10 @@ impl Session {
         if enabled.is_empty() {
             return;
         }
-        let next = match level.selected.and_then(|selected| enabled.iter().position(|&i| i == selected)) {
+        let next = match level
+            .selected
+            .and_then(|selected| enabled.iter().position(|&i| i == selected))
+        {
             Some(at) => enabled[(at as isize + delta).rem_euclid(enabled.len() as isize) as usize],
             None if delta > 0 => enabled[0],
             None => enabled[enabled.len() - 1],
@@ -967,9 +1158,13 @@ impl Session {
     fn open_selected_submenu(&mut self) {
         self.hover_key = None;
         let depth = self.active;
-        let Some(index) = self.levels.get(depth).and_then(|level| level.selected) else { return };
+        let Some(index) = self.levels.get(depth).and_then(|level| level.selected) else {
+            return;
+        };
         if !matches!(
-            self.levels.get(depth).and_then(|level| level.items.get(index)),
+            self.levels
+                .get(depth)
+                .and_then(|level| level.items.get(index)),
             Some(MenuItem::Submenu { enabled: true, .. })
         ) {
             return;
@@ -1000,7 +1195,11 @@ impl Session {
     }
 
     fn activate_selected(&mut self) {
-        let Some(index) = self.levels.get(self.active).and_then(|level| level.selected) else {
+        let Some(index) = self
+            .levels
+            .get(self.active)
+            .and_then(|level| level.selected)
+        else {
             return;
         };
         self.activate_item(self.active, index);
@@ -1074,10 +1273,17 @@ impl Session {
             }
         }
         for level in self.levels.drain(..).rev() {
-            unsafe { let _ = DestroyWindow(level.hwnd); }
+            unsafe {
+                let _ = DestroyWindow(level.hwnd);
+            }
         }
-        if self.restore_owner && !self.owner.0.is_null() && unsafe { IsWindow(Some(self.owner)) }.as_bool() {
-            unsafe { let _ = SetForegroundWindow(self.owner); }
+        if self.restore_owner
+            && !self.owner.0.is_null()
+            && unsafe { IsWindow(Some(self.owner)) }.as_bool()
+        {
+            unsafe {
+                let _ = SetForegroundWindow(self.owner);
+            }
         }
     }
 
@@ -1150,12 +1356,18 @@ fn draw_menu(
     hover_format: Option<FormatHitId>,
     colors: &MenuColors,
 ) {
-    let menu = RectF { x: SHADOW, y: SHADOW, w: layout.width, h: layout.height };
+    let menu = RectF {
+        x: SHADOW,
+        y: SHADOW,
+        w: layout.width,
+        h: layout.height,
+    };
     // A soft shadow built from a few translucent rounded rectangles. The
     // window has a transparent margin for it, so nothing is clipped.
     for i in (1..=SHADOW_LAYERS).rev() {
         let spread = i as f32;
-        let alpha = (colors.shadow.3 as u16 * (SHADOW_LAYERS - i + 1) as u16 / SHADOW_LAYERS as u16) as u8;
+        let alpha =
+            (colors.shadow.3 as u16 * (SHADOW_LAYERS - i + 1) as u16 / SHADOW_LAYERS as u16) as u8;
         p.round_rect(
             RectF {
                 x: menu.x - spread + 1.0,
@@ -1175,7 +1387,12 @@ fn draw_menu(
         match item {
             MenuItem::Separator => {
                 p.round_rect(
-                    RectF { x: row.rect.x + 6.0, y: row.rect.y + 3.0, w: row.rect.w - 12.0, h: 1.0 },
+                    RectF {
+                        x: row.rect.x + 6.0,
+                        y: row.rect.y + 3.0,
+                        w: row.rect.w - 12.0,
+                        h: 1.0,
+                    },
                     0.0,
                     colors.border,
                 );
@@ -1196,10 +1413,31 @@ fn draw_menu(
                 if hovered {
                     p.round_rect(row.rect, 0.0, colors.hover);
                 }
-                draw_item_icon(p, row.rect, action.icon, action.swatch, action.checked, fg, colors);
-                draw_item_text(p, row.rect, &action.label, &action.gesture, fg, layout, false);
+                draw_item_icon(
+                    p,
+                    row.rect,
+                    action.icon,
+                    action.swatch,
+                    action.checked,
+                    fg,
+                    colors,
+                );
+                draw_item_text(
+                    p,
+                    row.rect,
+                    &action.label,
+                    &action.gesture,
+                    fg,
+                    layout,
+                    false,
+                );
             }
-            MenuItem::Submenu { label, icon, enabled, .. } => {
+            MenuItem::Submenu {
+                label,
+                icon,
+                enabled,
+                ..
+            } => {
                 let hovered = selected == Some(index);
                 let fg = if !enabled {
                     colors.disabled
@@ -1238,20 +1476,55 @@ fn draw_item_icon(
     colors: &MenuColors,
 ) {
     if let Some(color) = swatch {
-        let swatch_rect = RectF { x: row.x + 3.0, y: row.y + (row.h - 12.0) / 2.0, w: 12.0, h: 12.0 };
+        let swatch_rect = RectF {
+            x: row.x + 3.0,
+            y: row.y + (row.h - 12.0) / 2.0,
+            w: 12.0,
+            h: 12.0,
+        };
         p.round_rect(swatch_rect, 2.0, color);
         p.round_rect_stroke(swatch_rect, 2.0, 1.0, colors.border);
         if checked {
-            p.icon('\u{E73E}', RectF { x: row.x + 15.0, y: row.y, w: 11.0, h: row.h }, 9.0, fg);
+            p.icon(
+                '\u{E73E}',
+                RectF {
+                    x: row.x + 15.0,
+                    y: row.y,
+                    w: 11.0,
+                    h: row.h,
+                },
+                9.0,
+                fg,
+            );
         }
         return;
     }
     if checked {
-        p.icon('\u{E73E}', RectF { x: row.x, y: row.y, w: ICON_COL, h: row.h }, 11.0, fg);
+        p.icon(
+            '\u{E73E}',
+            RectF {
+                x: row.x,
+                y: row.y,
+                w: ICON_COL,
+                h: row.h,
+            },
+            11.0,
+            fg,
+        );
         return;
     }
     if let Some(glyph) = icon {
-        p.icon(glyph, RectF { x: row.x, y: row.y, w: ICON_COL, h: row.h }, 13.0, fg);
+        p.icon(
+            glyph,
+            RectF {
+                x: row.x,
+                y: row.y,
+                w: ICON_COL,
+                h: row.h,
+            },
+            14.0,
+            fg,
+        );
     }
 }
 
@@ -1265,19 +1538,43 @@ fn draw_item_text(
     submenu: bool,
 ) {
     let arrow_col = if submenu { ARROW_COL } else { 0.0 };
-    let gesture_col = if layout.has_gesture { layout.gesture_w + GESTURE_PAD } else { 0.0 };
+    let gesture_col = if layout.has_gesture {
+        layout.gesture_w + GESTURE_PAD
+    } else {
+        0.0
+    };
     let label_w = (row.w - ICON_COL - gesture_col - arrow_col).max(0.0);
     p.text(
         label,
-        RectF { x: row.x + ICON_COL, y: row.y, w: label_w, h: row.h },
-        &TextStyle { size: FONT_SIZE, color: fg, ellipsis: true, ..TextStyle::default() },
+        RectF {
+            x: row.x + ICON_COL,
+            y: row.y,
+            w: label_w,
+            h: row.h,
+        },
+        &TextStyle {
+            size: FONT_SIZE,
+            color: fg,
+            ellipsis: true,
+            ..TextStyle::default()
+        },
     );
     if !gesture.is_empty() && layout.has_gesture {
         let right = row.x + row.w - arrow_col - 8.0;
         p.text(
             gesture,
-            RectF { x: right - layout.gesture_w, y: row.y, w: layout.gesture_w, h: row.h },
-            &TextStyle { size: GESTURE_SIZE, color: fg, align: Align::Right, ..TextStyle::default() },
+            RectF {
+                x: right - layout.gesture_w,
+                y: row.y,
+                w: layout.gesture_w,
+                h: row.h,
+            },
+            &TextStyle {
+                size: GESTURE_SIZE,
+                color: fg,
+                align: Align::Right,
+                ..TextStyle::default()
+            },
         );
     }
 }
@@ -1300,7 +1597,11 @@ fn draw_format_panel(
         p.text(
             i18n::text(label_key),
             layout.labels[i],
-            &TextStyle { size: 12.0, color: colors.help, ..TextStyle::default() },
+            &TextStyle {
+                size: 12.0,
+                color: colors.help,
+                ..TextStyle::default()
+            },
         );
         p.round_rect_stroke(layout.groups[i], RADIUS, 1.0, colors.border);
     }
@@ -1326,7 +1627,11 @@ fn draw_format_panel(
         // The colour swatches are plain buttons in the original: their
         // selected state is the ring, not a filled button behind them.
         if !matches!(hit.id, FormatHitId::Color(_)) && (on || hovered) {
-            p.round_rect(hit.rect.inset(1.0), 3.0, if on { colors.main } else { colors.border });
+            p.round_rect(
+                hit.rect.inset(1.0),
+                3.0,
+                if on { colors.main } else { colors.border },
+            );
         }
         let fg = if on { colors.hover_text } else { colors.text };
         draw_format_glyph(p, hit.id, hit.rect, fg, panel, colors);
@@ -1334,7 +1639,12 @@ fn draw_format_panel(
     p.text(
         &format_font_size(panel.font_size),
         layout.value,
-        &TextStyle { size: 12.0, color: colors.text, align: Align::Center, ..TextStyle::default() },
+        &TextStyle {
+            size: 12.0,
+            color: colors.text,
+            align: Align::Center,
+            ..TextStyle::default()
+        },
     );
 }
 
@@ -1356,29 +1666,80 @@ fn draw_format_glyph(
         p.text(
             s,
             rect,
-            &TextStyle { size: 13.0, weight, color: fg, align: Align::Center, ..TextStyle::default() },
+            &TextStyle {
+                size: 13.0,
+                weight,
+                color: fg,
+                align: Align::Center,
+                ..TextStyle::default()
+            },
         );
     };
     match id {
         FormatHitId::FontMinus => {
             let y = rect.y + rect.h / 2.0;
-            p.round_rect(RectF { x: rect.x + 9.0, y: y - 1.0, w: rect.w - 18.0, h: 2.0 }, 1.0, fg);
+            p.round_rect(
+                RectF {
+                    x: rect.x + 9.0,
+                    y: y - 1.0,
+                    w: rect.w - 18.0,
+                    h: 2.0,
+                },
+                1.0,
+                fg,
+            );
         }
         FormatHitId::FontPlus => {
             let cx = rect.x + rect.w / 2.0;
             let cy = rect.y + rect.h / 2.0;
-            p.round_rect(RectF { x: cx - 6.0, y: cy - 1.0, w: 12.0, h: 2.0 }, 1.0, fg);
-            p.round_rect(RectF { x: cx - 1.0, y: cy - 6.0, w: 2.0, h: 12.0 }, 1.0, fg);
+            p.round_rect(
+                RectF {
+                    x: cx - 6.0,
+                    y: cy - 1.0,
+                    w: 12.0,
+                    h: 2.0,
+                },
+                1.0,
+                fg,
+            );
+            p.round_rect(
+                RectF {
+                    x: cx - 1.0,
+                    y: cy - 6.0,
+                    w: 2.0,
+                    h: 12.0,
+                },
+                1.0,
+                fg,
+            );
         }
         FormatHitId::Bold => text(p, "B", 700),
         FormatHitId::Italic => text(p, "I", 400),
         FormatHitId::Underline => {
             text(p, "U", 400);
-            p.round_rect(RectF { x: rect.x + 9.0, y: rect.y + rect.h - 7.0, w: rect.w - 18.0, h: 1.5 }, 0.0, fg);
+            p.round_rect(
+                RectF {
+                    x: rect.x + 9.0,
+                    y: rect.y + rect.h - 7.0,
+                    w: rect.w - 18.0,
+                    h: 1.5,
+                },
+                0.0,
+                fg,
+            );
         }
         FormatHitId::Strike => {
             text(p, "S", 400);
-            p.round_rect(RectF { x: rect.x + 7.0, y: rect.y + rect.h / 2.0 - 0.75, w: rect.w - 14.0, h: 1.5 }, 0.0, fg);
+            p.round_rect(
+                RectF {
+                    x: rect.x + 7.0,
+                    y: rect.y + rect.h / 2.0 - 0.75,
+                    w: rect.w - 14.0,
+                    h: 1.5,
+                },
+                0.0,
+                fg,
+            );
         }
         FormatHitId::Bullets => draw_list_icon(p, rect, fg, false),
         FormatHitId::Numbering => draw_list_icon(p, rect, fg, true),
@@ -1388,12 +1749,19 @@ fn draw_format_glyph(
         FormatHitId::InsertDate => p.icon('\u{E787}', rect, 14.0, fg),
         FormatHitId::InsertTime => p.icon('\u{E823}', rect, 14.0, fg),
         FormatHitId::Color(index) => {
-            let Some(color) = panel.colors.get(index) else { return };
+            let Some(color) = panel.colors.get(index) else {
+                return;
+            };
             let selected = color.key.eq_ignore_ascii_case(&panel.color_key);
             let cx = rect.x + rect.w / 2.0;
             let cy = rect.y + rect.h / 2.0;
-            p.circle(cx, cy, 8.0, if selected { colors.main } else { colors.help });
-            p.circle(cx, cy, if selected { 6.0 } else { 7.0 }, color.color);
+            p.circle(
+                cx,
+                cy,
+                7.5,
+                if selected { colors.main } else { colors.help },
+            );
+            p.circle(cx, cy, if selected { 6.5 } else { 7.0 }, color.color);
         }
     }
 }
@@ -1406,13 +1774,32 @@ fn draw_list_icon(p: &mut Painter, rect: RectF, fg: Rgba, numbered: bool) {
         if numbered {
             p.text(
                 &format!("{}", row + 1),
-                RectF { x: left, y: y - 4.0, w: 6.0, h: 8.0 },
-                &TextStyle { size: 7.0, color: fg, align: Align::Center, ..TextStyle::default() },
+                RectF {
+                    x: left,
+                    y: y - 4.0,
+                    w: 6.0,
+                    h: 8.0,
+                },
+                &TextStyle {
+                    size: 7.0,
+                    color: fg,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
             );
         } else {
             p.circle(left + 2.0, y, 1.4, fg);
         }
-        p.round_rect(RectF { x: left + 8.0, y: y - 0.75, w: right - left - 8.0, h: 1.5 }, 0.75, fg);
+        p.round_rect(
+            RectF {
+                x: left + 8.0,
+                y: y - 0.75,
+                w: right - left - 8.0,
+                h: 1.5,
+            },
+            0.75,
+            fg,
+        );
     }
 }
 
@@ -1425,7 +1812,16 @@ fn draw_align_icon(p: &mut Painter, rect: RectF, fg: Rgba, align: Align) {
             Align::Right => rect.x + rect.w - 7.0 - width,
         };
         let y = rect.y + 7.0 + row as f32 * 6.0;
-        p.round_rect(RectF { x, y: y - 0.75, w: width, h: 1.5 }, 0.75, fg);
+        p.round_rect(
+            RectF {
+                x,
+                y: y - 0.75,
+                w: width,
+                h: 1.5,
+            },
+            0.75,
+            fg,
+        );
     }
 }
 
@@ -1451,7 +1847,6 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     fn action(id: &str, label: &str) -> MenuItem {
         MenuItem::Action(ActionItem {
@@ -1481,15 +1876,17 @@ mod tests {
         let color_items = palette::COLORS
             .iter()
             .enumerate()
-            .map(|(index, c)| MenuItem::Action(ActionItem {
-                id: note_color_id(index),
-                label: c.key.into(),
-                gesture: String::new(),
-                icon: None,
-                swatch: Some(c.background),
-                checked: c.key.eq_ignore_ascii_case(color),
-                enabled: true,
-            }))
+            .map(|(index, c)| {
+                MenuItem::Action(ActionItem {
+                    id: note_color_id(index),
+                    label: c.key.into(),
+                    gesture: String::new(),
+                    icon: None,
+                    swatch: Some(c.background),
+                    checked: c.key.eq_ignore_ascii_case(color),
+                    enabled: true,
+                })
+            })
             .collect();
         vec![
             action(NOTE_NEW, "new"),
@@ -1499,9 +1896,27 @@ mod tests {
             MenuItem::Separator,
             action(NOTE_DELETE, "delete"),
             MenuItem::Separator,
-            MenuItem::Submenu { id: "note.color".into(), label: "color".into(), icon: None, enabled: true, items: color_items },
-            MenuItem::Action(ActionItem { checked: true, ..match action(NOTE_TOPMOST, "topmost") { MenuItem::Action(a) => a, _ => unreachable!() } }),
-            MenuItem::Action(ActionItem { checked: true, ..match action(NOTE_KEEP_VISIBLE, "keep") { MenuItem::Action(a) => a, _ => unreachable!() } }),
+            MenuItem::Submenu {
+                id: "note.color".into(),
+                label: "color".into(),
+                icon: None,
+                enabled: true,
+                items: color_items,
+            },
+            MenuItem::Action(ActionItem {
+                checked: true,
+                ..match action(NOTE_TOPMOST, "topmost") {
+                    MenuItem::Action(a) => a,
+                    _ => unreachable!(),
+                }
+            }),
+            MenuItem::Action(ActionItem {
+                checked: true,
+                ..match action(NOTE_KEEP_VISIBLE, "keep") {
+                    MenuItem::Action(a) => a,
+                    _ => unreachable!(),
+                }
+            }),
             MenuItem::Separator,
             MenuItem::Submenu {
                 id: "note.format".into(),
@@ -1509,11 +1924,35 @@ mod tests {
                 icon: None,
                 enabled: true,
                 items: vec![
-                    MenuItem::Action(ActionItem { enabled: !minimized, ..match action(NOTE_FORMAT_BOLD, "bold") { MenuItem::Action(a) => a, _ => unreachable!() } }),
-                    MenuItem::Action(ActionItem { enabled: !minimized, ..match action(NOTE_FORMAT_ITALIC, "italic") { MenuItem::Action(a) => a, _ => unreachable!() } }),
-                    MenuItem::Action(ActionItem { enabled: !minimized, ..match action(NOTE_FORMAT_UNDERLINE, "underline") { MenuItem::Action(a) => a, _ => unreachable!() } }),
+                    MenuItem::Action(ActionItem {
+                        enabled: !minimized,
+                        ..match action(NOTE_FORMAT_BOLD, "bold") {
+                            MenuItem::Action(a) => a,
+                            _ => unreachable!(),
+                        }
+                    }),
+                    MenuItem::Action(ActionItem {
+                        enabled: !minimized,
+                        ..match action(NOTE_FORMAT_ITALIC, "italic") {
+                            MenuItem::Action(a) => a,
+                            _ => unreachable!(),
+                        }
+                    }),
+                    MenuItem::Action(ActionItem {
+                        enabled: !minimized,
+                        ..match action(NOTE_FORMAT_UNDERLINE, "underline") {
+                            MenuItem::Action(a) => a,
+                            _ => unreachable!(),
+                        }
+                    }),
                     MenuItem::Separator,
-                    MenuItem::Action(ActionItem { enabled: !minimized, ..match action(NOTE_FORMAT_BULLETS, "bullets") { MenuItem::Action(a) => a, _ => unreachable!() } }),
+                    MenuItem::Action(ActionItem {
+                        enabled: !minimized,
+                        ..match action(NOTE_FORMAT_BULLETS, "bullets") {
+                            MenuItem::Action(a) => a,
+                            _ => unreachable!(),
+                        }
+                    }),
                 ],
             },
         ]
@@ -1539,23 +1978,40 @@ mod tests {
                 "note.format",
             ]
         );
-        let MenuItem::Submenu { items: colors, .. } = &items[7] else { panic!("colour submenu") };
+        let MenuItem::Submenu { items: colors, .. } = &items[7] else {
+            panic!("colour submenu")
+        };
         assert_eq!(colors.len(), palette::COLORS.len());
         assert!(matches!(&colors[1], MenuItem::Action(a) if a.checked && a.swatch.is_some()));
-        let MenuItem::Submenu { items: format, .. } = &items[11] else { panic!("format submenu") };
-        assert_eq!(ids(format), [NOTE_FORMAT_BOLD, NOTE_FORMAT_ITALIC, NOTE_FORMAT_UNDERLINE, "|", NOTE_FORMAT_BULLETS]);
+        let MenuItem::Submenu { items: format, .. } = &items[11] else {
+            panic!("format submenu")
+        };
+        assert_eq!(
+            ids(format),
+            [
+                NOTE_FORMAT_BOLD,
+                NOTE_FORMAT_ITALIC,
+                NOTE_FORMAT_UNDERLINE,
+                "|",
+                NOTE_FORMAT_BULLETS
+            ]
+        );
     }
 
     #[test]
     fn minimized_notes_disable_every_format_item() {
         let items = note_items(true, "Blue");
-        let MenuItem::Submenu { items: format, .. } = &items[11] else { panic!("format submenu") };
+        let MenuItem::Submenu { items: format, .. } = &items[11] else {
+            panic!("format submenu")
+        };
         assert!(format.iter().all(|item| match item {
             MenuItem::Action(a) => !a.enabled,
             MenuItem::Separator => true,
             _ => false,
         }));
-        assert!(matches!(&items[2], MenuItem::Action(a) if a.id == NOTE_COLLAPSE && a.label == "expand"));
+        assert!(
+            matches!(&items[2], MenuItem::Action(a) if a.id == NOTE_COLLAPSE && a.label == "expand")
+        );
         assert!(note_items(false, "Blue").iter().any(|item| matches!(item, MenuItem::Submenu { items, .. } if items.iter().all(|i| match i { MenuItem::Action(a) => a.enabled, _ => true }))));
     }
 
@@ -1616,7 +2072,13 @@ mod tests {
         assert!(!none.undo && !none.cut && !none.copy && !none.paste && !none.paste_plain);
         assert!(!none.delete && !none.clear_format && none.select_all);
         let selected = body_enabled(true, true, true);
-        assert!(selected.undo && selected.cut && selected.copy && selected.paste && selected.paste_plain);
+        assert!(
+            selected.undo
+                && selected.cut
+                && selected.copy
+                && selected.paste
+                && selected.paste_plain
+        );
         assert!(selected.delete && selected.clear_format && selected.select_all);
         let clipboard = body_enabled(false, false, true);
         assert!(clipboard.paste && clipboard.paste_plain);
@@ -1636,28 +2098,68 @@ mod tests {
 
     #[test]
     fn format_panel_has_all_rows_and_buttons() {
-        let layout = format_layout(RectF { x: 1.0, y: 4.0, w: FP_WIDTH, h: FP_HEIGHT });
+        let layout = format_layout(RectF {
+            x: 1.0,
+            y: 4.0,
+            w: FP_WIDTH,
+            h: FP_HEIGHT,
+        });
         assert_eq!(layout.labels.len(), 5);
         assert_eq!(layout.groups[0].w, 100.0);
         assert_eq!(layout.groups[2].w, 152.0);
         assert_eq!(layout.hits.len(), 2 + 4 + 5 + 2 + palette::COLORS.len());
-        assert!(layout.hits.iter().any(|hit| hit.id == FormatHitId::FontMinus));
-        assert!(layout.hits.iter().any(|hit| hit.id == FormatHitId::FontPlus));
-        assert!(layout.hits.iter().any(|hit| hit.id == FormatHitId::Color(5)));
+        assert!(
+            layout
+                .hits
+                .iter()
+                .any(|hit| hit.id == FormatHitId::FontMinus)
+        );
+        assert!(
+            layout
+                .hits
+                .iter()
+                .any(|hit| hit.id == FormatHitId::FontPlus)
+        );
+        assert!(
+            layout
+                .hits
+                .iter()
+                .any(|hit| hit.id == FormatHitId::Color(5))
+        );
         assert_eq!(FormatHitId::FontMinus.action(), None);
         assert_eq!(FormatHitId::Bold.action().as_deref(), Some(FMT_BOLD));
-        assert_eq!(FormatHitId::Color(2).action().as_deref(), Some("fmt.color.2"));
+        assert_eq!(
+            FormatHitId::Color(2).action().as_deref(),
+            Some("fmt.color.2")
+        );
         assert_eq!(fmt_color_index("fmt.color.2"), Some(2));
         assert_eq!(note_color_index(&note_color_id(4)), Some(4));
     }
 
     #[test]
     fn placement_flips_at_the_edges_and_stays_in_the_work_area() {
-        let work = RectI { left: 0, top: 0, right: 800, bottom: 600 };
-        assert_eq!(place_root(POINT { x: 100, y: 100 }, (200, 200), work), (100, 100));
-        assert_eq!(place_root(POINT { x: 700, y: 500 }, (200, 200), work), (500, 300));
-        assert_eq!(place_root(POINT { x: 790, y: 590 }, (200, 200), work), (590, 390));
-        assert_eq!(place_root(POINT { x: 10, y: 10 }, (1000, 700), work), (0, 0));
+        let work = RectI {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 600,
+        };
+        assert_eq!(
+            place_root(POINT { x: 100, y: 100 }, (200, 200), work),
+            (100, 100)
+        );
+        assert_eq!(
+            place_root(POINT { x: 700, y: 500 }, (200, 200), work),
+            (500, 300)
+        );
+        assert_eq!(
+            place_root(POINT { x: 790, y: 590 }, (200, 200), work),
+            (590, 390)
+        );
+        assert_eq!(
+            place_root(POINT { x: 10, y: 10 }, (1000, 700), work),
+            (0, 0)
+        );
     }
 
     #[test]

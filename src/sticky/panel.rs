@@ -13,15 +13,13 @@ use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
-};
+use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 218.0;
 const GAP: f32 = 10.0;
 const TOOL_H: f32 = 30.0;
-const ROW_H: f32 = 46.0;
+const ROW_H: f32 = 44.0;
 const ROW_GAP: f32 = 4.0;
 const PAD: f32 = 12.0;
 const TITLE_H: f32 = 30.0;
@@ -154,7 +152,9 @@ impl StickyPanel {
     }
 
     fn sync_editor(&mut self) {
-        let Some(id) = self.selected.clone() else { return };
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
         let (title, body) = (self.title.text.clone(), self.body.text().to_string());
         let body_active = self.body.keys.active();
         let local_body = self.body_loaded.replace("\r\n", "\n").replace('\r', "\n");
@@ -254,7 +254,9 @@ impl StickyPanel {
     }
 
     fn delete_or_purge(&mut self, purge: bool) {
-        let Some(id) = self.selected.clone() else { return };
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
         if purge {
             let armed = self
                 .delete_armed
@@ -290,26 +292,58 @@ impl StickyPanel {
                 ..TextStyle::default()
             };
             let w = label_button_width_for(p, label, &style, 8.0, false);
-            let r = RectF { x, y: area.y, w, h: area.h };
-            p.round_rect(r, area.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if accent { 0x26 } else { 0x12 }));
+            let r = RectF {
+                x,
+                y: area.y,
+                w,
+                h: area.h,
+            };
+            p.round_rect(
+                r,
+                area.h / 2.0,
+                crate::config::Rgba(
+                    theme.text.0,
+                    theme.text.1,
+                    theme.text.2,
+                    if accent { 0x26 } else { 0x12 },
+                ),
+            );
             draw_label_button(p, r, label, &style);
-            hits.push(HitRegion { rect: r, action: Action::Sticky(action), drag: false });
+            hits.push(HitRegion {
+                rect: r,
+                action: Action::Sticky(action),
+                drag: false,
+            });
             x += w + 5.0;
         };
         button(p, i18n::text(key::STICKY_NEW), StickyAction::New, true);
         if self.filter == StickyFilter::Trash {
-            button(p, i18n::text(key::STICKY_RESTORE), StickyAction::Restore, false);
+            button(
+                p,
+                i18n::text(key::STICKY_RESTORE),
+                StickyAction::Restore,
+                false,
+            );
             button(p, i18n::text(key::STICKY_PURGE), StickyAction::Purge, false);
         } else {
             let open = self.selected.as_deref().is_some_and(desktop_is_open);
             button(
                 p,
-                i18n::text(if open { key::STICKY_UNPIN } else { key::STICKY_PIN }),
+                i18n::text(if open {
+                    key::STICKY_UNPIN
+                } else {
+                    key::STICKY_PIN
+                }),
                 StickyAction::TogglePin,
                 false,
             );
             button(p, i18n::text(key::STICKY_HIDE), StickyAction::Hide, false);
-            button(p, i18n::text(key::STICKY_DELETE), StickyAction::Delete, false);
+            button(
+                p,
+                i18n::text(key::STICKY_DELETE),
+                StickyAction::Delete,
+                false,
+            );
         }
         drop(button);
         let all_label = i18n::text(key::STICKY_ALL);
@@ -351,9 +385,22 @@ impl StickyPanel {
             (trash, trash_label, StickyFilter::Trash),
         ] {
             let on = self.filter == filter;
-            p.round_rect(r, r.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x10 }));
+            p.round_rect(
+                r,
+                r.h / 2.0,
+                crate::config::Rgba(
+                    theme.text.0,
+                    theme.text.1,
+                    theme.text.2,
+                    if on { 0x26 } else { 0x10 },
+                ),
+            );
             draw_label_button(p, r, label, &filter_style(on));
-            hits.push(HitRegion { rect: r, action: Action::Sticky(StickyAction::Filter(filter)), drag: false });
+            hits.push(HitRegion {
+                rect: r,
+                action: Action::Sticky(StickyAction::Filter(filter)),
+                drag: false,
+            });
         }
     }
 
@@ -364,9 +411,17 @@ impl StickyPanel {
         if notes.is_empty() {
             self.scroll = 0.0;
             p.text(
-                i18n::text(if self.filter == StickyFilter::Trash { key::STICKY_TRASH_EMPTY } else { key::STICKY_EMPTY }),
+                i18n::text(if self.filter == StickyFilter::Trash {
+                    key::STICKY_TRASH_EMPTY
+                } else {
+                    key::STICKY_EMPTY
+                }),
                 RectF { h: 20.0, ..r },
-                &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             return;
         }
@@ -374,17 +429,30 @@ impl StickyPanel {
         self.scroll = self.scroll.clamp(0.0, (all_h - r.h).max(0.0));
         p.push_clip(r);
         for (i, note) in notes.iter().enumerate() {
-            let row = RectF { y: r.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..r };
+            let row = RectF {
+                y: r.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll,
+                h: ROW_H,
+                ..r
+            };
             if row.y + row.h <= r.y || row.y >= r.y + r.h {
                 continue;
             }
             let on = self.selected.as_deref() == Some(note.id.as_str());
             if on {
-                p.round_rect(row, 9.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x1C));
+                p.round_rect(
+                    row,
+                    8.0,
+                    crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x1C),
+                );
             }
             let color = palette::get(&note.color_key);
             p.round_rect(
-                RectF { x: row.x + 5.0, y: row.y + 7.0, w: 5.0, h: row.h - 14.0 },
+                RectF {
+                    x: row.x + 5.0,
+                    y: row.y + 7.0,
+                    w: 5.0,
+                    h: row.h - 14.0,
+                },
                 2.5,
                 color.background,
             );
@@ -395,7 +463,12 @@ impl StickyPanel {
             };
             p.text(
                 title,
-                RectF { x: row.x + 18.0, y: row.y + 5.0, w: row.w - 28.0, h: 17.0 },
+                RectF {
+                    x: row.x + 18.0,
+                    y: row.y + 5.0,
+                    w: row.w - 28.0,
+                    h: 17.0,
+                },
                 &TextStyle {
                     size: 12.5,
                     weight: if on { 600 } else { 500 },
@@ -403,11 +476,24 @@ impl StickyPanel {
                     ..TextStyle::default()
                 },
             );
-            let preview = note.plain_text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let preview = note
+                .plain_text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             p.text(
                 &preview,
-                RectF { x: row.x + 18.0, y: row.y + 25.0, w: row.w - 28.0, h: 15.0 },
-                &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: row.x + 18.0,
+                    y: row.y + 25.0,
+                    w: row.w - 28.0,
+                    h: 15.0,
+                },
+                &TextStyle {
+                    size: 10.5,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             if let Some(visible) = clip_rect(row, r) {
                 hits.push(HitRegion {
@@ -438,7 +524,7 @@ impl StickyPanel {
                 w: side,
                 h: side,
             };
-            p.round_rect(swatch, 6.0, color.background);
+            p.round_rect(swatch, 5.0, color.background);
             if color.key.eq_ignore_ascii_case(selected) {
                 let border = theme.accent;
                 p.round_rect(
@@ -451,7 +537,7 @@ impl StickyPanel {
                     8.0,
                     border,
                 );
-                p.round_rect(swatch, 6.0, color.background);
+                p.round_rect(swatch, 5.0, color.background);
             }
             hits.push(HitRegion {
                 rect: RectF {
@@ -469,18 +555,33 @@ impl StickyPanel {
 
     fn draw_editor(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        p.round_rect(r, 12.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
+        p.round_rect(
+            r,
+            12.0,
+            crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+        );
         self.title_rect = RectF::default();
         self.body_rect = RectF::default();
         let Some(id) = self.selected.clone() else {
             p.text(
                 i18n::text(key::STICKY_SELECT_PROMPT),
-                RectF { x: r.x + PAD, y: r.y + PAD, w: r.w - 2.0 * PAD, h: 20.0 },
-                &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: r.x + PAD,
+                    y: r.y + PAD,
+                    w: r.w - 2.0 * PAD,
+                    h: 20.0,
+                },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             return;
         };
-        let Some(note) = with_store(|store| store.note(&id).cloned()) else { return };
+        let Some(note) = with_store(|store| store.note(&id).cloned()) else {
+            return;
+        };
 
         let compact = r.h < 190.0;
         let title_h = if compact { 26.0 } else { TITLE_H };
@@ -491,14 +592,31 @@ impl StickyPanel {
             h: title_h,
         };
         self.title_rect = title;
-        p.round_rect(title, 8.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if self.title.active() { 0x1C } else { 0x12 }));
+        p.round_rect(
+            title,
+            8.0,
+            crate::config::Rgba(
+                theme.text.0,
+                theme.text.1,
+                theme.text.2,
+                if self.title.active() { 0x1C } else { 0x12 },
+            ),
+        );
         self.title.draw(
             p,
-            RectF { x: title.x + 10.0, w: title.w - 20.0, ..title },
+            RectF {
+                x: title.x + 10.0,
+                w: title.w - 20.0,
+                ..title
+            },
             i18n::text(key::STICKY_TITLE_HINT),
             12.5,
         );
-        hits.push(HitRegion { rect: title, action: Action::Sticky(StickyAction::FocusTitle), drag: false });
+        hits.push(HitRegion {
+            rect: title,
+            action: Action::Sticky(StickyAction::FocusTitle),
+            drag: false,
+        });
 
         // Short islands put the colour and one opacity button on the bottom
         // row; the note body gets everything above it.
@@ -522,7 +640,16 @@ impl StickyPanel {
             w: r.w - 2.0 * PAD,
             h: (color_y - title.y - title.h - 14.0).max(0.0),
         };
-        p.round_rect(body_box, 10.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if self.body.keys.active() { 0x1C } else { 0x10 }));
+        p.round_rect(
+            body_box,
+            8.0,
+            crate::config::Rgba(
+                theme.text.0,
+                theme.text.1,
+                theme.text.2,
+                if self.body.keys.active() { 0x1C } else { 0x10 },
+            ),
+        );
         let body_inner = RectF {
             x: body_box.x + 9.0,
             y: body_box.y + 7.0,
@@ -530,8 +657,13 @@ impl StickyPanel {
             h: (body_box.h - 14.0).max(0.0),
         };
         self.body_rect = body_inner;
-        self.body.draw(p, body_inner, i18n::text(key::STICKY_BODY_HINT), TEXT);
-        hits.push(HitRegion { rect: body_box, action: Action::Sticky(StickyAction::FocusBody), drag: false });
+        self.body
+            .draw(p, body_inner, i18n::text(key::STICKY_BODY_HINT), TEXT);
+        hits.push(HitRegion {
+            rect: body_box,
+            action: Action::Sticky(StickyAction::FocusBody),
+            drag: false,
+        });
 
         self.draw_colors(
             p,
@@ -594,7 +726,16 @@ impl StickyPanel {
                     w,
                     h: 24.0,
                 };
-                p.round_rect(or, 7.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x10 }));
+                p.round_rect(
+                    or,
+                    7.0,
+                    crate::config::Rgba(
+                        theme.text.0,
+                        theme.text.1,
+                        theme.text.2,
+                        if on { 0x26 } else { 0x10 },
+                    ),
+                );
                 draw_label_button(p, or, label, &style);
                 hits.push(HitRegion {
                     rect: or,
@@ -641,7 +782,12 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     let right = (r.x + r.w).min(clip.x + clip.w);
     let top = r.y.max(clip.y);
     let bottom = (r.y + r.h).min(clip.y + clip.h);
-    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
+    (right > left && bottom > top).then_some(RectF {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+    })
 }
 
 /// The editor sits beside the list, below the toolbar, so the toolbar's
@@ -695,7 +841,9 @@ impl Panel for StickyPanel {
     }
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
-        let Action::Sticky(action) = action else { return false };
+        let Action::Sticky(action) = action else {
+            return false;
+        };
         self.ensure_loaded();
         match action {
             StickyAction::Select(id) => {
@@ -755,9 +903,8 @@ impl Panel for StickyPanel {
             }
             StickyAction::CycleOpacity => {
                 if let Some(id) = self.selected.clone() {
-                    let current = with_store(|store| {
-                        store.note(&id).map(|note| note.opacity).unwrap_or(1.0)
-                    });
+                    let current =
+                        with_store(|store| store.note(&id).map(|note| note.opacity).unwrap_or(1.0));
                     let next = if current > 0.95 {
                         0.7
                     } else if current > 0.55 {
@@ -894,7 +1041,12 @@ mod tests {
     #[test]
     fn the_editor_starts_below_the_toolbar_at_default_and_minimum_sizes() {
         for (w, h) in [(900.0, 500.0), (520.0, 200.0)] {
-            let area = RectF { x: 0.0, y: 0.0, w, h };
+            let area = RectF {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            };
             let editor = editor_rect(area);
             let toolbar = RectF { h: TOOL_H, ..area };
             assert!(editor.y >= toolbar.y + toolbar.h, "{w}x{h}");
