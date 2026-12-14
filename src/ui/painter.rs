@@ -21,9 +21,9 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
     D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, ID2D1Bitmap1, ID2D1DeviceContext,
-    ID2D1DeviceContext5, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, ID2D1SvgDocument,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1LinearGradientBrush,
+    ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1SvgDocument,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_LINE_GAP_USAGE_DEFAULT, DWRITE_FONT_PROPERTY, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME,
@@ -32,11 +32,13 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_HIT_TEST_METRICS,
     DWRITE_LINE_SPACING, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_MEASURING_MODE_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
     DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, IDWriteFactory, IDWriteFactory3,
     IDWriteFactory5, IDWriteFontCollection, IDWriteFontSetBuilder,
-    IDWriteInMemoryFontFileLoader, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout3,
+    IDWriteInMemoryFontFileLoader, IDWriteRenderingParams, IDWriteTextFormat, IDWriteTextLayout,
+    IDWriteTextLayout3,
 };
 use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
 use windows::Win32::UI::Shell::SHCreateMemStream;
@@ -62,6 +64,37 @@ struct CustomFonts {
 }
 
 static CUSTOM_FONTS: OnceLock<CustomFonts> = OnceLock::new();
+
+/// Grayscale antialiasing with a little more weight: the island draws on a
+/// transparent surface, where ClearType cannot be used.
+static TEXT_RENDERING_PARAMS: OnceLock<Option<IDWriteRenderingParams>> = OnceLock::new();
+
+fn text_rendering_params(dwrite: &IDWriteFactory) -> Option<&'static IDWriteRenderingParams> {
+    TEXT_RENDERING_PARAMS
+        .get_or_init(|| unsafe {
+            dwrite
+                .CreateCustomRenderingParams(
+                    1.8,
+                    0.75,
+                    1.0,
+                    DWRITE_PIXEL_GEOMETRY_FLAT,
+                    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                )
+                .ok()
+        })
+        .as_ref()
+}
+
+/// Text looks the same on every drawing surface, including the test one.
+fn configure_text(ctx: &ID2D1DeviceContext, dwrite: &IDWriteFactory) {
+    unsafe {
+        ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        match text_rendering_params(dwrite) {
+            Some(params) => ctx.SetTextRenderingParams(params),
+            None => ctx.SetTextRenderingParams(None::<&IDWriteRenderingParams>),
+        }
+    }
+}
 
 fn add_embedded_font(
     dwrite: &IDWriteFactory,
@@ -491,6 +524,18 @@ fn place(ctx: &ID2D1DeviceContext, scale: f32, offset: POINT) {
     }
 }
 
+/// Aligns a text origin to a device pixel without changing its layout size.
+fn snap_text_origin(ctx: &ID2D1DeviceContext, x: f32, y: f32) -> Vector2 {
+    unsafe {
+        let mut t = Matrix3x2::default();
+        ctx.GetTransform(&mut t);
+        Vector2 {
+            x: (x * t.m11).round() / t.m11,
+            y: (y * t.m22).round() / t.m22,
+        }
+    }
+}
+
 /// Begins drawing on a composition surface, runs `f`, ends drawing.
 /// The surface is cleared to transparent first.
 pub fn draw_on<F: FnOnce(&mut Painter)>(
@@ -506,6 +551,7 @@ pub fn draw_on<F: FnOnce(&mut Painter)>(
         let mut offset = POINT::default();
         let ctx: ID2D1DeviceContext = interop.BeginDraw(None, &mut offset)?;
         place(&ctx, scale, offset);
+        configure_text(&ctx, dwrite);
         ctx.Clear(Some(&D2D1_COLOR_F::default()));
         let brush = ctx.CreateSolidColorBrush(&d2d_color(theme.text), None)?;
         let mut p = Painter {
@@ -791,9 +837,10 @@ impl Painter<'_> {
 
     pub fn draw_lines(&mut self, lines: &IDWriteTextLayout, x: f32, y: f32, c: Rgba) {
         self.set(c);
+        let at = snap_text_origin(&self.ctx, x, y);
         unsafe {
             self.ctx.DrawTextLayout(
-                Vector2 { x, y },
+                at,
                 lines,
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
@@ -831,6 +878,8 @@ impl Painter<'_> {
         let Some(f) = self.format(size, weight, fam, align, single) else {
             return;
         };
+        let at = snap_text_origin(&self.ctx, r.x, r.y);
+        let r = RectF { x: at.x, y: at.y, ..r };
         self.set(c);
         let wide = HSTRING::from(s);
         unsafe {
@@ -1287,8 +1336,9 @@ pub mod shot {
                     y: offset.1,
                 },
             );
-            ctx.Clear(Some(&d2d_color(back)));
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
+            configure_text(&ctx, &dwrite);
+            ctx.Clear(Some(&d2d_color(back)));
             let (theme, cache) = (Theme::default(), TextCache::default());
             let brush = ctx
                 .CreateSolidColorBrush(&d2d_color(theme.text), None)
