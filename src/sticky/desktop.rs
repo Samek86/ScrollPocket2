@@ -31,7 +31,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, RegisterClassExW, SIZE_MINIMIZED, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
     WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
@@ -331,6 +332,12 @@ struct Shared {
     font_size: f32,
     body_focused: bool,
     caret_on: bool,
+    /// The IME is composing: its keys must not reach the note.
+    ime_composing: bool,
+    /// Where the body or title caret was last drawn, in client DIPs.
+    caret_rect: Option<RectF>,
+    /// Last IME target placed, so a caret blink doesn't move it again.
+    ime_placed: Option<(i32, i32, i32)>,
     dragging: bool,
     hover_button: Option<HeaderButton>,
     pressed_button: Option<HeaderButton>,
@@ -471,6 +478,61 @@ fn push_title_char(shared: &mut Shared, code: u32) -> bool {
 
 fn scale_of(hwnd: HWND) -> f32 {
     unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 }
+}
+
+/// The body's caret rectangle in client DIPs, from the layout's caret
+/// rectangle and the paragraph's place in the scrolled body.
+fn body_caret_rect(
+    body: RectF,
+    paragraph_top: f32,
+    text_x: f32,
+    scroll: f32,
+    caret: RectF,
+) -> RectF {
+    RectF {
+        x: (text_x + caret.x).min(body.x + body.w - 1.0),
+        y: body.y + paragraph_top - scroll + caret.y,
+        w: 1.0,
+        h: caret.h,
+    }
+}
+
+/// The title edit's caret rectangle in client DIPs, kept inside the input.
+fn title_caret_rect(input: RectF, text_width: f32) -> RectF {
+    let caret_h = 16.0;
+    let max_x = (input.x + input.w - 2.0).max(input.x);
+    RectF {
+        x: (input.x + 3.0 + text_width).min(max_x),
+        y: input.y + (input.h - caret_h) / 2.0,
+        w: 1.0,
+        h: caret_h,
+    }
+}
+
+/// Client pixels for `ime::place`: DIPs to physical pixels of the window.
+fn ime_client_px(rect: RectF, scale: f32) -> (i32, i32, i32) {
+    (
+        (rect.x * scale).round() as i32,
+        (rect.y * scale).round() as i32,
+        (rect.h * scale).round() as i32,
+    )
+}
+
+/// Puts the IME's composition and candidate windows at the caret of the
+/// body or of the title being edited, in this window's client pixels.
+fn place_ime(hwnd: HWND, shared: &mut Shared, force: bool) {
+    if !shared.editing && !(shared.body_focused && !shared.minimized) {
+        return;
+    }
+    let Some(rect) = shared.caret_rect else {
+        return;
+    };
+    let target = ime_client_px(rect, scale_of(hwnd));
+    if !force && shared.ime_placed == Some(target) {
+        return;
+    }
+    shared.ime_placed = Some(target);
+    crate::ui::ime::place(hwnd, target.0, target.1, target.2);
 }
 
 fn client_size(hwnd: HWND) -> (f32, f32) {
@@ -1112,6 +1174,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 post(hwnd, WindowMsg::BodyMenu);
                 LRESULT(0)
             }
+            WM_IME_STARTCOMPOSITION => {
+                if let Some(shared) = shared_mut(hwnd) {
+                    shared.ime_composing = true;
+                    place_ime(hwnd, shared, true);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_IME_ENDCOMPOSITION => {
+                if let Some(shared) = shared_mut(hwnd) {
+                    shared.ime_composing = false;
+                    shared.ime_placed = None;
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_IME_COMPOSITION => {
+                if let Some(shared) = shared_mut(hwnd) {
+                    place_ime(hwnd, shared, true);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
             WM_CHAR => {
                 let mut title_changed = false;
                 let mut body_changed = false;
@@ -1138,6 +1220,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 LRESULT(0)
             }
             WM_KEYDOWN => {
+                // The IME owns the keys while it composes.
+                if shared_ref(hwnd).is_some_and(|shared| shared.ime_composing) {
+                    return LRESULT(0);
+                }
                 let ctrl = key_down(VK_CONTROL);
                 let shift = key_down(VK_SHIFT);
                 let body_focused =
@@ -1206,6 +1292,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let mut title = false;
                 let mut body = false;
                 if let Some(shared) = shared_mut(hwnd) {
+                    shared.ime_composing = false;
+                    shared.ime_placed = None;
                     if shared.editing {
                         title = true;
                     }
@@ -2321,6 +2409,9 @@ impl StickyWindow {
             font_size: note_font_size(note),
             body_focused: false,
             caret_on: false,
+            ime_composing: false,
+            caret_rect: None,
+            ime_placed: None,
             dragging: false,
             hover_button: None,
             pressed_button: None,
@@ -2500,7 +2591,7 @@ impl StickyWindow {
         let font_size = note_font_size(&note);
         let accent = self.theme.accent;
         let shared = &mut self.shared;
-        draw_on(
+        let drawn = draw_on(
             self.visual.content_surface(),
             &self.dev.dwrite,
             &self.text,
@@ -2519,7 +2610,12 @@ impl StickyWindow {
                     shared,
                 );
             },
-        )
+        );
+        // The caret may have moved since the last IME message.
+        if self.shared.ime_composing {
+            place_ime(self.hwnd, &mut self.shared, false);
+        }
+        drawn
     }
 }
 
@@ -2756,21 +2852,21 @@ fn draw_body(
         if let Some(layout) = paragraph.layout.as_ref() {
             p.draw_lines(layout, paragraph.text_x, y, ink());
         }
-        if shared.body_focused && shared.caret_on && caret.paragraph == index {
+        if shared.body_focused && caret.paragraph == index {
             if let Some(layout) = paragraph.layout.as_ref() {
                 let local = byte_to_utf16(&paragraph.text, caret.offset);
                 if let Some(caret_rect) = layout_caret_rect(layout, local) {
-                    let x = (paragraph.text_x + caret_rect.x).min(body.x + body.w - 1.0);
-                    p.round_rect(
-                        RectF {
-                            x,
-                            y: y + caret_rect.y,
-                            w: 1.0,
-                            h: caret_rect.h,
-                        },
-                        0.5,
-                        ink(),
+                    let rect = body_caret_rect(
+                        body,
+                        paragraph.top,
+                        paragraph.text_x,
+                        shared.scroll,
+                        caret_rect,
                     );
+                    shared.caret_rect = Some(rect);
+                    if shared.caret_on {
+                        p.round_rect(rect, 0.5, ink());
+                    }
                 }
             }
         }
@@ -2816,6 +2912,8 @@ fn draw_note(
     editing_title: Option<&str>,
     shared: &mut Shared,
 ) {
+    // The body or the title below sets it when it has the caret.
+    shared.caret_rect = None;
     let paper = palette::get(&note.color_key).background;
     p.round_rect(
         RectF {
@@ -2911,19 +3009,9 @@ fn draw_note(
             text_rect,
             &title_style,
         );
-        let max_x = (input.x + input.w - 2.0).max(input.x);
-        let caret_x = (input.x + 3.0 + p.text_width(edit, &title_style)).min(max_x);
-        let caret_h = 16.0;
-        p.round_rect(
-            RectF {
-                x: caret_x,
-                y: input.y + (input.h - caret_h) / 2.0,
-                w: 1.0,
-                h: caret_h,
-            },
-            0.5,
-            ink(),
-        );
+        let caret = title_caret_rect(input, p.text_width(edit, &title_style));
+        p.round_rect(caret, 0.5, ink());
+        shared.caret_rect = Some(caret);
     } else {
         let title = if note.title.trim().is_empty() {
             " "
@@ -3245,5 +3333,78 @@ mod tests {
         assert_eq!(line_height(10.0), 14.0);
         assert_eq!(line_height(12.0), 15.0);
         assert_eq!(line_height(20.0), 25.0);
+    }
+
+    #[test]
+    fn title_caret_stays_inside_the_input() {
+        let input = RectF {
+            x: 30.0,
+            y: 3.0,
+            w: 118.0,
+            h: 22.0,
+        };
+        assert_eq!(
+            title_caret_rect(input, 20.0),
+            RectF {
+                x: 53.0,
+                y: 6.0,
+                w: 1.0,
+                h: 16.0
+            }
+        );
+        // Long titles stop at the input's right edge.
+        let caret = title_caret_rect(input, 500.0);
+        assert_eq!(caret.x, 146.0);
+        assert_eq!(caret.y, 6.0);
+    }
+
+    #[test]
+    fn body_caret_follows_the_paragraph_and_scroll() {
+        let body = RectF {
+            x: 7.0,
+            y: 35.0,
+            w: 246.0,
+            h: 158.0,
+        };
+        let layout_caret = RectF {
+            x: 20.0,
+            y: 2.0,
+            w: 1.5,
+            h: 18.0,
+        };
+        assert_eq!(
+            body_caret_rect(body, 10.0, 7.0, 4.0, layout_caret),
+            RectF {
+                x: 27.0,
+                y: 43.0,
+                w: 1.0,
+                h: 18.0
+            }
+        );
+        // A caret past the right edge stops at the last column.
+        let wide = RectF {
+            x: 500.0,
+            ..layout_caret
+        };
+        assert_eq!(body_caret_rect(body, 0.0, 7.0, 0.0, wide).x, 252.0);
+    }
+
+    #[test]
+    fn ime_client_pixels_include_the_dpi_scale() {
+        let rect = RectF {
+            x: 10.0,
+            y: 20.0,
+            w: 1.0,
+            h: 16.0,
+        };
+        assert_eq!(ime_client_px(rect, 1.0), (10, 20, 16));
+        assert_eq!(ime_client_px(rect, 1.5), (15, 30, 24));
+        assert_eq!(ime_client_px(rect, 2.0), (20, 40, 32));
+        let rect = RectF {
+            x: 10.4,
+            y: 20.4,
+            ..rect
+        };
+        assert_eq!(ime_client_px(rect, 1.5), (16, 31, 24));
     }
 }
