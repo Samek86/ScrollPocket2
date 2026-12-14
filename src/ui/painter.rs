@@ -17,13 +17,15 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL,
+    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
     D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-    ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1LinearGradientBrush,
-    ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1SvgDocument,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5,
+    ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    ID2D1SvgDocument,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_LINE_GAP_USAGE_DEFAULT, DWRITE_FONT_PROPERTY, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME,
@@ -666,6 +668,66 @@ impl Painter<'_> {
             radiusY: radius,
         };
         unsafe { self.ctx.DrawRoundedRectangle(&rr, &self.brush, width, None) }
+    }
+
+    /// A circular arc from `from_deg` to `to_deg` clockwise (y points down),
+    /// `width` DIPs, with round caps.
+    pub fn arc(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        from_deg: f32,
+        to_deg: f32,
+        width: f32,
+        c: Rgba,
+    ) {
+        if radius <= 0.0 || to_deg <= from_deg {
+            return;
+        }
+        let point = |deg: f32| {
+            let a = deg.to_radians();
+            Vector2 {
+                x: cx + radius * a.cos(),
+                y: cy + radius * a.sin(),
+            }
+        };
+        unsafe {
+            let Ok(factory) = self.ctx.GetFactory() else {
+                return;
+            };
+            let Ok(geo) = factory.CreatePathGeometry() else {
+                return;
+            };
+            let Ok(sink) = geo.Open() else {
+                return;
+            };
+            sink.BeginFigure(point(from_deg), D2D1_FIGURE_BEGIN_HOLLOW);
+            let arc = D2D1_ARC_SEGMENT {
+                point: point(to_deg),
+                size: D2D_SIZE_F {
+                    width: radius,
+                    height: radius,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            };
+            sink.AddArc(&arc);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            if sink.Close().is_err() {
+                return;
+            }
+            self.set(c);
+            let props = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                ..Default::default()
+            };
+            let style = factory.CreateStrokeStyle(&props, None).ok();
+            self.ctx.DrawGeometry(&geo, &self.brush, width, style.as_ref());
+        }
     }
 
     /// Clips drawing to `r` until `pop_clip`.
