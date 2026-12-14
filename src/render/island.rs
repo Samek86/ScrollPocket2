@@ -415,12 +415,12 @@ impl IslandVisual {
         self.content.SetOpacity(v)
     }
 
-    /// Fades the content layer to `to` over `duration_ms`, after `delay_ms`.
+    /// コンテンツレイヤーを `to` へフェードする。時間と遅延は現在の pace 倍。
     pub fn fade_content(&self, to: f32, duration_ms: i64, delay_ms: i64) -> Result<()> {
         let a = self.dev_compositor.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrame(1.0, to)?;
-        a.SetDuration(TimeSpan { duration: duration_ms * 10_000 })?;
-        a.SetDelayTime(TimeSpan { duration: delay_ms * 10_000 })?;
+        a.SetDuration(TimeSpan { duration: (duration_ms as f32 * self.pace) as i64 * 10_000 })?;
+        a.SetDelayTime(TimeSpan { duration: (delay_ms as f32 * self.pace) as i64 * 10_000 })?;
         self.content.StartAnimation(&HSTRING::from("Opacity"), &a)
     }
 
