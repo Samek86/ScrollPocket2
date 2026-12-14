@@ -48,7 +48,7 @@ use crate::preview::{Preview, Signal};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
-use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
+use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{StripHover, draw_hover_tooltip, draw_tabs};
 use crate::window::hotkeys::{Hotkey, Hotkeys, Job};
@@ -901,7 +901,9 @@ impl App {
                     SizeClass::Expanded => {
                         let area = draw_tabs(p, full, &order, order[active], tab_bar, &mut hits);
                         p.push_clip(area);
+                        let first_panel_hit = hits.len();
                         panels[active].draw(p, area, &mut hits);
+                        clip_hits(&mut hits, first_panel_hit, area);
                         p.pop_clip();
                         draw_hover_tooltip(p, full, tab_bar);
                     }

@@ -70,6 +70,28 @@ pub fn hit_test(regions: &[HitRegion], x: f32, y: f32) -> Option<&HitRegion> {
     regions.iter().rev().find(|r| r.rect.contains(x, y))
 }
 
+/// Keeps panel hits inside the area they were drawn in. `from` is the first
+/// hit added by the panel; earlier hits (the tab strip) are left alone.
+pub fn clip_hits(hits: &mut Vec<HitRegion>, from: usize, clip: RectF) {
+    let tail = hits.split_off(from);
+    hits.extend(tail.into_iter().filter_map(|mut hit| {
+        let left = hit.rect.x.max(clip.x);
+        let top = hit.rect.y.max(clip.y);
+        let right = (hit.rect.x + hit.rect.w).min(clip.x + clip.w);
+        let bottom = (hit.rect.y + hit.rect.h).min(clip.y + clip.h);
+        if right <= left || bottom <= top {
+            return None;
+        }
+        hit.rect = RectF {
+            x: left,
+            y: top,
+            w: right - left,
+            h: bottom - top,
+        };
+        Some(hit)
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +126,56 @@ mod tests {
             Action::SelectTab(PanelId::Calendar)
         );
         assert!(hit_test(&regions, 50.0, 5.0).is_none());
+    }
+
+    #[test]
+    fn panel_hits_are_clipped_to_the_area_they_were_drawn_in() {
+        let tab = region(0.0, PanelId::Calendar);
+        let mut hits = vec![
+            tab.clone(),
+            HitRegion {
+                rect: RectF {
+                    x: 5.0,
+                    y: 30.0,
+                    w: 20.0,
+                    h: 30.0,
+                },
+                action: Action::OpenSettings,
+                drag: false,
+            },
+            HitRegion {
+                rect: RectF {
+                    x: 5.0,
+                    y: 0.0,
+                    w: 20.0,
+                    h: 20.0,
+                },
+                action: Action::ScrollTabs(1),
+                drag: false,
+            },
+        ];
+        clip_hits(
+            &mut hits,
+            1,
+            RectF {
+                x: 0.0,
+                y: 40.0,
+                w: 100.0,
+                h: 100.0,
+            },
+        );
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0], tab);
+        assert_eq!(hits[1].action, Action::OpenSettings);
+        assert_eq!(
+            hits[1].rect,
+            RectF {
+                x: 5.0,
+                y: 40.0,
+                w: 20.0,
+                h: 20.0,
+            }
+        );
     }
 
     #[test]
