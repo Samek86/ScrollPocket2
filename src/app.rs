@@ -18,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_TOPMOST, IDC_SIZENWSE, KillTimer, LoadCursorW, PostMessageW,
+    GetCursorPos, HWND_TOPMOST, IDC_SIZENWSE, IDC_SIZENS, KillTimer, LoadCursorW, PostMessageW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetCursor,
     SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -1579,6 +1579,14 @@ impl App {
         }
     }
 
+    fn set_vertical_resize_cursor(&self) {
+        unsafe {
+            if let Ok(cursor) = LoadCursorW(None, IDC_SIZENS) {
+                SetCursor(Some(cursor));
+            }
+        }
+    }
+
     /// Starts a possible click/drag on a tab. The press only becomes a drag
     /// after `DRAG_START_DIP`; until then a release is the usual click.
     fn begin_tab_press(&mut self, x: f32, y: f32) {
@@ -2251,6 +2259,12 @@ impl App {
                     || (self.size == SizeClass::Expanded && self.cursor_over_resize_grip())
                 {
                     self.set_resize_cursor();
+                    return Some(LRESULT(1));
+                }
+                if self.size == SizeClass::Expanded
+                    && self.panels[self.active].wants_vertical_resize_cursor()
+                {
+                    self.set_vertical_resize_cursor();
                     return Some(LRESULT(1));
                 }
                 None

@@ -261,6 +261,10 @@ pub trait Panel {
     fn on_leave(&mut self) -> bool {
         false
     }
+    /// The pointer is over a vertical resize handle, or dragging one.
+    fn wants_vertical_resize_cursor(&self) -> bool {
+        false
+    }
     /// In use though the pointer is elsewhere: the island stays open.
     fn holds_open(&self) -> bool {
         false

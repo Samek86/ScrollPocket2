@@ -32,6 +32,22 @@ const OFFICIAL_IMAGE_MAX_FRACTION: f32 = 0.4;
 const OFFICIAL_IMAGE_PAD: f32 = 5.0;
 /// The line's own state keeps at least this much above the map.
 const OFFICIAL_IMAGE_MIN_DETAIL_H: f32 = 90.0;
+/// A dragged map is never shorter than this, unless the body is too small.
+const OFFICIAL_IMAGE_MIN_H: f32 = 60.0;
+/// The splitter's grab band reaches this far above and below the gap.
+const IMAGE_SPLITTER_HIT_HALF_H: f32 = 6.0;
+const IMAGE_SPLITTER_GRIP_W: f32 = 36.0;
+const IMAGE_SPLITTER_GRIP_H: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug)]
+struct ImageHeightDrag {
+    start_y: f32,
+    start_height: f32,
+    current_height: f32,
+    body_h: f32,
+    /// The config value before the drag, restored when nothing changed.
+    start_value: f32,
+}
 const GLYPH_ADD: char = '\u{E710}';
 const GLYPH_REFRESH: char = '\u{E72C}';
 const GLYPH_OPEN: char = '\u{E8A7}';
@@ -85,6 +101,15 @@ pub struct TrainPanel {
     subtab_row: RectF,
     over_subtabs: bool,
     official_image: Option<OfficialImage>,
+    /// Saved map height; 0 means the automatic aspect-fit height.
+    image_height: f32,
+    /// Body height used by the most recent draw, for drag limits.
+    image_body_h: f32,
+    /// Where the map and its splitter were last drawn.
+    image_rect: Option<RectF>,
+    splitter_rect: Option<RectF>,
+    splitter_hover: bool,
+    image_drag: Option<ImageHeightDrag>,
 }
 
 impl Default for TrainPanel {
@@ -119,6 +144,12 @@ impl Default for TrainPanel {
             subtab_row: RectF::default(),
             over_subtabs: false,
             official_image: None,
+            image_height: 0.0,
+            image_body_h: 0.0,
+            image_rect: None,
+            splitter_rect: None,
+            splitter_hover: false,
+            image_drag: None,
         }
     }
 }
@@ -134,6 +165,39 @@ struct TrainTop {
     refresh: RectF,
     open: RectF,
     title: Option<RectF>,
+}
+
+/// Most room the body can give the map while the line state keeps its
+/// minimum height above it.
+fn image_height_limit(body_h: f32) -> f32 {
+    (body_h - GAP - OFFICIAL_IMAGE_MIN_DETAIL_H).max(0.0)
+}
+
+/// A manually chosen map height inside the body's room. A body too short
+/// for the usual minimum gets the whole remaining room instead.
+fn clamp_image_height(requested: f32, body_h: f32) -> f32 {
+    let max_h = image_height_limit(body_h);
+    if max_h < OFFICIAL_IMAGE_MIN_H {
+        max_h
+    } else {
+        requested.clamp(OFFICIAL_IMAGE_MIN_H, max_h)
+    }
+}
+
+/// Dragging up (a smaller y) makes the map taller.
+fn dragged_image_height(start_height: f32, start_y: f32, y: f32, body_h: f32) -> f32 {
+    clamp_image_height(start_height + start_y - y, body_h)
+}
+
+/// The grab band across the gap between the line state and the map.
+fn image_splitter_rect(body: RectF, image: RectF) -> RectF {
+    let center_y = image.y - GAP / 2.0;
+    RectF {
+        x: body.x,
+        y: center_y - IMAGE_SPLITTER_HIT_HALF_H,
+        w: body.w,
+        h: 2.0 * IMAGE_SPLITTER_HIT_HALF_H,
+    }
 }
 
 impl TrainPanel {
@@ -163,6 +227,9 @@ impl TrainPanel {
         self.refresh_minutes = cfg.refresh_minutes;
         self.show_normal = cfg.show_normal;
         self.show_official_image = cfg.show_official_image;
+        if self.image_drag.is_none() {
+            self.image_height = cfg.image_height;
+        }
         let previous = self.current().cloned();
         self.lines = line_entries(&cfg);
         if let Some(previous) = previous
@@ -223,6 +290,13 @@ impl TrainPanel {
     fn save_lines(&self) {
         let lines: Vec<String> = self.lines.iter().map(LineEntry::prefixed).collect();
         if let Err(e) = save_key("train", "lines", &toml_array(&lines)) {
+            crate::log::debug(&e);
+        }
+    }
+
+    fn save_image_height(&self) {
+        let value = format!("{:.1}", self.image_height);
+        if let Err(e) = save_key("train", "image_height", &value) {
             crate::log::debug(&e);
         }
     }
@@ -718,8 +792,9 @@ impl TrainPanel {
         });
     }
 
-    /// The bordered section at the bottom of the line detail. Its height is
-    /// the width's aspect height, capped so the line state keeps its room.
+    /// The bordered section at the bottom of the line detail. A saved height
+    /// wins; otherwise it is the width's aspect height, capped so the line
+    /// state keeps its room.
     fn official_image_rect(&self, area: RectF, body: RectF) -> Option<RectF> {
         if !self.show_official_image {
             return None;
@@ -728,12 +803,21 @@ impl TrainPanel {
         if image.width <= 0.0 || image.height <= 0.0 {
             return None;
         }
-        let room = (body.h - OFFICIAL_IMAGE_MIN_DETAIL_H - GAP).max(0.0);
-        let max_h = (area.h * OFFICIAL_IMAGE_MAX_FRACTION).min(room);
+        let manual = self.image_height > 0.0;
+        let max_h = if manual {
+            image_height_limit(body.h)
+        } else {
+            let room = (body.h - OFFICIAL_IMAGE_MIN_DETAIL_H - GAP).max(0.0);
+            (area.h * OFFICIAL_IMAGE_MAX_FRACTION).min(room)
+        };
         if max_h < 40.0 || body.w < 40.0 {
             return None;
         }
-        let h = (body.w * image.height / image.width).min(max_h);
+        let h = if manual {
+            clamp_image_height(self.image_height, body.h)
+        } else {
+            (body.w * image.height / image.width).min(max_h)
+        };
         if h < 24.0 {
             return None;
         }
@@ -776,6 +860,24 @@ impl TrainPanel {
             action: Action::Train(TrainAction::OpenOfficial),
             drag: false,
         });
+    }
+
+    /// The short rounded grip in the middle of the splitter's grab band.
+    fn draw_image_splitter(&self, p: &mut Painter, split: RectF) {
+        let theme = p.theme.clone();
+        let active = self.splitter_hover || self.image_drag.is_some();
+        let color = if active {
+            Self::faint(theme.accent, 0xD0)
+        } else {
+            Self::faint(theme.subtext, 0x50)
+        };
+        let grip = RectF {
+            x: split.x + (split.w - IMAGE_SPLITTER_GRIP_W) / 2.0,
+            y: split.y + (split.h - IMAGE_SPLITTER_GRIP_H) / 2.0,
+            w: IMAGE_SPLITTER_GRIP_W,
+            h: IMAGE_SPLITTER_GRIP_H,
+        };
+        p.round_rect(grip, IMAGE_SPLITTER_GRIP_H / 2.0, color);
     }
 
     fn draw_line_detail(
@@ -1168,10 +1270,24 @@ impl Panel for TrainPanel {
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
         self.managing = false;
+        if let Some(drag) = self.image_drag.take() {
+            if drag.current_height != drag.start_height {
+                self.image_height = drag.current_height;
+                self.save_image_height();
+            } else {
+                self.image_height = drag.start_value;
+            }
+        }
+        self.image_rect = None;
+        self.splitter_rect = None;
+        self.splitter_hover = false;
+        self.over_subtabs = false;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.max_scroll = 0.0;
+        self.image_rect = None;
+        self.splitter_rect = None;
         let layout = self.top_layout(p, area.w);
         let top = RectF {
             h: layout.height,
@@ -1196,10 +1312,12 @@ impl Panel for TrainPanel {
                 body.h = (body.h - BANNER_H - 6.0).max(0.0);
             }
             self.draw_manage(p, body, hits);
+            self.splitter_hover = false;
             return;
         }
         if self.lines.is_empty() {
             self.draw_empty(p, body, hits);
+            self.splitter_hover = false;
             return;
         }
         let entry = self.lines[self.selected.min(self.lines.len() - 1)].clone();
@@ -1217,6 +1335,13 @@ impl Panel for TrainPanel {
         } else {
             None
         };
+        self.image_rect = image_rect;
+        if let Some(r) = image_rect {
+            self.image_body_h = body.h;
+            self.splitter_rect = Some(image_splitter_rect(body, r));
+        } else {
+            self.splitter_hover = false;
+        }
         let detail = match image_rect {
             Some(r) => RectF {
                 h: (body.h - r.h - GAP).max(0.0),
@@ -1237,6 +1362,9 @@ impl Panel for TrainPanel {
         }
         if let Some(r) = image_rect {
             self.draw_official_image(p, r, hits);
+            if let Some(split) = self.splitter_rect {
+                self.draw_image_splitter(p, split);
+            }
         }
     }
 
@@ -1328,14 +1456,70 @@ impl Panel for TrainPanel {
         }
     }
 
+    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if !self.splitter_rect.is_some_and(|r| r.contains(x, y)) {
+            return false;
+        }
+        let Some(image) = self.image_rect else {
+            return false;
+        };
+        self.image_drag = Some(ImageHeightDrag {
+            start_y: y,
+            start_height: image.h,
+            current_height: image.h,
+            body_h: self.image_body_h,
+            start_value: self.image_height,
+        });
+        true
+    }
+
+    fn on_press_move(&mut self, _x: f32, y: f32) {
+        let Some(drag) = self.image_drag.as_mut() else {
+            return;
+        };
+        drag.current_height =
+            dragged_image_height(drag.start_height, drag.start_y, y, drag.body_h);
+        self.image_height = drag.current_height;
+    }
+
+    fn on_press_end(&mut self, _x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.image_drag.take() else {
+            return false;
+        };
+        let height = dragged_image_height(drag.start_height, drag.start_y, y, drag.body_h);
+        if height != drag.start_height {
+            self.image_height = height;
+            self.save_image_height();
+            return true;
+        }
+        // No change means no save; keep automatic sizing automatic.
+        let redraw = self.image_height != drag.start_value;
+        self.image_height = drag.start_value;
+        redraw
+    }
+
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
-        self.over_subtabs = self.subtab_row.contains(x, y);
-        false
+        let over_subtabs = self.subtab_row.contains(x, y);
+        let over_splitter = self.splitter_rect.is_some_and(|r| r.contains(x, y));
+        let changed = over_subtabs != self.over_subtabs || over_splitter != self.splitter_hover;
+        self.over_subtabs = over_subtabs;
+        self.splitter_hover = over_splitter;
+        changed
     }
 
     fn on_leave(&mut self) -> bool {
+        let changed = self.over_subtabs || self.splitter_hover;
         self.over_subtabs = false;
-        false
+        self.splitter_hover = false;
+        changed
+    }
+
+    fn holds_open(&self) -> bool {
+        self.image_drag.is_some()
+    }
+
+    fn wants_vertical_resize_cursor(&self) -> bool {
+        self.splitter_hover || self.image_drag.is_some()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -1366,7 +1550,20 @@ impl Panel for TrainPanel {
 
 #[cfg(test)]
 mod tests {
+    use super::{clamp_image_height, dragged_image_height};
     use crate::i18n::key;
+
+    #[test]
+    fn dragged_map_height_is_clamped_and_grows_upwards() {
+        // Body 400: the map may take 400 - 8 gap - 90 detail = 302 at most.
+        assert_eq!(clamp_image_height(10.0, 400.0), 60.0);
+        assert_eq!(clamp_image_height(180.0, 400.0), 180.0);
+        assert_eq!(clamp_image_height(500.0, 400.0), 302.0);
+        assert_eq!(dragged_image_height(180.0, 300.0, 260.0, 400.0), 220.0);
+        assert_eq!(dragged_image_height(180.0, 300.0, 340.0, 400.0), 140.0);
+        // A body too short for the usual minimum gives the map what remains.
+        assert_eq!(clamp_image_height(180.0, 140.0), 42.0);
+    }
 
     #[test]
     fn labels_are_translated() {
