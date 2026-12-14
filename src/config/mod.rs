@@ -592,6 +592,8 @@ pub struct TrainCfg {
     pub refresh_minutes: u32,
     /// Show lines that run normally too.
     pub show_normal: bool,
+    /// Show JR West's official route map under the line's state.
+    pub show_official_image: bool,
     /// Designated lines, in subtab order. New entries are `jr:<name>` or
     /// `hankyu:<name>`; plain names from older files mean `source`.
     pub lines: Vec<String>,
@@ -607,6 +609,7 @@ impl Default for TrainCfg {
             source: TrainSource::Jr,
             refresh_minutes: 10,
             show_normal: true,
+            show_official_image: true,
             lines: Vec::new(),
             present: false,
         }
@@ -618,6 +621,7 @@ impl PartialEq for TrainCfg {
         self.source == other.source
             && self.refresh_minutes == other.refresh_minutes
             && self.show_normal == other.show_normal
+            && self.show_official_image == other.show_official_image
             && self.lines == other.lines
     }
 }
@@ -1039,6 +1043,8 @@ mod tests {
         assert_eq!(c.train.source, TrainSource::Jr);
         assert_eq!(c.train.refresh_minutes, 10);
         assert!(c.train.show_normal);
+        assert!(c.train.show_official_image);
+        assert!(!parse("[train]\nshow_official_image = false").unwrap().train.show_official_image);
         assert_eq!(parse("[weather]\nsource = \"openmeteo\"").unwrap().weather.source, WeatherSource::OpenMeteo);
         assert_eq!(parse("[weather]\nsource = \"jma\"").unwrap().weather.source, WeatherSource::Jma);
         assert_eq!(parse("[train]\nsource = \"hankyu\"\nrefresh_minutes = \"30\"").unwrap().train.source, TrainSource::Hankyu);

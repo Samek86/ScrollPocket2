@@ -81,6 +81,9 @@ pub struct TrainReport {
     /// What the page itself says, when it says anything.
     #[serde(default)]
     pub page_updated: String,
+    /// JR West's official route map for the selected lines; empty for 阪急.
+    #[serde(default)]
+    pub image_url: String,
     pub lines: Vec<LineStatus>,
     #[serde(default)]
     pub cached: bool,
@@ -198,8 +201,87 @@ fn worse(a: Category, b: Category) -> Category {
     }
 }
 
+const JR_AREA_ID: i64 = 2;
+const JR_DEFAULT_PLACE: i64 = 1;
+const JR_IMAGE_BASE: &str = "https://trafficinfo.westjr.co.jp";
+
+/// The place whose route map belongs to the selected JR lines. A line that
+/// is in several places counts for the first of them; lines in different
+/// places, or none that is known, mean the whole 近畿 map (place 1).
+fn jr_place_for(root: &Value, selected: &[String]) -> i64 {
+    let area = root
+        .get("masterData")
+        .and_then(|m| m.get("areas"))
+        .and_then(Value::as_array)
+        .and_then(|areas| areas.iter().find(|a| a.get("id").and_then(Value::as_i64) == Some(JR_AREA_ID)));
+    let Some(area) = area else {
+        return JR_DEFAULT_PLACE;
+    };
+    let places = area.get("places").and_then(Value::as_array);
+    let mut found: Option<i64> = None;
+    for name in selected {
+        let place = places
+            .into_iter()
+            .flatten()
+            .find(|place| {
+                place
+                    .get("lines")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .any(|line| line.get("name").and_then(Value::as_str) == Some(name.as_str()))
+            });
+        let Some(id) = place.and_then(|place| place.get("id").and_then(Value::as_i64)) else {
+            continue;
+        };
+        if found.is_some_and(|other| other != id) {
+            return JR_DEFAULT_PLACE;
+        }
+        found = Some(id);
+    }
+    found.unwrap_or(JR_DEFAULT_PLACE)
+}
+
+fn absolute_jr_url(url: &str) -> String {
+    let url = url.trim();
+    if url.starts_with("https://") || url.starts_with("http://") {
+        return url.to_string();
+    }
+    if let Some(rest) = url.strip_prefix("//") {
+        return format!("https://{rest}");
+    }
+    if url.starts_with('/') {
+        format!("{JR_IMAGE_BASE}{url}")
+    } else {
+        format!("{JR_IMAGE_BASE}/{url}")
+    }
+}
+
+/// The route map of `place_id` in one day's traffic info. `detail` is the
+/// full map; `overview` is the smaller one some days only have.
+fn route_map_url(day: &Value, place_id: i64) -> String {
+    let place = day
+        .get("placeTrafficInfos")
+        .and_then(Value::as_array)
+        .and_then(|places| places.iter().find(|p| p.get("id").and_then(Value::as_i64) == Some(place_id)));
+    let Some(urls) = place.and_then(|place| place.get("routeMapUrl")) else {
+        return String::new();
+    };
+    let url = urls
+        .get("detail")
+        .and_then(Value::as_str)
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| urls.get("overview").and_then(Value::as_str))
+        .unwrap_or_default();
+    if url.trim().is_empty() {
+        String::new()
+    } else {
+        absolute_jr_url(url)
+    }
+}
+
 /// Reads the public trafficinfo.json behind the 近畿 page.
-pub fn parse_jr(root: &Value, today: Day, updated: &str) -> Option<TrainReport> {
+pub fn parse_jr(root: &Value, today: Day, updated: &str, selected_jr: &[String]) -> Option<TrainReport> {
     let areas = root.get("areaTrafficInfos")?.as_array()?;
     let area = areas.iter().find(|a| a.get("id").and_then(Value::as_i64) == Some(2))?;
     let daily = area.get("dailyData")?.as_array()?;
@@ -208,6 +290,7 @@ pub fn parse_jr(root: &Value, today: Day, updated: &str) -> Option<TrainReport> 
         .iter()
         .find(|d| d.get("date").and_then(Value::as_str) == Some(today_text.as_str()))
         .or_else(|| daily.first())?;
+    let image_url = route_map_url(day, jr_place_for(root, selected_jr));
     let mut found: Vec<LineStatus> = Vec::new();
     for place in day.get("placeTrafficInfos")?.as_array()? {
         for line in place
@@ -271,6 +354,7 @@ pub fn parse_jr(root: &Value, today: Day, updated: &str) -> Option<TrainReport> 
         source_url: JR_PAGE.into(),
         updated: updated.to_string(),
         page_updated,
+        image_url,
         lines,
         cached: false,
         auth_required: false,
@@ -385,6 +469,7 @@ pub fn parse_hankyu(html_text: &str, updated: &str) -> Option<TrainReport> {
         source_url: HANKYU_PAGE.into(),
         updated: updated.to_string(),
         page_updated: String::new(),
+        image_url: String::new(),
         lines,
         cached: false,
         auth_required: false,
@@ -444,7 +529,61 @@ pub fn save_cache(cache: &TrainCache) {
     save_cache_to(&cache_file(), cache);
 }
 
-fn fetch_one(source: TrainSource) -> Result<TrainReport, TrainTrouble> {
+/// Where the route map of `url` is kept. The file name is the URL's hash, so
+/// a new map is a new file and an old one is still there offline.
+pub fn official_image_file(url: &str) -> std::path::PathBuf {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    url.hash(&mut hash);
+    crate::config::cache_dir()
+        .join("train")
+        .join(format!("official-{:016x}.img", hash.finish()))
+}
+
+fn is_supported_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"\xFF\xD8\xFF")
+}
+
+/// The cached bytes of `url`, when it was fetched whole and is a picture.
+pub fn cached_official_image(url: &str) -> Option<Vec<u8>> {
+    if url.is_empty() {
+        return None;
+    }
+    let bytes = std::fs::read(official_image_file(url)).ok()?;
+    is_supported_image(&bytes).then_some(bytes)
+}
+
+/// Fetches the route map once per URL. Failure leaves any older file alone,
+/// so the panel can keep showing it offline.
+fn cache_official_image(net: &Net, url: &str) {
+    if url.is_empty() || cached_official_image(url).is_some() {
+        return;
+    }
+    let bytes = match net.fetch_bytes(url, "westjr.co.jp") {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            crate::log::debug(&format!("train route map failed: {e:?}"));
+            return;
+        }
+    };
+    if !is_supported_image(&bytes) {
+        crate::log::debug("train route map was not a GIF, PNG or JPEG");
+        return;
+    }
+    let path = official_image_file(url);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = crate::kept::write(&path, bytes) {
+        crate::log::debug(&format!("train route map cache: {e}"));
+    }
+}
+
+fn fetch_one(source: TrainSource, selected_jr: &[String]) -> Result<TrainReport, TrainTrouble> {
     let net = Net::new().map_err(|_| TrainTrouble::Offline)?;
     match source {
         TrainSource::Jr => {
@@ -455,7 +594,9 @@ fn fetch_one(source: TrainSource) -> Result<TrainReport, TrainTrouble> {
                     _ => TrainTrouble::Offline,
                 })?;
             let value: Value = serde_json::from_str(&answer.body).map_err(|_| TrainTrouble::Offline)?;
-            parse_jr(&value, today(), &now_text()).ok_or(TrainTrouble::Offline)
+            let report = parse_jr(&value, today(), &now_text(), selected_jr).ok_or(TrainTrouble::Offline)?;
+            cache_official_image(&net, &report.image_url);
+            Ok(report)
         }
         TrainSource::Hankyu => {
             let answer = net
@@ -566,12 +707,12 @@ pub fn line_entries(cfg: &TrainCfg) -> Vec<LineEntry> {
 }
 
 /// Fetches both operators in one background job, so their cache writes cannot
-/// race. An answer is sent for each.
-pub fn fetch_all(tx: EventSender) {
+/// race. An answer is sent for each. `selected_jr` picks the route map.
+pub fn fetch_all(tx: EventSender, selected_jr: Vec<String>) {
     crate::net::spawn("train", move || {
         let mut cache = load_cache();
         for source in [TrainSource::Jr, TrainSource::Hankyu] {
-            let answer = match fetch_one(source) {
+            let answer = match fetch_one(source, &selected_jr) {
                 Ok(report) => {
                     cache.set(report.clone());
                     save_cache(&cache);
@@ -655,7 +796,7 @@ mod tests {
 
     #[test]
     fn reads_the_jr_west_kinki_json() {
-        let report = parse_jr(&serde_json::from_str(JR).unwrap(), today(), "22:45").unwrap();
+        let report = parse_jr(&serde_json::from_str(JR).unwrap(), today(), "22:45", &[]).unwrap();
         assert_eq!(report.source, TrainSource::Jr);
         assert_eq!(report.lines.len(), JR_LINES.len());
         let sanin = report.lines.iter().find(|l| l.line == "山陰線").unwrap();
@@ -665,6 +806,58 @@ mod tests {
         assert!(report.lines.iter().any(|l| l.line == "ＪＲ京都線" && l.normal));
         assert_eq!(report.page_updated, "22:42");
         assert_eq!(report.updated, "22:45");
+    }
+
+    fn selected(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_string()).collect()
+    }
+
+    #[test]
+    fn the_route_map_follows_the_selected_lines_place() {
+        let root: Value = serde_json::from_str(JR).unwrap();
+        assert_eq!(jr_place_for(&root, &selected(&["ＪＲ京都線"])), 1);
+        assert_eq!(jr_place_for(&root, &selected(&["山陰線"])), 4);
+        assert_eq!(jr_place_for(&root, &selected(&["ＪＲ京都線", "山陰線"])), 1);
+        assert_eq!(jr_place_for(&root, &selected(&["知らない線"])), 1);
+        assert_eq!(jr_place_for(&root, &[]), 1);
+
+        let url = |names: &[&str]| {
+            parse_jr(&root, today(), "22:45", &selected(names))
+                .unwrap()
+                .image_url
+        };
+        assert_eq!(
+            url(&["山陰線"]),
+            "https://trafficinfo.westjr.co.jp/routemap/detail4.gif"
+        );
+        assert_eq!(
+            url(&["ＪＲ京都線"]),
+            "https://trafficinfo.westjr.co.jp/routemap/detail1.gif"
+        );
+        assert_eq!(
+            url(&["ＪＲ京都線", "山陰線"]),
+            "https://trafficinfo.westjr.co.jp/routemap/detail1.gif"
+        );
+    }
+
+    #[test]
+    fn the_route_map_falls_back_to_the_overview() {
+        let root = serde_json::json!({
+            "createdAt": "2026-12-11T22:42:11+09:00",
+            "masterData": {"areas": [{"id": 2, "places": [
+                {"id": 4, "lines": [{"name": "山陰線"}]}
+            ]}]},
+            "areaTrafficInfos": [{"id": 2, "dailyData": [{
+                "date": "2026-12-11",
+                "placeTrafficInfos": [{
+                    "id": 4,
+                    "routeMapUrl": {"overview": "/overview.gif"},
+                    "conventionalLineTrafficInfos": []
+                }]
+            }]}]
+        });
+        let report = parse_jr(&root, today(), "22:45", &selected(&["山陰線"])).unwrap();
+        assert_eq!(report.image_url, "https://trafficinfo.westjr.co.jp/overview.gif");
     }
 
     #[test]
@@ -696,6 +889,7 @@ mod tests {
             source_url: HANKYU_PAGE.into(),
             updated: "08:00".into(),
             page_updated: String::new(),
+            image_url: String::new(),
             lines: vec![normal_line("神戸線", 0)],
             cached: false,
             auth_required: false,
@@ -720,6 +914,7 @@ mod tests {
             source_url: JR_PAGE.into(),
             updated: "07:00".into(),
             page_updated: String::new(),
+            image_url: String::new(),
             lines: vec![normal_line("北陸線", 0)],
             cached: false,
             auth_required: false,
@@ -730,6 +925,14 @@ mod tests {
         assert_eq!(loaded.get(TrainSource::Jr).unwrap().lines[0].line, "北陸線");
         assert!(loaded.get(TrainSource::Hankyu).is_none());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_old_cached_report_without_a_route_map_still_loads() {
+        let json = r#"{"source":"jr","source_name":"JR西日本公式","source_url":"https://example.test/","updated":"07:00","lines":[]}"#;
+        let report: TrainReport = serde_json::from_str(json).unwrap();
+        assert_eq!(report.image_url, "");
+        assert!(report.lines.is_empty());
     }
 
     #[test]
@@ -809,6 +1012,8 @@ mod tests {
                 key::TRAIN_NOTICE,
                 key::TRAIN_SHOW_NORMAL,
                 key::DESC_TRAIN_SHOW_NORMAL,
+                key::TRAIN_SHOW_OFFICIAL_IMAGE,
+                key::DESC_TRAIN_SHOW_OFFICIAL_IMAGE,
                 key::TRAIN_REFRESH_INTERVAL,
                 key::DESC_TRAIN_REFRESH_INTERVAL,
                 key::TRAIN_REFRESH_5,

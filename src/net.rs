@@ -73,19 +73,7 @@ impl Net {
             .and_then(|op| op.join())
             .map_err(|_| FetchError::Offline)?;
         let status = resp.StatusCode().map(|s| s.0 as u16).unwrap_or(0);
-        let request = resp.RequestMessage().ok();
-        let final_url = request
-            .as_ref()
-            .and_then(|r| r.RequestUri().ok())
-            .and_then(|u| u.AbsoluteUri().ok())
-            .map(|u| u.to_string_lossy())
-            .unwrap_or_else(|| url.to_string());
-        let final_host = request
-            .as_ref()
-            .and_then(|r| r.RequestUri().ok())
-            .and_then(|u| u.Host().ok())
-            .map(|h| h.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+        let (final_url, final_host) = answer_location(&resp, url);
         let body = resp
             .Content()
             .and_then(|c| c.ReadAsStringAsync())
@@ -118,23 +106,85 @@ impl Net {
         if !resp.IsSuccessStatusCode()? {
             return Ok(None);
         }
-        // Refused before reading, when the server says how long it is.
-        let said = resp.Content()?.Headers()?.ContentLength().ok().and_then(|n| n.Value().ok());
-        if said.is_some_and(|n| n > u64::from(most)) {
-            return Ok(None);
-        }
-        let reader = DataReader::CreateDataReader(&resp.Content()?.ReadAsInputStreamAsync()?.join()?)?;
-        reader.SetInputStreamOptions(InputStreamOptions::Partial)?;
-        read_capped(
-            || {
-                let n = reader.LoadAsync(PIECE)?.join()?;
-                let mut piece = vec![0u8; n as usize];
-                reader.ReadBytes(&mut piece)?;
-                Ok(piece)
-            },
-            most,
-        )
+        read_body(&resp, most)
     }
+
+    /// A binary answer with the same proxy sign-in detection as `fetch`.
+    /// The caller checks that the bytes are the content it wanted; a sign-in
+    /// page that came back as 200 is reported as `Auth` when its text gives
+    /// it away.
+    pub fn fetch_bytes(&self, url: &str, expected_host: &str) -> std::result::Result<Vec<u8>, FetchError> {
+        let resp = self
+            .0
+            .GetWithOptionAsync(
+                &Uri::CreateUri(&HSTRING::from(url)).map_err(|_| FetchError::Offline)?,
+                HttpCompletionOption::ResponseHeadersRead,
+            )
+            .and_then(|op| op.join())
+            .map_err(|_| FetchError::Offline)?;
+        let status = resp.StatusCode().map(|s| s.0 as u16).unwrap_or(0);
+        let (final_url, final_host) = answer_location(&resp, url);
+        if matches!(status, 401 | 403 | 407)
+            || (!final_host.is_empty() && !host_matches(&final_host, expected_host))
+        {
+            return Err(FetchError::Auth { url: final_url });
+        }
+        if !(200..300).contains(&status) {
+            return Err(FetchError::Http(status));
+        }
+        let bytes = read_body(&resp, MAX_BYTES)
+            .map_err(|_| FetchError::Offline)?
+            .ok_or(FetchError::Http(status))?;
+        if !looks_binary(&bytes) && sign_in_page(&String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)])) {
+            return Err(FetchError::Auth { url: final_url });
+        }
+        Ok(bytes)
+    }
+}
+
+/// Where a request ended, and the host it ended on.
+fn answer_location(resp: &HttpResponseMessage, fallback: &str) -> (String, String) {
+    let request = resp.RequestMessage().ok();
+    let url = request
+        .as_ref()
+        .and_then(|r| r.RequestUri().ok())
+        .and_then(|u| u.AbsoluteUri().ok())
+        .map(|u| u.to_string_lossy())
+        .unwrap_or_else(|| fallback.to_string());
+    let host = request
+        .as_ref()
+        .and_then(|r| r.RequestUri().ok())
+        .and_then(|u| u.Host().ok())
+        .map(|h| h.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    (url, host)
+}
+
+/// The body of `resp`, a piece at a time, when it has at most `most` bytes.
+fn read_body(resp: &HttpResponseMessage, most: u32) -> Result<Option<Vec<u8>>> {
+    // Refused before reading, when the server says how long it is.
+    let said = resp.Content()?.Headers()?.ContentLength().ok().and_then(|n| n.Value().ok());
+    if said.is_some_and(|n| n > u64::from(most)) {
+        return Ok(None);
+    }
+    let reader = DataReader::CreateDataReader(&resp.Content()?.ReadAsInputStreamAsync()?.join()?)?;
+    reader.SetInputStreamOptions(InputStreamOptions::Partial)?;
+    read_capped(
+        || {
+            let n = reader.LoadAsync(PIECE)?.join()?;
+            let mut piece = vec![0u8; n as usize];
+            reader.ReadBytes(&mut piece)?;
+            Ok(piece)
+        },
+        most,
+    )
+}
+
+/// An image or another binary answer, not a sign-in page to read.
+fn looks_binary(bytes: &[u8]) -> bool {
+    const MAGICS: [&[u8]; 4] = [b"GIF87a", b"GIF89a", b"\x89PNG\r\n\x1a\n", b"\xFF\xD8\xFF"];
+    MAGICS.iter().any(|magic| bytes.starts_with(magic))
+        || bytes.iter().take(4096).any(|&b| b == 0)
 }
 
 /// How much of an answer is read at a time.
@@ -196,6 +246,11 @@ pub fn auth_required(status: u16, final_host: &str, body: &str, expected_host: &
     if expected_content {
         return false;
     }
+    sign_in_page(body)
+}
+
+/// Whether a text answer carries the words of a proxy's sign-in page.
+fn sign_in_page(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
     const MARKERS: [&str; 24] = [
         "netskope",

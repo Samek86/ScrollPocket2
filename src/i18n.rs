@@ -605,6 +605,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Show lines with normal service in the line picker too",
             "노선 추가 목록에서 정상 운행 노선도 표시합니다",
         ),
+        key::TRAIN_SHOW_OFFICIAL_IMAGE => (
+            "JR西日本の公式路線図を表示",
+            "Show JR West's official route map",
+            "JR 서일본 공식 노선도 표시",
+        ),
+        key::DESC_TRAIN_SHOW_OFFICIAL_IMAGE => (
+            "JR西日本の路線を選んでいる時、運行情報の下に公式の路線図を表示します。クリックで公式ページを開きます",
+            "While a JR West line is shown, puts its official route map below the service information. Click it to open the official page.",
+            "JR 서일본 노선을 볼 때 운행 정보 아래에 공식 노선도를 표시합니다. 클릭하면 공식 페이지가 열립니다.",
+        ),
         key::TRAIN_REFRESH_INTERVAL => (
             "電車情報の自動更新",
             "Train auto-refresh",
@@ -1790,6 +1800,8 @@ pub mod key {
     pub const TRAIN_NOTICE: &str = "train.notice";
     pub const TRAIN_SHOW_NORMAL: &str = "train.show_normal";
     pub const DESC_TRAIN_SHOW_NORMAL: &str = "train.show_normal.desc";
+    pub const TRAIN_SHOW_OFFICIAL_IMAGE: &str = "train.show_official_image";
+    pub const DESC_TRAIN_SHOW_OFFICIAL_IMAGE: &str = "train.show_official_image.desc";
     pub const TRAIN_REFRESH_INTERVAL: &str = "train.refresh_interval";
     pub const DESC_TRAIN_REFRESH_INTERVAL: &str = "train.refresh_interval.desc";
     pub const TRAIN_REFRESH_5: &str = "train.refresh.5";

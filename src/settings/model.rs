@@ -400,6 +400,11 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         toggle("train", "show_normal", |c| c.train.show_normal),
                     ),
                     row(
+                        t(key::TRAIN_SHOW_OFFICIAL_IMAGE),
+                        t(key::DESC_TRAIN_SHOW_OFFICIAL_IMAGE),
+                        toggle("train", "show_official_image", |c| c.train.show_official_image),
+                    ),
+                    row(
                         t(key::TASK_MANAGER_ROWS),
                         t(key::DESC_TASK_MANAGER_ROWS),
                         slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32),
