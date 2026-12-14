@@ -10,6 +10,7 @@ use crate::layout::RectF;
 use crate::render::device::RenderDevice;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::Painter;
+use crate::ui::tooltip::MeasuredTooltip;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum PanelId {
@@ -256,6 +257,11 @@ pub trait Panel {
     /// drawing changed and needs a redraw.
     fn on_hover(&mut self, _x: f32, _y: f32, _ctx: &mut Ctx) -> bool {
         false
+    }
+    /// The pointer is over the panel: a tooltip to show at the cursor, if any.
+    /// `max_w` is the screen width in DIPs.
+    fn hover_tooltip(&self, _p: &Painter, _max_w: f32) -> Option<MeasuredTooltip> {
+        None
     }
     /// The pointer left the island. True when the drawing changed.
     fn on_leave(&mut self) -> bool {

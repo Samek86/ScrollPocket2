@@ -50,9 +50,11 @@ use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
 use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
-use crate::ui::tabs::{StripHover, draw_hover_tooltip, draw_tabs};
+use crate::ui::tabs::{self, StripHover, draw_tabs};
+use crate::ui::tooltip::MeasuredTooltip;
 use crate::window::hotkeys::{Hotkey, Hotkeys, Job};
 use crate::window::mousehook::{MouseHook, WheelDir};
+use crate::window::tooltip::TooltipWindow;
 use crate::window::tray::{Tray, TrayCommand};
 use crate::window::{foreground, overlay};
 
@@ -206,6 +208,8 @@ pub struct App {
     /// so inertia cannot undo what the user just did.
     wheel_cooldown: WheelCooldown,
     preview: Option<Preview>,
+    /// The tab/calendar hover tooltip, in its own click-through window.
+    tooltip: Option<TooltipWindow>,
     tray: Tray,
     shell_restart: u32,
     /// Single-instance mutex; released early on Restart.
@@ -431,6 +435,7 @@ impl App {
             wheel_hook,
             wheel_cooldown: WheelCooldown::default(),
             preview: None,
+            tooltip: None,
             tray,
             shell_restart,
             mutex,
@@ -896,6 +901,7 @@ impl App {
     fn redraw(&mut self) {
         if self.pill_hidden() {
             self.hits.clear();
+            self.hide_tooltip();
             self.update_tick();
             return;
         }
@@ -917,6 +923,8 @@ impl App {
         let tab_bar = &mut self.tab_bar;
         let panels = &mut self.panels;
         let mut hits = Vec::new();
+        let mut tip: Option<MeasuredTooltip> = None;
+        let max_tip_w = (self.monitor.rect.width() as f32 / self.monitor.scale).max(1.0);
         let res = draw_on(
             self.visual.content_surface(),
             &self.dev.dwrite,
@@ -932,7 +940,8 @@ impl App {
                         panels[active].draw(p, area, &mut hits);
                         clip_hits(&mut hits, first_panel_hit, area);
                         p.pop_clip();
-                        draw_hover_tooltip(p, full, tab_bar);
+                        tip = tabs::hover_tooltip(p, tab_bar, max_tip_w)
+                            .or_else(|| panels[active].hover_tooltip(p, max_tip_w));
                     }
 
                     SizeClass::Slim => {
@@ -1003,7 +1012,57 @@ impl App {
             log::debug(&format!("redraw failed: {e}"));
         }
         self.hits = hits;
+        self.sync_tooltip(tip);
         self.update_tick();
+    }
+
+    /// Shows the tooltip for the panel or tab under the pointer, or hides
+    /// it when there is none, the pocket is closed, or the pointer left.
+    fn sync_tooltip(&mut self, tip: Option<MeasuredTooltip>) {
+        if self.size != SizeClass::Expanded
+            || self.paused
+            || self.presence == Presence::Hidden
+        {
+            self.hide_tooltip();
+            return;
+        }
+        let Some(tip) = tip else {
+            self.hide_tooltip();
+            return;
+        };
+        let mut cursor = POINT::default();
+        if unsafe { GetCursorPos(&mut cursor) }.is_err()
+            || !self.window_rect.contains(cursor.x, cursor.y)
+        {
+            self.hide_tooltip();
+            return;
+        }
+        let theme = self.cfg.current.active_theme().clone();
+        if self.tooltip.is_none() {
+            self.tooltip = TooltipWindow::new(&self.dev)
+                .inspect_err(|e| log::debug(&format!("tooltip window failed: {e}")))
+                .ok();
+        }
+        let shown = match self.tooltip.as_mut() {
+            Some(tooltip) => tooltip.show(
+                &self.dev,
+                &theme,
+                self.monitor.scale,
+                (cursor.x, cursor.y),
+                &tip,
+            ),
+            None => return,
+        };
+        if let Err(e) = shown {
+            log::debug(&format!("tooltip failed: {e}"));
+            self.hide_tooltip();
+        }
+    }
+
+    fn hide_tooltip(&mut self) {
+        if let Some(tooltip) = self.tooltip.as_mut() {
+            tooltip.hide();
+        }
     }
 
     /// Runs the redraw timer only while the open panel needs it, at its rate,
@@ -1168,6 +1227,7 @@ impl App {
 
     fn collapse(&mut self) {
         self.collapse_pending = false;
+        self.hide_tooltip();
         self.held_until = None;
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
@@ -1214,6 +1274,7 @@ impl App {
         if idx == self.active {
             return;
         }
+        self.tab_bar.hover = None;
         self.with_active(|p, ctx| p.on_close(ctx));
         self.active = idx;
         self.tell_tabs();
@@ -1571,6 +1632,7 @@ impl App {
         let show = !self.paused && self.presence != Presence::Hidden;
         if !show {
             self.tab_bar.hover = None;
+            self.hide_tooltip();
         }
         self.update_volume_keys();
         self.sync_visual_visibility();
@@ -1964,8 +2026,9 @@ impl App {
                     self.redraw();
                     return Some(LRESULT(0));
                 }
-                self.with_active(|p, ctx| p.on_hover(x, y, ctx));
-                if self.panels[self.active].on_wheel(delta) {
+                let hover_changed = self.with_active(|p, ctx| p.on_hover(x, y, ctx));
+                let wheel_changed = self.panels[self.active].on_wheel(delta);
+                if hover_changed || wheel_changed {
                     self.redraw();
                 }
                 Some(LRESULT(0))
