@@ -2374,6 +2374,11 @@ impl App {
                     (lparam.0 & 0xFFFF) as i16 as i32,
                     ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
                 );
+                // The hook opens and closes on the top edge; the same wheel
+                // must not reach the tabs or the tab bar.
+                if crate::window::mousehook::at_top_edge(sy, self.monitor.rect.top) {
+                    return Some(LRESULT(0));
+                }
                 let s = self.monitor.scale;
                 let (x, y) = (
                     (sx - self.target_rect.left) as f32 / s,

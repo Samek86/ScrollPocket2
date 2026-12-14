@@ -99,6 +99,8 @@ pub struct CalendarPanel {
     hovered: Option<Day>,
     day_cells: Vec<(Day, RectF)>,
     month_area: RectF,
+    /// Whether the wheel is over the month's day grid.
+    over_grid: bool,
     /// The 42 days of `feed_cache`, refreshed only when the month changes or
     /// the followed calendars were fetched again.
     feed_range: Option<(Day, Day)>,
@@ -132,6 +134,7 @@ impl CalendarPanel {
             hovered: None,
             day_cells: Vec::new(),
             month_area: RectF::default(),
+            over_grid: false,
             feed_range: None,
             feed_cache: Vec::new(),
             first: 0,
@@ -322,6 +325,7 @@ impl CalendarPanel {
         editor.focus_default(ctx.hwnd);
         self.editor = Some(editor);
         self.hovered = None;
+        self.over_grid = false;
     }
 
     fn open_edit_event(&mut self, id: &str, ctx: &mut Ctx) {
@@ -332,6 +336,7 @@ impl CalendarPanel {
         editor.focus_default(ctx.hwnd);
         self.editor = Some(editor);
         self.hovered = None;
+        self.over_grid = false;
     }
 
     fn delete_event(&mut self, id: &str, hwnd: HWND) -> bool {
@@ -1678,9 +1683,11 @@ impl Panel for CalendarPanel {
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         if self.editor.is_some() {
             self.over_day = false;
+            self.over_grid = false;
             return false;
         }
         self.over_day = self.list_area.contains(x, y);
+        self.over_grid = self.month_area.contains(x, y);
         let now = self
             .day_cells
             .iter()
@@ -1695,6 +1702,7 @@ impl Panel for CalendarPanel {
 
     fn on_leave(&mut self) -> bool {
         self.over_day = false;
+        self.over_grid = false;
         self.hovered.take().is_some()
     }
 
@@ -1732,6 +1740,10 @@ impl Panel for CalendarPanel {
     fn on_wheel(&mut self, delta: i32) -> bool {
         if let Some(editor) = self.editor.as_mut() {
             return editor.on_wheel(delta);
+        }
+        // The day list scrolls over itself; the month only over the grid.
+        if !self.over_day && !self.over_grid {
+            return false;
         }
         self.wheel += delta;
         let notches = self.wheel / WHEEL_NOTCH;
@@ -1841,6 +1853,7 @@ mod tests {
             year: 2026,
             month: 12,
         };
+        c.over_grid = true;
         assert!(c.on_wheel(-120));
         assert_eq!(
             c.month,
@@ -1856,6 +1869,32 @@ mod tests {
             Month {
                 year: 2026,
                 month: 12
+            }
+        );
+    }
+
+    #[test]
+    fn the_wheel_changes_months_only_over_the_day_grid() {
+        let mut c = CalendarPanel::bare();
+        c.month = Month {
+            year: 2026,
+            month: 12,
+        };
+        assert!(!c.on_wheel(-120));
+        assert_eq!(
+            c.month,
+            Month {
+                year: 2026,
+                month: 12
+            }
+        );
+        c.over_grid = true;
+        assert!(c.on_wheel(-120));
+        assert_eq!(
+            c.month,
+            Month {
+                year: 2027,
+                month: 1
             }
         );
     }
