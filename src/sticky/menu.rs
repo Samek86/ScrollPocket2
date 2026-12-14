@@ -47,9 +47,10 @@ const CLASS: PCWSTR = w!("ScrollPocket2StickyMenu");
 const BORDER: f32 = 1.0;
 const RADIUS: f32 = 4.0;
 const PAD_Y: f32 = 3.0;
+const PAD_X: f32 = 14.0;
 const ITEM_H: f32 = 23.0;
 const SEPARATOR_H: f32 = 7.0;
-const ICON_COL: f32 = 27.0;
+const ICON_COL: f32 = 32.0;
 const ARROW_COL: f32 = 14.0;
 const GESTURE_PAD: f32 = 16.0;
 const FONT_SIZE: f32 = 12.0;
@@ -440,8 +441,8 @@ fn format_layout(rect: RectF) -> FormatLayout {
     }
 }
 
-/// Pure width math, so the label-button rule (fit the text, no fixed extra)
-/// can be checked without DirectWrite.
+/// Pure width math: the text columns plus the fixed icon, gesture and
+/// right-padding columns, checked without DirectWrite.
 pub fn level_width(label_w: f32, gesture_w: f32, has_gesture: bool, format_w: f32) -> f32 {
     let row = ICON_COL
         + label_w.max(0.0).ceil()
@@ -449,7 +450,8 @@ pub fn level_width(label_w: f32, gesture_w: f32, has_gesture: bool, format_w: f3
             gesture_w.max(0.0).ceil() + GESTURE_PAD
         } else {
             0.0
-        };
+        }
+        + PAD_X;
     row.max(format_w) + BORDER * 2.0
 }
 
@@ -1482,7 +1484,7 @@ fn draw_menu(
                 }
                 draw_item_icon(p, row.rect, *icon, None, false, fg, colors);
                 draw_item_text(p, row.rect, label, "", fg, layout, true);
-                let ax = row.rect.x + row.rect.w - 10.0;
+                let ax = row.rect.x + row.rect.w - PAD_X - 4.0;
                 let ay = row.rect.y + row.rect.h / 2.0;
                 p.fill_polygon(
                     &[
@@ -1508,7 +1510,7 @@ fn draw_item_icon(
 ) {
     if let Some(color) = swatch {
         let swatch_rect = RectF {
-            x: row.x + 3.0,
+            x: row.x + 7.0,
             y: row.y + (row.h - 12.0) / 2.0,
             w: 12.0,
             h: 12.0,
@@ -1519,9 +1521,9 @@ fn draw_item_icon(
             p.icon(
                 '\u{E73E}',
                 RectF {
-                    x: row.x + 15.0,
+                    x: row.x + 20.0,
                     y: row.y,
-                    w: 11.0,
+                    w: 10.0,
                     h: row.h,
                 },
                 9.0,
@@ -1574,7 +1576,7 @@ fn draw_item_text(
     } else {
         0.0
     };
-    let label_w = (row.w - ICON_COL - gesture_col - arrow_col).max(0.0);
+    let label_w = (row.w - ICON_COL - gesture_col - arrow_col - PAD_X).max(0.0);
     p.text(
         label,
         RectF {
@@ -1591,7 +1593,7 @@ fn draw_item_text(
         },
     );
     if !gesture.is_empty() && layout.has_gesture {
-        let right = row.x + row.w - arrow_col - 8.0;
+        let right = row.x + row.w - arrow_col - PAD_X;
         p.text(
             gesture,
             RectF {
@@ -2118,13 +2120,19 @@ mod tests {
 
     #[test]
     fn width_fits_the_measured_text_without_fixed_excess() {
-        assert_eq!(level_width(100.0, 0.0, false, 0.0), 2.0 + ICON_COL + 100.0);
+        assert_eq!(
+            level_width(100.0, 0.0, false, 0.0),
+            2.0 + ICON_COL + 100.0 + PAD_X
+        );
         assert_eq!(
             level_width(100.0, 50.0, true, 0.0),
-            2.0 + ICON_COL + 100.0 + 50.0 + GESTURE_PAD
+            2.0 + ICON_COL + 100.0 + 50.0 + GESTURE_PAD + PAD_X
         );
         assert_eq!(level_width(10.0, 0.0, false, FP_WIDTH), FP_WIDTH + 2.0);
-        assert_eq!(level_width(10.2, 0.0, false, 0.0), 2.0 + ICON_COL + 11.0);
+        assert_eq!(
+            level_width(10.2, 0.0, false, 0.0),
+            2.0 + ICON_COL + 11.0 + PAD_X
+        );
     }
 
     #[test]
