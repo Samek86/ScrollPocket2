@@ -32,10 +32,18 @@ const TAB_H: f32 = 26.0;
 const TAB_GAP: f32 = 4.0;
 const SEARCH_H: f32 = 28.0;
 const ROW_H: f32 = 24.0;
-const ITEM_H: f32 = 34.0;
+
+/// Row height following the app-wide text size.
+fn row_h() -> f32 {
+    crate::ui::painter::scaled_row(ROW_H)
+}
+const ITEM_H: f32 = 36.0;
+
+fn item_h() -> f32 {
+    crate::ui::painter::scaled_row(ITEM_H)
+}
 const GAP: f32 = 6.0;
 const INDENT: f32 = 14.0;
-const WHEEL_STEP: f32 = 3.0 * ROW_H;
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 const DRAG_START: f32 = 4.0;
 
@@ -1189,15 +1197,15 @@ impl FavoritesPanel {
         for folder in &roots {
             self.flatten_folder(folder, 0, &mut flat);
         }
-        let all = flat.len() as f32 * ROW_H;
+        let all = flat.len() as f32 * row_h();
         self.tree_scroll = self.tree_scroll.clamp(0.0, (all - rows_rect.h).max(0.0));
         p.push_clip(rows_rect);
         for (n, (folder, depth)) in flat.iter().enumerate() {
-            let y = rows_rect.y + n as f32 * ROW_H - self.tree_scroll;
-            if y + ROW_H < rows_rect.y || y > rows_rect.y + rows_rect.h {
+            let y = rows_rect.y + n as f32 * row_h() - self.tree_scroll;
+            if y + row_h() < rows_rect.y || y > rows_rect.y + rows_rect.h {
                 continue;
             }
-            let row = RectF { x: rows_rect.x, y, w: rows_rect.w, h: ROW_H };
+            let row = RectF { x: rows_rect.x, y, w: rows_rect.w, h: row_h() };
             let selected = self.selected_folder.as_deref() == Some(folder.id.as_str());
             let drop = self.drop_hover == Some(DropTarget::Folder(folder.id.clone()));
             if selected || drop {
@@ -1232,7 +1240,7 @@ impl FavoritesPanel {
                 &folder.name,
                 RectF { x: text_x, w: (row.x + row.w - text_x - 4.0).max(0.0), ..row },
                 &TextStyle {
-                    size: 11.5,
+                    size: 13.0,
                     weight: if selected { 600 } else { 400 },
                     color: folder.color.unwrap_or(theme.text),
                     ..TextStyle::default()
@@ -1316,16 +1324,16 @@ impl FavoritesPanel {
             );
             return;
         }
-        let all = indices.len() as f32 * ITEM_H;
+        let all = indices.len() as f32 * item_h();
         self.list_scroll = self.list_scroll.clamp(0.0, (all - rows_rect.h).max(0.0));
         p.push_clip(rows_rect);
         for (n, index) in indices.iter().copied().enumerate() {
             let Some(item) = items.get(index) else { continue };
-            let y = rows_rect.y + n as f32 * ITEM_H - self.list_scroll;
-            if y + ITEM_H < rows_rect.y || y > rows_rect.y + rows_rect.h {
+            let y = rows_rect.y + n as f32 * item_h() - self.list_scroll;
+            if y + item_h() < rows_rect.y || y > rows_rect.y + rows_rect.h {
                 continue;
             }
-            let row = RectF { x: rows_rect.x, y, w: rows_rect.w, h: ITEM_H };
+            let row = RectF { x: rows_rect.x, y, w: rows_rect.w, h: item_h() };
             let selected = self.selected_item == Some(index);
             let drop = self.drop_hover == Some(DropTarget::Item(index));
             if selected || drop {
@@ -1347,8 +1355,8 @@ impl FavoritesPanel {
             };
             p.text(
                 name,
-                RectF { x: text_x, y: row.y + 1.0, w: row.w - text_x - 6.0, h: 17.0 },
-                &TextStyle { size: 11.5, color, ..TextStyle::default() },
+                RectF { x: text_x, y: row.y + 1.0, w: row.w - text_x - 6.0, h: 19.0 },
+                &TextStyle { size: 13.0, color, ..TextStyle::default() },
             );
             let mut detail = if !query.is_empty() && !item.folder_name.is_empty() {
                 format!("{} · {}", item.folder_name, item.full_path)
@@ -1362,8 +1370,8 @@ impl FavoritesPanel {
             }
             p.text(
                 &detail,
-                RectF { x: text_x, y: row.y + 17.0, w: row.w - text_x - 6.0, h: 15.0 },
-                &TextStyle { size: 9.5, color: theme.subtext, ..TextStyle::default() },
+                RectF { x: text_x, y: row.y + 19.0, w: row.w - text_x - 6.0, h: 15.0 },
+                &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
             );
             if let Some(seen) = clip_rect(row, rows_rect) {
                 hits.push(HitRegion {
@@ -1873,9 +1881,9 @@ impl Panel for FavoritesPanel {
         } else if self.over_tabs {
             self.tab_scroll -= delta as f32 / 120.0 * 80.0;
         } else if self.over_tree {
-            self.tree_scroll -= delta as f32 / 120.0 * WHEEL_STEP;
+            self.tree_scroll -= delta as f32 / 120.0 * (3.0 * row_h());
         } else if self.over_list {
-            self.list_scroll -= delta as f32 / 120.0 * (3.0 * ITEM_H);
+            self.list_scroll -= delta as f32 / 120.0 * (3.0 * item_h());
         } else {
             return false;
         }

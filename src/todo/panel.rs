@@ -19,6 +19,11 @@ const GROUP_H: f32 = 26.0;
 const SCOPE_H: f32 = 26.0;
 const FIELD_H: f32 = 30.0;
 const ROW_H: f32 = 30.0;
+
+/// Row height following the app-wide text size.
+fn row_h() -> f32 {
+    crate::ui::painter::scaled_row(ROW_H)
+}
 const ROW_GAP: f32 = 3.0;
 const GAP: f32 = 6.0;
 const WHEEL_STEP: f32 = 63.0;
@@ -135,13 +140,13 @@ impl TodoPanel {
         if !self.list.contains(x, y) {
             return None;
         }
-        let pitch = ROW_H + ROW_GAP;
+        let pitch = row_h() + ROW_GAP;
         let into = y - self.list.y + self.scroll;
         if into < 0.0 {
             return None;
         }
         let at = (into / pitch).floor() as usize;
-        if into - at as f32 * pitch > ROW_H {
+        if into - at as f32 * pitch > row_h() {
             return None;
         }
         let items = self
@@ -246,7 +251,7 @@ impl TodoPanel {
                     self.field.text.clear();
                     let shown = self.store.shown_items(&group, self.store.show_completed());
                     let at = shown.iter().position(|item| item.id() == id.as_str()).unwrap_or(0);
-                    self.scroll = at as f32 * (ROW_H + ROW_GAP);
+                    self.scroll = at as f32 * (row_h() + ROW_GAP);
                     self.save();
                 }
             }
@@ -452,11 +457,11 @@ impl TodoPanel {
             );
             return;
         }
-        let all = items.len() as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
+        let all = items.len() as f32 * (row_h() + ROW_GAP) - ROW_GAP;
         self.scroll = self.scroll.min((all - r.h).max(0.0)).max(0.0);
         p.push_clip(r);
         for (i, item) in items.iter().enumerate() {
-            let row = RectF { y: r.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..r };
+            let row = RectF { y: r.y + i as f32 * (row_h() + ROW_GAP) - self.scroll, h: row_h(), ..r };
             if row.y + row.h <= r.y || row.y >= r.y + r.h {
                 continue;
             }
@@ -809,7 +814,7 @@ impl Panel for TodoPanel {
                 };
                 let shown = self.store.shown_items(&group, self.store.show_completed());
                 let at = shown.iter().position(|item| item.id() == id).unwrap_or(0);
-                self.scroll = at as f32 * (ROW_H + ROW_GAP);
+                self.scroll = at as f32 * (row_h() + ROW_GAP);
                 self.save();
                 true
             }
@@ -878,7 +883,7 @@ mod tests {
     #[test]
     fn checkbox_and_item_text_have_the_same_vertical_centre() {
         for y in [0.0, 33.0, 100.5] {
-            let row = RectF { x: 10.0, y, w: 500.0, h: ROW_H };
+            let row = RectF { x: 10.0, y, w: 500.0, h: row_h() };
             let title = title_line(row);
             let checkbox = checkbox_rect(row);
             assert_eq!(title.y, checkbox.y);
@@ -889,7 +894,7 @@ mod tests {
 
     #[test]
     fn inline_actions_follow_a_short_title_and_cap_at_the_row_edge() {
-        let row = RectF { x: 10.0, y: 0.0, w: 400.0, h: ROW_H };
+        let row = RectF { x: 10.0, y: 0.0, w: 400.0, h: row_h() };
         let title = title_line(row);
         let available = title_room_with_actions(row.w);
         let short = inline_icon_x(title.x, 70.0, available, ACTION_GAP);

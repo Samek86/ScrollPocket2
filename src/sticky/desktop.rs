@@ -2573,6 +2573,7 @@ fn build_geometry(
             color: ink(),
             align: paint_align(paragraph.align),
             ellipsis: false,
+            unscaled: true,
             ..TextStyle::default()
         };
         let runs: Vec<RichRun> = paragraph

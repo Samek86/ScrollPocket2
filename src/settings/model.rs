@@ -140,6 +140,24 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     },
                 ),
                 row(
+                    t(key::TEXT_SIZE_LABEL),
+                    t(key::TEXT_SIZE_DESC),
+                    Control::Choice {
+                        table: "",
+                        key: "text_size",
+                        options: localized_options(
+                            language,
+                            &[
+                                ("small", key::TEXT_SIZE_SMALL),
+                                ("normal", key::TEXT_SIZE_NORMAL),
+                                ("large", key::TEXT_SIZE_LARGE),
+                                ("extra_large", key::TEXT_SIZE_EXTRA_LARGE),
+                            ],
+                        ),
+                        get: |c| c.text_size.code(),
+                    },
+                ),
+                row(
                     t(key::SCREEN),
                     t(key::DESC_SCREEN),
                     Control::Choice {
@@ -562,6 +580,27 @@ mod tests {
         assert_eq!(label(&c), "Language");
         c.language = Language::Ko;
         assert_eq!(label(&c), "언어");
+    }
+
+    #[test]
+    fn text_size_row_reports_the_configured_size() {
+        let mut c = Config::default();
+        let get = |c: &Config| {
+            pages_for(c)
+                .into_iter()
+                .find(|p| p.id == PageId::General)
+                .unwrap()
+                .rows
+                .into_iter()
+                .find_map(|r| match r.control {
+                    Control::Choice { key: "text_size", get, .. } => Some(get(c)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(get(&c), "normal");
+        c.text_size = crate::config::TextSize::ExtraLarge;
+        assert_eq!(get(&c), "extra_large");
     }
 
     #[test]

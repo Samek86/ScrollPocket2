@@ -42,6 +42,11 @@ use crate::ui::textbox::TextBox;
 
 const HEAD_H: f32 = 26.0;
 const ROW_H: f32 = 42.0;
+
+/// Row height following the app-wide text size.
+fn row_h() -> f32 {
+    crate::ui::painter::scaled_row(ROW_H)
+}
 const ROW_GAP: f32 = 4.0;
 const ROW_R: f32 = 9.0;
 const SEARCH_W: f32 = 150.0;
@@ -943,7 +948,7 @@ impl ClipPanel {
     fn keep_selection_visible(&mut self) {
         let ids = self.shown_ids();
         let Some(at) = self.selected.and_then(|id| ids.iter().position(|i| *i == id)) else { return };
-        self.scroll = preview::reveal_scroll(self.scroll, at, ROW_H, ROW_GAP, self.list_rect.h, ids.len());
+        self.scroll = preview::reveal_scroll(self.scroll, at, row_h(), ROW_GAP, self.list_rect.h, ids.len());
     }
 
     fn move_selection(&mut self, forward: bool) {
@@ -1053,11 +1058,11 @@ impl Panel for ClipPanel {
                 let _ = self.image_info(it.id);
             }
         }
-        self.scroll = clamp_scroll(self.scroll, shown.len(), ROW_H, ROW_GAP, strip.h);
+        self.scroll = clamp_scroll(self.scroll, shown.len(), row_h(), ROW_GAP, strip.h);
         let now = now_unix_ms();
         p.push_clip(strip);
         for (i, it) in shown.iter().enumerate() {
-            let row = RectF { y: strip.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..strip };
+            let row = RectF { y: strip.y + i as f32 * (row_h() + ROW_GAP) - self.scroll, h: row_h(), ..strip };
             let Some(visible) = clip_rect(row, strip) else { continue };
             self.row_rects.push((it.id, visible));
             self.draw_row(p, row, it, now, self.hovered == Some(it.id), self.selected == Some(it.id), strip, hits);
@@ -1515,7 +1520,7 @@ mod tests {
 
     #[test]
     fn inline_actions_follow_a_short_preview_and_cap_before_the_time() {
-        let r = RectF { x: 0.0, y: 0.0, w: 500.0, h: ROW_H };
+        let r = RectF { x: 0.0, y: 0.0, w: 500.0, h: row_h() };
         let room = hover_text_room(r);
         let short = actions_x(r, 60.0);
         assert_eq!(short, text_x(r) + 60.0 + ACTION_GAP);
@@ -1526,7 +1531,7 @@ mod tests {
 
     #[test]
     fn idle_rows_use_the_space_the_action_zone_used_to_reserve() {
-        let r = RectF { x: 0.0, y: 0.0, w: 500.0, h: ROW_H };
+        let r = RectF { x: 0.0, y: 0.0, w: 500.0, h: row_h() };
         assert_eq!(idle_text_room(r, false), time_rect(r).x - 8.0 - text_x(r));
         assert_eq!(idle_text_room(r, true), pin_slot_rect(r).x - 6.0 - text_x(r));
         assert!(idle_text_room(r, false) > hover_text_room(r));
