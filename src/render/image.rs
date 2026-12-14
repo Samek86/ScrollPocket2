@@ -104,6 +104,13 @@ pub fn decode_art(dev: &RenderDevice, bytes: &[u8], max_px: u32) -> Result<Art> 
     Ok(Art { bitmap: upload_pbgra(dev, w, h, &px)?, accent: accent_from_pixels(&px) })
 }
 
+/// The same decode without the accent colour, for a picture that only needs
+/// to be drawn: (bitmap, width, height).
+pub fn decode_bitmap(dev: &RenderDevice, bytes: &[u8], max_px: u32) -> Result<(ID2D1Bitmap1, u32, u32)> {
+    let (w, h, px) = decode_pixels(bytes, max_px)?;
+    Ok((upload_pbgra(dev, w, h, &px)?, w, h))
+}
+
 /// Encoded image bytes as premultiplied BGRA, scaled to fit `max_px` square:
 /// (width, height, pixels). Works on any COM thread.
 pub fn decode_pixels(bytes: &[u8], max_px: u32) -> Result<(u32, u32, Vec<u8>)> {

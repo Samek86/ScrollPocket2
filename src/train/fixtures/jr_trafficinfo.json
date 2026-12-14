@@ -19,9 +19,10 @@
         {
           "date": "2026-12-11",
           "placeTrafficInfos": [
-            {"id": 1, "conventionalLineTrafficInfos": [], "noEffectLineTrafficInfos": []},
+            {"id": 1, "routeMapUrl": {"overview": "/routemap/overview1.gif", "detail": "/routemap/detail1.gif"}, "conventionalLineTrafficInfos": [], "noEffectLineTrafficInfos": []},
             {
               "id": 4,
+              "routeMapUrl": {"overview": "/routemap/overview4.gif", "detail": "/routemap/detail4.gif"},
               "conventionalLineTrafficInfos": [
                 {
                   "id": 38,

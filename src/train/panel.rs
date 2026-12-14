@@ -5,12 +5,15 @@
 
 use std::collections::HashMap;
 
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+
 use super::{Category, LineEntry, TrainReport, TrainTrouble, line_entries, source_url};
 use crate::config::{Rgba, TrainSource};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::render::device::RenderDevice;
 use crate::settings::edit::{save_key, toml_array};
 use crate::timer::now_ms;
 use crate::ui::hit::{Action, HitRegion};
@@ -22,6 +25,13 @@ const TOP_H: f32 = 30.0;
 const GAP: f32 = 8.0;
 const BANNER_H: f32 = 28.0;
 const MANAGE_ROW_H: f32 = 30.0;
+/// The route map is decoded once, at most this many pixels on a side.
+const OFFICIAL_IMAGE_MAX_PX: u32 = 2048;
+/// Its section never takes more than this share of the open panel.
+const OFFICIAL_IMAGE_MAX_FRACTION: f32 = 0.4;
+const OFFICIAL_IMAGE_PAD: f32 = 5.0;
+/// The line's own state keeps at least this much above the map.
+const OFFICIAL_IMAGE_MIN_DETAIL_H: f32 = 90.0;
 const GLYPH_ADD: char = '\u{E710}';
 const GLYPH_REFRESH: char = '\u{E72C}';
 const GLYPH_OPEN: char = '\u{E8A7}';
@@ -44,11 +54,19 @@ pub enum TrainAction {
     OpenAuth(TrainSource),
 }
 
+struct OfficialImage {
+    url: String,
+    bitmap: ID2D1Bitmap1,
+    width: f32,
+    height: f32,
+}
+
 pub struct TrainPanel {
     /// The operator in the file, used for plain line names and as a fallback.
     source: TrainSource,
     refresh_minutes: u32,
     show_normal: bool,
+    show_official_image: bool,
     lines: Vec<LineEntry>,
     selected: usize,
     reports: HashMap<TrainSource, TrainReport>,
@@ -66,6 +84,7 @@ pub struct TrainPanel {
     sub_max_scroll: f32,
     subtab_row: RectF,
     over_subtabs: bool,
+    official_image: Option<OfficialImage>,
 }
 
 impl Default for TrainPanel {
@@ -82,6 +101,7 @@ impl Default for TrainPanel {
             source: TrainSource::Jr,
             refresh_minutes: 10,
             show_normal: true,
+            show_official_image: true,
             lines: Vec::new(),
             selected: 0,
             reports,
@@ -98,6 +118,7 @@ impl Default for TrainPanel {
             sub_max_scroll: 0.0,
             subtab_row: RectF::default(),
             over_subtabs: false,
+            official_image: None,
         }
     }
 }
@@ -141,6 +162,7 @@ impl TrainPanel {
         self.source = cfg.source;
         self.refresh_minutes = cfg.refresh_minutes;
         self.show_normal = cfg.show_normal;
+        self.show_official_image = cfg.show_official_image;
         let previous = self.current().cloned();
         self.lines = line_entries(&cfg);
         if let Some(previous) = previous
@@ -157,7 +179,13 @@ impl TrainPanel {
         }
         self.pending = 2;
         self.last_ask = now_ms();
-        super::fetch_all(ctx.tx.clone());
+        let selected_jr: Vec<String> = self
+            .lines
+            .iter()
+            .filter(|entry| entry.source == TrainSource::Jr)
+            .map(|entry| entry.line.clone())
+            .collect();
+        super::fetch_all(ctx.tx.clone(), selected_jr);
     }
 
     /// Designated lines to show as subtabs. With `show_normal` off, a line
@@ -654,6 +682,102 @@ impl TrainPanel {
         );
     }
 
+    /// Decodes the route map kept for the JR report, once per URL. Missing
+    /// or undecodable bytes simply leave the section out.
+    fn load_official_image(&mut self, dev: &RenderDevice) {
+        if !self.show_official_image {
+            self.official_image = None;
+            return;
+        }
+        let url = self
+            .reports
+            .get(&TrainSource::Jr)
+            .map(|report| report.image_url.clone())
+            .unwrap_or_default();
+        if url.is_empty() {
+            self.official_image = None;
+            return;
+        }
+        if self.official_image.as_ref().is_some_and(|image| image.url == url) {
+            return;
+        }
+        self.official_image = None;
+        let Some(bytes) = super::cached_official_image(&url) else {
+            return;
+        };
+        let Ok((bitmap, width, height)) =
+            crate::render::image::decode_bitmap(dev, &bytes, OFFICIAL_IMAGE_MAX_PX)
+        else {
+            return;
+        };
+        self.official_image = Some(OfficialImage {
+            url,
+            bitmap,
+            width: width as f32,
+            height: height as f32,
+        });
+    }
+
+    /// The bordered section at the bottom of the line detail. Its height is
+    /// the width's aspect height, capped so the line state keeps its room.
+    fn official_image_rect(&self, area: RectF, body: RectF) -> Option<RectF> {
+        if !self.show_official_image {
+            return None;
+        }
+        let image = self.official_image.as_ref()?;
+        if image.width <= 0.0 || image.height <= 0.0 {
+            return None;
+        }
+        let room = (body.h - OFFICIAL_IMAGE_MIN_DETAIL_H - GAP).max(0.0);
+        let max_h = (area.h * OFFICIAL_IMAGE_MAX_FRACTION).min(room);
+        if max_h < 40.0 || body.w < 40.0 {
+            return None;
+        }
+        let h = (body.w * image.height / image.width).min(max_h);
+        if h < 24.0 {
+            return None;
+        }
+        Some(RectF {
+            x: body.x,
+            y: body.y + body.h - h,
+            w: body.w,
+            h,
+        })
+    }
+
+    fn draw_official_image(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let Some(image) = self.official_image.as_ref() else {
+            return;
+        };
+        let theme = p.theme.clone();
+        p.round_rect(r, 8.0, Self::faint(theme.text, 0x08));
+        let inner = RectF {
+            x: r.x + OFFICIAL_IMAGE_PAD,
+            y: r.y + OFFICIAL_IMAGE_PAD,
+            w: (r.w - 2.0 * OFFICIAL_IMAGE_PAD).max(0.0),
+            h: (r.h - 2.0 * OFFICIAL_IMAGE_PAD).max(0.0),
+        };
+        if inner.w > 0.0 && inner.h > 0.0 {
+            let scale = (inner.w / image.width).min(inner.h / image.height);
+            let (w, h) = (image.width * scale, image.height * scale);
+            p.scaled_image(
+                &image.bitmap,
+                RectF {
+                    x: inner.x + (inner.w - w) / 2.0,
+                    y: inner.y + (inner.h - h) / 2.0,
+                    w,
+                    h,
+                },
+            );
+        }
+        p.round_rect_stroke(r, 8.0, 1.0, Self::faint(theme.text, 0x30));
+        hits.push(HitRegion {
+            rect: r,
+            action: Action::Train(TrainAction::OpenOfficial),
+            drag: false,
+        });
+    }
+
     fn draw_line_detail(
         &self,
         p: &mut Painter,
@@ -1034,6 +1158,7 @@ impl Panel for TrainPanel {
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.open = true;
         self.follow(ctx);
+        self.load_official_image(ctx.dev);
         let interval = u64::from(self.refresh_minutes) * 60_000;
         if self.last_ask == 0 || interval == 0 || now_ms().saturating_sub(self.last_ask) >= interval {
             self.ask(ctx);
@@ -1087,9 +1212,31 @@ impl Panel for TrainPanel {
             body.y += BANNER_H + 6.0;
             body.h = (body.h - BANNER_H - 6.0).max(0.0);
         }
+        let image_rect = if entry.source == TrainSource::Jr && report.is_some() {
+            self.official_image_rect(area, body)
+        } else {
+            None
+        };
+        let detail = match image_rect {
+            Some(r) => RectF {
+                h: (body.h - r.h - GAP).max(0.0),
+                ..body
+            },
+            None => body,
+        };
+        let clip = image_rect.is_some();
+        if clip {
+            p.push_clip(detail);
+        }
         match report {
-            Some(report) => self.draw_line_detail(p, body, &entry, &report),
-            None => self.draw_status(p, body, entry.source),
+            Some(report) => self.draw_line_detail(p, detail, &entry, &report),
+            None => self.draw_status(p, detail, entry.source),
+        }
+        if clip {
+            p.pop_clip();
+        }
+        if let Some(r) = image_rect {
+            self.draw_official_image(p, r, hits);
         }
     }
 
@@ -1147,6 +1294,9 @@ impl Panel for TrainPanel {
                         self.troubles.insert(*source, *trouble);
                     }
                 }
+                if *source == TrainSource::Jr && self.open {
+                    self.load_official_image(ctx.dev);
+                }
                 self.managing || self.current_source() == Some(*source)
             }
             AppEvent::TimerTick => {
@@ -1169,6 +1319,9 @@ impl Panel for TrainPanel {
             }
             AppEvent::ConfigChanged => {
                 self.follow(ctx);
+                if self.open {
+                    self.load_official_image(ctx.dev);
+                }
                 true
             }
             _ => false,
@@ -1240,6 +1393,8 @@ mod tests {
                 key::TRAIN_NOTICE,
                 key::TRAIN_SHOW_NORMAL,
                 key::DESC_TRAIN_SHOW_NORMAL,
+                key::TRAIN_SHOW_OFFICIAL_IMAGE,
+                key::DESC_TRAIN_SHOW_OFFICIAL_IMAGE,
                 key::TRAIN_REFRESH_INTERVAL,
                 key::DESC_TRAIN_REFRESH_INTERVAL,
                 key::TRAIN_REFRESH_5,
