@@ -17,7 +17,6 @@ pub enum PanelId {
     Calendar,
     Notes,
     Sticky,
-    Snippet,
     TextTemplate,
     Todo,
     Timer,
@@ -34,11 +33,10 @@ pub enum PanelId {
 }
 
 /// 設定で並び順を決めるときの基準。全タブを既定順で持つ。
-pub const ALL: [PanelId; 17] = [
+pub const ALL: [PanelId; 16] = [
     PanelId::Calendar,
     PanelId::Notes,
     PanelId::Sticky,
-    PanelId::Snippet,
     PanelId::TextTemplate,
     PanelId::Todo,
     PanelId::Timer,
@@ -80,7 +78,6 @@ impl PanelId {
             PanelId::Calendar => "calendar",
             PanelId::Notes => "notes",
             PanelId::Sticky => "sticky",
-            PanelId::Snippet => "snippet",
             PanelId::TextTemplate => "texttemplate",
             PanelId::Todo => "todo",
             PanelId::Timer => "timer",
@@ -102,7 +99,6 @@ impl PanelId {
             "calendar" => Some(PanelId::Calendar),
             "notes" => Some(PanelId::Notes),
             "sticky" | "stickynote" | "sticky_note" => Some(PanelId::Sticky),
-            "snippet" => Some(PanelId::Snippet),
             "texttemplate" | "text_template" | "template" => Some(PanelId::TextTemplate),
             "todo" => Some(PanelId::Todo),
             "timer" => Some(PanelId::Timer),
@@ -131,7 +127,6 @@ impl PanelId {
             PanelId::Calendar => key::TAB_CALENDAR,
             PanelId::Notes => key::TAB_NOTES,
             PanelId::Sticky => key::TAB_STICKY,
-            PanelId::Snippet => key::TAB_SNIPPET,
             PanelId::TextTemplate => key::TAB_TEXT_TEMPLATE,
             PanelId::Todo => key::TAB_TODO,
             PanelId::Timer => key::TAB_TIMER,
@@ -160,7 +155,6 @@ impl PanelId {
             PanelId::Calendar => '\u{E787}',
             PanelId::Notes => '\u{E70B}',
             PanelId::Sticky => '\u{E8C3}',
-            PanelId::Snippet => '\u{E8C8}',
             PanelId::TextTemplate => '\u{E8A5}',
             PanelId::Todo => '\u{E73A}',
             PanelId::Timer => '\u{E916}',

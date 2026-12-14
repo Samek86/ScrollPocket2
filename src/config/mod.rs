@@ -311,21 +311,20 @@ impl Default for Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 17] = [
-    "calendar", "favorites", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock",
+pub const PANELS: [&str; 16] = [
+    "calendar", "favorites", "notes", "sticky", "texttemplate", "todo", "timer", "clock",
     "weather", "train", "tools", "shelf", "taskmgr", "clipboard", "capture", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 9;
+pub const PANELS_VERSION: u32 = 10;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 12] = [
+const LATER_PANELS: [(&str, u32); 11] = [
     ("notes", 1),
     ("shelf", 1),
     ("todo", 2),
     ("timer", 3),
-    ("snippet", 4),
     ("favorites", 5),
     ("weather", 6),
     ("train", 7),
@@ -369,7 +368,7 @@ pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
 /// `tabs` の値を正規化する。名前は `PanelId::config_name` にそろえ、
 /// 未知の名前と重複（先頭だけ残す）を除く。空なら全タブの既定順に戻す。
 pub fn normalize_tabs(names: &[String]) -> Vec<String> {
-    let names = without_widgets(names);
+    let names = without_removed_panels(names);
     let mut out: Vec<String> = Vec::new();
     for id in names.iter().filter_map(|name| crate::panels::PanelId::from_config_name(name)) {
         let name = id.config_name();
@@ -379,6 +378,15 @@ pub fn normalize_tabs(names: &[String]) -> Vec<String> {
     }
     if out.is_empty() { PANELS.map(String::from).to_vec() } else { out }
 }
+
+/// `without_widgets` に加え、廃止したタブも一覧から除く。
+fn without_removed_panels(names: &[String]) -> Vec<String> {
+    without_widgets(names)
+        .into_iter()
+        .filter(|name| !name.eq_ignore_ascii_case("snippet"))
+        .collect()
+}
+
 
 /// In the order Settings shows them.
 fn builtin_themes() -> [(&'static str, Theme); 9] {
@@ -807,7 +815,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         cfg.train.refresh_minutes = 10;
     }
     cfg.train.present = has_train_table;
-    cfg.panels = without_widgets(&cfg.panels);
+    cfg.panels = without_removed_panels(&cfg.panels);
     cfg.tabs = normalize_tabs(&cfg.tabs);
     cfg.island.clamp_open_size();
     cfg.island.clamp_position();
@@ -930,23 +938,23 @@ mod tests {
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"),
-            ["controls", "calendar", "favorites", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "shelf", "clipboard", "capture"]
+            ["controls", "calendar", "favorites", "notes", "sticky", "texttemplate", "todo", "timer", "clock", "weather", "train", "shelf", "clipboard", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]"),
-            ["calendar", "favorites", "notes", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "capture"]
+            ["calendar", "favorites", "notes", "sticky", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 1"),
-            ["calendar", "favorites", "sticky", "snippet", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "capture"]
+            ["calendar", "favorites", "sticky", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 2"),
-            ["calendar", "favorites", "sticky", "snippet", "texttemplate", "timer", "clock", "weather", "train", "tools", "capture"]
+            ["calendar", "favorites", "sticky", "texttemplate", "timer", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 3"),
-            ["calendar", "favorites", "sticky", "snippet", "texttemplate", "clock", "weather", "train", "tools", "capture"]
+            ["calendar", "favorites", "sticky", "texttemplate", "clock", "weather", "train", "tools", "capture"]
         );
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 4"),
@@ -959,10 +967,20 @@ mod tests {
     }
 
     #[test]
+    fn the_removed_snippet_tab_is_dropped_from_tabs_and_panels_in_order() {
+        let c = parse(
+            "panels = [\"calendar\", \"snippet\", \"notes\", \"texttemplate\"]\npanels_version = 10\ntabs = [\"snippet\", \"clipboard\", \"notes\", \"snippet\"]",
+        )
+        .unwrap();
+        assert_eq!(c.panels, ["calendar", "notes", "texttemplate"]);
+        assert_eq!(c.tabs, ["clipboard", "notes"]);
+    }
+
+    #[test]
     fn capture_and_template_tabs_join_an_older_panel_list_once() {
         assert!(PANELS.contains(&"capture"));
         assert!(PANELS.contains(&"texttemplate"));
-        assert!(PANELS_VERSION >= 9);
+        assert!(PANELS_VERSION >= 10);
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 8"),
@@ -970,7 +988,7 @@ mod tests {
         );
         // At the current version the list is left as it is.
         assert_eq!(
-            panels("panels = [\"calendar\", \"tools\"]\npanels_version = 9"),
+            panels("panels = [\"calendar\", \"tools\"]\npanels_version = 10"),
             ["calendar", "tools"]
         );
     }
@@ -978,7 +996,7 @@ mod tests {
     #[test]
     fn the_train_tab_joins_an_older_panel_list_once() {
         assert!(PANELS.contains(&"train"));
-        assert!(PANELS_VERSION >= 9);
+        assert!(PANELS_VERSION >= 10);
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"weather\", \"tools\"]\npanels_version = 6"),
@@ -998,7 +1016,7 @@ mod tests {
     fn sticky_and_clock_tabs_join_an_older_panel_list_once() {
         assert!(PANELS.contains(&"sticky"));
         assert!(PANELS.contains(&"clock"));
-        assert!(PANELS_VERSION >= 9);
+        assert!(PANELS_VERSION >= 10);
         let panels = |text: &str| parse(text).unwrap().panels;
         assert_eq!(
             panels("panels = [\"calendar\", \"tools\"]\npanels_version = 7"),

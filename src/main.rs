@@ -24,7 +24,6 @@ mod net;
 mod panels;
 mod settings;
 mod shelf;
-mod snippet;
 mod sticky;
 mod storage;
 mod support;
