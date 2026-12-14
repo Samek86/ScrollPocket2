@@ -22,8 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::events::{AppEvent, EventSender};
 use crate::layout::RectI;
 
-/// モニター上辺からこの px 以内を「上端」とみなす。
-pub const TOP_EDGE_PX: i32 = 4;
+/// モニター上辺からこの px 以内を「上端」とみなす（物理 px）。
+/// 元の ScrollPocket と同じ 30px。たたまれたピルは約 34 DIP なので、
+/// ピルに重なったカーソルでも上端ホイールとして扱う。
+pub const TOP_EDGE_BAND_PX: i32 = 30;
 
 /// ホイールの向き。上 = 奥へ回す、下 = 手前へ回す。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,10 +131,10 @@ pub fn wheel_from_mouse_data(mouse_data: u32) -> Option<WheelDir> {
     wheel_direction((mouse_data >> 16) as u16 as i16)
 }
 
-/// `y` がモニター上辺 `monitor_top` から `TOP_EDGE_PX` 以内か。
+/// `y` がモニター上辺 `monitor_top` から `TOP_EDGE_BAND_PX` 以内か。
 /// 上辺より上（別モニター側）は含めない。
 pub fn at_top_edge(y: i32, monitor_top: i32) -> bool {
-    (0..=TOP_EDGE_PX).contains(&(y - monitor_top))
+    (0..=TOP_EDGE_BAND_PX).contains(&(y - monitor_top))
 }
 
 /// モニター矩形 `monitor` の上辺上（左右の範囲内）にあるか。
@@ -230,10 +232,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_few_pixels_below_the_monitor_top_count_as_the_edge() {
+    fn the_top_edge_band_is_thirty_physical_pixels() {
         assert!(at_top_edge(100, 100));
-        assert!(at_top_edge(100 + TOP_EDGE_PX, 100));
-        assert!(!at_top_edge(100 + TOP_EDGE_PX + 1, 100));
+        assert!(at_top_edge(100 + TOP_EDGE_BAND_PX, 100));
+        assert!(!at_top_edge(100 + TOP_EDGE_BAND_PX + 1, 100));
         assert!(!at_top_edge(99, 100));
     }
 
@@ -242,10 +244,14 @@ mod tests {
         let left = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
         let right = RectI { left: 1920, top: -200, right: 3840, bottom: 880 };
         assert!(on_monitor_top_edge(500, 2, left));
-        assert!(!on_monitor_top_edge(500, 20, left));
+        assert!(on_monitor_top_edge(500, 20, left));
+        assert!(on_monitor_top_edge(500, 30, left));
+        assert!(!on_monitor_top_edge(500, 31, left));
         // 右のモニターは上辺が高いので、そこでは y = 2 は上端ではない。
         assert!(!on_monitor_top_edge(2500, 2, right));
         assert!(on_monitor_top_edge(2500, -198, right));
+        assert!(on_monitor_top_edge(2500, -170, right));
+        assert!(!on_monitor_top_edge(2500, -169, right));
         // モニターの左右のはみ出しは上端に含めない。
         assert!(!on_monitor_top_edge(1920, 0, left));
     }

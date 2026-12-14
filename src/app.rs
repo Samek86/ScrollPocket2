@@ -1062,6 +1062,7 @@ impl App {
         if self.paused || self.presence == Presence::Hidden {
             return;
         }
+        log::debug(&format!("top edge wheel: dir={dir:?} size={:?}", self.size));
         match dir {
             WheelDir::Down if self.size != SizeClass::Expanded => self.expand(),
             WheelDir::Up if self.size == SizeClass::Expanded => self.collapse(),
