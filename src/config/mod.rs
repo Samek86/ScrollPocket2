@@ -42,6 +42,51 @@ impl<'de> Deserialize<'de> for Rgba {
     }
 }
 
+/// アプリ全体の文字サイズ。設定画面の「文字サイズ」で選ぶ。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TextSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl TextSize {
+    pub const fn scale(self) -> f32 {
+        match self {
+            TextSize::Small => 0.9,
+            TextSize::Normal => 1.0,
+            TextSize::Large => 1.15,
+            TextSize::ExtraLarge => 1.3,
+        }
+    }
+
+    pub const fn code(self) -> &'static str {
+        match self {
+            TextSize::Small => "small",
+            TextSize::Normal => "normal",
+            TextSize::Large => "large",
+            TextSize::ExtraLarge => "extra_large",
+        }
+    }
+
+    pub fn from_code(code: &str) -> TextSize {
+        match code {
+            "small" => TextSize::Small,
+            "large" => TextSize::Large,
+            "extra_large" => TextSize::ExtraLarge,
+            _ => TextSize::Normal,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TextSize {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(TextSize::from_code(&String::deserialize(d)?))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum FollowMode {
@@ -621,6 +666,8 @@ pub struct Config {
     pub island: IslandCfg,
     /// UI の表示言語。未知の値は日本語として読む。
     pub language: Language,
+    /// アプリ全体の文字サイズ。未知の値は普通として読む。
+    pub text_size: TextSize,
     /// 初代 ScrollPocket の自動取り込み確認を断った。
     pub first_gen_import_declined: bool,
     pub theme: String,
@@ -655,6 +702,7 @@ impl Default for Config {
             team: TeamCfg::default(),
             island: IslandCfg::default(),
             language: Language::Ja,
+            text_size: TextSize::Normal,
             first_gen_import_declined: false,
             theme: "glass".into(),
             themes: BTreeMap::new(),
@@ -1103,6 +1151,32 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
         assert!(!parse("").unwrap().first_gen_import_declined);
         assert!(parse("first_gen_import_declined = true").unwrap().first_gen_import_declined);
     }
+    #[test]
+    fn text_size_defaults_to_normal_and_unknown_codes_fall_back() {
+        assert_eq!(parse("").unwrap().text_size, TextSize::Normal);
+        assert_eq!(parse("text_size = \"small\"").unwrap().text_size, TextSize::Small);
+        assert_eq!(parse("text_size = \"large\"").unwrap().text_size, TextSize::Large);
+        assert_eq!(
+            parse("text_size = \"extra_large\"").unwrap().text_size,
+            TextSize::ExtraLarge
+        );
+        assert_eq!(parse("text_size = \"huge\"").unwrap().text_size, TextSize::Normal);
+    }
+
+    #[test]
+    fn text_size_codes_and_scales_match() {
+        for (size, code, scale) in [
+            (TextSize::Small, "small", 0.9),
+            (TextSize::Normal, "normal", 1.0),
+            (TextSize::Large, "large", 1.15),
+            (TextSize::ExtraLarge, "extra_large", 1.3),
+        ] {
+            assert_eq!(size.code(), code);
+            assert_eq!(TextSize::from_code(code), size);
+            assert_eq!(size.scale(), scale);
+        }
+    }
+
     #[test]
     fn team_mode_is_personal_by_default_and_keeps_the_root() {
         let default = parse("").unwrap();

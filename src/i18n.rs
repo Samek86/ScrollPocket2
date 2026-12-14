@@ -87,6 +87,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "탭을 오른쪽으로 스크롤",
         ),
         key::LANGUAGE_LABEL => ("言語", "Language", "언어"),
+        key::TEXT_SIZE_LABEL => ("文字サイズ", "Text size", "글자 크기"),
+        key::TEXT_SIZE_DESC => (
+            "アプリ全体の文字の大きさ",
+            "Text size across the whole app",
+            "앱 전체 글자 크기",
+        ),
+        key::TEXT_SIZE_SMALL => ("小さい", "Small", "작게"),
+        key::TEXT_SIZE_NORMAL => ("普通", "Normal", "보통"),
+        key::TEXT_SIZE_LARGE => ("大きい", "Large", "크게"),
+        key::TEXT_SIZE_EXTRA_LARGE => ("とても大きい", "Extra large", "아주 크게"),
         key::LANGUAGE_DESC => (
             "設定画面とメニューの表示言語",
             "Language used in Settings and menus",
@@ -1502,6 +1512,12 @@ pub mod key {
     pub const TABS_SCROLL_LEFT: &str = "tabs.scroll_left";
     pub const TABS_SCROLL_RIGHT: &str = "tabs.scroll_right";
     pub const LANGUAGE_LABEL: &str = "settings.language";
+    pub const TEXT_SIZE_LABEL: &str = "settings.text_size";
+    pub const TEXT_SIZE_DESC: &str = "settings.text_size.desc";
+    pub const TEXT_SIZE_SMALL: &str = "text_size.small";
+    pub const TEXT_SIZE_NORMAL: &str = "text_size.normal";
+    pub const TEXT_SIZE_LARGE: &str = "text_size.large";
+    pub const TEXT_SIZE_EXTRA_LARGE: &str = "text_size.extra_large";
     pub const LANGUAGE_DESC: &str = "settings.language.desc";
     pub const LANGUAGE_JA: &str = "language.ja";
     pub const LANGUAGE_EN: &str = "language.en";

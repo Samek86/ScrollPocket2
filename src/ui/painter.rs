@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::UI::Composition::CompositionDrawingSurface;
@@ -199,6 +200,9 @@ pub struct TextStyle {
     pub ellipsis: bool,
     /// Monospaced digits (times, counters).
     pub mono: bool,
+    /// Ignore the app-wide text size (bodies with their own size setting,
+    /// such as sticky notes and the memo editor).
+    pub unscaled: bool,
 }
 
 impl Default for TextStyle {
@@ -210,9 +214,44 @@ impl Default for TextStyle {
             align: Align::Left,
             ellipsis: true,
             mono: false,
+            unscaled: false,
         }
     }
 
+}
+
+/// The app-wide text size as a multiplier (milli-units), set from config.
+/// 1000 is the size every panel was designed at.
+static TEXT_SCALE_MILLI: AtomicU32 = AtomicU32::new(1000);
+
+pub fn set_text_scale(scale: f32) {
+    let scale = if scale.is_finite() { scale.clamp(0.5, 2.0) } else { 1.0 };
+    TEXT_SCALE_MILLI.store((scale * 1000.0).round() as u32, Ordering::Relaxed);
+}
+
+pub fn text_scale() -> f32 {
+    TEXT_SCALE_MILLI.load(Ordering::Relaxed) as f32 / 1000.0
+}
+
+/// The multiplier for one text size: big display numerals (clock, timer)
+/// take only half of it so they stay inside their fixed frames.
+pub fn effective_text_scale(size: f32, scale: f32) -> f32 {
+    if size >= 24.0 { 1.0 + (scale - 1.0) * 0.5 } else { scale }
+}
+
+/// A list row height that follows the app-wide text size.
+pub fn scaled_row(base: f32) -> f32 {
+    base * text_scale()
+}
+
+impl TextStyle {
+    fn scaled_size(&self) -> f32 {
+        if self.unscaled {
+            self.size
+        } else {
+            self.size * effective_text_scale(self.size, text_scale())
+        }
+    }
 }
 
 /// Horizontal breathing room on each side of an auto-width label button.
@@ -610,7 +649,7 @@ impl Painter<'_> {
         self.draw_string(
             s,
             r,
-            st.size,
+            st.scaled_size(),
             st.weight,
             fam,
             st.align,
@@ -625,14 +664,14 @@ impl Painter<'_> {
             return 0.0;
         }
         let fam = if st.mono { Family::Mono } else { Family::Text };
-        let Some(f) = self.format(st.size, st.weight, fam, Align::Left, true) else {
+        let Some(f) = self.format(st.scaled_size(), st.weight, fam, Align::Left, true) else {
             return 0.0;
         };
         let wide: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let Ok(layout) = self
                 .dwrite
-                .CreateTextLayout(&wide, &f, f32::MAX, st.size * 2.0)
+                .CreateTextLayout(&wide, &f, f32::MAX, st.scaled_size() * 2.0)
             else {
                 return 0.0;
             };
@@ -649,7 +688,7 @@ impl Painter<'_> {
             return (0.0, 0.0);
         }
         let fam = if st.mono { Family::Mono } else { Family::Text };
-        let Some(f) = self.format(st.size, st.weight, fam, Align::Left, false) else {
+        let Some(f) = self.format(st.scaled_size(), st.weight, fam, Align::Left, false) else {
             return (0.0, 0.0);
         };
         let wide: Vec<u16> = s.encode_utf16().collect();
@@ -671,7 +710,7 @@ impl Painter<'_> {
     /// Text of several lines, `w` wide, from the top down.
     pub fn lines(&self, s: &str, w: f32, st: &TextStyle) -> Option<IDWriteTextLayout> {
         let fam = if st.mono { Family::Mono } else { Family::Text };
-        let f = self.format(st.size, st.weight, fam, Align::Left, false)?;
+        let f = self.format(st.scaled_size(), st.weight, fam, Align::Left, false)?;
         let wide: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let layout = self.dwrite.CreateTextLayout(&wide, &f, w, 0.0).ok()?;
@@ -687,7 +726,7 @@ impl Painter<'_> {
     pub fn rich_layout(&self, runs: &[RichRun], w: f32, st: &TextStyle) -> Option<IDWriteTextLayout> {
         let text: String = runs.iter().map(|run| run.text.as_str()).collect();
         let fam = if st.mono { Family::Mono } else { Family::Text };
-        let format = self.format(st.size, st.weight, fam, st.align, false)?;
+        let format = self.format(st.scaled_size(), st.weight, fam, st.align, false)?;
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let layout = self
@@ -700,8 +739,8 @@ impl Painter<'_> {
             if let Ok(layout3) = layout.cast::<IDWriteTextLayout3>() {
                 let spacing = DWRITE_LINE_SPACING {
                     method: DWRITE_LINE_SPACING_METHOD_UNIFORM,
-                    height: st.size * 1.35,
-                    baseline: st.size * 1.12,
+                    height: st.scaled_size() * 1.35,
+                    baseline: st.scaled_size() * 1.12,
                     leadingBefore: 0.0,
                     fontLineGapUsage: DWRITE_FONT_LINE_GAP_USAGE_DEFAULT,
                 };
@@ -1524,6 +1563,15 @@ mod tests {
         assert_eq!(inline_icon_x(40.0, 500.0, 200.0, 4.0), 244.0);
         assert_eq!(inline_icon_x(40.0, -5.0, 200.0, 4.0), 44.0);
         assert_eq!(inline_icon_x(40.0, 50.0, -1.0, 4.0), 44.0);
+    }
+
+    #[test]
+    fn effective_text_scale_halves_for_big_display_numerals() {
+        assert_eq!(effective_text_scale(13.0, 1.3), 1.3);
+        assert_eq!(effective_text_scale(23.9, 0.9), 0.9);
+        assert!((effective_text_scale(24.0, 1.3) - 1.15).abs() < 0.001);
+        assert!((effective_text_scale(48.0, 0.9) - 0.95).abs() < 0.001);
+        assert_eq!(effective_text_scale(48.0, 1.0), 1.0);
     }
 
     #[test]

@@ -41,6 +41,9 @@ pub struct TextBox {
     follow: bool,
     /// Where up and down keep to.
     column: Option<f32>,
+    /// The size passed to `draw` is the user's own (memo editor): the
+    /// app-wide text size does not multiply it.
+    pub unscaled: bool,
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -203,7 +206,7 @@ impl TextBox {
 
     pub fn draw(&mut self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
         let theme = p.theme.clone();
-        let st = TextStyle { size, color: theme.text, ..TextStyle::default() };
+        let st = TextStyle { size, color: theme.text, unscaled: self.unscaled, ..TextStyle::default() };
         self.area = r;
         self.lines = p.lines(self.text(), r.w, &st);
         let Some(lines) = self.lines.clone() else { return };

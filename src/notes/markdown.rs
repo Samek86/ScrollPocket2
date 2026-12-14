@@ -473,7 +473,8 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                         size,
                         weight: 700,
                         color: theme.text,
-                        ..TextStyle::default()
+                        unscaled: true,
+                    ..TextStyle::default()
                     },
                     10.0,
                     4.0,
@@ -487,6 +488,7 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                 TextStyle {
                     size: base_size,
                     color: theme.text,
+                    unscaled: true,
                     ..TextStyle::default()
                 },
                 3.0,
@@ -523,7 +525,8 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                         size: (base_size - 0.5).max(8.0),
                         color: theme.text,
                         mono: true,
-                        ..TextStyle::default()
+                        unscaled: true,
+                    ..TextStyle::default()
                     },
                     6.0,
                     8.0,
@@ -559,7 +562,8 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                     TextStyle {
                         size: base_size,
                         color: theme.text,
-                        ..TextStyle::default()
+                        unscaled: true,
+                    ..TextStyle::default()
                     },
                     2.0,
                     3.0,
@@ -573,6 +577,7 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                 TextStyle {
                     size: base_size,
                     color: theme.subtext,
+                    unscaled: true,
                     ..TextStyle::default()
                 },
                 7.0,

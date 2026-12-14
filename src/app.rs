@@ -334,6 +334,7 @@ impl App {
         mutex: HANDLE,
     ) -> Result<Self> {
         crate::i18n::set_language(cfg.language);
+        crate::ui::painter::set_text_scale(cfg.text_size.scale());
         let hwnd = tx.hwnd();
         let dev = RenderDevice::new()?;
         let mut visual = IslandVisual::new(&dev, hwnd)?;
@@ -1443,6 +1444,7 @@ impl App {
         let previous_language = crate::i18n::language();
         let language = self.cfg.current.language;
         crate::i18n::set_language(language);
+        crate::ui::painter::set_text_scale(self.cfg.current.text_size.scale());
         if previous_language != language {
             // 設定画面が開いていれば、外部からの書き換えもすぐ表示へ反映する。
             crate::settings::window::reread();

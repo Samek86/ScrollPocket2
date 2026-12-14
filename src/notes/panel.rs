@@ -1995,6 +1995,7 @@ impl NotesPanel {
                     .min((self.preview_height - inner.h).max(0.0))
                     .max(0.0);
             } else {
+                self.text.unscaled = true;
                 self.text.draw(p, inner, "", self.settings.font_size);
                 if self.can_edit_memo() {
                     hits.push(HitRegion {
