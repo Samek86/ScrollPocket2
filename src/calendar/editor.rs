@@ -75,6 +75,7 @@ pub struct Editor {
     custom_time: Field,
     memo: TextBox,
     focus: Focus,
+    field_pressed: bool,
     custom_date: Day,
     error: Option<String>,
     memo_rect: RectF,
@@ -140,6 +141,7 @@ impl Editor {
             custom_time,
             memo,
             focus: Focus::None,
+            field_pressed: false,
             custom_date,
             error: None,
             memo_rect: RectF::default(),
@@ -433,6 +435,17 @@ impl Editor {
         self.scroll != old
     }
 
+    fn focused_field(&mut self) -> Option<&mut Field> {
+        match self.focus {
+            Focus::Title => Some(&mut self.title),
+            Focus::Date => Some(&mut self.date),
+            Focus::Start => Some(&mut self.start),
+            Focus::End => Some(&mut self.end),
+            Focus::CustomTime => Some(&mut self.custom_time),
+            Focus::None | Focus::Memo => None,
+        }
+    }
+
     pub fn on_char(&mut self, c: char, ctx: &mut Ctx) -> EditorOutcome {
         if self.focus == Focus::None {
             return EditorOutcome::None;
@@ -447,23 +460,34 @@ impl Editor {
         if c == '\r' {
             return self.save();
         }
-        match self.focus {
-            Focus::Title => self.title.type_char(c),
-            Focus::Date => self.date.type_char(c),
-            Focus::Start => self.start.type_char(c),
-            Focus::End => self.end.type_char(c),
-            Focus::CustomTime => self.custom_time.type_char(c),
-            _ => return EditorOutcome::None,
-        }
+        let Some(field) = self.focused_field() else {
+            return EditorOutcome::None;
+        };
+        field.on_char(c, ctx.hwnd);
         self.error = None;
         EditorOutcome::Changed
     }
 
     pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        self.focus == Focus::Memo && self.memo.on_key(key)
+        match self.focus {
+            Focus::None => false,
+            Focus::Memo => self.memo.on_key(key),
+            _ => self.focused_field().is_some_and(|field| field.on_key(key)),
+        }
     }
 
     pub fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.title.press(x, y) {
+            self.focus_title(ctx.hwnd);
+            self.field_pressed = true;
+            return true;
+        }
+        if self.date.press(x, y) {
+            self.focus_date(ctx.hwnd);
+            self.field_pressed = true;
+            return true;
+        }
+        self.field_pressed = false;
         if !self.memo_rect.contains(x, y) {
             return false;
         }
@@ -472,7 +496,13 @@ impl Editor {
     }
 
     pub fn on_press_move(&mut self, x: f32, y: f32) {
-        self.memo.drag(x, y);
+        if self.field_pressed {
+            if let Some(field) = self.focused_field() {
+                field.drag(x, y);
+            }
+        } else {
+            self.memo.drag(x, y);
+        }
     }
 
     fn label(&self, p: &mut Painter, r: RectF, text: &str) {

@@ -815,6 +815,24 @@ impl Painter<'_> {
         }
     }
 
+    /// One line that never wraps, as wide as the text: for fields that
+    /// scroll sideways instead of folding.
+    pub fn line(&self, s: &str, st: &TextStyle) -> Option<IDWriteTextLayout> {
+        let fam = if st.mono { Family::Mono } else { Family::Text };
+        let f = self.format(st.scaled_size(), st.weight, fam, Align::Left, true)?;
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        unsafe {
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&wide, &f, f32::MAX, st.scaled_size() * 2.0)
+                .ok()?;
+            layout
+                .SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)
+                .ok()?;
+            Some(layout)
+        }
+    }
+
     /// Text of several lines, `w` wide, from the top down.
     pub fn lines(&self, s: &str, w: f32, st: &TextStyle) -> Option<IDWriteTextLayout> {
         let fam = if st.mono { Family::Mono } else { Family::Text };

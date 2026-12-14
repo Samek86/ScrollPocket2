@@ -75,6 +75,7 @@ pub struct StickyPanel {
     over_list: bool,
     over_body: bool,
     body_pressed: bool,
+    title_pressed: bool,
     dirty: bool,
     saved_at: u64,
     delete_armed: Option<std::time::Instant>,
@@ -96,6 +97,7 @@ impl StickyPanel {
             over_list: false,
             over_body: false,
             body_pressed: false,
+            title_pressed: false,
             dirty: false,
             saved_at: 0,
             delete_armed: None,
@@ -945,7 +947,7 @@ impl Panel for StickyPanel {
                     '\u{1b}' => self.title.release(),
                     '\r' => self.focus_body(ctx.hwnd),
                     _ => {
-                        self.title.type_char(c);
+                        self.title.on_char(c, ctx.hwnd);
                         self.sync_editor();
                     }
                 }
@@ -964,14 +966,23 @@ impl Panel for StickyPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
-        if self.active_focus() != Focus::Body {
-            return false;
+        match self.active_focus() {
+            Focus::None => false,
+            Focus::Title => {
+                let handled = self.title.on_key(key);
+                if handled {
+                    self.sync_editor();
+                }
+                handled
+            }
+            Focus::Body => {
+                let handled = self.body.on_key(key);
+                if handled {
+                    self.sync_editor();
+                }
+                handled
+            }
         }
-        let handled = self.body.on_key(key);
-        if handled {
-            self.sync_editor();
-        }
-        handled
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
@@ -983,14 +994,19 @@ impl Panel for StickyPanel {
         self.body_pressed = false;
         if self.title_rect.contains(x, y) {
             self.focus_title(ctx.hwnd);
+            self.title.press(x, y);
+            self.title_pressed = true;
             return true;
         }
+        self.title_pressed = false;
         false
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
         if self.body_pressed {
             self.body.drag(x, y);
+        } else if self.title_pressed {
+            self.title.drag(x, y);
         }
     }
 

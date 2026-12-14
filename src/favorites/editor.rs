@@ -5,7 +5,7 @@
 //! itself is changed only when the panel commits an `EditValue`.
 
 use windows::Win32::Foundation::HWND;
-
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 use super::{DoubleClickKind, Favorite, Kind, Rdp, normalize_url, url_name};
 use crate::config::Rgba;
 use crate::i18n::{self, key};
@@ -436,17 +436,47 @@ impl Editor {
         Outcome::None
     }
 
-    pub fn on_char(&mut self, c: char) -> Outcome {
+    pub fn on_char(&mut self, c: char, hwnd: HWND) -> Outcome {
         match c {
             '\u{1b}' => return Outcome::Cancel,
             '\r' | '\n' => return Outcome::Save,
             _ => {
                 if let Some(slot) = self.slots.get_mut(self.focus) {
-                    slot.field.type_char(c);
+                    slot.field.on_char(c, hwnd);
                 }
             }
         }
         Outcome::None
+    }
+
+    pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        self.slots
+            .get_mut(self.focus)
+            .is_some_and(|slot| slot.field.on_key(key))
+    }
+
+    /// The field whose row was drawn at this point.
+    pub fn field_at(&self, x: f32, y: f32) -> Option<FieldId> {
+        self.field_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn press(&mut self, x: f32, y: f32) -> bool {
+        let Some(id) = self.field_at(x, y) else {
+            return false;
+        };
+        self.slots
+            .iter_mut()
+            .find(|slot| slot.id == id)
+            .is_some_and(|slot| slot.field.press(x, y))
+    }
+
+    pub fn drag(&mut self, x: f32, y: f32) {
+        if let Some(slot) = self.slots.get_mut(self.focus) {
+            slot.field.drag(x, y);
+        }
     }
 
     /// Moves to the next field (Tab).
@@ -897,7 +927,7 @@ impl Editor {
             h: row.h,
         };
         p.round_rect(field_rect, 6.0, crate::favorites::panel::faint(theme.text, 0x16));
-        let Some(slot) = self.slots.iter().find(|slot| slot.id == id) else {
+        let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == id) else {
             return;
         };
         let inner = RectF { x: field_rect.x + 7.0, w: field_rect.w - 14.0, ..field_rect };

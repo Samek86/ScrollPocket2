@@ -208,6 +208,8 @@ pub struct NotesPanel {
     over_tree: bool,
     over_editor: bool,
     editor_pressed: bool,
+    search_pressed: bool,
+    prompt_pressed: bool,
     prompt: Option<Prompt>,
     menu_open: bool,
 }
@@ -271,6 +273,8 @@ impl Default for NotesPanel {
             over_tree: false,
             over_editor: false,
             editor_pressed: false,
+            search_pressed: false,
+            prompt_pressed: false,
             prompt: None,
             menu_open: false,
         }
@@ -2611,7 +2615,7 @@ impl Panel for NotesPanel {
                 '\r' | '\n' => self.commit_prompt(ctx.hwnd),
                 _ => {
                     if let Some(prompt) = &mut self.prompt {
-                        prompt.field.type_char(c);
+                        prompt.field.on_char(c, ctx.hwnd);
                     }
                 }
             }
@@ -2626,7 +2630,7 @@ impl Panel for NotesPanel {
                 }
                 '\r' | '\n' => self.search.release(),
                 _ => {
-                    self.search.type_char(c);
+                    self.search.on_char(c, ctx.hwnd);
                     self.search_changed();
                 }
             }
@@ -2649,11 +2653,12 @@ impl Panel for NotesPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
-        if self.prompt.is_some() {
+        if let Some(prompt) = &mut self.prompt {
+            prompt.field.on_key(key);
             return true;
         }
         if self.search.active() {
-            return false;
+            return self.search.on_key(key);
         }
         if !self.text.keys.active() {
             return false;
@@ -2773,8 +2778,13 @@ impl Panel for NotesPanel {
                 .is_some_and(|prompt| prompt.field_rect.contains(x, y));
             if in_field {
                 self.focus_prompt(ctx.hwnd);
+                if let Some(prompt) = &mut self.prompt {
+                    prompt.field.press(x, y);
+                }
+                self.prompt_pressed = true;
                 return true;
             }
+            self.prompt_pressed = false;
             return false;
         }
         if self.clear_search_rect.contains(x, y) {
@@ -2807,8 +2817,11 @@ impl Panel for NotesPanel {
         }
         if self.search_rect.contains(x, y) {
             self.focus_search(ctx.hwnd);
+            self.search.press(x, y);
+            self.search_pressed = true;
             return true;
         }
+        self.search_pressed = false;
         if self.selected.is_some() && !self.preview && self.body_rect.contains(x, y) {
             if self.text.press(x, y) {
                 self.editor_pressed = true;
@@ -2835,6 +2848,16 @@ impl Panel for NotesPanel {
                     .filter(|target| self.can_drop(&drag.path, drag.is_folder, target));
             }
             self.tree_drag = Some(drag);
+            return;
+        }
+        if self.prompt_pressed {
+            if let Some(prompt) = &mut self.prompt {
+                prompt.field.drag(x, y);
+            }
+            return;
+        }
+        if self.search_pressed {
+            self.search.drag(x, y);
             return;
         }
         if self.editor_pressed {

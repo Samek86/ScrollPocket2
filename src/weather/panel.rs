@@ -125,6 +125,8 @@ pub struct WeatherPanel {
     units: TempUnit,
     interval: u32,
     field: Field,
+    field_rect: RectF,
+    field_pressed: bool,
     editing: Option<Editing>,
     reports: HashMap<String, Report>,
     troubles: HashMap<String, Trouble>,
@@ -157,6 +159,8 @@ impl Default for WeatherPanel {
             units: TempUnit::Auto,
             interval: 3,
             field: Field::default(),
+            field_rect: RectF::default(),
+            field_pressed: false,
             editing: None,
             reports: HashMap::new(),
             troubles: HashMap::new(),
@@ -615,7 +619,7 @@ impl WeatherPanel {
     }
 
     fn draw_locations(
-        &self,
+        &mut self,
         p: &mut Painter,
         r: RectF,
         hits: &mut Vec<HitRegion>,
@@ -629,6 +633,7 @@ impl WeatherPanel {
         };
         p.round_rect(r, 10.0, faint(theme.text, TILE_ALPHA));
         if self.editing.is_some() {
+            self.field_rect = r;
             let inner = RectF {
                 x: r.x + 12.0,
                 w: (r.w - 24.0).max(0.0),
@@ -1783,7 +1788,7 @@ impl Panel for WeatherPanel {
             '\r' => self.submit_edit(ctx),
             '\u{1b}' => self.stop_editing(),
             c => {
-                self.field.type_char(c);
+                self.field.on_char(c, ctx.hwnd);
                 self.clear_candidates();
             }
         }
@@ -1804,6 +1809,9 @@ impl Panel for WeatherPanel {
                 _ => false,
             };
         }
+        if self.field.on_key(key) {
+            return true;
+        }
         match key {
             VK_RETURN => self.submit_edit(ctx),
             VK_ESCAPE => self.stop_editing(),
@@ -1822,6 +1830,23 @@ impl Panel for WeatherPanel {
 
     fn holds_open(&self) -> bool {
         self.editing.is_some() && self.field.has_keyboard()
+    }
+
+    fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.editing.is_none() || !self.field_rect.contains(x, y) {
+            self.field_pressed = false;
+            return false;
+        }
+        self.field.focus(ctx.hwnd);
+        self.field.press(x, y);
+        self.field_pressed = true;
+        true
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.field_pressed {
+            self.field.drag(x, y);
+        }
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
