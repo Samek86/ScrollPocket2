@@ -112,6 +112,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const FADE_OUT_MS: i64 = 90;
 const FADE_IN_MS: i64 = 160;
 const FADE_IN_DELAY_MS: i64 = 90;
+/// 閉じるときの pace。開くときよりゆっくり縮小させる。
+const COLLAPSE_PACE: f32 = 2.2;
 
 /// キーが押されているか。Ctrl+Tab などのタブ切替に使う。
 fn key_down(key: VIRTUAL_KEY) -> bool {
@@ -627,6 +629,7 @@ impl App {
                 if self.cfg.current.island.open_on_hover && self.cursor_inside() {
                     self.expand();
                 } else {
+                    self.visual.set_pace(COLLAPSE_PACE);
                     let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
                     if let Err(e) = self.place(self.rest_size(), true) {
                         log::debug(&format!("popup close failed: {e}"));
@@ -636,6 +639,7 @@ impl App {
             return;
         };
         if self.size != size {
+            self.visual.set_pace(1.0);
             let _ = self.visual.set_content_opacity(0.0);
             let _ = self.visual.set_bars(None);
             if let Err(e) = self.place(size, true) {
@@ -747,6 +751,7 @@ impl App {
         if !self.rest_changed() {
             return;
         }
+        self.visual.set_pace(1.0);
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         let _ = self.visual.set_bars(None);
         if let Err(e) = self.place(self.rest_size(), true) {
@@ -820,6 +825,7 @@ impl App {
 
     /// A shape animation finished: fade the closed island's content back in.
     fn finish_shrink(&mut self) {
+        self.visual.set_pace(1.0);
         if let Err(e) = self.visual.settle_content() {
             log::debug(&format!("content settle failed: {e}"));
         }
@@ -1083,6 +1089,7 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
         }
+        self.visual.set_pace(1.0);
         // The pointer may be on its way from anywhere: auto-close stays
         // disarmed until it has been inside the open island's window.
         self.leave.opened();
@@ -1123,6 +1130,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
+        self.visual.set_pace(COLLAPSE_PACE);
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         self.with_active(|p, ctx| p.on_close(ctx));
         if let Err(e) = self.place(self.rest_size(), true) {
