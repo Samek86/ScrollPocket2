@@ -20,9 +20,7 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
-};
+use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 200.0;
@@ -202,15 +200,34 @@ impl TextTemplatePanel {
     fn load(&mut self) {
         self.store = TextTemplateStore::load(TextTemplateStore::file_path());
         self.loaded = true;
+        self.migrate_snippets();
         let first = self.store.templates().first().map(|t| t.id().to_string());
         self.select(first);
+    }
+
+    fn migrate_snippets(&mut self) -> bool {
+        self.store
+            .migrate_snippets(&TextTemplateStore::snippet_file_path())
+    }
+
+    /// An import can put Config\SnippetSetting.yaml in place while the app
+    /// is running, after this panel was first opened.
+    fn recheck_snippets(&mut self) {
+        if self.migrate_snippets() && self.selected.is_none() {
+            let first = self.store.templates().first().map(|t| t.id().to_string());
+            self.select(first);
+        }
     }
 
     fn select(&mut self, id: Option<String>) {
         self.selected = id;
         self.delete_armed = None;
         self.fields_scroll = 0.0;
-        let Some(template) = self.selected.as_deref().and_then(|id| self.store.template(id)) else {
+        let Some(template) = self
+            .selected
+            .as_deref()
+            .and_then(|id| self.store.template(id))
+        else {
             self.kind = TemplateKind::General;
             self.name.text.clear();
             self.tags.text.clear();
@@ -344,7 +361,10 @@ impl TextTemplatePanel {
         let Some(id) = self.selected.clone() else {
             return;
         };
-        if self.delete_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN) {
+        if self
+            .delete_armed
+            .is_some_and(|at| at.elapsed() < DELETE_AGAIN)
+        {
             self.delete_armed = None;
             self.store.remove(&id);
             self.dirty = true;
@@ -364,7 +384,12 @@ impl TextTemplatePanel {
             Ok(()) => {
                 self.copied_ok = true;
                 self.status = if unresolved > 0 {
-                    format!("{} ({} {})", i18n::text(key::TEXT_TEMPLATE_COPIED), unresolved, i18n::text(key::TEXT_TEMPLATE_UNRESOLVED))
+                    format!(
+                        "{} ({} {})",
+                        i18n::text(key::TEXT_TEMPLATE_COPIED),
+                        unresolved,
+                        i18n::text(key::TEXT_TEMPLATE_UNRESOLVED)
+                    )
                 } else {
                     i18n::text(key::TEXT_TEMPLATE_COPIED).to_string()
                 };
@@ -381,12 +406,19 @@ impl TextTemplatePanel {
 
     fn copy_field(&mut self, slot: Slot, ctx: &mut Ctx) {
         self.sync_editor();
-        let Some(template) = self.selected.as_deref().and_then(|id| self.store.template(id)) else {
+        let Some(template) = self
+            .selected
+            .as_deref()
+            .and_then(|id| self.store.template(id))
+        else {
             return;
         };
         let raw = template.field_value(slot.key());
         let expanded = super::expand_now(&raw);
-        let field = template.fields().into_iter().find(|field| field.key().eq_ignore_ascii_case(slot.key()));
+        let field = template
+            .fields()
+            .into_iter()
+            .find(|field| field.key().eq_ignore_ascii_case(slot.key()));
         let text = if field.is_some_and(|field| field.is_list()) {
             super::format_list(&expanded.text)
         } else {
@@ -397,7 +429,10 @@ impl TextTemplatePanel {
 
     fn full_text(&mut self) -> Option<(String, usize)> {
         self.sync_editor();
-        let template = self.selected.as_deref().and_then(|id| self.store.template(id))?;
+        let template = self
+            .selected
+            .as_deref()
+            .and_then(|id| self.store.template(id))?;
         if template.kind() == TemplateKind::Mail {
             let mut text = String::new();
             let mut unresolved = 0;
@@ -471,15 +506,42 @@ impl TextTemplatePanel {
         let theme = p.theme.clone();
         let add_w = 30.0;
         let mail_label = i18n::text(key::TEXT_TEMPLATE_KIND_MAIL);
-        let mail_style = TextStyle { size: 10.0, color: theme.accent, align: Align::Center, ..TextStyle::default() };
+        let mail_style = TextStyle {
+            size: 10.0,
+            color: theme.accent,
+            align: Align::Center,
+            ..TextStyle::default()
+        };
         let mail_w = label_button_width_for(p, mail_label, &mail_style, 8.0, false);
-        let search = RectF { x: area.x, y: area.y, w: (area.w - add_w - mail_w - 8.0).max(40.0), h: SEARCH_H };
+        let search = RectF {
+            x: area.x,
+            y: area.y,
+            w: (area.w - add_w - mail_w - 8.0).max(40.0),
+            h: SEARCH_H,
+        };
         self.search_rect = search;
-        p.round_rect(search, search.h / 2.0, faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }));
-        p.icon(GLYPH_SEARCH, RectF { x: search.x + 7.0, w: 18.0, ..search }, 11.0, theme.subtext);
+        p.round_rect(
+            search,
+            search.h / 2.0,
+            faint(theme.text, if self.search.active() { 0x22 } else { 0x12 }),
+        );
+        p.icon(
+            GLYPH_SEARCH,
+            RectF {
+                x: search.x + 7.0,
+                w: 18.0,
+                ..search
+            },
+            11.0,
+            theme.subtext,
+        );
         self.search.draw(
             p,
-            RectF { x: search.x + 28.0, w: search.w - 36.0, ..search },
+            RectF {
+                x: search.x + 28.0,
+                w: search.w - 36.0,
+                ..search
+            },
             i18n::text(key::TEXT_TEMPLATE_SEARCH),
             12.0,
         );
@@ -488,7 +550,12 @@ impl TextTemplatePanel {
             action: Action::TextTemplate(TextTemplateAction::FocusSearch),
             drag: false,
         });
-        let add = RectF { x: search.x + search.w + 4.0, y: area.y, w: add_w, h: SEARCH_H };
+        let add = RectF {
+            x: search.x + search.w + 4.0,
+            y: area.y,
+            w: add_w,
+            h: SEARCH_H,
+        };
         p.round_rect(add, add.h / 2.0, faint(theme.text, 0x1C));
         p.icon(GLYPH_ADD, add, 12.0, theme.accent);
         hits.push(HitRegion {
@@ -496,7 +563,12 @@ impl TextTemplatePanel {
             action: Action::TextTemplate(TextTemplateAction::NewGeneral),
             drag: false,
         });
-        let mail = RectF { x: add.x + add.w + 4.0, y: area.y, w: mail_w, h: SEARCH_H };
+        let mail = RectF {
+            x: add.x + add.w + 4.0,
+            y: area.y,
+            w: mail_w,
+            h: SEARCH_H,
+        };
         p.round_rect(mail, mail.h / 2.0, faint(theme.text, 0x1C));
         draw_label_button(p, mail, mail_label, &mail_style);
         hits.push(HitRegion {
@@ -522,8 +594,17 @@ impl TextTemplatePanel {
             };
             let label = i18n::text(label);
             let w = label_button_width_for(p, label, &style, 8.0, false);
-            let rect = RectF { x, y, w, h: FILTER_H };
-            p.round_rect(rect, rect.h / 2.0, faint(theme.text, if on { 0x2A } else { 0x10 }));
+            let rect = RectF {
+                x,
+                y,
+                w,
+                h: FILTER_H,
+            };
+            p.round_rect(
+                rect,
+                rect.h / 2.0,
+                faint(theme.text, if on { 0x2A } else { 0x10 }),
+            );
             draw_label_button(p, rect, label, &style);
             hits.push(HitRegion {
                 rect,
@@ -548,7 +629,11 @@ impl TextTemplatePanel {
             p.text(
                 i18n::text(message),
                 RectF { h: 20.0, ..area },
-                &TextStyle { size: 11.5, color: theme.subtext, ..TextStyle::default() },
+                &TextStyle {
+                    size: 11.5,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             return;
         }
@@ -556,7 +641,11 @@ impl TextTemplatePanel {
         self.scroll = self.scroll.clamp(0.0, (all_h - area.h).max(0.0));
         p.push_clip(area);
         for (i, (id, name, detail)) in items.iter().enumerate() {
-            let row = RectF { y: area.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..area };
+            let row = RectF {
+                y: area.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll,
+                h: ROW_H,
+                ..area
+            };
             if row.y + row.h <= area.y || row.y >= area.y + area.h {
                 continue;
             }
@@ -566,7 +655,12 @@ impl TextTemplatePanel {
             }
             p.text(
                 name,
-                RectF { x: row.x + 9.0, y: row.y + 5.0, w: row.w - 18.0, h: 17.0 },
+                RectF {
+                    x: row.x + 9.0,
+                    y: row.y + 5.0,
+                    w: row.w - 18.0,
+                    h: 17.0,
+                },
                 &TextStyle {
                     size: 12.0,
                     weight: if on { 600 } else { 500 },
@@ -576,8 +670,17 @@ impl TextTemplatePanel {
             );
             p.text(
                 detail,
-                RectF { x: row.x + 9.0, y: row.y + 24.0, w: row.w - 18.0, h: 15.0 },
-                &TextStyle { size: 10.0, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: row.x + 9.0,
+                    y: row.y + 24.0,
+                    w: row.w - 18.0,
+                    h: 15.0,
+                },
+                &TextStyle {
+                    size: 10.0,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             if let Some(visible) = clip_rect(row, area) {
                 hits.push(HitRegion {
@@ -604,20 +707,42 @@ impl TextTemplatePanel {
         let Some(id) = self.selected.clone() else {
             p.text(
                 i18n::text(key::TEXT_TEMPLATE_EMPTY),
-                RectF { x: area.x + PAD, y: area.y + PAD, w: area.w - 2.0 * PAD, h: 20.0 },
-                &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: area.x + PAD,
+                    y: area.y + PAD,
+                    w: area.w - 2.0 * PAD,
+                    h: 20.0,
+                },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             return;
         };
         if self.store.template(&id).is_none() {
             return;
         }
-        let name = RectF { x: area.x + PAD, y: area.y + 8.0, w: area.w - 2.0 * PAD, h: NAME_H };
+        let name = RectF {
+            x: area.x + PAD,
+            y: area.y + 8.0,
+            w: area.w - 2.0 * PAD,
+            h: NAME_H,
+        };
         self.name_rect = name;
-        p.round_rect(name, 8.0, faint(theme.text, if self.name.active() { 0x1C } else { 0x12 }));
+        p.round_rect(
+            name,
+            8.0,
+            faint(theme.text, if self.name.active() { 0x1C } else { 0x12 }),
+        );
         self.name.draw(
             p,
-            RectF { x: name.x + 9.0, w: name.w - 18.0, ..name },
+            RectF {
+                x: name.x + 9.0,
+                w: name.w - 18.0,
+                ..name
+            },
             i18n::text(key::TEXT_TEMPLATE_NAME_HINT),
             12.5,
         );
@@ -643,8 +768,17 @@ impl TextTemplatePanel {
             };
             let label = i18n::text(label);
             let w = label_button_width_for(p, label, &style, 8.0, false);
-            let rect = RectF { x: kx, y: kind_y, w, h: FILTER_H };
-            p.round_rect(rect, rect.h / 2.0, faint(theme.text, if on { 0x2A } else { 0x10 }));
+            let rect = RectF {
+                x: kx,
+                y: kind_y,
+                w,
+                h: FILTER_H,
+            };
+            p.round_rect(
+                rect,
+                rect.h / 2.0,
+                faint(theme.text, if on { 0x2A } else { 0x10 }),
+            );
             draw_label_button(p, rect, label, &style);
             hits.push(HitRegion {
                 rect,
@@ -660,10 +794,18 @@ impl TextTemplatePanel {
             h: FILTER_H,
         };
         self.tags_rect = tags;
-        p.round_rect(tags, 8.0, faint(theme.text, if self.tags.active() { 0x1C } else { 0x12 }));
+        p.round_rect(
+            tags,
+            8.0,
+            faint(theme.text, if self.tags.active() { 0x1C } else { 0x12 }),
+        );
         self.tags.draw(
             p,
-            RectF { x: tags.x + 8.0, w: tags.w - 16.0, ..tags },
+            RectF {
+                x: tags.x + 8.0,
+                w: tags.w - 16.0,
+                ..tags
+            },
             i18n::text(key::TEXT_TEMPLATE_TAGS_HINT),
             11.0,
         );
@@ -696,7 +838,11 @@ impl TextTemplatePanel {
             middle_h.max(20.0)
         };
         let total_h = if mail { mail_h + body_h } else { middle_h };
-        self.fields_max = if mail { (total_h - middle_h).max(0.0) } else { 0.0 };
+        self.fields_max = if mail {
+            (total_h - middle_h).max(0.0)
+        } else {
+            0.0
+        };
         if !mail {
             self.fields_scroll = 0.0;
         }
@@ -874,23 +1020,40 @@ impl TextTemplatePanel {
         if mail {
             p.pop_clip();
         }
-        let copied = self.copied_at.is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS);
+        let copied = self
+            .copied_at
+            .is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS);
         let status = if copied && !self.status.is_empty() {
             self.status.clone()
         } else if let Some(template) = self.store.template(&id) {
             template
                 .update_time()
-                .map(|t| format!("{} {}", i18n::text(key::TEXT_TEMPLATE_UPDATED), t.format("%Y/%m/%d %H:%M")))
+                .map(|t| {
+                    format!(
+                        "{} {}",
+                        i18n::text(key::TEXT_TEMPLATE_UPDATED),
+                        t.format("%Y/%m/%d %H:%M")
+                    )
+                })
                 .unwrap_or_default()
         } else {
             String::new()
         };
         p.text(
             &status,
-            RectF { x: area.x + PAD, y: foot_y, w: (area.w - 2.0 * PAD - 230.0).max(0.0), h: FOOT_H },
+            RectF {
+                x: area.x + PAD,
+                y: foot_y,
+                w: (area.w - 2.0 * PAD - 230.0).max(0.0),
+                h: FOOT_H,
+            },
             &TextStyle {
                 size: 10.5,
-                color: if copied && !self.copied_ok { DANGER } else { theme.subtext },
+                color: if copied && !self.copied_ok {
+                    DANGER
+                } else {
+                    theme.subtext
+                },
                 ..TextStyle::default()
             },
         );
@@ -904,7 +1067,9 @@ impl TextTemplatePanel {
             .iter()
             .map(|(label, action)| {
                 let armed = *action == TextTemplateAction::Delete
-                    && self.delete_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN);
+                    && self
+                        .delete_armed
+                        .is_some_and(|at| at.elapsed() < DELETE_AGAIN);
                 let label = if armed {
                     i18n::text(key::TEXT_TEMPLATE_DELETE_SURE)
                 } else {
@@ -922,9 +1087,16 @@ impl TextTemplatePanel {
             .collect();
         for ((label, action), w) in specs.into_iter().zip(widths) {
             right -= w;
-            let rect = RectF { x: right, y: foot_y, w, h: FOOT_H };
+            let rect = RectF {
+                x: right,
+                y: foot_y,
+                w,
+                h: FOOT_H,
+            };
             let armed = action == TextTemplateAction::Delete
-                && self.delete_armed.is_some_and(|at| at.elapsed() < DELETE_AGAIN);
+                && self
+                    .delete_armed
+                    .is_some_and(|at| at.elapsed() < DELETE_AGAIN);
             if armed {
                 p.round_rect(rect, rect.h / 2.0, faint(DANGER, 0x33));
             }
@@ -938,10 +1110,18 @@ impl TextTemplatePanel {
             draw_label_button(
                 p,
                 rect,
-                if armed { i18n::text(key::TEXT_TEMPLATE_DELETE_SURE) } else { i18n::text(label) },
+                if armed {
+                    i18n::text(key::TEXT_TEMPLATE_DELETE_SURE)
+                } else {
+                    i18n::text(label)
+                },
                 &style,
             );
-            hits.push(HitRegion { rect, action: Action::TextTemplate(action), drag: false });
+            hits.push(HitRegion {
+                rect,
+                action: Action::TextTemplate(action),
+                drag: false,
+            });
             right -= 6.0;
         }
     }
@@ -954,7 +1134,12 @@ fn small_button(p: &mut Painter, rect: RectF, label: &str) {
         p,
         rect,
         label,
-        &TextStyle { size: 10.0, color: theme.text, align: Align::Center, ..TextStyle::default() },
+        &TextStyle {
+            size: 10.0,
+            color: theme.text,
+            align: Align::Center,
+            ..TextStyle::default()
+        },
     );
 }
 
@@ -967,7 +1152,12 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     let right = (r.x + r.w).min(clip.x + clip.w);
     let top = r.y.max(clip.y);
     let bottom = (r.y + r.h).min(clip.y + clip.h);
-    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
+    (right > left && bottom > top).then_some(RectF {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+    })
 }
 
 impl Panel for TextTemplatePanel {
@@ -978,6 +1168,8 @@ impl Panel for TextTemplatePanel {
     fn on_open(&mut self, _ctx: &mut Ctx) {
         if !self.loaded {
             self.load();
+        } else {
+            self.recheck_snippets();
         }
     }
 
@@ -991,7 +1183,16 @@ impl Panel for TextTemplatePanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.save(false);
         self.delete_armed = self.delete_armed.filter(|at| at.elapsed() < DELETE_AGAIN);
-        self.draw_search(p, RectF { x: area.x, y: area.y, w: LIST_W, h: SEARCH_H + 6.0 + FILTER_H }, hits);
+        self.draw_search(
+            p,
+            RectF {
+                x: area.x,
+                y: area.y,
+                w: LIST_W,
+                h: SEARCH_H + 6.0 + FILTER_H,
+            },
+            hits,
+        );
         let list_top = area.y + SEARCH_H + 6.0 + FILTER_H + 6.0;
         let list = RectF {
             x: area.x,
@@ -1043,7 +1244,11 @@ impl Panel for TextTemplatePanel {
             TextTemplateAction::SetKind(kind) => {
                 self.sync_editor();
                 self.kind = *kind;
-                if let Some(template) = self.selected.as_deref().and_then(|id| self.store.template_mut(id)) {
+                if let Some(template) = self
+                    .selected
+                    .as_deref()
+                    .and_then(|id| self.store.template_mut(id))
+                {
                     template.set_kind(*kind);
                     template.touch();
                     self.dirty = true;
@@ -1095,7 +1300,14 @@ impl Panel for TextTemplatePanel {
             Focus::Tags => {
                 match c {
                     '\u{1b}' => self.tags.release(),
-                    '\r' => self.focus(if self.kind == TemplateKind::Mail { Focus::To } else { Focus::Body }, ctx.hwnd),
+                    '\r' => self.focus(
+                        if self.kind == TemplateKind::Mail {
+                            Focus::To
+                        } else {
+                            Focus::Body
+                        },
+                        ctx.hwnd,
+                    ),
                     _ => {
                         self.tags.type_char(c);
                         self.sync_editor();
@@ -1204,7 +1416,6 @@ impl Panel for TextTemplatePanel {
         true
     }
 
-
     fn holds_open(&self) -> bool {
         self.search.has_keyboard()
             || self.name.has_keyboard()
@@ -1217,7 +1428,9 @@ impl Panel for TextTemplatePanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        let copied = self.copied_at.is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS);
+        let copied = self
+            .copied_at
+            .is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS);
         (self.dirty || copied || self.delete_armed.is_some()).then_some(100)
     }
 }

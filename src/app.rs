@@ -349,7 +349,6 @@ fn make_panel(id: PanelId, tx: &EventSender, clipboard_max: usize) -> Box<dyn Pa
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Sticky => Box::new(crate::sticky::StickyPanel::new()),
-        PanelId::Snippet => Box::new(crate::snippet::panel::SnippetPanel::new()),
         PanelId::TextTemplate => Box::new(crate::texttemplate::panel::TextTemplatePanel::new()),
         PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
         PanelId::Timer => Box::new(crate::timer::panel::TimerPanel::new()),

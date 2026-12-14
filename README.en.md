@@ -21,7 +21,7 @@
 
 <p align="center"><img src="docs/screenshots-v25/hero.png" alt="ScrollPocket2" width="760"></p>
 
-ScrollPocket2 lives at the top of your screen as a small pill. Scroll the wheel at the top edge and a pocket opens: 17 tabs — favorites, memo, calendar, Todo, clipboard, weather, train info and more. It recreates the original ScrollPocket's features on PixelPerch's glass UI.
+ScrollPocket2 lives at the top of your screen as a small pill. Scroll the wheel at the top edge and a pocket opens: 16 tabs — favorites, memo, calendar, Todo, clipboard, weather, train info and more. It recreates the original ScrollPocket's features on PixelPerch's glass UI.
 
 One portable executable, no installer, no admin rights. Settings and data live in `%APPDATA%\ScrollPocket2`; there is no account, no ads and no tracking. Japanese is the default UI language, with English and Korean switchable in settings.
 
@@ -63,7 +63,11 @@ History of copied text and images with pinning, filtering, plain-text paste and 
 
 <p align="center"><img src="docs/screenshots-v25/clipboard.png" alt="Clipboard" width="760"></p>
 
-### 7. Weather and trains (Japan-focused)
+### 7. Text templates
+
+General and mail templates, organized with tags and search. Copy a single field or the whole template, or insert it into the app you were using. Date tags such as `{TODAY:yyyy/MM/dd}`, `{NOW:yyyy/MM/dd HH:mm}` and keyless `{yyyy/MM/dd}` are replaced with the current date and time when copied or inserted. Data from the old Snippets tab is imported automatically when templates are first opened.
+
+### 8. Weather and trains (Japan-focused)
 
 Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): current, hourly and 7-day. Train info shows JR West (Kinki area) and Hankyu service status with auto-refresh while the tab is open. Both fetch public pages directly over HTTP — no WebView2. **Weather and train info are Japan-focused features** (trains cover Kinki lines only).
 
@@ -71,29 +75,29 @@ Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): curren
 
 <p align="center"><img src="docs/screenshots-v25/train.png" alt="Train" width="760"></p>
 
-### 8. Quick settings and detailed audio
+### 9. Quick settings and detailed audio
 
 Volume, output devices, microphone, brightness, Wi-Fi, Bluetooth and more from the pocket. The detailed sound screen covers per-role default devices (console / multimedia / communications), per-app output assignment, mic privacy and level, test tones and diagnostics — for the Teams speaker/mic problems Windows quick settings cannot fix.
 
 <p align="center"><img src="docs/screenshots-v26/controls.png" alt="Quick settings and detailed audio" width="760"></p>
 
-### 9. Sticky notes and clock
+### 10. Sticky notes and clock
 
 Colored sticky notes pinned to the desktop, restored with position, size, color and opacity on next launch. The analog clock with a second hand can also sit on the desktop as a round widget.
 
 <p align="center"><img src="docs/screenshots-v25/clock.png" alt="Sticky notes and clock" width="760"></p>
 
-### 10. Capture and file pocket
+### 11. Capture and file pocket
 
 Capture a region, window or the full screen; keep history, draw with a pen, pin to the desktop. The file pocket (shelf) holds dropped files for dragging elsewhere later — it records locations, not copies.
 
 <p align="center"><img src="docs/screenshots-v25/capture.png" alt="Capture and file pocket" width="760"></p>
 
-### 11. Team mode (optional)
+### 12. Team mode (optional)
 
 Personal mode is the default and team UI stays hidden. Turn it on under **Settings → Team** and point it at a shared file-server folder to share favorites, memo, Todo and calendar. The shared folder is yours; there is no developer server.
 
-### 12. Importing from the original ScrollPocket
+### 13. Importing from the original ScrollPocket
 
 Under **Settings → Data & app info → Import original backup**, choose a backup zip, a folder, or the live `%APPDATA%\ScrollPocket` data. If that folder exists, first run asks whether to import. Existing data is backed up to `Backups\BeforeImport_<timestamp>` first.
 
