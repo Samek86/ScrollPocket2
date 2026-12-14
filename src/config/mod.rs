@@ -604,6 +604,8 @@ pub struct TrainCfg {
     pub show_normal: bool,
     /// Show JR West's official route map under the line's state.
     pub show_official_image: bool,
+    /// Height of the route map in DIPs. 0 keeps the automatic height.
+    pub image_height: f32,
     /// Designated lines, in subtab order. New entries are `jr:<name>` or
     /// `hankyu:<name>`; plain names from older files mean `source`.
     pub lines: Vec<String>,
@@ -620,6 +622,7 @@ impl Default for TrainCfg {
             refresh_minutes: 10,
             show_normal: true,
             show_official_image: true,
+            image_height: 0.0,
             lines: Vec::new(),
             present: false,
         }
@@ -632,6 +635,7 @@ impl PartialEq for TrainCfg {
             && self.refresh_minutes == other.refresh_minutes
             && self.show_normal == other.show_normal
             && self.show_official_image == other.show_official_image
+            && self.image_height == other.image_height
             && self.lines == other.lines
     }
 }
@@ -643,6 +647,16 @@ impl TrainCfg {
             30 => "30",
             _ => "10",
         }
+    }
+}
+
+/// A saved map height: 0 (automatic), at most 800 DIPs, never negative or
+/// non-finite.
+fn normalize_train_image_height(height: f32) -> f32 {
+    if height.is_finite() && height >= 0.0 {
+        height.min(800.0)
+    } else {
+        0.0
     }
 }
 
@@ -814,6 +828,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if !matches!(cfg.train.refresh_minutes, 5 | 10 | 30) {
         cfg.train.refresh_minutes = 10;
     }
+    cfg.train.image_height = normalize_train_image_height(cfg.train.image_height);
     cfg.train.present = has_train_table;
     cfg.panels = without_removed_panels(&cfg.panels);
     cfg.tabs = normalize_tabs(&cfg.tabs);
@@ -1072,6 +1087,23 @@ mod tests {
         assert_eq!(parse("[train]\nrefresh_minutes = 7").unwrap().train.refresh_minutes, 10);
         assert!(!parse("").unwrap().train.present);
         assert!(parse("[train]\nshow_normal = false").unwrap().train.present);
+    }
+
+    #[test]
+    fn train_image_height_defaults_reads_and_normalises() {
+        assert_eq!(parse("").unwrap().train.image_height, 0.0);
+        assert_eq!(
+            parse("[train]\nimage_height = 132.5").unwrap().train.image_height,
+            132.5
+        );
+        assert_eq!(
+            parse("[train]\nimage_height = -4.0").unwrap().train.image_height,
+            0.0
+        );
+        assert_eq!(
+            parse("[train]\nimage_height = 1200.0").unwrap().train.image_height,
+            800.0
+        );
     }
 
     #[test]
