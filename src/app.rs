@@ -108,12 +108,10 @@ const WM_POWERBROADCAST: u32 = 0x0218;
 const POLL_MS: u32 = 100;
 /// From Win32_UI_Controls; defined here to avoid pulling in that whole feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
-/// Content fades: out fast when closing, in once the shape has mostly grown.
-const FADE_OUT_MS: i64 = 90;
+/// コンテンツのフェード。閉じるときは縮小に合わせ、開くときは形が育ってから。
+const FADE_OUT_MS: i64 = 160;
 const FADE_IN_MS: i64 = 160;
 const FADE_IN_DELAY_MS: i64 = 90;
-/// 閉じるときの pace。開くときよりゆっくり縮小させる。
-const COLLAPSE_PACE: f32 = 2.2;
 
 /// キーが押されているか。Ctrl+Tab などのタブ切替に使う。
 fn key_down(key: VIRTUAL_KEY) -> bool {
@@ -146,6 +144,8 @@ pub struct App {
     background_tick_ms: Option<u32>,
     tracking_leave: bool,
     collapse_pending: bool,
+    /// 閉じたサイズへ縮小している最中。ピル非表示でも縮み終わるまで見せる。
+    shrinking: bool,
     panels: Vec<Box<dyn Panel>>,
     active: usize,
     tab_bar: crate::ui::tabs::TabBar,
@@ -382,6 +382,7 @@ impl App {
             background_tick_ms: None,
             tracking_leave: false,
             collapse_pending: false,
+            shrinking: false,
             panels,
             active: 0,
             tab_bar: crate::ui::tabs::TabBar::default(),
@@ -629,7 +630,7 @@ impl App {
                 if self.cfg.current.island.open_on_hover && self.cursor_inside() {
                     self.expand();
                 } else {
-                    self.visual.set_pace(COLLAPSE_PACE);
+                    self.visual.set_pace(1.0);
                     let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
                     if let Err(e) = self.place(self.rest_size(), true) {
                         log::debug(&format!("popup close failed: {e}"));
@@ -734,7 +735,10 @@ impl App {
         if hidden {
             self.hits.clear();
         }
-        let show = !self.paused && self.presence != Presence::Hidden && !hidden;
+        // 縮小中はピル非表示でも、縮み終わるまで visual を隠さない。
+        let show = !self.paused
+            && self.presence != Presence::Hidden
+            && (!hidden || self.shrinking);
         if let Err(e) = self.visual.set_visible(show) {
             log::debug(&format!("island visibility failed: {e}"));
         }
@@ -773,6 +777,7 @@ impl App {
     /// the island springs to its new size and place inside it. The window
     /// moves only for another monitor or island settings.
     pub fn place(&mut self, size: SizeClass, animate: bool) -> Result<()> {
+        let was_open = self.size == SizeClass::Expanded || self.size.is_popup();
         let island = &self.cfg.current.island;
         let scale = self.monitor.scale;
         let target = island_rect(self.monitor.rect, scale, island, size);
@@ -787,6 +792,10 @@ impl App {
             self.move_window(frame)?;
         }
         let spring = animate && !moved;
+        if !spring {
+            // アニメーションなしの place では縮小中フラグを残さない。
+            self.shrinking = false;
+        }
         let offset = Vector2 {
             x: (target.left - frame.left) as f32,
             y: (target.top - frame.top) as f32,
@@ -794,6 +803,13 @@ impl App {
         self.visual
             .set_shape(tsize, offset, radius, hang, shoulder, spring)?;
         self.size = size;
+        // 閉じた状態同士のサイズ変更では立てない。隠れたピルが一瞬見えるため。
+        self.shrinking = spring
+            && was_open
+            && matches!(
+                size,
+                SizeClass::Collapsed | SizeClass::Idle | SizeClass::Slim
+            );
         self.target_rect = target;
         self.update_volume_keys();
         self.sync_visual_visibility();
@@ -823,13 +839,16 @@ impl App {
         Ok(())
     }
 
-    /// A shape animation finished: fade the closed island's content back in.
+    /// 形状アニメーションの完了。ピル非表示なら隠し、そうでなければ
+    /// 閉じた島のコンテンツをフェードインする。
     fn finish_shrink(&mut self) {
+        self.shrinking = false;
         self.visual.set_pace(1.0);
         if let Err(e) = self.visual.settle_content() {
             log::debug(&format!("content settle failed: {e}"));
         }
-        if self.size != SizeClass::Expanded {
+        self.sync_visual_visibility();
+        if self.size != SizeClass::Expanded && !self.pill_hidden() {
             self.redraw();
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
         }
@@ -1089,6 +1108,8 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
         }
+        // 途中で開き直したら、縮小中フラグは残さない。
+        self.shrinking = false;
         self.visual.set_pace(1.0);
         // The pointer may be on its way from anywhere: auto-close stays
         // disarmed until it has been inside the open island's window.
@@ -1130,7 +1151,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
-        self.visual.set_pace(COLLAPSE_PACE);
+        self.visual.set_pace(1.0);
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         self.with_active(|p, ctx| p.on_close(ctx));
         if let Err(e) = self.place(self.rest_size(), true) {
