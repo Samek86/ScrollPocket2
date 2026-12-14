@@ -27,6 +27,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
 };
+use crate::ui::reorder::{self, ReorderDrag};
 
 const TICK_MS: u32 = 250;
 const RING_W: f32 = 8.0;
@@ -94,6 +95,9 @@ pub struct TimerPanel {
     preset_scroll: f32,
     preset_max_scroll: f32,
     over_presets: bool,
+    preset_chips: Vec<(usize, RectF)>,
+    preset_area: RectF,
+    preset_drag: Option<ReorderDrag>,
     /// The flash was on at the last background tick, so the last redraw
     /// happens when it ends.
     flash_drawn: bool,
@@ -132,6 +136,9 @@ impl TimerPanel {
             preset_scroll: 0.0,
             preset_max_scroll: 0.0,
             over_presets: false,
+            preset_chips: Vec::new(),
+            preset_area: RectF::default(),
+            preset_drag: None,
             flash_drawn: false,
         };
         panel.rearm_alarm(Local::now().naive_local());
@@ -262,10 +269,21 @@ impl TimerPanel {
         }
     }
 
+    fn preset_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.preset_area.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.preset_chips.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, true)?;
+        self.preset_chips.get(at).map(|(index, _)| *index)
+    }
+
     fn draw_presets(&mut self, p: &mut Painter, row: RectF, hits: &mut Vec<HitRegion>) {
         let presets = self.store.enabled_presets();
         if presets.is_empty() {
             self.preset_max_scroll = 0.0;
+        self.preset_chips.clear();
+        self.preset_area = row;
             return;
         }
         let theme = p.theme.clone();
@@ -284,6 +302,7 @@ impl TimerPanel {
         } else {
             row
         };
+        self.preset_area = view;
         self.preset_max_scroll = (total - view.w).max(0.0);
         self.preset_scroll = self.preset_scroll.clamp(0.0, self.preset_max_scroll);
 
@@ -313,7 +332,11 @@ impl TimerPanel {
         }
 
         let mut x = view.x - self.preset_scroll;
-        for (preset, (label, width)) in presets.iter().zip(labels.iter().zip(widths.iter())) {
+        for (index, (preset, (label, width))) in presets
+            .iter()
+            .zip(labels.iter().zip(widths.iter()))
+            .enumerate()
+        {
             let chip = RectF { x, y: row.y, w: *width, h: row.h };
             // Only a chip wholly inside the viewport is drawn: the painter
             // has no clip rectangle, and text must not spill into the arrows.
@@ -321,14 +344,23 @@ impl TimerPanel {
                 let selected = self.view == TimerView::Countdown
                     && self.state.mode == Mode::Countdown
                     && self.state.timer.minutes == preset.minutes();
-                let bg = if selected {
+                let dragged = self
+                    .preset_drag
+                    .is_some_and(|drag| drag.moved && drag.from == index);
+                let bg = if dragged {
+                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x08)
+                } else if selected {
                     Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x38)
                 } else {
                     Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10)
                 };
                 p.round_rect(chip, chip.h / 2.0, bg);
-                let color = if selected { theme.accent } else { theme.text };
+                let mut color = if selected { theme.accent } else { theme.text };
+                if dragged {
+                    color = Rgba(color.0, color.1, color.2, 0x38);
+                }
                 draw_label_button(p, chip, label, &TextStyle { color, align: Align::Center, ..style });
+                self.preset_chips.push((index, chip));
                 hits.push(HitRegion {
                     rect: chip,
                     action: Action::Timer(TimerAction::Preset(preset.minutes())),
@@ -336,6 +368,40 @@ impl TimerPanel {
                 });
             }
             x += width + gap;
+        }
+        if let Some(drag) = self.preset_drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .preset_chips
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let x = if to > drag.from {
+                    target.x + target.w + 2.0
+                } else {
+                    target.x - 2.0
+                };
+                reorder::draw_insert_line_v(p, x, target.y, target.h, theme.accent);
+            }
+            if let Some(label) = labels.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, ghost.h / 2.0, &theme);
+                draw_label_button(
+                    p,
+                    ghost,
+                    label,
+                    &TextStyle {
+                        color: Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
+                        align: Align::Center,
+                        ..style
+                    },
+                );
+            }
         }
     }
 
@@ -828,7 +894,58 @@ impl Panel for TimerPanel {
         true
     }
 
+    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if self.view != TimerView::Countdown {
+            return false;
+        }
+        if let Some(&(index, rect)) = self
+            .preset_chips
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.preset_drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
+        false
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.preset_drag.is_some() {
+            let to = self.preset_drop_index_at(x, y);
+            if let Some(drag) = self.preset_drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+        }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.preset_drag.take() else {
+            return false;
+        };
+        if !drag.moved {
+            if let Some(&(index, _)) = self
+                .preset_chips
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+                && let Some(preset) = self.store.enabled_presets().get(index)
+            {
+                self.view = TimerView::Countdown;
+                self.state.select_preset(preset.minutes());
+            }
+            return true;
+        }
+        if let Some(to) = self.preset_drop_index_at(x, y)
+            && self.store.reorder_enabled_presets(drag.from, to)
+        {
+            self.save();
+        }
+        true
+    }
+
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.preset_drag.take().is_some() {
+            return true;
+        }
         if self.alarm_focus == AlarmFocus::None || self.view != TimerView::Alarm {
             return false;
         }
@@ -848,8 +965,9 @@ impl Panel for TimerPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.alarm_focus != AlarmFocus::None
-            && (self.alarm_time.has_keyboard() || self.alarm_label.has_keyboard())
+        self.preset_drag.is_some()
+            || (self.alarm_focus != AlarmFocus::None
+                && (self.alarm_time.has_keyboard() || self.alarm_label.has_keyboard()))
     }
 
     fn tick_ms(&self) -> Option<u32> {

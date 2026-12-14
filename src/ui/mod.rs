@@ -3,6 +3,7 @@ pub mod field;
 pub mod hit;
 pub mod painter;
 pub mod tabs;
+pub mod reorder;
 pub mod tooltip;
 pub mod textbox;
 pub mod brand;

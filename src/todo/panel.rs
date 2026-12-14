@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 use chrono::{Datelike, Local, NaiveDateTime};
 
 use super::{Priority, TodoSetting};
@@ -14,6 +15,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, inline_icon_x, label_button_width_for,
 };
+use crate::ui::reorder::{self, ReorderDrag};
 
 const GROUP_H: f32 = 26.0;
 const SCOPE_H: f32 = 26.0;
@@ -95,6 +97,16 @@ pub struct TodoPanel {
     /// The row under the pointer, by item id.
     hovered: Option<String>,
     delete_group_armed: Option<Instant>,
+    /// Group chips by their index in `ordered_groups()`.
+    group_rects: Vec<(usize, RectF)>,
+    group_area: RectF,
+    group_drag: Option<ReorderDrag>,
+    /// Rows by their index in `shown_items()`.
+    item_rects: Vec<(usize, RectF)>,
+    item_area: RectF,
+    item_drag: Option<ReorderDrag>,
+    /// Checkbox and inline action rectangles, where a press stays a click.
+    row_icon_rects: Vec<RectF>,
 }
 
 impl TodoPanel {
@@ -115,6 +127,13 @@ impl TodoPanel {
             list: RectF::default(),
             over_list: false,
             hovered: None,
+            group_rects: Vec::new(),
+            group_area: RectF::default(),
+            group_drag: None,
+            item_rects: Vec::new(),
+            item_area: RectF::default(),
+            item_drag: None,
+            row_icon_rects: Vec::new(),
             delete_group_armed: None,
         }
     }
@@ -319,6 +338,8 @@ impl TodoPanel {
     }
 
     fn draw_groups(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        self.group_rects.clear();
+        self.group_area = r;
         let theme = p.theme.clone();
         let groups = self.store.ordered_groups();
         if groups.is_empty() {
@@ -365,11 +386,72 @@ impl TodoPanel {
         for (i, group) in groups.iter().enumerate().skip(self.group_first).take(count) {
             let chip = RectF { x, y: r.y + 1.0, w: widths[i], h: r.h - 2.0 };
             let on = i == selected;
-            p.round_rect(chip, chip.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x24 } else { 0x10 }));
-            let color = if on { theme.text } else { theme.subtext };
-            draw_label_button(p, chip, group.title(), &TextStyle { color, weight: if on { 600 } else { 400 }, ..label });
+            let dragged = self
+                .group_drag
+                .is_some_and(|drag| drag.moved && drag.from == i);
+            let base = if on { theme.text } else { theme.subtext };
+            p.round_rect(
+                chip,
+                chip.h / 2.0,
+                crate::config::Rgba(
+                    theme.text.0,
+                    theme.text.1,
+                    theme.text.2,
+                    if dragged { 0x08 } else if on { 0x24 } else { 0x10 },
+                ),
+            );
+            let color = if dragged {
+                crate::config::Rgba(base.0, base.1, base.2, 0x38)
+            } else {
+                base
+            };
+            draw_label_button(
+                p,
+                chip,
+                group.title(),
+                &TextStyle {
+                    color,
+                    weight: if on { 600 } else { 400 },
+                    ..label
+                },
+            );
             hits.push(HitRegion { rect: chip, action: Action::Todo(TodoAction::SelectGroup(group.id().to_string())), drag: false });
+            self.group_rects.push((i, chip));
             x += chip.w + 3.0;
+        }
+        if let Some(drag) = self.group_drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .group_rects
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let x = if to > drag.from {
+                    target.x + target.w + 2.0
+                } else {
+                    target.x - 2.0
+                };
+                reorder::draw_insert_line_v(p, x, target.y, target.h, theme.accent);
+            }
+            if let Some(group) = groups.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, ghost.h / 2.0, &theme);
+                draw_label_button(
+                    p,
+                    ghost,
+                    group.title(),
+                    &TextStyle {
+                        color: crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
+                        weight: 600,
+                        ..label
+                    },
+                );
+            }
         }
 
         let mut x = r.x + r.w;
@@ -445,6 +527,9 @@ impl TodoPanel {
     }
 
     fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>, now: NaiveDateTime) {
+        self.item_rects.clear();
+        self.row_icon_rects.clear();
+        self.item_area = r;
         self.list = r;
         let theme = p.theme.clone();
         let items = self.store.shown_items(self.store.selected_group(), self.store.show_completed());
@@ -465,6 +550,10 @@ impl TodoPanel {
             if row.y + row.h <= r.y || row.y >= r.y + r.h {
                 continue;
             }
+            self.item_rects.push((i, row));
+            let dragged = self
+                .item_drag
+                .is_some_and(|drag| drag.moved && drag.from == i);
             let overdue = item.is_overdue_at(now);
             let editing = matches!(&self.mode, EditMode::RenameItem(id) if id == item.id());
             if overdue {
@@ -472,8 +561,18 @@ impl TodoPanel {
             } else if editing {
                 p.round_rect(row, 7.0, crate::config::Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x18));
             }
+            if dragged {
+                p.round_rect(
+                    row,
+                    7.0,
+                    crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x08),
+                );
+            }
             let done = item.status();
-            let title_color = if done { theme.subtext } else { theme.text };
+            let mut title_color = if done { theme.subtext } else { theme.text };
+            if dragged {
+                title_color = crate::config::Rgba(title_color.0, title_color.1, title_color.2, 0x38);
+            }
             let hovered = self.hovered.as_deref() == Some(item.id());
             let title_style = TextStyle {
                 size: 12.0,
@@ -489,6 +588,7 @@ impl TodoPanel {
             let box_rect = checkbox_rect(row);
             p.icon(if done { GLYPH_CHECKED } else { GLYPH_BOX }, box_rect, 13.0, if done { theme.accent } else { theme.subtext });
             if let Some(visible) = clip_rect(box_rect, r) {
+                self.row_icon_rects.push(visible);
                 hits.push(HitRegion {
                     rect: visible,
                     action: Action::Todo(TodoAction::Toggle(item.id().to_string())),
@@ -580,6 +680,7 @@ impl TodoPanel {
                 p.icon(GLYPH_EDIT, edit, 10.0, theme.subtext);
                 p.icon(GLYPH_DELETE, delete, 10.0, theme.subtext);
                 if let Some(visible) = clip_rect(edit, r) {
+                    self.row_icon_rects.push(visible);
                     hits.push(HitRegion {
                         rect: visible,
                         action: Action::Todo(TodoAction::Edit(item.id().to_string())),
@@ -587,6 +688,7 @@ impl TodoPanel {
                     });
                 }
                 if let Some(visible) = clip_rect(delete, r) {
+                    self.row_icon_rects.push(visible);
                     hits.push(HitRegion {
                         rect: visible,
                         action: Action::Todo(TodoAction::Delete(item.id().to_string())),
@@ -595,7 +697,104 @@ impl TodoPanel {
                 }
             }
         }
+        if let Some(drag) = self.item_drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .item_rects
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let y = if to > drag.from {
+                    target.y + target.h + 1.0
+                } else {
+                    target.y - 1.0
+                };
+                reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+            }
+            if let Some(item) = items.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, 7.0, &theme);
+                p.text(
+                    item.title(),
+                    RectF {
+                        x: ghost.x + 30.0,
+                        y: ghost.y + 1.0,
+                        w: (ghost.w - 30.0 - ROW_RIGHT_PAD).max(0.0),
+                        h: 16.0,
+                    },
+                    &TextStyle {
+                        size: 12.0,
+                        weight: if item.status() { 400 } else { 500 },
+                        color: crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
+                        ..TextStyle::default()
+                    },
+                );
+            }
+        }
         p.pop_clip();
+    }
+    fn group_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.group_area.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.group_rects.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, true)?;
+        self.group_rects.get(at).map(|(index, _)| *index)
+    }
+
+    fn item_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.item_area.contains(x, y) {
+            return None;
+        }
+        let drag = self.item_drag?;
+        let items = self
+            .store
+            .shown_items(self.store.selected_group(), self.store.show_completed());
+        let status = items.get(drag.from)?.status();
+        let rects: Vec<RectF> = self.item_rects.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, false)?;
+        let target = self.item_rects.get(at).map(|(index, _)| *index)?;
+        (items.get(target)?.status() == status).then_some(target)
+    }
+
+    fn item_row_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.item_area.contains(x, y) {
+            return None;
+        }
+        self.item_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+            .map(|(index, _)| *index)
+    }
+
+    fn select_group_at(&mut self, index: usize) {
+        let groups = self.store.ordered_groups();
+        let Some(group) = groups.get(index) else {
+            return;
+        };
+        if self.store.select_group(group.id()) {
+            self.scroll = 0.0;
+            self.hovered = None;
+            self.start_add_task();
+            self.save();
+        }
+    }
+
+    fn edit_item_at(&mut self, index: usize, ctx: &mut Ctx) {
+        let items = self
+            .store
+            .shown_items(self.store.selected_group(), self.store.show_completed());
+        let Some(item) = items.get(index) else {
+            return;
+        };
+        self.mode = EditMode::RenameItem(item.id().to_string());
+        self.field.text = item.title().to_string();
+        self.field.focus(ctx.hwnd);
     }
 }
 
@@ -715,6 +914,94 @@ impl Panel for TodoPanel {
         self.draw_groups(p, groups, hits);
         self.draw_list(p, list, hits, now);
         self.draw_field(p, field, hits);
+    }
+
+    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if let Some(&(index, rect)) = self
+            .group_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.group_drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
+        if !self.item_area.contains(x, y)
+            || self
+                .row_icon_rects
+                .iter()
+                .any(|rect| rect.contains(x, y))
+        {
+            return false;
+        }
+        let Some(index) = self.item_row_at(x, y) else {
+            return false;
+        };
+        let Some((_, rect)) = self
+            .item_rects
+            .iter()
+            .find(|(at, _)| *at == index)
+            .copied()
+        else {
+            return false;
+        };
+        self.item_drag = Some(ReorderDrag::new(index, x, y, rect));
+        true
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.group_drag.is_some() {
+            let to = self.group_drop_index_at(x, y);
+            if let Some(drag) = self.group_drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+            return;
+        }
+        if self.item_drag.is_some() {
+            let to = self.item_drop_index_at(x, y);
+            if let Some(drag) = self.item_drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+        }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if let Some(drag) = self.group_drag.take() {
+            if !drag.moved {
+                if let Some(&(index, _)) = self
+                    .group_rects
+                    .iter()
+                    .find(|(_, rect)| rect.contains(x, y))
+                {
+                    self.select_group_at(index);
+                }
+                return true;
+            }
+            if let Some(to) = self.group_drop_index_at(x, y)
+                && self.store.reorder_groups(drag.from, to)
+            {
+                self.save();
+            }
+            return true;
+        }
+        if let Some(drag) = self.item_drag.take() {
+            if !drag.moved {
+                if let Some(index) = self.item_row_at(x, y) {
+                    self.edit_item_at(index, ctx);
+                }
+                return true;
+            }
+            let group = self.store.selected_group().to_owned();
+            let show_completed = self.store.show_completed();
+            if let Some(to) = self.item_drop_index_at(x, y)
+                && self
+                    .store
+                    .reorder_items(&group, show_completed, drag.from, to)
+            {
+                self.save();
+            }
+            return true;
+        }
+        false
     }
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
@@ -863,8 +1150,18 @@ impl Panel for TodoPanel {
         true
     }
 
+    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE {
+            let had_drag = self.group_drag.take().is_some() | self.item_drag.take().is_some();
+            if had_drag {
+                return true;
+            }
+        }
+        false
+    }
+
     fn holds_open(&self) -> bool {
-        self.field.has_keyboard()
+        self.group_drag.is_some() || self.item_drag.is_some() || self.field.has_keyboard()
     }
 
     fn tick_ms(&self) -> Option<u32> {

@@ -533,6 +533,65 @@ impl TodoSetting {
         out
     }
 
+    /// Puts the group at `from` at `to` in the user's order. The groups
+    /// themselves stay where the file has them; `TodoGroupOrder` is what
+    /// decides the display order.
+    pub fn reorder_groups(&mut self, from: usize, to: usize) -> bool {
+        let groups = self.ordered_groups();
+        if from >= groups.len() || to >= groups.len() || from == to {
+            return false;
+        }
+        let mut ids: Vec<String> = groups.iter().map(|group| group.id.clone()).collect();
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        let mut order: Vec<Value> = ids.iter().cloned().map(Value::String).collect();
+        // Keep entries this version doesn't understand, so saving a reorder
+        // doesn't drop another tool's data.
+        for value in &self.group_order {
+            if value
+                .as_str()
+                .is_none_or(|id| !ids.iter().any(|known| known == id))
+            {
+                order.push(value.clone());
+            }
+        }
+        self.group_order = order;
+        self.group_order_present = true;
+        true
+    }
+
+    /// Puts the shown item at `from` at `to`. Items are ordered by their
+    /// position in `TodoDataList` inside their open/done section; a move
+    /// never crosses that section, and other groups' items keep their slots.
+    pub fn reorder_items(
+        &mut self,
+        group: &str,
+        show_completed: bool,
+        from: usize,
+        to: usize,
+    ) -> bool {
+        let shown = self.shown_items(group, show_completed);
+        if from >= shown.len() || to >= shown.len() || from == to {
+            return false;
+        }
+        let (source, target) = (shown[from], shown[to]);
+        if source.status() != target.status() {
+            return false;
+        }
+        let (source_id, target_id) = (source.id().to_string(), target.id().to_string());
+        let Some(from_data) = self.data.iter().position(
+            |entry| matches!(entry, DataEntry::Item(item) if item.id() == source_id),
+        ) else {
+            return false;
+        };
+        let Some(to_data) = self.data.iter().position(
+            |entry| matches!(entry, DataEntry::Item(item) if item.id() == target_id),
+        ) else {
+            return false;
+        };
+        crate::ui::reorder::move_element(&mut self.data, from_data, to_data)
+    }
+
     pub fn select_group(&mut self, id: &str) -> bool {
         if !self.groups().iter().any(|g| g.id == id) {
             return false;

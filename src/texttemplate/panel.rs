@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 
 use super::{TemplateKind, TextTemplateStore};
 use crate::clipboard::panel::tick_ms;
@@ -22,6 +22,7 @@ use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 use crate::ui::textbox::TextBox;
+use crate::ui::reorder::{self, ReorderDrag};
 
 const LIST_W: f32 = 200.0;
 const GAP: f32 = 10.0;
@@ -141,6 +142,9 @@ pub struct TextTemplatePanel {
     body_rect: RectF,
     copy_body_rect: RectF,
     over_list: bool,
+    /// Visible template rows by their index in `shown()`.
+    list_rows: Vec<(usize, RectF)>,
+    drag: Option<ReorderDrag>,
     over_body: bool,
     fields_scroll: f32,
     fields_max: f32,
@@ -183,6 +187,8 @@ impl TextTemplatePanel {
             body_rect: RectF::default(),
             copy_body_rect: RectF::default(),
             over_list: false,
+            list_rows: Vec::new(),
+            drag: None,
             over_body: false,
             fields_scroll: 0.0,
             fields_max: 0.0,
@@ -615,8 +621,18 @@ impl TextTemplatePanel {
         }
     }
 
+    fn list_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.list.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.list_rows.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, false)?;
+        self.list_rows.get(at).map(|(index, _)| *index)
+    }
+
     fn draw_list(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.list = area;
+        self.list_rows.clear();
         let theme = p.theme.clone();
         let items = self.shown();
         if items.is_empty() {
@@ -649,9 +665,16 @@ impl TextTemplatePanel {
             if row.y + row.h <= area.y || row.y >= area.y + area.h {
                 continue;
             }
+            self.list_rows.push((i, row));
+            let dragged = self
+                .drag
+                .is_some_and(|drag| drag.moved && drag.from == i);
             let on = self.selected.as_deref() == Some(id.as_str());
             if on {
                 p.round_rect(row, 8.0, faint(theme.text, 0x1C));
+            }
+            if dragged {
+                p.round_rect(row, 8.0, faint(theme.text, 0x08));
             }
             p.text(
                 name,
@@ -664,7 +687,13 @@ impl TextTemplatePanel {
                 &TextStyle {
                     size: 12.0,
                     weight: if on { 600 } else { 500 },
-                    color: if on { theme.text } else { theme.subtext },
+                    color: if dragged {
+                        faint(if on { theme.text } else { theme.subtext }, 0x38)
+                    } else if on {
+                        theme.text
+                    } else {
+                        theme.subtext
+                    },
                     ..TextStyle::default()
                 },
             );
@@ -678,7 +707,11 @@ impl TextTemplatePanel {
                 },
                 &TextStyle {
                     size: 10.0,
-                    color: theme.subtext,
+                    color: if dragged {
+                        faint(theme.subtext, 0x38)
+                    } else {
+                        theme.subtext
+                    },
                     ..TextStyle::default()
                 },
             );
@@ -688,6 +721,59 @@ impl TextTemplatePanel {
                     action: Action::TextTemplate(TextTemplateAction::Open(id.clone())),
                     drag: false,
                 });
+            }
+        }
+        if let Some(drag) = self.drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .list_rows
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let y = if to > drag.from {
+                    target.y + target.h + 1.0
+                } else {
+                    target.y - 1.0
+                };
+                reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+            }
+            if let Some((_, name, detail)) = items.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, 8.0, &theme);
+                p.text(
+                    name,
+                    RectF {
+                        x: ghost.x + 9.0,
+                        y: ghost.y + 5.0,
+                        w: ghost.w - 18.0,
+                        h: 17.0,
+                    },
+                    &TextStyle {
+                        size: 12.0,
+                        weight: 500,
+                        color: faint(theme.text, 0xC0),
+                        ..TextStyle::default()
+                    },
+                );
+                p.text(
+                    detail,
+                    RectF {
+                        x: ghost.x + 9.0,
+                        y: ghost.y + 24.0,
+                        w: ghost.w - 18.0,
+                        h: 15.0,
+                    },
+                    &TextStyle {
+                        size: 10.0,
+                        color: faint(theme.subtext, 0xC0),
+                        ..TextStyle::default()
+                    },
+                );
             }
         }
         p.pop_clip();
@@ -1351,6 +1437,9 @@ impl Panel for TextTemplatePanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.drag.take().is_some() {
+            return true;
+        }
         if self.active_focus() != Focus::Body {
             return false;
         }
@@ -1362,6 +1451,15 @@ impl Panel for TextTemplatePanel {
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.list.contains(x, y)
+            && let Some(&(index, rect)) = self
+                .list_rows
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
         if self.copy_body_rect.contains(x, y) {
             self.body_pressed = false;
             return false;
@@ -1390,9 +1488,46 @@ impl Panel for TextTemplatePanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.drag.is_some() {
+            let to = self.list_drop_index_at(x, y);
+            if let Some(drag) = self.drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+            return;
+        }
         if self.body_pressed {
             self.body.drag(x, y);
         }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.drag.take() else {
+            return false;
+        };
+        if !drag.moved {
+            if let Some(&(index, _)) = self
+                .list_rows
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+            {
+                let items = self.shown();
+                if let Some((id, _, _)) = items.get(index) {
+                    self.sync_editor();
+                    self.select(Some(id.clone()));
+                }
+            }
+            return true;
+        }
+        if let Some(to) = self.list_drop_index_at(x, y) {
+            let query = self.search.text.clone();
+            let category = self.category;
+            self.sync_editor();
+            if self.store.reorder_shown(&query, category, drag.from, to) {
+                self.dirty = true;
+                self.save(true);
+            }
+        }
+        true
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -1425,6 +1560,7 @@ impl Panel for TextTemplatePanel {
             || self.bcc.has_keyboard()
             || self.subject.has_keyboard()
             || self.body.keys.has_keyboard()
+            || self.drag.is_some()
     }
 
     fn tick_ms(&self) -> Option<u32> {

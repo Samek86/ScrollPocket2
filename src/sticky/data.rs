@@ -865,15 +865,55 @@ impl StickyStore {
         self.notes.iter_mut().find(|note| note.id == id)
     }
 
-    /// Notes as the first generation's list: live ones first, then the most
-    /// recently updated, with the trash last.
+    /// Live notes in the user's order, then the trash by most recent change.
+    /// `SortOrder` is the first generation's field; notes without one keep
+    /// the old newest-first order after the ordered ones.
     pub fn notes_sorted(&self) -> Vec<&StickyNote> {
+        fn order_key(note: &StickyNote) -> (u8, i64) {
+            if note.sort_order > 0 {
+                (0, note.sort_order)
+            } else {
+                (1, 0)
+            }
+        }
         let mut notes: Vec<&StickyNote> = self.notes.iter().collect();
         notes.sort_by(|a, b| {
-            (a.is_deleted, std::cmp::Reverse(time_key(&a.update_time)))
-                .cmp(&(b.is_deleted, std::cmp::Reverse(time_key(&b.update_time))))
+            (a.is_deleted)
+                .cmp(&b.is_deleted)
+                .then_with(|| {
+                    if a.is_deleted {
+                        std::cmp::Reverse(time_key(&a.update_time))
+                            .cmp(&std::cmp::Reverse(time_key(&b.update_time)))
+                    } else {
+                        order_key(a).cmp(&order_key(b)).then_with(|| {
+                            std::cmp::Reverse(time_key(&a.update_time))
+                                .cmp(&std::cmp::Reverse(time_key(&b.update_time)))
+                        })
+                    }
+                })
         });
         notes
+    }
+
+    /// Puts the live note at `from` at `to` and renumbers the live notes.
+    pub fn reorder_live(&mut self, from: usize, to: usize) -> bool {
+        let mut ids: Vec<String> = self
+            .notes_sorted()
+            .into_iter()
+            .filter(|note| !note.is_deleted)
+            .map(|note| note.id.clone())
+            .collect();
+        if from >= ids.len() || to >= ids.len() || from == to {
+            return false;
+        }
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        for (index, id) in ids.iter().enumerate() {
+            if let Some(note) = self.note_mut(id) {
+                note.sort_order = index as i64 + 1;
+            }
+        }
+        true
     }
 
     pub fn create_note(&mut self, text: &str) -> String {

@@ -2439,7 +2439,7 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
-            WM_MOUSEMOVE if self.press.is_some() => {
+            WM_MOUSEMOVE if self.press.is_some() && !self.pressed_in => {
                 let (x, y) = self.dip_from_lparam(lparam);
                 if let Some((_, _, a)) = self
                     .press

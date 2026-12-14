@@ -741,6 +741,36 @@ impl TextTemplateStore {
             })
             .collect()
     }
+    /// Moves a template within the filtered view. Templates hidden by the
+    /// category or search keep their slots, then every template gets a new
+    /// sequential `SortOrder`, so the visible order is what is saved.
+    pub fn reorder_shown(
+        &mut self,
+        query: &str,
+        kind: Option<TemplateKind>,
+        from: usize,
+        to: usize,
+    ) -> bool {
+        let visible: Vec<String> = self
+            .shown(query, kind)
+            .into_iter()
+            .map(|template| template.id().to_string())
+            .collect();
+        let all: Vec<String> = self
+            .templates()
+            .into_iter()
+            .map(|template| template.id().to_string())
+            .collect();
+        let Some(order) = crate::ui::reorder::reorder_subset(&all, &visible, from, to) else {
+            return false;
+        };
+        for (index, id) in order.iter().enumerate() {
+            if let Some(template) = self.template_mut(id) {
+                template.set_sort_order(index as i64 + 1);
+            }
+        }
+        true
+    }
 }
 
 fn parse_templates(value: Option<&Value>) -> (Shape, Vec<Entry>) {

@@ -2,7 +2,7 @@
 //! that puts a note on the desktop.
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 
 use super::data::StickyNote;
 use super::palette;
@@ -15,6 +15,7 @@ use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 use crate::ui::textbox::TextBox;
+use crate::ui::reorder::{self, ReorderDrag};
 
 const LIST_W: f32 = 218.0;
 const GAP: f32 = 10.0;
@@ -73,6 +74,9 @@ pub struct StickyPanel {
     title_rect: RectF,
     body_rect: RectF,
     over_list: bool,
+    /// Visible note rows by their index in `shown()`.
+    list_rows: Vec<(usize, RectF)>,
+    drag: Option<ReorderDrag>,
     over_body: bool,
     body_pressed: bool,
     dirty: bool,
@@ -94,6 +98,8 @@ impl StickyPanel {
             title_rect: RectF::default(),
             body_rect: RectF::default(),
             over_list: false,
+            list_rows: Vec::new(),
+            drag: None,
             over_body: false,
             body_pressed: false,
             dirty: false,
@@ -406,6 +412,7 @@ impl StickyPanel {
 
     fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         self.list = r;
+        self.list_rows.clear();
         let theme = p.theme.clone();
         let notes = self.shown();
         if notes.is_empty() {
@@ -437,12 +444,23 @@ impl StickyPanel {
             if row.y + row.h <= r.y || row.y >= r.y + r.h {
                 continue;
             }
+            self.list_rows.push((i, row));
+            let dragged = self
+                .drag
+                .is_some_and(|drag| drag.moved && drag.from == i);
             let on = self.selected.as_deref() == Some(note.id.as_str());
             if on {
                 p.round_rect(
                     row,
                     8.0,
                     crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x1C),
+                );
+            }
+            if dragged {
+                p.round_rect(
+                    row,
+                    8.0,
+                    crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x08),
                 );
             }
             let color = palette::get(&note.color_key);
@@ -472,7 +490,13 @@ impl StickyPanel {
                 &TextStyle {
                     size: 12.5,
                     weight: if on { 600 } else { 500 },
-                    color: if on { theme.text } else { theme.subtext },
+                    color: if dragged {
+                        crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x38)
+                    } else if on {
+                        theme.text
+                    } else {
+                        theme.subtext
+                    },
                     ..TextStyle::default()
                 },
             );
@@ -501,6 +525,66 @@ impl StickyPanel {
                     action: Action::Sticky(StickyAction::Select(note.id.clone())),
                     drag: false,
                 });
+            }
+        }
+        if let Some(drag) = self.drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .list_rows
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let y = if to > drag.from {
+                    target.y + target.h + 1.0
+                } else {
+                    target.y - 1.0
+                };
+                reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+            }
+            if let Some(note) = notes.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, 8.0, &theme);
+                let color = palette::get(&note.color_key);
+                p.round_rect(
+                    RectF {
+                        x: ghost.x + 5.0,
+                        y: ghost.y + 7.0,
+                        w: 5.0,
+                        h: ghost.h - 14.0,
+                    },
+                    2.5,
+                    color.background,
+                );
+                let title = if note.title.trim().is_empty() {
+                    i18n::text(key::STICKY_UNTITLED)
+                } else {
+                    note.title.as_str()
+                };
+                p.text(
+                    title,
+                    RectF {
+                        x: ghost.x + 18.0,
+                        y: ghost.y + 5.0,
+                        w: ghost.w - 28.0,
+                        h: 17.0,
+                    },
+                    &TextStyle {
+                        size: 12.5,
+                        weight: 500,
+                        color: crate::config::Rgba(
+                            theme.text.0,
+                            theme.text.1,
+                            theme.text.2,
+                            0xC0,
+                        ),
+                        ..TextStyle::default()
+                    },
+                );
             }
         }
         p.pop_clip();
@@ -801,6 +885,17 @@ fn editor_rect(area: RectF) -> RectF {
     }
 }
 
+impl StickyPanel {
+    fn list_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.list.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.list_rows.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, false)?;
+        self.list_rows.get(at).map(|(index, _)| *index)
+    }
+}
+
 impl Panel for StickyPanel {
     fn id(&self) -> PanelId {
         PanelId::Sticky
@@ -964,6 +1059,9 @@ impl Panel for StickyPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.drag.take().is_some() {
+            return true;
+        }
         if self.active_focus() != Focus::Body {
             return false;
         }
@@ -975,6 +1073,16 @@ impl Panel for StickyPanel {
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.filter == StickyFilter::All
+            && self.list.contains(x, y)
+            && let Some(&(index, rect)) = self
+                .list_rows
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
         if self.selected.is_some() && self.body.press(x, y) {
             self.body_pressed = true;
             self.focus_body(ctx.hwnd);
@@ -989,9 +1097,45 @@ impl Panel for StickyPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.drag.is_some() {
+            let to = self.list_drop_index_at(x, y);
+            if let Some(drag) = self.drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+            return;
+        }
         if self.body_pressed {
             self.body.drag(x, y);
         }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.drag.take() else {
+            return false;
+        };
+        if !drag.moved {
+            if let Some(&(index, _)) = self
+                .list_rows
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+            {
+                let notes = self.shown();
+                if let Some(note) = notes.get(index) {
+                    self.sync_editor();
+                    self.save(true);
+                    self.select(Some(note.id.clone()));
+                }
+            }
+            return true;
+        }
+        if let Some(to) = self.list_drop_index_at(x, y) {
+            self.sync_editor();
+            if with_store(|store| store.reorder_live(drag.from, to)) {
+                self.dirty = true;
+                self.save(true);
+            }
+        }
+        true
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -1012,7 +1156,7 @@ impl Panel for StickyPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.title.has_keyboard() || self.body.keys.has_keyboard()
+        self.title.has_keyboard() || self.body.keys.has_keyboard() || self.drag.is_some()
     }
 
     fn tick_ms(&self) -> Option<u32> {

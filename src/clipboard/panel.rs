@@ -13,8 +13,8 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2,
-    VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
+    GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_F2, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 
 use super::dragout::{self, DragPayload};
@@ -38,6 +38,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, inline_icon_x, label_button_width_for,
 };
+use crate::ui::reorder::{self, ReorderDrag};
 use crate::ui::textbox::TextBox;
 
 const HEAD_H: f32 = 26.0;
@@ -239,6 +240,10 @@ pub struct ClipPanel {
     pointer: (f32, f32),
     row_rects: Vec<(u64, RectF)>,
     list_rect: RectF,
+    /// Pinned rows in the current filtered view, by pinned index.
+    pin_order: Vec<u64>,
+    pin_rects: Vec<(usize, RectF)>,
+    pin_drag: Option<ReorderDrag>,
     preview_rect: Option<RectF>,
     preview_for: Option<u64>,
     preview_scroll: f32,
@@ -276,6 +281,9 @@ impl ClipPanel {
             pointer: (0.0, 0.0),
             row_rects: Vec::new(),
             list_rect: RectF::default(),
+            pin_order: Vec::new(),
+            pin_rects: Vec::new(),
+            pin_drag: None,
             preview_rect: None,
             preview_for: None,
             preview_scroll: 0.0,
@@ -626,11 +634,14 @@ impl ClipPanel {
         now: i64,
         hovered: bool,
         selected: bool,
+        dragged: bool,
         clip: RectF,
         hits: &mut Vec<HitRegion>,
     ) {
         let theme = p.theme.clone();
-        let bg = if selected {
+        let bg = if dragged {
+            faint(theme.text, 0x08)
+        } else if selected {
             faint(theme.accent, 0x28)
         } else if hovered {
             faint(theme.text, 0x18)
@@ -664,7 +675,11 @@ impl ClipPanel {
         let st = TextStyle {
             size: if it.private { 13.0 } else { 12.0 },
             weight: if it.private { 700 } else { 400 },
-            color: theme.text,
+            color: if dragged {
+                Rgba(theme.text.0, theme.text.1, theme.text.2, 0x38)
+            } else {
+                theme.text
+            },
             ..TextStyle::default()
         };
         let measured = if hovered { p.text_width(&preview, &st) } else { 0.0 };
@@ -1017,6 +1032,17 @@ impl ClipPanel {
     }
 }
 
+impl ClipPanel {
+    fn pin_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.list_rect.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.pin_rects.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, false)?;
+        self.pin_rects.get(at).map(|(index, _)| *index)
+    }
+}
+
 impl Panel for ClipPanel {
     fn id(&self) -> PanelId {
         PanelId::Clipboard
@@ -1060,12 +1086,76 @@ impl Panel for ClipPanel {
         }
         self.scroll = clamp_scroll(self.scroll, shown.len(), row_h(), ROW_GAP, strip.h);
         let now = now_unix_ms();
+        let theme = p.theme.clone();
+        self.pin_order.clear();
+        self.pin_rects.clear();
+        let mut pin_index = 0usize;
         p.push_clip(strip);
         for (i, it) in shown.iter().enumerate() {
             let row = RectF { y: strip.y + i as f32 * (row_h() + ROW_GAP) - self.scroll, h: row_h(), ..strip };
             let Some(visible) = clip_rect(row, strip) else { continue };
             self.row_rects.push((it.id, visible));
-            self.draw_row(p, row, it, now, self.hovered == Some(it.id), self.selected == Some(it.id), strip, hits);
+            let dragged = if it.pinned {
+                let index = pin_index;
+                pin_index += 1;
+                self.pin_order.push(it.id);
+                self.pin_rects.push((index, visible));
+                self.pin_drag
+                    .is_some_and(|drag| drag.moved && drag.from == index)
+            } else {
+                false
+            };
+            self.draw_row(
+                p,
+                row,
+                it,
+                now,
+                self.hovered == Some(it.id),
+                self.selected == Some(it.id),
+                dragged,
+                strip,
+                hits,
+            );
+        }
+        if let Some(drag) = self.pin_drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .pin_rects
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let y = if to > drag.from {
+                    target.y + target.h + 1.0
+                } else {
+                    target.y - 1.0
+                };
+                reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+            }
+            let ghost_id = self.pin_order.get(drag.from).copied();
+            if let Some(item) = ghost_id.and_then(|id| shown.iter().find(|item| item.id == id)) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, ROW_R, &theme);
+                let preview = self.row_preview(item);
+                p.text(
+                    &preview,
+                    RectF {
+                        x: ghost.x + 8.0,
+                        y: ghost.y,
+                        w: (ghost.w - 16.0).max(0.0),
+                        h: ghost.h,
+                    },
+                    &TextStyle {
+                        size: 12.0,
+                        color: Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
+                        ..TextStyle::default()
+                    },
+                );
+            }
         }
         p.pop_clip();
         p.push_clip(strip);
@@ -1178,6 +1268,9 @@ impl Panel for ClipPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.pin_drag.take().is_some() {
+            return true;
+        }
         if self.edit.is_some() {
             if key == VK_ESCAPE {
                 self.cancel_edit();
@@ -1267,6 +1360,15 @@ impl Panel for ClipPanel {
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.edit.is_none()
+            && let Some(&(index, rect)) = self
+                .pin_rects
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.pin_drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
         let Some(edit) = &mut self.edit else {
             return false;
         };
@@ -1280,11 +1382,54 @@ impl Panel for ClipPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.pin_drag.is_some() {
+            let to = self.pin_drop_index_at(x, y);
+            let mut drag_out = None;
+            if let Some(drag) = self.pin_drag.as_mut() {
+                drag.follow(x, y, to);
+                if drag.moved && !self.list_rect.contains(x, y) {
+                    drag_out = self.pin_order.get(drag.from).copied();
+                }
+            }
+            if let Some(id) = drag_out {
+                self.pin_drag = None;
+                self.drag_out(id);
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
+            return;
+        }
         if self.edit_pressed
             && let Some(edit) = &mut self.edit
         {
             edit.text.drag(x, y);
         }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.pin_drag.take() else {
+            return false;
+        };
+        if !drag.moved {
+            if let Some(&(index, _)) = self
+                .pin_rects
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+                && let Some(id) = self.pin_order.get(index).copied()
+            {
+                self.copy_entry(id, ctx);
+            }
+            return true;
+        }
+        if let Some(to) = self.pin_drop_index_at(x, y) {
+            let visible = self.pin_order.clone();
+            if self.store.reorder_pinned(&visible, drag.from, to) {
+                self.dirty = true;
+                self.save(true);
+            }
+        }
+        true
     }
 
     fn on_context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
@@ -1379,6 +1524,7 @@ impl Panel for ClipPanel {
                 .edit
                 .as_ref()
                 .is_some_and(|edit| edit.text.keys.has_keyboard())
+            || self.pin_drag.is_some()
     }
 
     fn tick_ms(&self) -> Option<u32> {

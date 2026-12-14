@@ -375,6 +375,30 @@ impl TimerSetting {
             .filter(|preset| preset.is_enabled && preset.minutes > 0)
             .collect()
     }
+    /// Indices in `presets` of the buttons the panel draws.
+    pub fn enabled_preset_indices(&self) -> Vec<usize> {
+        self.presets
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                matches!(entry, PresetEntry::Preset(preset) if preset.is_enabled && preset.minutes > 0)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Moves a visible preset; disabled and unknown entries keep their
+    /// slots, so a drag can't lose or reorder hidden data.
+    pub fn reorder_enabled_presets(&mut self, from: usize, to: usize) -> bool {
+        let visible = self.enabled_preset_indices();
+        let all: Vec<usize> = (0..self.presets.len()).collect();
+        let Some(order) = crate::ui::reorder::reorder_subset(&all, &visible, from, to) else {
+            return false;
+        };
+        let old = std::mem::take(&mut self.presets);
+        self.presets = order.into_iter().map(|index| old[index].clone()).collect();
+        true
+    }
 
     /// The first preset's length, as the first generation's initial value.
     pub fn initial_minutes(&self) -> u32 {

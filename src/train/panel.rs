@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 
 use super::{Category, LineEntry, TrainReport, TrainTrouble, line_entries, source_url};
 use crate::config::{Rgba, TrainSource};
@@ -20,6 +21,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
 };
+use crate::ui::reorder::{self, ReorderDrag};
 
 const TOP_H: f32 = 30.0;
 const GAP: f32 = 8.0;
@@ -100,6 +102,11 @@ pub struct TrainPanel {
     sub_max_scroll: f32,
     subtab_row: RectF,
     over_subtabs: bool,
+    /// Last drawn line chips, by their index into `lines`.
+    sub_chips: Vec<(usize, RectF)>,
+    /// The visible chip strip, for accepting a drop.
+    sub_chip_area: RectF,
+    sub_drag: Option<ReorderDrag>,
     official_image: Option<OfficialImage>,
     /// Saved map height; 0 means the automatic aspect-fit height.
     image_height: f32,
@@ -143,6 +150,9 @@ impl Default for TrainPanel {
             sub_max_scroll: 0.0,
             subtab_row: RectF::default(),
             over_subtabs: false,
+            sub_chips: Vec::new(),
+            sub_chip_area: RectF::default(),
+            sub_drag: None,
             official_image: None,
             image_height: 0.0,
             image_body_h: 0.0,
@@ -532,7 +542,19 @@ impl TrainPanel {
         out
     }
 
-    fn draw_top(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>, layout: &TrainTop) {
+    /// The line a drop at `(x, y)` would put the dragged chip at, or `None`
+    /// outside the visible chip strip.
+    fn sub_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.sub_chip_area.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.sub_chips.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot(&rects, x, y, true)?;
+        self.sub_chips.get(at).map(|(index, _)| *index)
+    }
+
+    fn draw_top(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>, layout: &TrainTop) {
+        self.sub_chips.clear();
         let theme = p.theme.clone();
         p.round_rect(r, 10.0, Self::faint(theme.text, 0x10));
         if let Some(title) = layout.title {
@@ -559,6 +581,7 @@ impl TrainPanel {
             w: layout.viewport.w,
             h: layout.viewport.h,
         };
+        self.sub_chip_area = viewport;
         p.push_clip(viewport);
         for (i, chip) in &layout.chips {
             let Some(entry) = self.lines.get(*i) else {
@@ -571,10 +594,27 @@ impl TrainPanel {
                 w: chip.w,
                 h: chip.h,
             };
+            let x = rect.x.max(viewport.x);
+            let right = (rect.x + rect.w).min(viewport.x + viewport.w);
+            if right <= x {
+                continue;
+            }
+            let hit = RectF {
+                x,
+                w: right - x,
+                ..rect
+            };
+            let dragged = self
+                .sub_drag
+                .is_some_and(|drag| drag.moved && drag.from == *i);
+            let mut color = if selected { theme.accent } else { theme.text };
+            if dragged {
+                color = Self::faint(color, 0x38);
+            }
             let chip_style = TextStyle {
                 size: 11.5,
                 weight: 600,
-                color: if selected { theme.accent } else { theme.text },
+                color,
                 align: Align::Center,
                 ..TextStyle::default()
             };
@@ -583,25 +623,62 @@ impl TrainPanel {
                 rect.h / 2.0,
                 Self::faint(
                     if selected { theme.accent } else { theme.text },
-                    if selected { 0x38 } else { 0x10 },
+                    if dragged {
+                        0x08
+                    } else if selected {
+                        0x38
+                    } else {
+                        0x10
+                    },
                 ),
             );
             draw_label_button(p, rect, &Self::entry_label(entry), &chip_style);
-            let x = rect.x.max(viewport.x);
-            let right = (rect.x + rect.w).min(viewport.x + viewport.w);
-            if right > x {
-                hits.push(HitRegion {
-                    rect: RectF {
-                        x,
-                        w: right - x,
-                        ..rect
-                    },
-                    action: Action::Train(TrainAction::SelectLine(*i)),
-                    drag: false,
-                });
-            }
+            self.sub_chips.push((*i, hit));
+            hits.push(HitRegion {
+                rect: hit,
+                action: Action::Train(TrainAction::SelectLine(*i)),
+                drag: false,
+            });
         }
         p.pop_clip();
+        if let Some(drag) = self.sub_drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .sub_chips
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let x = if to > drag.from {
+                    target.x + target.w + 2.0
+                } else {
+                    target.x - 2.0
+                };
+                p.push_clip(viewport);
+                reorder::draw_insert_line_v(p, x, target.y, target.h, theme.accent);
+                p.pop_clip();
+            }
+            if let Some(entry) = self.lines.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, ghost.h / 2.0, &theme);
+                draw_label_button(
+                    p,
+                    ghost,
+                    &Self::entry_label(entry),
+                    &TextStyle {
+                        size: 11.5,
+                        weight: 600,
+                        color: Self::faint(theme.text, 0xC0),
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
+                );
+            }
+        }
         if let Some(left) = layout.left {
             let rect = RectF {
                 x: r.x + left.x,
@@ -1269,6 +1346,7 @@ impl Panel for TrainPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        self.sub_drag = None;
         self.managing = false;
         if let Some(drag) = self.image_drag.take() {
             if drag.current_height != drag.start_height {
@@ -1457,6 +1535,14 @@ impl Panel for TrainPanel {
     }
 
     fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if let Some(&(index, rect)) = self
+            .sub_chips
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.sub_drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
         if !self.splitter_rect.is_some_and(|r| r.contains(x, y)) {
             return false;
         }
@@ -1473,7 +1559,14 @@ impl Panel for TrainPanel {
         true
     }
 
-    fn on_press_move(&mut self, _x: f32, y: f32) {
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.sub_drag.is_some() {
+            let to = self.sub_drop_index_at(x, y);
+            if let Some(drag) = self.sub_drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+            return;
+        }
         let Some(drag) = self.image_drag.as_mut() else {
             return;
         };
@@ -1482,7 +1575,32 @@ impl Panel for TrainPanel {
         self.image_height = drag.current_height;
     }
 
-    fn on_press_end(&mut self, _x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+    fn on_press_end(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if let Some(drag) = self.sub_drag.take() {
+            if !drag.moved {
+                if let Some(&(index, _)) = self
+                    .sub_chips
+                    .iter()
+                    .find(|(_, rect)| rect.contains(x, y))
+                {
+                    self.selected = index;
+                    self.scroll = 0.0;
+                }
+                return true;
+            }
+            if let Some(to) = self.sub_drop_index_at(x, y)
+                && reorder::move_element(&mut self.lines, drag.from, to)
+            {
+                self.selected = reorder::selected_after_move(
+                    self.selected,
+                    drag.from,
+                    to,
+                    self.lines.len(),
+                );
+                self.save_lines();
+            }
+            return true;
+        }
         let Some(drag) = self.image_drag.take() else {
             return false;
         };
@@ -1513,9 +1631,15 @@ impl Panel for TrainPanel {
         self.splitter_hover = false;
         changed
     }
+    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.sub_drag.take().is_some() {
+            return true;
+        }
+        false
+    }
 
     fn holds_open(&self) -> bool {
-        self.image_drag.is_some()
+        self.sub_drag.is_some() || self.image_drag.is_some()
     }
 
     fn wants_vertical_resize_cursor(&self) -> bool {

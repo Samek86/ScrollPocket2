@@ -26,6 +26,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
 };
+use crate::ui::reorder::{self, ReorderDrag};
 
 const FRESH_MS: u64 = 30 * 60_000;
 /// After a failure, opening the tab again tries once more.
@@ -147,6 +148,11 @@ pub struct WeatherPanel {
     /// The query the current candidates (or "no result") belong to.
     searched: String,
     search_error: Option<Trouble>,
+    /// Last drawn place chips, with their index into `places`.
+    chip_rects: Vec<(usize, RectF)>,
+    /// The whole subtab strip, for accepting a drop.
+    chip_area: RectF,
+    drag: Option<ReorderDrag>,
 }
 
 impl Default for WeatherPanel {
@@ -174,6 +180,9 @@ impl Default for WeatherPanel {
             candidate_sel: 0,
             searching: false,
             searched: String::new(),
+            chip_rects: Vec::new(),
+            chip_area: RectF::default(),
+            drag: None,
             search_error: None,
         }
     }
@@ -614,13 +623,26 @@ impl WeatherPanel {
         out
     }
 
+    /// The place index a drop at `(x, y)` would insert at, or `None` when
+    /// the pointer is outside the subtab strip.
+    fn drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.chip_area.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.chip_rects.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot_2d(&rects, x, y)?;
+        self.chip_rects.get(at).map(|(index, _)| *index)
+    }
+
     fn draw_locations(
-        &self,
+        &mut self,
         p: &mut Painter,
         r: RectF,
         hits: &mut Vec<HitRegion>,
         layout: &TopLayout,
     ) {
+        self.chip_rects.clear();
+        self.chip_area = r;
         let theme = p.theme.clone();
         let at = |local: RectF| RectF {
             x: r.x + local.x,
@@ -658,10 +680,17 @@ impl WeatherPanel {
             };
             let selected = *i == self.selected;
             let rect = at(*chip);
+            let dragged = self
+                .drag
+                .is_some_and(|drag| drag.moved && drag.from == *i);
+            let mut color = if selected { theme.accent } else { theme.text };
+            if dragged {
+                color = faint(color, 0x38);
+            }
             let chip_style = TextStyle {
                 size: 11.5,
                 weight: 600,
-                color: if selected { theme.accent } else { theme.text },
+                color,
                 align: Align::Center,
                 ..TextStyle::default()
             };
@@ -670,7 +699,13 @@ impl WeatherPanel {
                 rect.h / 2.0,
                 faint(
                     if selected { theme.accent } else { theme.text },
-                    if selected { 0x38 } else { TILE_ALPHA },
+                    if dragged {
+                        0x08
+                    } else if selected {
+                        0x38
+                    } else {
+                        TILE_ALPHA
+                    },
                 ),
             );
             let shown = self.reports.get(place).map_or(place.as_str(), |r| r.place.as_str());
@@ -680,6 +715,47 @@ impl WeatherPanel {
                 action: Action::Weather(WeatherAction::SelectPlace(*i)),
                 drag: false,
             });
+            self.chip_rects.push((*i, rect));
+        }
+        if let Some(drag) = self.drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .chip_rects
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let x = if to > drag.from {
+                    target.x + target.w + 2.0
+                } else {
+                    target.x - 2.0
+                };
+                reorder::draw_insert_line_v(p, x, target.y, target.h, theme.accent);
+            }
+            if let Some(place) = self.places.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, ghost.h / 2.0, &theme);
+                let shown = self
+                    .reports
+                    .get(place)
+                    .map_or(place.as_str(), |r| r.place.as_str());
+                draw_label_button(
+                    p,
+                    ghost,
+                    shown,
+                    &TextStyle {
+                        size: 11.5,
+                        weight: 600,
+                        color: faint(theme.text, 0xC0),
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
+                );
+            }
         }
         icon_button(p, at(layout.add), GLYPH_ADD, WeatherAction::AddPlace, hits);
         if let Some(edit) = layout.edit {
@@ -1647,6 +1723,55 @@ impl Panel for WeatherPanel {
         }
     }
 
+    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if self.editing.is_some() {
+            return false;
+        }
+        let Some(&(index, rect)) = self
+            .chip_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        else {
+            return false;
+        };
+        self.drag = Some(ReorderDrag::new(index, x, y, rect));
+        true
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        let to = self.drop_index_at(x, y);
+        if let Some(drag) = self.drag.as_mut() {
+            drag.follow(x, y, to);
+        }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.drag.take() else {
+            return false;
+        };
+        if !drag.moved {
+            if let Some(&(index, _)) = self
+                .chip_rects
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+            {
+                self.selected = index;
+                self.hour_scroll = 0.0;
+                self.save_places();
+                self.ask(ctx);
+            }
+            return true;
+        }
+        if let Some(to) = self.drop_index_at(x, y)
+            && reorder::move_element(&mut self.places, drag.from, to)
+        {
+            self.selected =
+                reorder::selected_after_move(self.selected, drag.from, to, self.places.len());
+            self.save_places();
+        }
+        true
+    }
+
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Weather(a) = a else { return false };
         match *a {
@@ -1791,6 +1916,9 @@ impl Panel for WeatherPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.drag.take().is_some() {
+            return true;
+        }
         if self.editing.is_none() {
             return match key {
                 VK_LEFT => {
@@ -1821,7 +1949,7 @@ impl Panel for WeatherPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.editing.is_some() && self.field.has_keyboard()
+        self.drag.is_some() || (self.editing.is_some() && self.field.has_keyboard())
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {

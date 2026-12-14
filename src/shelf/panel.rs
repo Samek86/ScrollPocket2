@@ -8,7 +8,8 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_RETURN, VK_SHIFT,
+    GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_A, VK_C, VK_CONTROL, VK_DELETE, VK_ESCAPE,
+    VK_RETURN, VK_SHIFT,
 };
 
 use super::{
@@ -29,6 +30,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_icon_label_button, draw_label_button,
     label_button_width_for,
 };
+use crate::ui::reorder::{self, ReorderDrag};
 use crate::{kept, log, tools};
 
 const HEAD: f32 = 26.0;
@@ -101,6 +103,11 @@ pub struct ShelfPanel {
     scroll: f32,
     note: Option<Notice>,
     menu_open: bool,
+    /// Visible tiles by their index into `items`, for reordering.
+    tile_rects: Vec<(usize, RectF)>,
+    tile_area: RectF,
+    reorder_drag: Option<ReorderDrag>,
+    tx: Option<EventSender>,
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -530,6 +537,9 @@ impl ShelfPanel {
     }
 
     fn draw_tiles(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        self.tile_rects.clear();
+        self.tile_area = r;
+        let theme = p.theme.clone();
         let compact = r.h < 70.0;
         let tile_h = if compact { 44.0 } else { TILE_H };
         let across = if compact {
@@ -559,9 +569,59 @@ impl ShelfPanel {
                 } else {
                     self.draw_tile(p, t, i, &mut mine);
                 }
+                self.tile_rects.push((n, t));
+                if self
+                    .reorder_drag
+                    .is_some_and(|drag| drag.moved && drag.from == n)
+                {
+                    p.round_rect(
+                        t,
+                        if compact { 8.0 } else { 10.0 },
+                        faint(theme.text, 0x08),
+                    );
+                }
             }
         }
         p.pop_clip();
+        if let Some(drag) = self.reorder_drag.filter(|drag| drag.moved) {
+            if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                && let Some((_, target)) = self
+                    .tile_rects
+                    .iter()
+                    .find(|(index, _)| *index == to)
+            {
+                let y = if to > drag.from {
+                    target.y + target.h + 1.0
+                } else {
+                    target.y - 1.0
+                };
+                reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+            }
+            if let Some(item) = self.items.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab.0,
+                    y: drag.y - drag.grab.1,
+                    w: drag.size.0,
+                    h: drag.size.1,
+                };
+                reorder::draw_ghost_box(p, ghost, if compact { 8.0 } else { 10.0 }, &theme);
+                p.text(
+                    &item.name(),
+                    RectF {
+                        x: ghost.x + 6.0,
+                        y: ghost.y + ghost.h - 24.0,
+                        w: (ghost.w - 12.0).max(0.0),
+                        h: 18.0,
+                    },
+                    &TextStyle {
+                        size: 11.0,
+                        color: Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
+                );
+            }
+        }
         // Only what can be seen can be clicked.
         let visible: Vec<HitRegion> = mine
             .into_iter()
@@ -589,12 +649,24 @@ impl ShelfPanel {
     }
 }
 
+impl ShelfPanel {
+    fn tile_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.tile_area.contains(x, y) {
+            return None;
+        }
+        let rects: Vec<RectF> = self.tile_rects.iter().map(|(_, rect)| *rect).collect();
+        let at = reorder::nearest_slot_2d(&rects, x, y)?;
+        self.tile_rects.get(at).map(|(index, _)| *index)
+    }
+}
+
 impl Panel for ShelfPanel {
     fn id(&self) -> PanelId {
         PanelId::Shelf
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.tx = Some(ctx.tx.clone());
         self.load(data_dir().join("shelf.json"));
         self.look(Duration::ZERO, ctx.tx);
     }
@@ -604,6 +676,8 @@ impl Panel for ShelfPanel {
         self.note = None;
         self.scroll = 0.0;
         self.menu_open = false;
+        self.reorder_drag = None;
+        self.tx = None;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -730,7 +804,79 @@ impl Panel for ShelfPanel {
         true
     }
 
+    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if self.dragged.is_some() {
+            return false;
+        }
+        if let Some(&(index, rect)) = self
+            .tile_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.reorder_drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
+        false
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.reorder_drag.is_none() {
+            return;
+        }
+        let to = self.tile_drop_index_at(x, y);
+        let mut drag_out = None;
+        if let Some(drag) = self.reorder_drag.as_mut() {
+            drag.follow(x, y, to);
+            if drag.moved && !self.area.contains(x, y) {
+                drag_out = Some(drag.from);
+            }
+        }
+        if let Some(from) = drag_out {
+            let files = self.items.get(from).map(|item| {
+                if self.selection.contains(&item.path) {
+                    self.selected_paths()
+                } else {
+                    vec![item.path.clone()]
+                }
+            });
+            self.reorder_drag = None;
+            if let (Some(files), Some(tx)) = (files, self.tx.clone()) {
+                self.drag(files, &tx);
+            }
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
+
+    fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        let Some(drag) = self.reorder_drag.take() else {
+            return false;
+        };
+        if !drag.moved {
+            if let Some(&(index, _)) = self
+                .tile_rects
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+                && let Some(item) = self.items.get(index)
+            {
+                let action = Action::Shelf(ShelfAction::Show(item.path.clone()));
+                self.on_action(&action, ctx);
+            }
+            return true;
+        }
+        if let Some(to) = self.tile_drop_index_at(x, y)
+            && reorder::move_element(&mut self.items, drag.from, to)
+        {
+            self.save();
+        }
+        true
+    }
+
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.reorder_drag.take().is_some() {
+            return true;
+        }
         let ctrl = held(VK_CONTROL);
         match key {
             VK_DELETE => self.remove_selected(),
@@ -798,7 +944,7 @@ impl Panel for ShelfPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.menu_open
+        self.menu_open || self.reorder_drag.is_some()
     }
 }
 

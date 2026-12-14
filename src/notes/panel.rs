@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 
 use super::markdown::{self, Block};
 use super::settings::MemoSettings;
@@ -25,6 +25,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_icon_label_button, draw_label_button, label_button_width_for,
 };
 use crate::ui::textbox::TextBox;
+use crate::ui::reorder;
 
 const GAP: f32 = 10.0;
 const SEARCH_H: f32 = 30.0;
@@ -109,6 +110,17 @@ struct Prompt {
 }
 
 #[derive(Clone, Debug)]
+struct GroupDrop {
+    from: usize,
+    to: usize,
+    line_y: f32,
+    title: String,
+    depth: usize,
+    count: usize,
+    parent: String,
+}
+
+#[derive(Clone, Debug)]
 struct TreeDrag {
     path: String,
     is_folder: bool,
@@ -116,6 +128,13 @@ struct TreeDrag {
     dragging: bool,
     /// The group a drop would move into; empty is the vault root.
     over: Option<String>,
+    x: f32,
+    y: f32,
+    grab_y: f32,
+    grab_x: f32,
+    /// Set while the pointer is over a sibling's edge: reorder instead of
+    /// moving the group into another group.
+    reorder: Option<GroupDrop>,
 }
 
 #[derive(Clone, Debug)]
@@ -509,7 +528,10 @@ impl NotesPanel {
             vault::scan_vault(&self.vault_root)
         };
         match scanned {
-            Ok(nodes) => self.nodes = nodes,
+            Ok(mut nodes) => {
+                apply_group_order(&mut nodes, &self.settings.memo_group_order);
+                self.nodes = nodes;
+            }
             Err(e) => {
                 log::debug(&format!("reading the memo vault failed: {e}"));
                 self.nodes.clear();
@@ -734,6 +756,105 @@ impl NotesPanel {
         let mut out = Vec::new();
         walk(&self.nodes, &mut out);
         out
+    }
+
+    fn group_siblings(&self, parent: &str) -> Vec<MemoNode> {
+        let children = if parent.is_empty() {
+            Some(self.nodes.as_slice())
+        } else {
+            Self::find_node(&self.nodes, parent).map(|node| node.children.as_slice())
+        };
+        children
+            .unwrap_or_default()
+            .iter()
+            .filter(|node| node.is_folder)
+            .cloned()
+            .collect()
+    }
+
+    /// A drop on the top or bottom edge of a sibling group means "insert
+    /// here"; the middle keeps the older move-into-group meaning.
+    fn group_reorder_at(&self, x: f32, y: f32, drag: &TreeDrag) -> Option<GroupDrop> {
+        if !drag.is_folder || !self.tree_rect.contains(x, y) {
+            return None;
+        }
+        let parent = parent_of(&drag.path).unwrap_or_default();
+        let siblings = self.group_siblings(&parent);
+        if siblings.len() < 2 {
+            return None;
+        }
+        let from = siblings
+            .iter()
+            .position(|node| node.relative_path == drag.path)?;
+        let (rect, row) = self
+            .drawn_rows
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))?;
+        let Row::Group {
+            path,
+            title,
+            depth,
+            count,
+            ..
+        } = row
+        else {
+            return None;
+        };
+        if path == &drag.path || parent_of(path).unwrap_or_default() != parent {
+            return None;
+        }
+        let target = siblings
+            .iter()
+            .position(|node| &node.relative_path == path)?;
+        let at = (y - rect.y) / rect.h;
+        let (to, boundary) = if at <= 0.35 {
+            (
+                if target > from { target - 1 } else { target },
+                target,
+            )
+        } else if at >= 0.65 {
+            (
+                if target > from { target } else { target + 1 },
+                target + 1,
+            )
+        } else {
+            return None;
+        };
+        if to >= siblings.len() {
+            return None;
+        }
+        let row_for = |path: &str| {
+            self.drawn_rows
+                .iter()
+                .find(|(_, row)| matches!(row, Row::Group { path: p, .. } if p == path))
+                .map(|(rect, _)| *rect)
+        };
+        let line_y = if let Some(node) = siblings.get(boundary) {
+            row_for(&node.relative_path).map(|rect| rect.y)
+        } else {
+            siblings
+                .last()
+                .and_then(|node| row_for(&node.relative_path))
+                .map(|rect| rect.y + rect.h)
+        }?;
+        Some(GroupDrop {
+            from,
+            to,
+            line_y,
+            title: title.clone(),
+            depth: *depth,
+            count: *count,
+            parent,
+        })
+    }
+
+    fn reorder_group(&mut self, drop: GroupDrop) {
+        if !move_group_nodes(&mut self.nodes, &drop.parent, drop.from, drop.to) {
+            return;
+        }
+        let order = self.all_group_paths();
+        self.settings.set_memo_group_order(order);
+        self.save_settings();
     }
 
     fn drop_target_at(&self, x: f32, y: f32) -> Option<String> {
@@ -1061,6 +1182,11 @@ impl NotesPanel {
             expanded.insert(replace_prefix(&path, old, new));
         }
         self.expanded = expanded;
+        let order = std::mem::take(&mut self.settings.memo_group_order);
+        self.settings.memo_group_order = order
+            .into_iter()
+            .map(|path| replace_prefix(&path, old, new))
+            .collect();
         if let Some(selected) = self.selected.clone() {
             let moved = replace_prefix(&selected, old, new);
             if moved != selected {
@@ -1097,6 +1223,11 @@ impl NotesPanel {
         }
         if is_folder {
             self.expanded
+                .retain(|p| p != path && !p.starts_with(&format!("{path}/")));
+        }
+        if is_folder {
+            self.settings
+                .memo_group_order
                 .retain(|p| p != path && !p.starts_with(&format!("{path}/")));
         }
         let selected_inside = self
@@ -1705,6 +1836,13 @@ impl NotesPanel {
                             w: 16.0,
                             h: rect.h,
                         };
+                        if let Some(drag) = &self.tree_drag
+                            && drag.dragging
+                            && drag.is_folder
+                            && drag.path == *path
+                        {
+                            p.round_rect(rect, 8.0, faint(theme.text, 0x08));
+                        }
                         p.icon(
                             if *expanded {
                                 GLYPH_CHEVRON_DOWN
@@ -1876,6 +2014,64 @@ impl NotesPanel {
                 self.drawn_rows.push((rect, row));
             }
             y += h + ROW_GAP;
+        }
+        if let Some(drag) = self.tree_drag.as_ref().filter(|drag| drag.dragging)
+            && let Some(drop) = &drag.reorder
+        {
+            reorder::draw_insert_line_h(p, r.x, drop.line_y, r.w, theme.accent);
+            let ghost = RectF {
+                x: drag.x - drag.grab_x,
+                y: drag.y - drag.grab_y,
+                w: r.w,
+                h: ROW_H,
+            };
+            reorder::draw_ghost_box(p, ghost, 8.0, &theme);
+            let indent = drop.depth as f32 * 14.0;
+            p.icon(
+                GLYPH_FOLDER,
+                RectF {
+                    x: ghost.x + 4.0 + indent,
+                    y: ghost.y,
+                    w: 17.0,
+                    h: ghost.h,
+                },
+                11.0,
+                theme.accent,
+            );
+            p.text(
+                &drop.title,
+                RectF {
+                    x: ghost.x + 26.0 + indent,
+                    y: ghost.y,
+                    w: (ghost.w - 70.0 - indent).max(0.0),
+                    h: ghost.h,
+                },
+                &TextStyle {
+                    size: 12.5,
+                    weight: 600,
+                    color: crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
+                    ..TextStyle::default()
+                },
+            );
+            p.text(
+                &drop.count.to_string(),
+                RectF {
+                    x: ghost.x + ghost.w - 48.0,
+                    y: ghost.y,
+                    w: 40.0,
+                    h: ghost.h,
+                },
+                &TextStyle {
+                    size: 10.5,
+                    color: crate::config::Rgba(
+                        theme.subtext.0,
+                        theme.subtext.1,
+                        theme.subtext.2,
+                        0xC0,
+                    ),
+                    ..TextStyle::default()
+                },
+            );
         }
         p.pop_clip();
     }
@@ -2250,6 +2446,49 @@ fn replace_prefix(path: &str, old: &str, new: &str) -> String {
         Some(rest) => format!("{new}{rest}"),
         None => path.to_string(),
     }
+}
+
+/// Sorts each group's sub-groups by the saved order. Groups that aren't in
+/// it keep their alphabetical order after the known ones; memos stay after
+/// the groups as the scan left them.
+fn apply_group_order(nodes: &mut [MemoNode], order: &[String]) {
+    let rank = |path: &str| {
+        order
+            .iter()
+            .position(|known| known == path)
+            .unwrap_or(usize::MAX)
+    };
+    let groups = nodes.iter().take_while(|node| node.is_folder).count();
+    nodes[..groups].sort_by_key(|node| rank(&node.relative_path));
+    for node in &mut nodes[..groups] {
+        apply_group_order(&mut node.children, order);
+    }
+}
+
+/// Moves one group among its siblings in `parent` (empty is the vault root).
+fn move_group_nodes(nodes: &mut Vec<MemoNode>, parent: &str, from: usize, to: usize) -> bool {
+    if !parent.is_empty() {
+        for node in nodes.iter_mut().filter(|node| node.is_folder) {
+            if node.relative_path == parent {
+                return move_group_nodes(&mut node.children, "", from, to);
+            }
+            if move_group_nodes(&mut node.children, parent, from, to) {
+                return true;
+            }
+        }
+        return false;
+    }
+    let groups = nodes.iter().take_while(|node| node.is_folder).count();
+    if from >= groups || to >= groups || from == to {
+        return false;
+    }
+    let mut folders: Vec<MemoNode> = nodes.drain(..groups).collect();
+    let moved = folders.remove(from);
+    folders.insert(to, moved);
+    for (at, folder) in folders.into_iter().enumerate() {
+        nodes.insert(at, folder);
+    }
+    true
 }
 
 fn flatten_rows(nodes: &[MemoNode], expanded: &HashSet<String>, depth: usize, out: &mut Vec<Row>) {
@@ -2649,6 +2888,9 @@ impl Panel for NotesPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE && self.tree_drag.take().is_some() {
+            return true;
+        }
         if self.prompt.is_some() {
             return true;
         }
@@ -2784,12 +3026,13 @@ impl Panel for NotesPanel {
             && self.can_write_folder()
             && self.search.text.trim().is_empty()
             && self.tree_rect.contains(x, y)
-            && let Some((_, row)) = self
+            && let Some((rect, row)) = self
                 .drawn_rows
                 .iter()
                 .find(|(rect, _)| rect.contains(x, y))
+                .map(|(rect, row)| (*rect, row.clone()))
         {
-            let (path, is_folder) = match row {
+            let (path, is_folder) = match &row {
                 Row::Group { path, .. } => (path.clone(), true),
                 Row::Memo { path, .. } => (path.clone(), false),
                 _ => (String::new(), false),
@@ -2801,6 +3044,11 @@ impl Panel for NotesPanel {
                     start: (x, y),
                     dragging: false,
                     over: None,
+                    x,
+                    y,
+                    grab_y: y - rect.y,
+                    grab_x: x - rect.x,
+                    reorder: None,
                 });
                 return true;
             }
@@ -2822,6 +3070,8 @@ impl Panel for NotesPanel {
 
     fn on_press_move(&mut self, x: f32, y: f32) {
         if let Some(mut drag) = self.tree_drag.take() {
+            drag.x = x;
+            drag.y = y;
             if !drag.dragging {
                 let dx = x - drag.start.0;
                 let dy = y - drag.start.1;
@@ -2830,9 +3080,17 @@ impl Panel for NotesPanel {
                 }
             }
             if drag.dragging {
-                drag.over = self
-                    .drop_target_at(x, y)
-                    .filter(|target| self.can_drop(&drag.path, drag.is_folder, target));
+                drag.reorder = if drag.is_folder {
+                    self.group_reorder_at(x, y, &drag)
+                } else {
+                    None
+                };
+                drag.over = if drag.reorder.is_some() {
+                    None
+                } else {
+                    self.drop_target_at(x, y)
+                        .filter(|target| self.can_drop(&drag.path, drag.is_folder, target))
+                };
             }
             self.tree_drag = Some(drag);
             return;
@@ -2847,6 +3105,10 @@ impl Panel for NotesPanel {
             return false;
         };
         if drag.dragging {
+            if let Some(drop) = drag.reorder.clone() {
+                self.reorder_group(drop);
+                return true;
+            }
             if let Some(target) = self.drop_target_at(x, y)
                 && self.can_drop(&drag.path, drag.is_folder, &target)
             {
@@ -2878,6 +3140,7 @@ impl Panel for NotesPanel {
             || self.prompt.is_some()
             || self.text.keys.has_keyboard()
             || self.search.has_keyboard()
+            || self.tree_drag.is_some()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {

@@ -131,6 +131,36 @@ impl ClipStore {
 
     /// Items whose text or file names contain `q` (any case), in `tab`.
     /// ピン留めを先頭へまとめ、それぞれの並び順（新しい順）は保つ。
+    /// Reorders pinned items within the filtered view; unpinned items and
+    /// pinned items hidden by search/kind keep their slots.
+    pub fn reorder_pinned(&mut self, visible: &[u64], from: usize, to: usize) -> bool {
+        let all: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|item| item.pinned)
+            .map(|item| item.id)
+            .collect();
+        let Some(order) = crate::ui::reorder::reorder_subset(&all, visible, from, to) else {
+            return false;
+        };
+        let mut ordered: Vec<ClipItem> = order
+            .iter()
+            .filter_map(|id| self.items.iter().find(|item| item.id == *id).cloned())
+            .collect();
+        if ordered.len() != all.len() {
+            return false;
+        }
+        let mut ordered = ordered.drain(..);
+        for item in self.items.iter_mut().filter(|item| item.pinned) {
+            if let Some(next) = ordered.next() {
+                *item = next;
+            }
+        }
+        true
+    }
+
+    /// Items whose text or file names contain `q` (any case), in `tab`.
+    /// ピン留めを先頭へまとめ、それぞれの並び順（新しい順）は保つ。
     pub fn search(&self, q: &str, tab: Option<ClipKind>) -> Vec<&ClipItem> {
         let q = q.trim().to_lowercase();
         let mut found: Vec<&ClipItem> = self

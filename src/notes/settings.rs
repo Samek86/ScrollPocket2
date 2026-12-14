@@ -103,6 +103,8 @@ pub struct MemoSettings {
     pub local_work_folder_paths: Vec<String>,
     pub shared_work_folder_paths: Vec<String>,
     pub work_folder_order_paths: Vec<String>,
+    /// Group paths in the order the user arranged them in the tree.
+    pub memo_group_order: Vec<String>,
     pub selected_work_folder_path: String,
     /// Whether `MemoTreeWidth` was a positive value in the file, for the
     /// first-generation migration's "tree width, else list width" rule.
@@ -128,6 +130,7 @@ impl Default for MemoSettings {
             local_work_folder_paths: Vec::new(),
             shared_work_folder_paths: Vec::new(),
             work_folder_order_paths: Vec::new(),
+            memo_group_order: Vec::new(),
             selected_work_folder_path: String::new(),
             has_memo_tree_width: false,
         }
@@ -223,6 +226,7 @@ impl MemoSettings {
             local_work_folder_paths: string_list(&root, "LocalMemoWorkFolderPaths"),
             shared_work_folder_paths: string_list(&root, "SharedMemoWorkFolderPaths"),
             work_folder_order_paths: string_list(&root, "MemoWorkFolderOrderPaths"),
+            memo_group_order: string_list(&root, "MemoGroupOrder"),
             selected_work_folder_path: string_setting(&root, "SelectedMemoTabPath"),
             has_memo_tree_width: number(field(&root, "MemoTreeWidth"))
                 .is_some_and(|width| width > 0.0),
@@ -299,6 +303,16 @@ impl MemoSettings {
             ),
         );
         root.insert(
+            key("MemoGroupOrder"),
+            Value::Sequence(
+                self.memo_group_order
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
+        root.insert(
             key("SelectedMemoTabPath"),
             Value::String(self.selected_work_folder_path.clone()),
         );
@@ -353,6 +367,9 @@ impl MemoSettings {
 
     pub fn set_work_folder_order_paths(&mut self, paths: Vec<String>) {
         self.work_folder_order_paths = paths;
+    }
+    pub fn set_memo_group_order(&mut self, paths: Vec<String>) {
+        self.memo_group_order = paths;
     }
 
     /// The old `MemoDataList` entries, in the order YAML keeps them.
