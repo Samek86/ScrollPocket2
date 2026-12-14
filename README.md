@@ -19,7 +19,7 @@
 
 <p align="center"><strong>日本語</strong> | <a href="README.en.md">English</a> | <a href="README.ko.md">한국어</a></p>
 
-<p align="center"><img src="docs/screenshots-v25/hero.png" alt="ScrollPocket2" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/hero.png" alt="ScrollPocket2" width="760"></p>
 
 ScrollPocket2 は、画面上端に小さなピルとして常駐する情報ポケットです。上端でマウスホイールを回すとポケットが開き、お気に入り、メモ、カレンダー、Todo、クリップボード、天気、電車情報など 16 のタブを切り替えて使えます。初代 ScrollPocket の機能を、PixelPerch のグラス UI の上に再現しました。
 
@@ -29,69 +29,73 @@ exe ひとつで動作し、インストーラーも管理者権限も不要で�
 
 ### 1. 上端ホイールで開く
 
-閉じているときは時刻と日付の小さなピルだけが上端に残ります。モニター上端（約 4 px）でホイールを手前に回すか、ピルをクリックするか、**Ctrl+Alt+S** で開きます。開いているときに上端でホイールを奥に回すと閉じます。ピルを非表示にしてもホイールとショートカットは使え、「ホバーで開く」も設定できます。全画面表示中は隠れ、最大化ウィンドウの下では細い表示に切り替わります。
+閉じているときは時刻と日付の小さなピルだけが上端に残ります。モニター上端（約 30 px）でホイールを手前に回すか、ピルをクリックするか、**Ctrl+Alt+S** で開きます。開いているときに上端でホイールを奥に回すと閉じます。ピルを非表示にしてもホイールとショートカットは使え、「ホバーで開く」も設定できます。全画面表示中は隠れ、最大化ウィンドウの下では細い表示に切り替わります。
 
-<p align="center"><img src="docs/screenshots-v25/island.png" alt="上端ホイールで開く" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/island.png" alt="上端ホイールで開く" width="760"></p>
 
 ### 2. お気に入り
 
 フォルダー、ファイル、URL、リモートデスクトップをタブとフォルダーツリーで整理し、クリックで開きます。初代 ScrollPocket の `FavoriteData` 形式をそのまま読み書きするので、初代のデータを引き継げます。チームモードでは `team_*.yaml` の共有お気に入りも並びます。
 
-<p align="center"><img src="docs/screenshots-v25/favorites.png" alt="お気に入り" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/favorites.png" alt="お気に入り" width="760"></p>
 
 ### 3. メモ
 
 `MemoVault` 内の Markdown ファイルを入れ子のグループで管理します。編集とプレビュー（アプリ内レンダリング、WebView2 不要）、絞り込み、ドラッグ＆ドロップでの並べ替え、Todo / カレンダーへの送信に対応。削除した項目は `.trash` へ移ります。
 
-<p align="center"><img src="docs/screenshots-v25/memo.png" alt="メモ" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/memo.png" alt="メモ" width="760"></p>
 
 ### 4. カレンダー
 
 月表示と日ごとの予定、日本の祝日、リマインダーに対応。今日は数字の円、選択日は細い枠、予定はカテゴリ色の点とチップで表示します。Google Calendar、Outlook、Todoist の秘密の iCal リンクを読み取り専用で重ねることもできます。
 
-<p align="center"><img src="docs/screenshots-v25/calendar.png" alt="カレンダー" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/calendar.png" alt="カレンダー" width="760"></p>
 
 ### 5. Todo
 
 グループ、優先度、期限、完了状態を管理します。期限が近づくと通知し、個人用とチーム共有用を切り替えられます。初代の `TodoSetting.yaml` 形式をそのまま使います。
 
-<p align="center"><img src="docs/screenshots-v25/todo.png" alt="Todo" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/todo.png" alt="Todo" width="760"></p>
 
 ### 6. クリップボード
 
 テキストや画像のコピー履歴を保持し、ピン留め、絞り込み、書式なし貼り付け、ドラッグアウトができます。履歴の上限や記録のオン / オフは設定できます。パスワードマネージャーからコピーした項目は暗号化して保存します。
 
-<p align="center"><img src="docs/screenshots-v25/clipboard.png" alt="クリップボード" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/clipboard.png" alt="クリップボード" width="760"></p>
 
 ### 7. テキストテンプレート
 
 一般／メール用のテンプレートを、タグと検索で整理できます。項目別または全文をコピーでき、前面のアプリへ挿入することもできます。本文に `{TODAY:yyyy/MM/dd}`、`{NOW:yyyy/MM/dd HH:mm}`、キー無しの `{yyyy/MM/dd}` などと書くと、コピー／挿入時にその日の日付・時刻へ置き換わります。以前の定型文タブのデータは、テンプレートを最初に開いたときに自動で取り込まれます。
 
+<p align="center"><img src="docs/screenshots-v61/template.png" alt="テキストテンプレート" width="760"></p>
+
 ### 8. 天気と電車情報（日本向け）
 
 天気は既定で **Yahoo!天気**（失敗時は Open-Meteo、選択により気象庁）から、現在・時間別・7 日間を表示します。電車情報は JR西日本（近畿エリア）と阪急の運行情報を表示し、タブを開いている間は自動更新します。どちらも公開情報を HTTP で直接取得し、WebView2 は使いません。**天気と電車情報は日本向けの機能です**（電車は近畿の路線のみ）。
 
-<p align="center"><img src="docs/screenshots-v25/weather.png" alt="天気と電車情報（日本向け）" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/weather.png" alt="天気と電車情報（日本向け）" width="760"></p>
 
-<p align="center"><img src="docs/screenshots-v25/train.png" alt="Train" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/train.png" alt="Train" width="760"></p>
 
 ### 9. クイック設定と詳細オーディオ
 
 音量、出力デバイス、マイク、明るさ、Wi-Fi、Bluetooth などをポケットから操作できます。詳細サウンド画面では、役割ごとの既定デバイス（コンソール / マルチメディア / 通信）、アプリごとの出力先、マイクのプライバシーとレベル、テスト音と診断まで扱えます。Teams のスピーカー / マイクが Windows のクイック設定で直らないときのための画面です。
 
-<p align="center"><img src="docs/screenshots-v26/controls.png" alt="クイック設定と詳細オーディオ" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/controls.png" alt="クイック設定と詳細オーディオ" width="760"></p>
 
 ### 10. 付箋と時計
 
 色付きの付箋をデスクトップに貼り、位置・サイズ・色・不透明度を次回起動時に復元します。秒針付きアナログ時計は丸いデスクトップ時計としても置けます。
 
-<p align="center"><img src="docs/screenshots-v25/clock.png" alt="付箋と時計" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/clock.png" alt="付箋と時計" width="760"></p>
+
+<p align="center"><img src="docs/screenshots-v61/sticky.png" alt="付箋" width="760"></p>
 
 ### 11. キャプチャとファイルポケット
 
 範囲・ウィンドウ・全画面を撮影し、履歴保存、ペン書き込み、デスクトップへのピン留めができます。ファイルポケット（ファイルシェルフ）はファイルをドロップして預かり、別の場所へドラッグできます。ファイル本体ではなく場所だけを記録します。
 
-<p align="center"><img src="docs/screenshots-v25/capture.png" alt="キャプチャとファイルポケット" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/capture.png" alt="キャプチャとファイルポケット" width="760"></p>
 
 ### 12. チームモード（任意）
 

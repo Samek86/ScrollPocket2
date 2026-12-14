@@ -19,7 +19,7 @@
 
 <p align="center"><a href="README.md">日本語</a> | <a href="README.en.md">English</a> | <strong>한국어</strong></p>
 
-<p align="center"><img src="docs/screenshots-v25/hero.png" alt="ScrollPocket2" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/hero.png" alt="ScrollPocket2" width="760"></p>
 
 ScrollPocket2는 화면 상단에 작은 필로 상주하는 정보 포켓입니다. 상단에서 마우스 휠을 굴리면 포켓이 열리고, 즐겨찾기·메모·캘린더·Todo·클립보드·날씨·전철 정보 등 16개 탭을 전환해 쓸 수 있습니다. 초대 ScrollPocket의 기능을 PixelPerch의 글래스 UI 위에 재현했습니다.
 
@@ -29,69 +29,73 @@ exe 하나로 동작하며 설치도 관리자 권한도 필요 없습니다. �
 
 ### 1. 상단 휠로 열기
 
-닫혀 있을 때는 시간과 날짜의 작은 필만 상단에 남습니다. 모니터 상단(약 4px)에서 휠을 앞으로 굴리거나, 필을 클릭하거나, **Ctrl+Alt+S**로 엽니다. 열린 상태에서 상단 휠을 뒤로 굴리면 닫힙니다. 필을 숨겨도 휠과 단축키는 동작하고, 호버로 열기도 설정할 수 있습니다. 전체 화면에서는 숨고, 최대화 창 아래에서는 얇은 표시로 바뀝니다.
+닫혀 있을 때는 시간과 날짜의 작은 필만 상단에 남습니다. 모니터 상단(약 30px)에서 휠을 앞으로 굴리거나, 필을 클릭하거나, **Ctrl+Alt+S**로 엽니다. 열린 상태에서 상단 휠을 뒤로 굴리면 닫힙니다. 필을 숨겨도 휠과 단축키는 동작하고, 호버로 열기도 설정할 수 있습니다. 전체 화면에서는 숨고, 최대화 창 아래에서는 얇은 표시로 바뀝니다.
 
-<p align="center"><img src="docs/screenshots-v25/island.png" alt="상단 휠로 열기" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/island.png" alt="상단 휠로 열기" width="760"></p>
 
 ### 2. 즐겨찾기
 
 폴더·파일·URL·원격 데스크톱을 탭과 폴더 트리로 정리해 클릭으로 엽니다. 초대 ScrollPocket의 `FavoriteData` 형식을 그대로 읽고 쓰므로 기존 데이터를 이어받을 수 있습니다. 팀 모드에서는 `team_*.yaml` 공유 즐겨찾기도 함께 보입니다.
 
-<p align="center"><img src="docs/screenshots-v25/favorites.png" alt="즐겨찾기" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/favorites.png" alt="즐겨찾기" width="760"></p>
 
 ### 3. 메모
 
 `MemoVault` 안의 Markdown 파일을 중첩 그룹으로 관리합니다. 편집과 앱 내 미리보기(WebView2 불필요), 필터, 드래그 앤 드롭 정렬, Todo/캘린더로 보내기를 지원합니다. 삭제한 항목은 `.trash`로 이동합니다.
 
-<p align="center"><img src="docs/screenshots-v25/memo.png" alt="메모" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/memo.png" alt="메모" width="760"></p>
 
 ### 4. 캘린더
 
 월 표시와 날짜별 일정, 일본 공휴일, 리마인더를 지원합니다. 오늘은 숫자 원, 선택한 날은 얇은 테두리, 일정은 카테고리 색 점과 칩으로 표시합니다. Google Calendar·Outlook·Todoist의 비밀 iCal 링크를 읽기 전용으로 겹쳐 볼 수도 있습니다.
 
-<p align="center"><img src="docs/screenshots-v25/calendar.png" alt="캘린더" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/calendar.png" alt="캘린더" width="760"></p>
 
 ### 5. Todo
 
 그룹·우선순위·기한·완료 상태를 관리하고 기한 알림을 보냅니다. 개인용과 팀 공유용을 전환할 수 있으며, 초대의 `TodoSetting.yaml` 형식을 그대로 씁니다.
 
-<p align="center"><img src="docs/screenshots-v25/todo.png" alt="Todo" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/todo.png" alt="Todo" width="760"></p>
 
 ### 6. 클립보드
 
 텍스트와 이미지 복사 히스토리를 유지하고, 핀 고정·필터·서식 없이 붙여넣기·드래그 아웃이 됩니다. 히스토리 상한과 기록 온/오프는 설정할 수 있고, 비밀번호 관리자에서 복사한 항목은 암호화해 저장합니다.
 
-<p align="center"><img src="docs/screenshots-v25/clipboard.png" alt="클립보드" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/clipboard.png" alt="클립보드" width="760"></p>
 
 ### 7. 텍스트 템플릿
 
 일반/메일 템플릿을 태그와 검색으로 정리하고, 항목별 또는 전체를 복사하거나 쓰던 앱에 삽입할 수 있습니다. 본문에 `{TODAY:yyyy/MM/dd}`, `{NOW:yyyy/MM/dd HH:mm}`, 키 없는 `{yyyy/MM/dd}` 등을 적으면 복사/삽입할 때 해당 날짜·시각으로 바뀝니다. 예전 상용구 탭 데이터는 템플릿을 처음 열 때 자동으로 가져옵니다.
 
+<p align="center"><img src="docs/screenshots-v61/template.png" alt="텍스트템플릿" width="760"></p>
+
 ### 8. 날씨와 전철 정보 (일본 기준)
 
 날씨는 기본 **Yahoo!天気**(실패 시 Open-Meteo, 선택 시 기상청)에서 현재·시간별·7일 예보를 표시합니다. 전철 정보는 JR西日本(近畿エリア)과 阪急 운행 정보를 표시하며 탭을 연 동안 자동 새로고침합니다. 둘 다 공개 정보를 HTTP로 직접 가져오고 WebView2는 쓰지 않습니다. **날씨와 전철 정보는 일본 기준 기능입니다**(전철은 近畿 노선만).
 
-<p align="center"><img src="docs/screenshots-v25/weather.png" alt="날씨와 전철 정보 (일본 기준)" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/weather.png" alt="날씨와 전철 정보 (일본 기준)" width="760"></p>
 
-<p align="center"><img src="docs/screenshots-v25/train.png" alt="Train" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/train.png" alt="Train" width="760"></p>
 
 ### 9. 빠른 설정과 상세 오디오
 
 볼륨·출력 장치·마이크·밝기·Wi-Fi·Bluetooth 등을 포켓에서 조작합니다. 상세 사운드 화면에서는 역할별 기본 장치(콘솔/멀티미디어/통신), 앱별 출력 할당, 마이크 개인정보와 레벨, 테스트 음과 진단까지 다룹니다. Windows 빠른 설정으로 안 고쳐지는 Teams 스피커/마이크 문제를 위한 화면입니다.
 
-<p align="center"><img src="docs/screenshots-v26/controls.png" alt="빠른 설정과 상세 오디오" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/controls.png" alt="빠른 설정과 상세 오디오" width="760"></p>
 
 ### 10. 부전과 시계
 
 색상 부전을 데스크톱에 붙이고 위치·크기·색·투명도를 다음 실행 때 복원합니다. 초침 있는 아날로그 시계는 둥근 데스크톱 시계로도 둘 수 있습니다.
 
-<p align="center"><img src="docs/screenshots-v25/clock.png" alt="부전과 시계" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/clock.png" alt="부전과 시계" width="760"></p>
+
+<p align="center"><img src="docs/screenshots-v61/sticky.png" alt="부전" width="760"></p>
 
 ### 11. 캡처와 파일포켓
 
 영역·창·전체 화면을 캡처해 히스토리 저장, 펜 그리기, 데스크톱 핀 고정이 됩니다. 파일포켓(파일 셸프)은 파일을 드롭해 맡겨 두고 다른 곳으로 드래그할 수 있으며, 파일 본체가 아닌 위치만 기록합니다.
 
-<p align="center"><img src="docs/screenshots-v25/capture.png" alt="캡처와 파일포켓" width="760"></p>
+<p align="center"><img src="docs/screenshots-v61/capture.png" alt="캡처와 파일포켓" width="760"></p>
 
 ### 12. 팀 모드 (선택)
 
