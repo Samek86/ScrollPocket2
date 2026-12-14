@@ -59,6 +59,121 @@ fn scroll_geometry(full: RectF) -> (RectF, RectF, RectF) {
     };
     (viewport, left, right)
 }
+/// A tab being dragged. `grab` is where the pointer took hold of it, so the
+/// picture keeps that point under the pointer; `to` is `None` while the
+/// pointer is outside the strip, which means the drop cancels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabDrag {
+    pub id: PanelId,
+    pub from: usize,
+    pub x: f32,
+    pub grab: f32,
+    pub to: Option<usize>,
+}
+
+/// Where the tabs of one draw are, so pressing, drawing and dropping agree.
+#[derive(Clone, Copy, Debug)]
+pub struct StripLayout {
+    pub scrolling: bool,
+    /// Where a release counts as a drop: the scrolling viewport, or the
+    /// middle of the row between the reserved sides.
+    pub rect: RectF,
+    pub start: f32,
+    pub step: f32,
+    pub tab_w: f32,
+    pub y: f32,
+}
+
+impl StripLayout {
+    pub fn new(full: RectF, count: usize, bar: &TabBar) -> Self {
+        let y = full.y + (TAB_ROW_HEIGHT - TAB_SIZE) / 2.0 + 4.0;
+        let (x, step) = row(full, count);
+        if step >= MIN_TAB || count == 0 {
+            StripLayout {
+                scrolling: false,
+                rect: RectF {
+                    x: full.x + SIDE,
+                    y: full.y,
+                    w: (full.w - 2.0 * SIDE).max(0.0),
+                    h: TAB_ROW_HEIGHT,
+                },
+                start: x,
+                step,
+                tab_w: step,
+                y,
+            }
+        } else {
+            let (viewport, _, _) = scroll_geometry(full);
+            StripLayout {
+                scrolling: true,
+                rect: viewport,
+                start: viewport.x - bar.offset,
+                step: TAB_SIZE + TAB_GAP,
+                tab_w: TAB_SIZE,
+                y,
+            }
+        }
+    }
+
+    pub fn tab_rect(&self, index: usize) -> RectF {
+        RectF {
+            x: self.start + index as f32 * self.step,
+            y: self.y,
+            w: self.tab_w,
+            h: TAB_SIZE,
+        }
+    }
+
+    /// The slot nearest to `x`, in the order as it is now.
+    pub fn slot_at(&self, x: f32, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        let slot = ((x - self.start) / self.step).round() as isize;
+        slot.clamp(0, count as isize - 1) as usize
+    }
+
+    /// The x of the gap before slot `boundary` (0..=count).
+    pub fn boundary_x(&self, boundary: usize) -> f32 {
+        self.start + boundary as f32 * self.step - (self.step - self.tab_w) / 2.0
+    }
+}
+
+/// `order` with the tab at `from` moved to `to`; anything else unchanged.
+pub fn reorder_tab(order: &[PanelId], from: usize, to: usize) -> Vec<PanelId> {
+    if from >= order.len() || to >= order.len() || from == to {
+        return order.to_vec();
+    }
+    let mut out = order.to_vec();
+    let id = out.remove(from);
+    out.insert(to, id);
+    out
+}
+
+/// `visible` reordered within `full`: tabs that aren't visible keep their
+/// slots, so their relative order can't be lost.
+pub fn reorder_visible(
+    full: &[PanelId],
+    visible: &[PanelId],
+    from: usize,
+    to: usize,
+) -> Vec<PanelId> {
+    let mut moved = reorder_tab(visible, from, to).into_iter();
+    full.iter()
+        .map(|id| {
+            if visible.contains(id) {
+                moved.next().unwrap_or(*id)
+            } else {
+                *id
+            }
+        })
+        .collect()
+}
+
+/// The gap a drop at `to` inserts into, in the order as it is now.
+fn insertion_boundary(from: usize, to: usize) -> usize {
+    if to > from { to + 1 } else { to }
+}
 
 fn draw_settings_button(p: &mut Painter, full: RectF, hovered: bool, hits: &mut Vec<HitRegion>) {
     let r = settings_rect(full);
@@ -106,6 +221,8 @@ pub struct TabBar {
     pub hover: Option<StripHover>,
     /// Where that button was drawn, set by `draw_tabs` for the tooltip.
     pub hover_rect: Option<RectF>,
+    /// The tab being dragged, if any.
+    pub drag: Option<TabDrag>,
 }
 
 impl Default for TabBar {
@@ -116,13 +233,15 @@ impl Default for TabBar {
             ensure_active: true,
             hover: None,
             hover_rect: None,
+            drag: None,
         }
     }
 }
+
 /// The label of the tab-strip button under the pointer, measured for the
 /// tooltip window.
 pub fn hover_tooltip(p: &Painter, bar: &TabBar, max_w: f32) -> Option<MeasuredTooltip> {
-    if bar.hover_rect.is_none() {
+    if bar.drag.is_some() || bar.hover_rect.is_none() {
         return None;
     }
     let label = match bar.hover {
@@ -165,6 +284,77 @@ fn visible_part(r: RectF, clip: RectF) -> Option<RectF> {
         ..r
     })
 }
+fn draw_tab_icon(
+    p: &mut Painter,
+    id: PanelId,
+    r: RectF,
+    color: crate::config::Rgba,
+    selected: bool,
+) {
+    p.icon(
+        id.glyph(),
+        RectF {
+            h: TAB_SIZE - 6.0,
+            ..r
+        },
+        15.0,
+        color,
+    );
+    if selected {
+        p.round_rect(
+            RectF {
+                x: r.x + r.w / 2.0 - 2.0,
+                y: r.y + TAB_SIZE - 6.0,
+                w: 4.0,
+                h: 4.0,
+            },
+            1.0,
+            color,
+        );
+    }
+}
+
+fn draw_insert_line(p: &mut Painter, x: f32, y: f32, color: crate::config::Rgba) {
+    p.round_rect(
+        RectF {
+            x: x - 1.0,
+            y: y - 2.0,
+            w: 2.0,
+            h: TAB_SIZE + 4.0,
+        },
+        1.0,
+        color,
+    );
+}
+
+fn draw_drag_ghost(
+    p: &mut Painter,
+    drag: TabDrag,
+    layout: &StripLayout,
+    active: PanelId,
+    theme: &crate::config::Theme,
+) {
+    let r = RectF {
+        x: drag.x - drag.grab,
+        y: layout.y,
+        w: layout.tab_w,
+        h: TAB_SIZE,
+    };
+    p.round_rect(
+        r,
+        8.0,
+        crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x18),
+    );
+    let selected = drag.id == active;
+    let base = if selected { theme.text } else { theme.subtext };
+    draw_tab_icon(
+        p,
+        drag.id,
+        r,
+        crate::config::Rgba(base.0, base.1, base.2, 0xC0),
+        selected,
+    );
+}
 
 /// Draws tab icons centred in the top row (the active one bright with a dot
 /// under it) and returns the remaining area.
@@ -180,51 +370,44 @@ pub fn draw_tabs(
         Some(StripHover::Settings) => Some(settings_rect(full)),
         _ => None,
     };
-    let (mut x, step) = row(full, order.len());
-    let y = full.y + (TAB_ROW_HEIGHT - TAB_SIZE) / 2.0 + 4.0;
+    let mut layout = StripLayout::new(full, order.len(), bar);
     let theme = p.theme.clone();
-    if step >= MIN_TAB || order.is_empty() {
+    let drag = bar.drag;
+    if !layout.scrolling {
         bar.max = 0.0;
         bar.offset = 0.0;
-        for &id in order {
-            let r = RectF {
-                x,
-                y,
-                w: step,
-                h: TAB_SIZE,
-            };
+        for (i, &id) in order.iter().enumerate() {
+            let r = layout.tab_rect(i);
             if bar.hover == Some(StripHover::Tab(id)) {
                 bar.hover_rect = Some(r);
             }
             let selected = id == active;
-            let color = if selected { theme.text } else { theme.subtext };
-            p.icon(
-                id.glyph(),
-                RectF {
-                    h: TAB_SIZE - 6.0,
-                    ..r
-                },
-                15.0,
-                color,
-            );
-            if selected {
-                p.round_rect(
-                    RectF {
-                        x: r.x + step / 2.0 - 2.0,
-                        y: r.y + TAB_SIZE - 6.0,
-                        w: 4.0,
-                        h: 4.0,
-                    },
-                    1.0,
-                    theme.text,
-                );
-            }
+            let base = if selected { theme.text } else { theme.subtext };
+            let dragged = drag.is_some_and(|d| d.id == id);
+            let color = if dragged {
+                crate::config::Rgba(base.0, base.1, base.2, 0x38)
+            } else {
+                base
+            };
+            draw_tab_icon(p, id, r, color, selected);
             hits.push(HitRegion {
                 rect: r,
                 action: Action::SelectTab(id),
                 drag: false,
             });
-            x += step;
+        }
+        if let Some(drag) = drag {
+            if let Some(to) = drag.to
+                && to != drag.from
+            {
+                draw_insert_line(
+                    p,
+                    layout.boundary_x(insertion_boundary(drag.from, to)),
+                    layout.y,
+                    theme.accent,
+                );
+            }
+            draw_drag_ghost(p, drag, &layout, active, &theme);
         }
         draw_settings_button(p, full, bar.hover == Some(StripHover::Settings), hits);
         return content_area(full);
@@ -248,6 +431,7 @@ pub fn draw_tabs(
         bar.ensure_active = false;
     }
     bar.offset = bar.offset.clamp(0.0, bar.max);
+    layout = StripLayout::new(full, order.len(), bar);
 
     let arrow = |p: &mut Painter, r: RectF, glyph: char| {
         p.round_rect(
@@ -279,12 +463,7 @@ pub fn draw_tabs(
 
     p.push_clip(viewport);
     for (i, &id) in order.iter().enumerate() {
-        let r = RectF {
-            x: viewport.x + i as f32 * tab_step - bar.offset,
-            y,
-            w: TAB_SIZE,
-            h: TAB_SIZE,
-        };
+        let r = layout.tab_rect(i);
         let Some(hit) = visible_part(r, viewport) else {
             continue;
         };
@@ -292,33 +471,32 @@ pub fn draw_tabs(
             bar.hover_rect = Some(hit);
         }
         let selected = id == active;
-        let color = if selected { theme.text } else { theme.subtext };
-        p.icon(
-            id.glyph(),
-            RectF {
-                h: TAB_SIZE - 6.0,
-                ..r
-            },
-            15.0,
-            color,
-        );
-        if selected {
-            p.round_rect(
-                RectF {
-                    x: r.x + TAB_SIZE / 2.0 - 2.0,
-                    y: r.y + TAB_SIZE - 6.0,
-                    w: 4.0,
-                    h: 4.0,
-                },
-                1.0,
-                theme.text,
-            );
-        }
+        let base = if selected { theme.text } else { theme.subtext };
+        let dragged = drag.is_some_and(|d| d.id == id);
+        let color = if dragged {
+            crate::config::Rgba(base.0, base.1, base.2, 0x38)
+        } else {
+            base
+        };
+        draw_tab_icon(p, id, r, color, selected);
         hits.push(HitRegion {
             rect: hit,
             action: Action::SelectTab(id),
             drag: false,
         });
+    }
+    if let Some(drag) = drag {
+        if let Some(to) = drag.to
+            && to != drag.from
+        {
+            draw_insert_line(
+                p,
+                layout.boundary_x(insertion_boundary(drag.from, to)),
+                layout.y,
+                theme.accent,
+            );
+        }
+        draw_drag_ghost(p, drag, &layout, active, &theme);
     }
     p.pop_clip();
     content_area(full)
@@ -388,5 +566,90 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn reordering_tabs_keeps_every_tab_exactly_once() {
+        let order = [
+            PanelId::Calendar,
+            PanelId::Notes,
+            PanelId::Clipboard,
+            PanelId::Weather,
+        ];
+        assert_eq!(
+            reorder_tab(&order, 0, 2),
+            [
+                PanelId::Notes,
+                PanelId::Clipboard,
+                PanelId::Calendar,
+                PanelId::Weather,
+            ]
+        );
+        assert_eq!(
+            reorder_tab(&order, 3, 1),
+            [
+                PanelId::Calendar,
+                PanelId::Weather,
+                PanelId::Notes,
+                PanelId::Clipboard,
+            ]
+        );
+        assert_eq!(reorder_tab(&order, 1, 1), order.to_vec());
+        assert_eq!(reorder_tab(&order, 8, 1), order.to_vec());
+        assert_eq!(reorder_tab(&order, 0, 8), order.to_vec());
+    }
+
+    #[test]
+    fn reordering_visible_tabs_leaves_hidden_tabs_in_their_slots() {
+        let full = [
+            PanelId::Calendar,
+            PanelId::Notes,
+            PanelId::Clipboard,
+            PanelId::Weather,
+            PanelId::Tools,
+        ];
+        let visible = [PanelId::Calendar, PanelId::Clipboard, PanelId::Tools];
+        assert_eq!(
+            reorder_visible(&full, &visible, 0, 2),
+            [
+                PanelId::Clipboard,
+                PanelId::Notes,
+                PanelId::Tools,
+                PanelId::Weather,
+                PanelId::Calendar,
+            ]
+        );
+        assert_eq!(
+            reorder_visible(&full, &visible, 2, 0),
+            [
+                PanelId::Tools,
+                PanelId::Notes,
+                PanelId::Calendar,
+                PanelId::Weather,
+                PanelId::Clipboard,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_drop_slot_and_line_follow_the_scrolled_strip() {
+        let full = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 520.0,
+            h: 500.0,
+        };
+        let mut bar = TabBar::default();
+        bar.offset = 72.0;
+        let layout = StripLayout::new(full, 17, &bar);
+        assert!(layout.scrolling);
+        assert_eq!(layout.tab_rect(0).x, layout.rect.x - 72.0);
+        assert_eq!(layout.slot_at(layout.start, 17), 0);
+        assert_eq!(layout.slot_at(layout.start + 3.0 * 36.0, 17), 3);
+        assert_eq!(layout.boundary_x(1), layout.start + 36.0 - 2.0);
+
+        let fitted = StripLayout::new(full, 4, &bar);
+        assert!(!fitted.scrolling);
+        assert_eq!(fitted.tab_rect(2).x, fitted.start + 2.0 * 36.0);
+        assert_eq!(fitted.slot_at(fitted.start + 3.0 * 36.0, 4), 3);
     }
 }

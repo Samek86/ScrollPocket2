@@ -14,7 +14,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POI
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VIRTUAL_KEY, VK_CONTROL, VK_SHIFT, VK_TAB,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -104,6 +104,19 @@ struct PillDrag {
     position: f32,
     moved: bool,
 }
+/// A press on a tab of the open island: a short one is a click, and moving
+/// `DRAG_START_DIP` starts reordering.
+#[derive(Clone, Copy, Debug)]
+struct TabPress {
+    id: PanelId,
+    from: usize,
+    start_x: f32,
+    start_y: f32,
+    grab: f32,
+    dragging: bool,
+    /// Escape (or a lost capture) cancelled it: the release must not click.
+    cancelled: bool,
+}
 const WM_INPUT: u32 = 0x00FF;
 const WM_POWERBROADCAST: u32 = 0x0218;
 /// Cursor poll while the island is visible: hover dwell and monitor follow.
@@ -184,6 +197,11 @@ pub struct App {
     pressed_in: bool,
     /// A press on the closed pill, until the button comes up.
     pill_drag: Option<PillDrag>,
+    /// A press on a tab until the button comes up.
+    tab_press: Option<TabPress>,
+    /// A tab press was cancelled after losing the mouse capture: swallow
+    /// the next button-up so it cannot turn into a click.
+    swallow_tab_click: bool,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
     popups: PopupQueue,
@@ -421,6 +439,8 @@ impl App {
             press: None,
             pressed_in: false,
             pill_drag: None,
+            tab_press: None,
+            swallow_tab_click: false,
             half_char: None,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
@@ -896,6 +916,17 @@ impl App {
             self.target_rect.top - self.window_rect.top,
         )
     }
+    /// The island body in DIPs, without a hanging notch's shoulders.
+    fn island_body(&self) -> RectF {
+        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
+        let sh = crate::layout::shoulder_dip(&self.cfg.current.island, self.size);
+        RectF {
+            x: sh,
+            y: 0.0,
+            w: cw - 2.0 * sh,
+            h: ch,
+        }
+    }
 
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
@@ -906,15 +937,8 @@ impl App {
             return;
         }
         let theme = self.cfg.current.active_theme().clone();
-        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
         // Draw inside the body: a hanging notch's shoulders take the outer columns.
-        let sh = crate::layout::shoulder_dip(&self.cfg.current.island, self.size);
-        let full = RectF {
-            x: sh,
-            y: 0.0,
-            w: cw - 2.0 * sh,
-            h: ch,
-        };
+        let full = self.island_body();
         let size = self.size;
         let active = self.active;
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
@@ -1241,6 +1265,11 @@ impl App {
         self.dragging = None;
         self.press = None;
         self.pressed_in = false;
+        if let Some(press) = self.tab_press.as_mut() {
+            press.cancelled = true;
+            press.dragging = false;
+        }
+        self.tab_bar.drag = None;
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
@@ -1395,6 +1424,149 @@ impl App {
         if let Err(e) = crate::settings::edit::save_key("island", "position", &value) {
             log::debug(&format!("pill position not saved: {e}"));
         }
+    }
+    /// Starts a possible click/drag on a tab. The press only becomes a drag
+    /// after `DRAG_START_DIP`; until then a release is the usual click.
+    fn begin_tab_press(&mut self, x: f32, y: f32) {
+        if self.size != SizeClass::Expanded
+            || self.tab_press.is_some()
+            || self.dragging.is_some()
+            || self.press.is_some()
+            || self.pressed_in
+        {
+            return;
+        }
+        let Some(id) = hit_test(&self.hits, x, y).and_then(|h| match &h.action {
+            Action::SelectTab(id) => Some(*id),
+            _ => None,
+        }) else {
+            return;
+        };
+        let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
+        let Some(from) = order.iter().position(|tab| *tab == id) else {
+            return;
+        };
+        let layout = tabs::StripLayout::new(self.island_body(), order.len(), &self.tab_bar);
+        let grab = x - layout.tab_rect(from).x;
+        self.tab_press = Some(TabPress {
+            id,
+            from,
+            start_x: x,
+            start_y: y,
+            grab,
+            dragging: false,
+            cancelled: false,
+        });
+        unsafe {
+            SetCapture(self.hwnd());
+        }
+    }
+
+    fn start_tab_drag(&mut self, x: f32, y: f32) {
+        let Some(press) = self.tab_press else {
+            return;
+        };
+        if press.cancelled {
+            return;
+        }
+        if let Some(p) = self.tab_press.as_mut() {
+            p.dragging = true;
+        }
+        let order_len = self.panels.len();
+        let layout = tabs::StripLayout::new(self.island_body(), order_len, &self.tab_bar);
+        let to =
+            (order_len > 0 && layout.rect.contains(x, y)).then(|| layout.slot_at(x, order_len));
+        self.tab_bar.drag = Some(tabs::TabDrag {
+            id: press.id,
+            from: press.from,
+            x,
+            grab: press.grab,
+            to,
+        });
+        self.tab_bar.hover = None;
+        self.hide_tooltip();
+        self.redraw();
+    }
+
+    fn drag_tab_to(&mut self, x: f32, y: f32) {
+        let order_len = self.panels.len();
+        let layout = tabs::StripLayout::new(self.island_body(), order_len, &self.tab_bar);
+        let to =
+            (order_len > 0 && layout.rect.contains(x, y)).then(|| layout.slot_at(x, order_len));
+        let Some(drag) = self.tab_bar.drag.as_mut() else {
+            return;
+        };
+        let changed = drag.x != x || drag.to != to;
+        drag.x = x;
+        drag.to = to;
+        if changed {
+            self.redraw();
+        }
+    }
+
+    /// Finishes a press on a tab. Returns true when the press was on a tab.
+    fn finish_tab_press(&mut self, lparam: LPARAM) -> bool {
+        let Some(press) = self.tab_press.take() else {
+            return false;
+        };
+        let drag = self.tab_bar.drag.take();
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        if press.cancelled {
+            return true;
+        }
+        if press.dragging || drag.is_some() {
+            let from = drag.map_or(press.from, |d| d.from);
+            let (x, y) = self.dip_from_lparam(lparam);
+            let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
+            let layout = tabs::StripLayout::new(self.island_body(), order.len(), &self.tab_bar);
+            let to = (order.len() > 0 && layout.rect.contains(x, y))
+                .then(|| layout.slot_at(x, order.len()));
+            match to {
+                Some(to) if to != from => self.save_tab_order(&order, from, to),
+                _ => self.redraw(),
+            }
+        } else {
+            let (x, y) = self.island_px(lparam);
+            self.on_click(x, y);
+        }
+        true
+    }
+
+    fn cancel_tab_press(&mut self) {
+        let had_drag = self.tab_bar.drag.take().is_some();
+        if let Some(press) = self.tab_press.as_mut() {
+            press.dragging = false;
+            press.cancelled = true;
+        }
+        if had_drag {
+            self.redraw();
+        }
+    }
+
+    fn save_tab_order(&mut self, order: &[PanelId], from: usize, to: usize) {
+        let new_order = tabs::reorder_tab(order, from, to);
+        if new_order == order {
+            self.redraw();
+            return;
+        }
+        // `tabs` holds only the visible tabs, so hidden ones stay hidden
+        // and keep their relative order; a drag never writes them.
+        let names: Vec<String> = new_order
+            .iter()
+            .map(|id| id.config_name().to_string())
+            .collect();
+        let value = crate::settings::edit::toml_array(&names);
+        if let Err(e) = crate::settings::edit::save_key("", "tabs", &value) {
+            log::debug(&format!("tab order not saved: {e}"));
+            self.redraw();
+            return;
+        }
+        // The config watcher will see it too; reloading here makes the new
+        // order immediate.
+        self.reload_config();
+        self.redraw();
     }
 
     fn drag_to(&mut self, x: f32, done: bool) {
@@ -1566,6 +1738,11 @@ impl App {
     }
 
     fn apply_config(&mut self) {
+        if self.tab_press.is_some() {
+            self.cancel_tab_press();
+        } else {
+            self.tab_bar.drag = None;
+        }
         let previous_language = crate::i18n::language();
         let language = self.cfg.current.language;
         crate::i18n::set_language(language);
@@ -1734,7 +1911,11 @@ impl App {
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
             return;
         }
-        if self.dragging.is_some() || self.pressed_in || self.pill_drag.is_some() {
+        if self.dragging.is_some()
+            || self.pressed_in
+            || self.pill_drag.is_some()
+            || self.tab_press.is_some()
+        {
             return;
         }
         let pill_hidden = self.pill_hidden();
@@ -1908,8 +2089,10 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
+                self.swallow_tab_click = false;
                 self.begin_pill_drag(lparam);
                 let (x, y) = self.dip_from_lparam(lparam);
+                self.begin_tab_press(x, y);
                 if let Some(h) = hit_test(&self.hits, x, y).filter(|h| h.drag).cloned() {
                     unsafe {
                         SetCapture(self.hwnd());
@@ -1920,7 +2103,8 @@ impl App {
                 self.press = hit_test(&self.hits, x, y)
                     .and_then(|h| drag_out(&h.action))
                     .map(|a| (x, y, a));
-                if self.dragging.is_none()
+                if self.tab_press.is_none()
+                    && self.dragging.is_none()
                     && self.size == SizeClass::Expanded
                     && self.with_active(|p, ctx| p.on_press(x, y, ctx))
                 {
@@ -2000,7 +2184,9 @@ impl App {
                 } else {
                     None
                 };
-                if let Some(forward) = step {
+                if key == VK_ESCAPE && (self.tab_press.is_some() || self.tab_bar.drag.is_some()) {
+                    self.cancel_tab_press();
+                } else if let Some(forward) = step {
                     self.switch_tab(forward);
                 } else if self.with_active(|p, ctx| p.on_key(key, ctx)) {
                     self.redraw();
@@ -2038,6 +2224,24 @@ impl App {
                 self.drag_pill_to(x);
                 Some(LRESULT(0))
             }
+            WM_MOUSEMOVE if self.tab_press.is_some() => {
+                let (x, y) = self.dip_from_lparam(lparam);
+                let Some(press) = self.tab_press else {
+                    return Some(LRESULT(0));
+                };
+                if press.cancelled {
+                    return Some(LRESULT(0));
+                }
+                if !press.dragging {
+                    if (x - press.start_x).hypot(y - press.start_y) < DRAG_START_DIP {
+                        return Some(LRESULT(0));
+                    }
+                    self.start_tab_drag(x, y);
+                } else {
+                    self.drag_tab_to(x, y);
+                }
+                Some(LRESULT(0))
+            }
             WM_MOUSEMOVE if self.press.is_some() => {
                 let (x, y) = self.dip_from_lparam(lparam);
                 if let Some((_, _, a)) = self
@@ -2053,6 +2257,12 @@ impl App {
                 self.pressed_in = false;
                 if let Some(drag) = self.pill_drag.take().filter(|d| d.moved) {
                     self.save_pill_position(drag.position);
+                }
+                let had_tab_press = self.tab_press.take().is_some();
+                let had_tab_drag = self.tab_bar.drag.take().is_some();
+                if had_tab_press || had_tab_drag {
+                    self.swallow_tab_click = true;
+                    self.redraw();
                 }
                 None
             }
@@ -2138,6 +2348,12 @@ impl App {
             }
             WM_LBUTTONUP => {
                 if self.finish_pill_drag() {
+                    return Some(LRESULT(0));
+                }
+                if self.finish_tab_press(lparam) {
+                    return Some(LRESULT(0));
+                }
+                if std::mem::take(&mut self.swallow_tab_click) {
                     return Some(LRESULT(0));
                 }
                 if self.click_opens_pill() {
