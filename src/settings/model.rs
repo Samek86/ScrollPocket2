@@ -6,6 +6,7 @@ use crate::i18n::{self, key};
 use crate::layout::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
 use crate::panels::PanelId;
 
+#[derive(Clone)]
 pub enum Control {
     Toggle { table: &'static str, key: &'static str, get: fn(&Config) -> bool },
     Choice {
@@ -45,12 +46,14 @@ pub enum PageId {
     DataAbout,
 }
 
+#[derive(Clone)]
 pub struct Row {
     pub label: &'static str,
     pub desc: &'static str,
     pub control: Control,
 }
 
+#[derive(Clone)]
 pub struct Page {
     pub id: PageId,
     pub title: &'static str,

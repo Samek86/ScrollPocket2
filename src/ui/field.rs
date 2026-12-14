@@ -1,14 +1,36 @@
-//! A one-line text field in the island: what is typed, and the keyboard,
-//! which it takes when clicked and hands back when done.
+//! A one-line text field in the island: what is typed, the selection and
+//! the keyboard, which it takes when clicked and hands back when done.
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_HIT_TEST_METRICS, IDWriteTextLayout};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetDoubleClickTime, GetKeyState, GetMessageTime, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE,
+    VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetSystemMetrics, SetForegroundWindow, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+};
+use windows::core::BOOL;
 
+use super::edit::{Text, from_utf16, to_utf16};
+use crate::clipboard::watch::{self, Payload};
+use crate::config::Rgba;
 use crate::layout::RectF;
-use crate::ui::painter::{Painter, TextStyle};
+use crate::log;
+use crate::ui::painter::{Painter, TextStyle, layout_metrics};
 
 pub const MAX_TEXT: usize = 64;
 const CARET_H: f32 = 14.0;
+const CARET_W: f32 = 1.5;
+
+/// What Ctrl and a letter arrive as.
+const CTRL_A: char = '\u{1}';
+const CTRL_C: char = '\u{3}';
+const CTRL_V: char = '\u{16}';
+const CTRL_X: char = '\u{18}';
+const CTRL_Y: char = '\u{19}';
+const CTRL_Z: char = '\u{1a}';
+const CTRL_BACKSPACE: char = '\u{7f}';
 
 /// The keyboard while something in the island is typed into.
 #[derive(Default, Clone)]
@@ -63,36 +85,77 @@ impl Keyboard {
             }
         }
     }
-
 }
 
 #[derive(Clone)]
 pub struct Field {
+    /// Kept in step with `edit`, so callers may still read and assign it.
     pub text: String,
+    edit: Text,
     keys: Keyboard,
     /// Most characters this field takes (paths are longer than searches).
     pub max_chars: usize,
+    /// As drawn last: where, the line, and how far it is scrolled.
+    area: RectF,
+    layout: Option<IDWriteTextLayout>,
+    scroll: f32,
+    top: f32,
+    follow: bool,
+    secret: bool,
+    hint: bool,
+    last_click: Option<(i32, f32, f32)>,
+    /// `on_key` took a Backspace whose `WM_CHAR` is still on its way.
+    skip_backspace: bool,
 }
 
 impl Default for Field {
     fn default() -> Self {
-        Field { text: String::new(), keys: Keyboard::default(), max_chars: MAX_TEXT }
+        let mut edit = Text::default();
+        edit.set_limit(MAX_TEXT);
+        Field {
+            text: String::new(),
+            edit,
+            keys: Keyboard::default(),
+            max_chars: MAX_TEXT,
+            area: RectF::default(),
+            layout: None,
+            scroll: 0.0,
+            top: 0.0,
+            follow: false,
+            secret: false,
+            hint: false,
+            last_click: None,
+            skip_backspace: false,
+        }
     }
+}
+
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0.into()) < 0 }
+}
+
+/// How far to scroll so that `left..right` shows in a view `w` wide.
+fn into_view(scroll: f32, left: f32, right: f32, w: f32) -> f32 {
+    scroll.max(right - w).min(left).max(0.0)
 }
 
 impl Field {
     /// Being typed into, for a picture: without a window.
     #[cfg(test)]
     pub fn typed(text: &str) -> Field {
-        Field {
+        let mut field = Field {
             text: text.into(),
             keys: Keyboard { active: true, ..Keyboard::default() },
-            max_chars: MAX_TEXT,
-        }
+            ..Field::default()
+        };
+        field.edit = Text::new(text);
+        field.edit.set_limit(field.max_chars);
+        field
     }
 
     pub fn with_max(mut self, max_chars: usize) -> Field {
         self.max_chars = max_chars;
+        self.edit.set_limit(max_chars);
         self
     }
 
@@ -101,6 +164,7 @@ impl Field {
     }
 
     pub fn focus(&mut self, hwnd: HWND) {
+        self.follow = true;
         self.keys.focus(hwnd);
     }
 
@@ -116,96 +180,385 @@ impl Field {
         self.keys.release();
     }
 
-    pub fn type_char(&mut self, c: char) {
-        self.text = edited_with(&self.text, c, self.max_chars);
+    /// Takes in a `text` changed from outside, caret at its end.
+    fn sync(&mut self) {
+        if self.edit.as_str() != self.text.as_str() {
+            self.edit = Text::new(&self.text);
+            self.edit.set_limit(self.max_chars);
+            self.scroll = 0.0;
+            self.follow = true;
+            self.layout = None;
+        }
+    }
+
+    /// Gives the edited text back to the public string.
+    fn commit(&mut self) {
+        if self.edit.as_str() != self.text.as_str() {
+            self.text.clear();
+            self.text.push_str(self.edit.as_str());
+            self.layout = None;
+        }
+    }
+
+    /// Whether the key meant something here. Enter, Esc and Tab are left to
+    /// the caller, as are the keys of a text of several lines.
+    pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        self.sync();
+        if key != VK_BACK {
+            self.skip_backspace = false;
+        }
+        let (word, select) = (held(VK_CONTROL), held(VK_SHIFT));
+        match key {
+            VK_LEFT => self.edit.left(word, select),
+            VK_RIGHT => self.edit.right(word, select),
+            VK_HOME => self.edit.go_to(0, select),
+            VK_END => self.edit.go_to(self.edit.as_str().len(), select),
+            VK_DELETE => self.edit.delete(word),
+            VK_BACK => {
+                self.edit.backspace(word);
+                self.skip_backspace = true;
+            }
+            _ => return false,
+        }
+        self.follow = true;
+        self.commit();
+        true
+    }
+
+    /// A typed character, or Ctrl and a letter. Enter, Esc and Tab are not
+    /// taken: the caller decides what they do.
+    pub fn on_char(&mut self, c: char, hwnd: HWND) {
+        self.sync();
+        if self.skip_backspace {
+            self.skip_backspace = false;
+            if matches!(c, '\u{8}' | CTRL_BACKSPACE) {
+                return;
+            }
+        }
+        match c {
+            '\u{8}' => self.edit.backspace(false),
+            CTRL_BACKSPACE => self.edit.backspace(true),
+            CTRL_A => self.edit.select_all(),
+            CTRL_C => {
+                self.copy_to(hwnd);
+                return;
+            }
+            CTRL_X => {
+                if self.secret || !self.copy_to(hwnd) {
+                    return;
+                }
+                self.edit.backspace(false);
+            }
+            CTRL_V => {
+                if let Some(text) = watch::read_text(hwnd) {
+                    self.paste_text(&text);
+                }
+                return;
+            }
+            CTRL_Z => {
+                self.edit.undo();
+            }
+            CTRL_Y => {
+                self.edit.redo();
+            }
+            c if c.is_control() => return,
+            c => self.edit.type_char(c),
+        }
+        self.follow = true;
+        self.commit();
+    }
+
+    /// Pasted text on one line, cut to what the field still takes.
+    pub fn paste_text(&mut self, text: &str) {
+        self.sync();
+        let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        self.edit.insert(&line);
+        self.follow = true;
+        self.commit();
+    }
+
+    /// The selection to copy, unless this is a password or there is none.
+    fn copy_text(&self) -> Option<String> {
+        if self.secret || self.edit.selection().is_empty() {
+            return None;
+        }
+        Some(self.edit.selected().to_string())
+    }
+
+    fn copy_to(&self, hwnd: HWND) -> bool {
+        let Some(text) = self.copy_text() else {
+            return false;
+        };
+        if let Err(e) = watch::write(hwnd, Payload::Text(&text.replace('\n', "\r\n"))) {
+            log::debug(&format!("copying from a field failed: {e}"));
+        }
+        true
     }
 
     /// The text (or `hint` while empty and unused) in `r`, with a caret.
-    pub fn draw(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
+    pub fn draw(&mut self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
         self.paint(p, r, hint, size, false);
     }
 
     /// The same, with the characters hidden (a password).
-    pub fn draw_secret(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
+    pub fn draw_secret(&mut self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
         self.paint(p, r, hint, size, true);
     }
 
-    fn paint(&self, p: &mut Painter, r: RectF, hint: &str, size: f32, secret: bool) {
-        let hinting = self.text.is_empty() && !self.active();
+    fn paint(&mut self, p: &mut Painter, r: RectF, hint: &str, size: f32, secret: bool) {
+        self.sync();
+        self.secret = secret;
+        self.area = r;
+        let theme = p.theme.clone();
+        if self.text.is_empty() && !self.active() {
+            self.hint = true;
+            self.layout = None;
+            self.scroll = 0.0;
+            let st = TextStyle { size, color: theme.subtext, ..TextStyle::default() };
+            p.text(hint, r, &st);
+            return;
+        }
+        self.hint = false;
         let hidden;
-        let (text, color) = if hinting {
-            (hint, p.theme.subtext)
-        } else if secret {
+        let shown = if secret {
             hidden = "•".repeat(self.text.chars().count());
-            (hidden.as_str(), p.theme.text)
+            hidden.as_str()
         } else {
-            (self.text.as_str(), p.theme.text)
+            self.text.as_str()
         };
-        let st = TextStyle { size, color, ..TextStyle::default() };
-        let tw = p.text_width(text, &st).ceil();
-        // Too long while typing: its end shows, where the typing is.
-        let over = if self.active() { (tw + 3.0 - r.w).max(0.0) } else { 0.0 };
-        if over > 0.0 {
-            p.push_clip(r);
-            p.text(text, RectF { x: r.x - over, w: tw + 2.0, ..r }, &st);
-            p.pop_clip();
-        } else {
-            p.text(text, r, &st);
+        let st = TextStyle { size, color: theme.text, ..TextStyle::default() };
+        let Some(layout) = p.line(shown, &st) else {
+            self.layout = None;
+            p.text(shown, r, &st);
+            return;
+        };
+        let (wide, high) = layout_metrics(&layout);
+        self.top = (r.h - high) / 2.0;
+        let caret = p.caret_rect(&layout, self.shown_pos(self.edit.caret()));
+        if self.follow {
+            if let Some(c) = &caret {
+                self.scroll = into_view(self.scroll, c.x, c.x + CARET_W, r.w);
+            }
+            self.follow = false;
         }
+        self.scroll = self.scroll.clamp(0.0, (wide - r.w).max(0.0));
+        p.push_clip(r);
         if self.active() {
-            // A drawn caret, centred in the box (a typed "|" sits low).
-            let x = caret_x(r.x, r.w, tw);
-            let caret = RectF { x, y: r.y + (r.h - CARET_H) / 2.0, w: 1.5, h: CARET_H };
-            let c = p.theme.text;
-            p.round_rect(caret, 0.75, c);
+            let selection = self.edit.selection();
+            if !selection.is_empty() {
+                let from = self.shown_pos(selection.start);
+                let to = self.shown_pos(selection.end);
+                let color = Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x55);
+                for rect in p.selection_rects(&layout, from, to) {
+                    let y = r.y + self.top + rect.y;
+                    p.round_rect(RectF { x: r.x - self.scroll + rect.x, y, ..rect }, 2.0, color);
+                }
+            }
+        }
+        p.draw_lines(&layout, r.x - self.scroll, r.y + self.top, theme.text);
+        if self.active() {
+            let x = caret.map_or(r.x, |c| r.x - self.scroll + c.x).min(r.x + r.w - CARET_W);
+            let y = r.y + (r.h - CARET_H) / 2.0;
+            p.round_rect(RectF { x, y, w: CARET_W, h: CARET_H }, CARET_W / 2.0, theme.text);
+        }
+        p.pop_clip();
+        self.layout = Some(layout);
+    }
+
+    /// A byte place in the text as a place in what is drawn.
+    fn shown_pos(&self, at: usize) -> u32 {
+        if self.secret {
+            self.text[..at].chars().count() as u32
+        } else {
+            to_utf16(&self.text, at)
         }
     }
-}
 
-/// `text` after typing `c` (Backspace deletes, Esc clears; other control
-/// characters are ignored). At most `MAX_TEXT` characters.
-fn edited(text: &str, c: char) -> String {
-    edited_with(text, c, MAX_TEXT)
-}
-
-fn edited_with(text: &str, c: char, max_chars: usize) -> String {
-    match c {
-        '\u{8}' => {
-            let mut s = text.to_string();
-            s.pop();
-            s
+    /// A place in what is drawn back in the text.
+    fn text_pos(&self, at: u32) -> usize {
+        if self.secret {
+            self.text
+                .char_indices()
+                .nth(at as usize)
+                .map_or(self.text.len(), |(i, _)| i)
+        } else {
+            from_utf16(&self.text, at)
         }
-        '\u{1b}' => String::new(),
-        c if c.is_control() || text.chars().count() >= max_chars => text.to_string(),
-        c => format!("{text}{c}"),
     }
-}
 
-/// Where the caret goes: just after the typed text, never past the field's end.
-fn caret_x(field_x: f32, field_w: f32, text_w: f32) -> f32 {
-    field_x + text_w.min(field_w - 2.0) + 1.0
+    /// Where a point of the island is in the line: the caret place and the
+    /// character under it.
+    fn hit(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        let layout = self.layout.as_ref()?;
+        let (mut after, mut inside, mut m) =
+            (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        let lx = x - self.area.x + self.scroll;
+        let ly = y - self.area.y - self.top;
+        unsafe { layout.HitTestPoint(lx, ly, &mut after, &mut inside, &mut m).ok()? };
+        let caret = m.textPosition + if after.as_bool() { m.length } else { 0 };
+        Some((self.text_pos(caret), self.text_pos(m.textPosition)))
+    }
+
+    fn place(&mut self, x: f32, y: f32, select: bool) {
+        if self.text.is_empty() {
+            self.edit.go_to(0, select);
+            self.follow = true;
+            return;
+        }
+        if let Some((caret, _)) = self.hit(x, y) {
+            self.edit.go_to(caret, select);
+            self.follow = true;
+        }
+    }
+
+    /// The button went down at a point of the island; whether it was in here.
+    pub fn press(&mut self, x: f32, y: f32) -> bool {
+        self.sync();
+        if !self.area.contains(x, y) {
+            return false;
+        }
+        let now = unsafe { GetMessageTime() };
+        let again = now > 0
+            && self.last_click.is_some_and(|(then, lx, ly)| {
+                now.wrapping_sub(then) as u32 <= unsafe { GetDoubleClickTime() }
+                    && (x - lx).abs() <= unsafe { GetSystemMetrics(SM_CXDOUBLECLK) } as f32
+                    && (y - ly).abs() <= unsafe { GetSystemMetrics(SM_CYDOUBLECLK) } as f32
+            });
+        self.last_click = Some((now, x, y));
+        if again {
+            self.double_click(x, y);
+        } else {
+            self.place(x, y, false);
+        }
+        true
+    }
+
+    /// It is still down and has moved: select up to there.
+    pub fn drag(&mut self, x: f32, y: f32) {
+        self.sync();
+        self.place(x, y, true);
+    }
+
+    /// The second press in the same place: the word under it.
+    pub fn double_click(&mut self, x: f32, y: f32) {
+        self.sync();
+        if !self.area.contains(x, y) {
+            return;
+        }
+        if self.text.is_empty() {
+            self.edit.go_to(0, false);
+            return;
+        }
+        if let Some((_, at)) = self.hit(x, y) {
+            self.edit.select_word(at);
+            self.follow = true;
+            self.commit();
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
 
-    #[test]
-    fn caret_sits_after_the_text_and_never_past_the_field() {
-        assert_eq!(caret_x(100.0, 80.0, 0.0), 101.0);
-        assert_eq!(caret_x(100.0, 80.0, 30.0), 131.0);
-        assert_eq!(caret_x(100.0, 80.0, 500.0), 179.0);
+    fn field_with(text: &str) -> Field {
+        let mut field = Field::default();
+        field.text = text.into();
+        field.sync();
+        field
     }
 
     #[test]
-    fn typing_edits_the_text() {
-        assert_eq!(edited("ab", 'c'), "abc");
-        assert_eq!(edited("abc", '\u{8}'), "ab");
-        assert_eq!(edited("", '\u{8}'), "");
-        assert_eq!(edited("abc", '\u{1b}'), "");
-        assert_eq!(edited("ab", '\r'), "ab");
-        assert_eq!(edited("ab", 'é'), "abé");
-        let long = "x".repeat(MAX_TEXT);
-        assert_eq!(edited(&long, 'y'), long);
+    fn scrolling_shows_the_caret_and_no_more_than_needed() {
+        assert_eq!(into_view(0.0, 0.0, 2.0, 80.0), 0.0);
+        assert_eq!(into_view(0.0, 100.0, 102.0, 80.0), 22.0);
+        assert_eq!(into_view(50.0, 10.0, 12.0, 80.0), 10.0);
+    }
+
+    #[test]
+    fn typing_goes_in_at_the_caret_and_over_a_selection() {
+        let mut field = Field::typed("helo");
+        field.edit.left(false, false);
+        field.on_char('l', HWND::default());
+        assert_eq!(field.text, "hello");
+        field.edit.go_to(0, false);
+        field.edit.go_to(4, true);
+        assert_eq!(field.edit.selected(), "hell");
+        field.on_char('J', HWND::default());
+        assert_eq!((field.text.as_str(), field.edit.caret()), ("Jo", 1));
+    }
+
+    #[test]
+    fn backspace_and_delete_take_characters_and_words() {
+        let mut field = field_with("one two  three");
+        field.on_char('\u{8}', HWND::default());
+        assert_eq!(field.text, "one two  thre");
+        field.on_char(CTRL_BACKSPACE, HWND::default());
+        assert_eq!(field.text, "one two  ");
+        field.edit.go_to(0, false);
+        field.edit.delete(false);
+        assert_eq!(field.text, "ne two  ");
+        field.edit.delete(true);
+        assert_eq!(field.text, " two  ");
+    }
+
+    #[test]
+    fn escape_enter_and_tab_are_left_to_the_caller() {
+        let mut field = Field::typed("abc");
+        field.on_char('\u{1b}', HWND::default());
+        field.on_char('\r', HWND::default());
+        field.on_char('\t', HWND::default());
+        assert_eq!(field.text, "abc");
+        assert!(!field.on_key(VK_ESCAPE));
+        assert!(!field.on_key(VK_RETURN));
+        assert!(!field.on_key(VK_TAB));
+    }
+
+    #[test]
+    fn a_password_never_copies_or_cuts() {
+        let mut field = Field::typed("hunter2");
+        field.edit.select_all();
+        assert_eq!(field.copy_text().as_deref(), Some("hunter2"));
+        field.secret = true;
+        assert_eq!(field.copy_text(), None);
+        field.on_char(CTRL_X, HWND::default());
+        assert_eq!(field.text, "hunter2");
+    }
+
+    #[test]
+    fn pasted_text_is_one_line_and_cut_at_the_limit() {
+        let mut field = Field::default().with_max(5);
+        field.text = "abc".into();
+        field.sync();
+        field.paste_text("12\r\n3456789");
+        assert_eq!(field.text, "abc12");
+        field.edit.select_all();
+        field.paste_text("xy\tz");
+        assert_eq!(field.text, "xy z");
+    }
+
+    #[test]
+    fn text_changed_from_outside_is_picked_up() {
+        let mut field = Field::default();
+        field.text = "hello".into();
+        field.sync();
+        assert_eq!(field.edit.as_str(), "hello");
+        assert_eq!(field.edit.caret(), 5);
+        field.edit.go_to(0, false);
+        field.on_char('H', HWND::default());
+        assert_eq!(field.text, "Hello");
+    }
+
+    #[test]
+    fn undo_and_redo_are_on_the_keys() {
+        let mut field = Field::typed("");
+        field.on_char('a', HWND::default());
+        field.on_char(' ', HWND::default());
+        field.on_char('b', HWND::default());
+        field.on_char(CTRL_Z, HWND::default());
+        assert_eq!(field.text, "a ");
+        field.on_char(CTRL_Y, HWND::default());
+        assert_eq!(field.text, "a b");
     }
 }

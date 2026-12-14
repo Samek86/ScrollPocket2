@@ -26,6 +26,7 @@ const CTRL_A: char = '\u{1}';
 const CTRL_C: char = '\u{3}';
 const CTRL_V: char = '\u{16}';
 const CTRL_X: char = '\u{18}';
+const CTRL_Y: char = '\u{19}';
 const CTRL_Z: char = '\u{1a}';
 const CTRL_BACKSPACE: char = '\u{7f}';
 
@@ -183,6 +184,9 @@ impl TextBox {
             }
             CTRL_Z => {
                 self.text.undo();
+            }
+            CTRL_Y => {
+                self.text.redo();
             }
             '\t' => self.text.type_char('\t'),
             c if c.is_control() => return,

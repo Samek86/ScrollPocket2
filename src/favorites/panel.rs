@@ -182,6 +182,7 @@ pub struct FavoritesPanel {
     area: RectF,
     tabs_rect: RectF,
     search_rect: RectF,
+    search_pressed: bool,
     tree_rect: RectF,
     list_rect: RectF,
     /// Whole panes, including their headers, for menus and drops.
@@ -194,6 +195,7 @@ pub struct FavoritesPanel {
     expanded: HashMap<String, bool>,
     last_click: Option<(usize, Instant)>,
     editor: Option<Editor>,
+    editor_pressed: bool,
     menu_open: bool,
     tree_rows: Vec<TreeRow>,
     item_rows: Vec<ItemRow>,
@@ -225,6 +227,7 @@ impl FavoritesPanel {
             area: RectF::default(),
             tabs_rect: RectF::default(),
             search_rect: RectF::default(),
+            search_pressed: false,
             tree_rect: RectF::default(),
             list_rect: RectF::default(),
             tree_area: RectF::default(),
@@ -235,6 +238,7 @@ impl FavoritesPanel {
             expanded: HashMap::new(),
             last_click: None,
             editor: None,
+            editor_pressed: false,
             menu_open: false,
             tree_rows: Vec::new(),
             item_rows: Vec::new(),
@@ -2115,7 +2119,7 @@ impl Panel for FavoritesPanel {
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
         if let Some(editor) = &mut self.editor {
-            match editor.on_char(c) {
+            match editor.on_char(c, ctx.hwnd) {
                 Outcome::None => {}
                 Outcome::Save => self.commit_editor(),
                 Outcome::Cancel => self.close_editor(),
@@ -2143,7 +2147,7 @@ impl Panel for FavoritesPanel {
             }
             '\r' | '\n' => self.search.release(),
             _ => {
-                self.search.type_char(c);
+                self.search.on_char(c, ctx.hwnd);
                 self.list_scroll = 0.0;
             }
         }
@@ -2154,6 +2158,8 @@ impl Panel for FavoritesPanel {
         if let Some(editor) = &mut self.editor {
             if key == VK_TAB {
                 editor.cycle_focus(ctx.hwnd);
+            } else {
+                editor.on_key(key);
             }
             return true;
         }
@@ -2161,10 +2167,15 @@ impl Panel for FavoritesPanel {
             self.tab_drag = None;
             return true;
         }
-        if key == VK_ESCAPE && self.search.active() {
-            self.search.text.clear();
-            self.search.release();
-            return true;
+        if self.search.active() {
+            if self.search.on_key(key) {
+                return true;
+            }
+            if key == VK_ESCAPE {
+                self.search.text.clear();
+                self.search.release();
+                return true;
+            }
         }
         false
     }
@@ -2174,8 +2185,15 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if self.editor.is_some() {
-            return false;
+        if let Some(editor) = &mut self.editor {
+            let Some(id) = editor.field_at(x, y) else {
+                self.editor_pressed = false;
+                return false;
+            };
+            editor.focus_field(id, ctx.hwnd);
+            editor.press(x, y);
+            self.editor_pressed = true;
+            return true;
         }
         if let Some(index) = self.tab_index_at(x, y) {
             if let Some(chip) = self.tab_chip_rect(index) {
@@ -2193,8 +2211,11 @@ impl Panel for FavoritesPanel {
         }
         if self.search_rect.contains(x, y) {
             self.search.focus(ctx.hwnd);
+            self.search.press(x, y);
+            self.search_pressed = true;
             return true;
         }
+        self.search_pressed = false;
         if self.tree_rect.contains(x, y) {
             if let Some(row) = self
                 .tree_rows
@@ -2245,6 +2266,16 @@ impl Panel for FavoritesPanel {
                 drag.x = x;
                 drag.to = to;
             }
+            return;
+        }
+        if let Some(editor) = &mut self.editor {
+            if self.editor_pressed {
+                editor.drag(x, y);
+            }
+            return;
+        }
+        if self.search_pressed {
+            self.search.drag(x, y);
             return;
         }
         let Some(drag) = self.drag.as_ref() else {
