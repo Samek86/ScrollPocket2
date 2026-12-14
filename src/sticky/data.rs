@@ -517,7 +517,7 @@ pub struct StickyNoteSettings {
 impl Default for StickyNoteSettings {
     fn default() -> Self {
         StickyNoteSettings {
-            default_color_key: "Purple".to_string(),
+            default_color_key: "Yellow".to_string(),
             palette_kind: "Standard".to_string(),
             default_width: 260.0,
             default_height: 220.0,
@@ -549,13 +549,13 @@ impl StickyNoteSettings {
         setting
     }
 
-    /// The old settings could not change these values, so the first
-    /// generation treats its old defaults as "not chosen" and replaces them.
+    /// The old settings could not change these values, so their defaults mean
+    /// "not chosen". The old Purple default is replaced by the new Yellow one.
     pub fn normalize(&mut self) {
         if self.default_color_key.trim().is_empty()
-            || self.default_color_key.eq_ignore_ascii_case("Yellow")
+            || self.default_color_key.eq_ignore_ascii_case("Purple")
         {
-            self.default_color_key = "Purple".to_string();
+            self.default_color_key = "Yellow".to_string();
         }
         if self.palette_kind.trim().is_empty() {
             self.palette_kind = "Standard".to_string();
@@ -1206,7 +1206,7 @@ StickyNotebookList:
 StickyNotebookOrder:
   - d3e4d31a-6f7e-40de-a2b4-43d81d9db05a
 StickyNoteSettingData:
-  DefaultColorKey: Purple
+  DefaultColorKey: Yellow
   PaletteKind: Standard
   DefaultWidth: 260
   DefaultHeight: 220
@@ -1230,6 +1230,7 @@ FutureTopLevel:
         assert_eq!(note.plain_text, "milk and eggs");
         assert_eq!(note.document.plain_text(), "milk and eggs");
         assert_eq!(note.color_key, "Blue");
+        assert_eq!(store.settings().default_color_key, "Yellow");
         assert_eq!(note.opacity, 0.8);
         assert_eq!(note.left, 42.5);
         assert_eq!(note.top, 64.25);
@@ -1277,7 +1278,7 @@ FutureTopLevel:
         let note = store.note(&id).unwrap();
         assert_eq!(note.title, "first line");
         assert_eq!(note.plain_text, "first line\r\nsecond line");
-        assert_eq!(note.color_key, "Purple");
+        assert_eq!(note.color_key, "Yellow");
         assert!(note.is_topmost);
         assert!(!note.keep_visible_when_folded);
         assert_eq!(std::fs::read_to_string(vault.join(note_folder_name(&id)).join("body.txt")).unwrap(), "first line\r\nsecond line");
@@ -1286,6 +1287,28 @@ FutureTopLevel:
         assert_eq!(again.note(&id).unwrap().title, "first line");
         assert_eq!(again.note(&id).unwrap().plain_text, "first line\r\nsecond line");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_color_is_yellow_and_an_explicit_color_is_kept() {
+        let settings = StickyNoteSettings::from_mapping(&Mapping::new());
+        assert_eq!(settings.default_color_key, "Yellow");
+
+        for old_default in ["Purple", "pUrPlE"] {
+            let mut settings = StickyNoteSettings {
+                default_color_key: old_default.to_string(),
+                ..StickyNoteSettings::default()
+            };
+            settings.normalize();
+            assert_eq!(settings.default_color_key, "Yellow");
+        }
+
+        let mut settings = StickyNoteSettings {
+            default_color_key: "Blue".to_string(),
+            ..StickyNoteSettings::default()
+        };
+        settings.normalize();
+        assert_eq!(settings.default_color_key, "Blue");
     }
 
     #[test]
