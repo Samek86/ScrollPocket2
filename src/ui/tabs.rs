@@ -3,10 +3,12 @@
 //! A few tabs sit centred with room around them. When there are too many for
 //! the island, the row becomes a scrolling strip with arrows at both ends.
 
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::PanelId;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::Painter;
+use crate::ui::tooltip;
 
 pub const TAB_ROW_HEIGHT: f32 = 40.0;
 const TAB_SIZE: f32 = 32.0;
@@ -84,33 +86,12 @@ fn draw_settings_button(p: &mut Painter, full: RectF, hovered: bool, hits: &mut 
     });
 }
 
-/// The settings button's label, drawn above the panel while it is hovered.
-pub fn draw_settings_tooltip(p: &mut Painter, full: RectF) {
-    use crate::i18n::{self, key};
-    use crate::ui::painter::TextStyle;
-
-    let theme = p.theme.clone();
-    let label = i18n::text(key::SETTINGS_OPEN);
-    let style = TextStyle {
-        size: 11.0,
-        weight: 500,
-        color: theme.text,
-        align: crate::ui::painter::Align::Center,
-        ..TextStyle::default()
-    };
-    let w = (p.text_width(label, &style) + 20.0).clamp(72.0, (full.w - 12.0).max(72.0));
-    let r = RectF {
-        x: full.x + full.w - w - 6.0,
-        y: full.y + TAB_ROW_HEIGHT + 2.0,
-        w,
-        h: 26.0,
-    };
-    p.round_rect(
-        r,
-        8.0,
-        crate::config::Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF0),
-    );
-    p.text(label, r, &style);
+/// The tab-strip button under the pointer, for its tooltip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripHover {
+    Tab(PanelId),
+    Scroll(i32),
+    Settings,
 }
 
 /// The scroll state of the tab strip, kept by `App`.
@@ -121,8 +102,10 @@ pub struct TabBar {
     /// Bring the active tab into view on the next draw (after Ctrl+Tab or a
     /// click). Set again when the order changes.
     pub ensure_active: bool,
-    /// The pointer is over the settings gear, so its label is shown.
-    pub settings_hover: bool,
+    /// The strip button under the pointer, if any.
+    pub hover: Option<StripHover>,
+    /// Where that button was drawn, set by `draw_tabs` for the tooltip.
+    pub hover_rect: Option<RectF>,
 }
 
 impl Default for TabBar {
@@ -131,9 +114,25 @@ impl Default for TabBar {
             offset: 0.0,
             max: 0.0,
             ensure_active: true,
-            settings_hover: false,
+            hover: None,
+            hover_rect: None,
         }
     }
+}
+
+/// The label of the tab-strip button under the pointer, drawn at once.
+pub fn draw_hover_tooltip(p: &mut Painter, full: RectF, bar: &TabBar) {
+    let Some(anchor) = bar.hover_rect else {
+        return;
+    };
+    let label = match bar.hover {
+        Some(StripHover::Tab(id)) => id.title(),
+        Some(StripHover::Scroll(dir)) if dir < 0 => i18n::text(key::TABS_SCROLL_LEFT),
+        Some(StripHover::Scroll(_)) => i18n::text(key::TABS_SCROLL_RIGHT),
+        Some(StripHover::Settings) => i18n::text(key::SETTINGS_OPEN),
+        None => return,
+    };
+    tooltip::draw(p, full, anchor, label);
 }
 
 /// Where `tabs` tabs go when they fit: the first one's left edge, and how far
@@ -174,6 +173,10 @@ pub fn draw_tabs(
     bar: &mut TabBar,
     hits: &mut Vec<HitRegion>,
 ) -> RectF {
+    bar.hover_rect = match bar.hover {
+        Some(StripHover::Settings) => Some(settings_rect(full)),
+        _ => None,
+    };
     let (mut x, step) = row(full, order.len());
     let y = full.y + (TAB_ROW_HEIGHT - TAB_SIZE) / 2.0 + 4.0;
     let theme = p.theme.clone();
@@ -187,6 +190,9 @@ pub fn draw_tabs(
                 w: step,
                 h: TAB_SIZE,
             };
+            if bar.hover == Some(StripHover::Tab(id)) {
+                bar.hover_rect = Some(r);
+            }
             let selected = id == active;
             let color = if selected { theme.text } else { theme.subtext };
             p.icon(
@@ -217,7 +223,7 @@ pub fn draw_tabs(
             });
             x += step;
         }
-        draw_settings_button(p, full, bar.settings_hover, hits);
+        draw_settings_button(p, full, bar.hover == Some(StripHover::Settings), hits);
         return content_area(full);
     }
 
@@ -250,6 +256,12 @@ pub fn draw_tabs(
     };
     arrow(p, left, '\u{E76B}');
     arrow(p, right, '\u{E76C}');
+    if bar.hover == Some(StripHover::Scroll(-1)) {
+        bar.hover_rect = Some(left);
+    }
+    if bar.hover == Some(StripHover::Scroll(1)) {
+        bar.hover_rect = Some(right);
+    }
     hits.push(HitRegion {
         rect: left,
         action: Action::ScrollTabs(-1),
@@ -260,7 +272,7 @@ pub fn draw_tabs(
         action: Action::ScrollTabs(1),
         drag: false,
     });
-    draw_settings_button(p, full, bar.settings_hover, hits);
+    draw_settings_button(p, full, bar.hover == Some(StripHover::Settings), hits);
 
     p.push_clip(viewport);
     for (i, &id) in order.iter().enumerate() {
@@ -273,6 +285,9 @@ pub fn draw_tabs(
         let Some(hit) = visible_part(r, viewport) else {
             continue;
         };
+        if bar.hover == Some(StripHover::Tab(id)) {
+            bar.hover_rect = Some(hit);
+        }
         let selected = id == active;
         let color = if selected { theme.text } else { theme.subtext };
         p.icon(
