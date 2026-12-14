@@ -112,6 +112,28 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const FADE_OUT_MS: i64 = 160;
 const FADE_IN_MS: i64 = 160;
 const FADE_IN_DELAY_MS: i64 = 90;
+/// A wheel open/close ignores further top-edge wheel events for this long.
+/// The 160 ms content fade (after a 90 ms delay when opening) and the spring
+/// with its 45 ms period settle inside 400 ms. It covers the inertial tail of
+/// a flick without making a deliberate second wheel feel held up.
+const WHEEL_COOLDOWN_MS: u64 = 400;
+
+/// A fixed window after the island actually opened or closed. `allows` never
+/// moves the deadline, so ignored wheel events cannot extend it.
+#[derive(Clone, Copy, Debug, Default)]
+struct WheelCooldown {
+    until_ms: Option<u64>,
+}
+
+impl WheelCooldown {
+    fn allows(&self, now_ms: u64) -> bool {
+        self.until_ms.is_none_or(|until| now_ms >= until)
+    }
+
+    fn start(&mut self, now_ms: u64) {
+        self.until_ms = Some(now_ms + WHEEL_COOLDOWN_MS);
+    }
+}
 
 /// キーが押されているか。Ctrl+Tab などのタブ切替に使う。
 fn key_down(key: VIRTUAL_KEY) -> bool {
@@ -179,6 +201,10 @@ pub struct App {
     hotkeys: Hotkeys,
     /// 上端ホイールで開閉する低レベルマウスフック。
     wheel_hook: Option<MouseHook>,
+    /// Set by every actual open/close and read only by the top-edge wheel
+    /// handler. Other paths stay immediate; a wheel just after one is ignored
+    /// so inertia cannot undo what the user just did.
+    wheel_cooldown: WheelCooldown,
     preview: Option<Preview>,
     tray: Tray,
     shell_restart: u32,
@@ -403,6 +429,7 @@ impl App {
             caps_registered: false,
             hotkeys: Hotkeys::default(),
             wheel_hook,
+            wheel_cooldown: WheelCooldown::default(),
             preview: None,
             tray,
             shell_restart,
@@ -1090,6 +1117,9 @@ impl App {
         if self.paused || self.presence == Presence::Hidden {
             return;
         }
+        if !self.wheel_cooldown.allows(Self::now_ms()) {
+            return;
+        }
         log::debug(&format!("top edge wheel: dir={dir:?} size={:?}", self.size));
         match dir {
             WheelDir::Down if self.size != SizeClass::Expanded => self.expand(),
@@ -1130,6 +1160,7 @@ impl App {
             log::debug(&format!("expand failed: {e}"));
             return;
         }
+        self.wheel_cooldown.start(Self::now_ms());
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
         let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
@@ -1158,7 +1189,9 @@ impl App {
         self.with_active(|p, ctx| p.on_close(ctx));
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("collapse failed: {e}"));
+            return;
         }
+        self.wheel_cooldown.start(Self::now_ms());
     }
 
     /// Runs `f` on the active panel with a context.
@@ -2216,6 +2249,32 @@ mod tests {
         assert!(held_open(Some(6_000), 1_000));
         assert!(!held_open(Some(6_000), 6_000));
         assert!(!held_open(None, 1_000));
+    }
+
+    #[test]
+    fn a_wheel_toggle_is_ignored_inside_the_cooldown_window() {
+        let mut cooldown = WheelCooldown::default();
+        let start = 10_000;
+        assert!(cooldown.allows(start));
+
+        cooldown.start(start);
+
+        assert!(!cooldown.allows(start));
+        assert!(!cooldown.allows(start + WHEEL_COOLDOWN_MS - 1));
+        assert!(cooldown.allows(start + WHEEL_COOLDOWN_MS));
+    }
+
+    #[test]
+    fn ignored_wheel_events_do_not_extend_the_cooldown() {
+        let mut cooldown = WheelCooldown::default();
+        let start = 10_000;
+        cooldown.start(start);
+
+        for now in [start + 100, start + 200, start + 300] {
+            assert!(!cooldown.allows(now));
+        }
+
+        assert!(cooldown.allows(start + WHEEL_COOLDOWN_MS));
     }
 
     #[test]
