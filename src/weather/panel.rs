@@ -622,6 +622,11 @@ impl WeatherPanel {
         layout: &TopLayout,
     ) {
         let theme = p.theme.clone();
+        let at = |local: RectF| RectF {
+            x: r.x + local.x,
+            y: r.y + local.y,
+            ..local
+        };
         p.round_rect(r, 10.0, faint(theme.text, TILE_ALPHA));
         if self.editing.is_some() {
             let inner = RectF {
@@ -634,14 +639,10 @@ impl WeatherPanel {
             return;
         }
         if let Some(title) = layout.title {
+            let title = at(title);
             p.text(
                 i18n::text(key::WEATHER_TITLE),
-                RectF {
-                    x: r.x + title.x,
-                    y: r.y + title.y,
-                    w: title.w,
-                    h: title.h,
-                },
+                title,
                 &TextStyle {
                     size: 13.0,
                     weight: 600,
@@ -656,12 +657,7 @@ impl WeatherPanel {
                 continue;
             };
             let selected = *i == self.selected;
-            let rect = RectF {
-                x: r.x + chip.x,
-                y: r.y + chip.y,
-                w: chip.w,
-                h: chip.h,
-            };
+            let rect = at(*chip);
             let chip_style = TextStyle {
                 size: 11.5,
                 weight: 600,
@@ -685,12 +681,18 @@ impl WeatherPanel {
                 drag: false,
             });
         }
-        icon_button(p, layout.add, GLYPH_ADD, WeatherAction::AddPlace, hits);
+        icon_button(p, at(layout.add), GLYPH_ADD, WeatherAction::AddPlace, hits);
         if let Some(edit) = layout.edit {
-            icon_button(p, edit, GLYPH_EDIT, WeatherAction::EditPlace, hits);
+            icon_button(p, at(edit), GLYPH_EDIT, WeatherAction::EditPlace, hits);
         }
         if let Some(remove) = layout.remove {
-            icon_button(p, remove, GLYPH_REMOVE, WeatherAction::RemovePlace, hits);
+            icon_button(
+                p,
+                at(remove),
+                GLYPH_REMOVE,
+                WeatherAction::RemovePlace,
+                hits,
+            );
         }
         let unit = match self.units {
             TempUnit::Auto => i18n::text(key::OPT_AUTO),
@@ -701,10 +703,11 @@ impl WeatherPanel {
             align: Align::Center,
             ..style(11.5, 600, theme.text)
         };
-        p.round_rect(layout.unit, layout.unit.h / 2.0, faint(theme.text, 0x18));
-        draw_label_button(p, layout.unit, unit, &unit_style);
+        let unit_rect = at(layout.unit);
+        p.round_rect(unit_rect, unit_rect.h / 2.0, faint(theme.text, 0x18));
+        draw_label_button(p, unit_rect, unit, &unit_style);
         hits.push(HitRegion {
-            rect: layout.unit,
+            rect: unit_rect,
             action: Action::Weather(WeatherAction::SwitchUnit),
             drag: false,
         });
@@ -717,16 +720,17 @@ impl WeatherPanel {
             align: Align::Center,
             ..style(11.0, 600, theme.accent)
         };
-        p.round_rect(layout.source, layout.source.h / 2.0, faint(theme.accent, 0x28));
-        draw_label_button(p, layout.source, source, &source_style);
+        let source_rect = at(layout.source);
+        p.round_rect(source_rect, source_rect.h / 2.0, faint(theme.accent, 0x28));
+        draw_label_button(p, source_rect, source, &source_style);
         hits.push(HitRegion {
-            rect: layout.source,
+            rect: source_rect,
             action: Action::Weather(WeatherAction::CycleSource),
             drag: false,
         });
         icon_button(
             p,
-            layout.refresh,
+            at(layout.refresh),
             GLYPH_REFRESH,
             WeatherAction::Refresh,
             hits,
@@ -1858,6 +1862,84 @@ mod tests {
         assert!(stale(Some(0), false, FRESH_MS));
         assert!(!stale(Some(0), true, RETRY_MS - 1));
         assert!(stale(Some(0), true, RETRY_MS));
+    }
+
+    #[test]
+    fn weather_controls_stay_in_their_panel_and_tabs_keep_their_whole_hit_rect() {
+        use crate::ui::hit::hit_test;
+        use crate::ui::painter::shot;
+        use crate::ui::tabs::{TabBar, draw_tabs};
+
+        for w in [520.0, 700.0, 900.0] {
+            let full = RectF {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h: 500.0,
+            };
+            let mut panel = WeatherPanel::new();
+            let mut bar = TabBar {
+                offset: f32::MAX,
+                ensure_active: false,
+                ..TabBar::default()
+            };
+            let mut area = RectF::default();
+            let mut hits = Vec::new();
+            let _ = shot::drawn(
+                &shot::device(),
+                (w as u32, 500),
+                1.0,
+                (0, 0),
+                Rgba(0, 0, 0, 0),
+                |p| {
+                    area = draw_tabs(
+                        p,
+                        full,
+                        &crate::panels::ALL,
+                        PanelId::Weather,
+                        &mut bar,
+                        &mut hits,
+                    );
+                    p.push_clip(area);
+                    panel.draw(p, area, &mut hits);
+                    p.pop_clip();
+                },
+            );
+
+            let outside = hits
+                .iter()
+                .filter(|h| matches!(&h.action, Action::Weather(_)))
+                .find(|h| {
+                    h.rect.x < area.x
+                        || h.rect.y < area.y
+                        || h.rect.x + h.rect.w > area.x + area.w
+                        || h.rect.y + h.rect.h > area.y + area.h
+                });
+            assert!(
+                outside.is_none(),
+                "weather hit outside its panel at width {w}: {:?}",
+                outside.map(|h| (&h.action, h.rect))
+            );
+
+            for id in [PanelId::Capture, PanelId::Controls] {
+                let rect = hits
+                    .iter()
+                    .find(|h| h.action == Action::SelectTab(id))
+                    .unwrap_or_else(|| panic!("no {id:?} tab hit at width {w}"))
+                    .rect;
+                for y in (rect.y.ceil() as i32)..((rect.y + rect.h).floor() as i32) {
+                    for x in (rect.x.ceil() as i32)..((rect.x + rect.w).floor() as i32) {
+                        let hit = hit_test(&hits, x as f32, y as f32)
+                            .unwrap_or_else(|| panic!("no hit at {x},{y} in {id:?} at width {w}"));
+                        assert_eq!(
+                            &hit.action,
+                            &Action::SelectTab(id),
+                            "{id:?} tab covered at {x},{y} at width {w}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
