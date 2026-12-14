@@ -1399,6 +1399,14 @@ impl Panel for ClipPanel {
         self.clear_hover()
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        if let Some(edit) = &self.edit {
+            edit.text.caret_rect()
+        } else {
+            self.search.caret_rect()
+        }
+    }
+
     fn holds_open(&self) -> bool {
         self.search.has_keyboard()
             || self

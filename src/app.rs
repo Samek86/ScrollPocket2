@@ -21,8 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, IDC_SIZENS, IDC_SIZENWSE, KillTimer, LoadCursorW, PostMessageW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetCursor,
     SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCHAR,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCHAR,
     WM_SYSKEYUP, WM_TIMER,
 };
 use windows::core::{HSTRING, Result, w};
@@ -219,6 +220,8 @@ pub struct App {
     swallow_tab_click: bool,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
+    /// The IME is composing: its keys must not reach the panel.
+    ime_composing: bool,
     popups: PopupQueue,
     /// Popups that wait until the island can show them.
     waiting: Vec<PopupKind>,
@@ -457,6 +460,7 @@ impl App {
             tab_press: None,
             swallow_tab_click: false,
             half_char: None,
+            ime_composing: false,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
             audio: None,
@@ -928,6 +932,25 @@ impl App {
             self.target_rect.left - self.window_rect.left,
             self.target_rect.top - self.window_rect.top,
         )
+    }
+
+    /// Puts the IME's composition and candidate windows at the active
+    /// panel's caret (client pixels).
+    fn place_ime(&self) {
+        if self.size != SizeClass::Expanded {
+            return;
+        }
+        let Some(caret) = self.panels[self.active].caret_rect() else {
+            return;
+        };
+        let scale = self.monitor.scale;
+        let (ox, oy) = self.island_origin();
+        crate::ui::ime::place(
+            self.hwnd(),
+            ox + (caret.x * scale).round() as i32,
+            oy + (caret.y * scale).round() as i32,
+            (caret.h * scale).round() as i32,
+        );
     }
     /// The island body in DIPs, without a hanging notch's shoulders.
     fn island_body(&self) -> RectF {
@@ -2400,6 +2423,22 @@ impl App {
                 crate::sticky::flush_saves();
                 Some(LRESULT(0))
             }
+            WM_IME_STARTCOMPOSITION => {
+                self.ime_composing = true;
+                self.place_ime();
+                None
+            }
+            WM_IME_ENDCOMPOSITION => {
+                self.ime_composing = false;
+                None
+            }
+            WM_IME_COMPOSITION => {
+                self.place_ime();
+                if self.size == SizeClass::Expanded {
+                    self.redraw();
+                }
+                None
+            }
             WM_CHAR if self.size == SizeClass::Expanded => {
                 let c = joined(&mut self.half_char, wparam.0 as u16);
                 if c.is_some_and(|c| self.with_active(|p, ctx| p.on_char(c, ctx))) {
@@ -2431,6 +2470,9 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_KEYDOWN if self.size == SizeClass::Expanded => {
+                if self.ime_composing {
+                    return Some(LRESULT(0));
+                }
                 let key = VIRTUAL_KEY(wparam.0 as u16);
                 // タブ切替は設定後の並びだけで行い、タブ内のキー操作より先に扱う。
                 let ctrl = key_down(VK_CONTROL);

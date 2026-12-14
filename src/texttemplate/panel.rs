@@ -1446,6 +1446,20 @@ impl Panel for TextTemplatePanel {
         true
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        match self.active_focus() {
+            Focus::None => None,
+            Focus::Search => self.search.caret_rect(),
+            Focus::Name => self.name.caret_rect(),
+            Focus::Tags => self.tags.caret_rect(),
+            Focus::To => self.to.caret_rect(),
+            Focus::Cc => self.cc.caret_rect(),
+            Focus::Bcc => self.bcc.caret_rect(),
+            Focus::Subject => self.subject.caret_rect(),
+            Focus::Body => self.body.caret_rect(),
+        }
+    }
+
     fn holds_open(&self) -> bool {
         self.search.has_keyboard()
             || self.name.has_keyboard()

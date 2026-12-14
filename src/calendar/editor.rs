@@ -175,6 +175,19 @@ impl Editor {
             || self.memo.keys.has_keyboard()
     }
 
+    /// The focused field's caret, for the IME's composition window.
+    pub fn caret_rect(&self) -> Option<RectF> {
+        match self.focus {
+            Focus::None => None,
+            Focus::Title => self.title.caret_rect(),
+            Focus::Date => self.date.caret_rect(),
+            Focus::Start => self.start.caret_rect(),
+            Focus::End => self.end.caret_rect(),
+            Focus::CustomTime => self.custom_time.caret_rect(),
+            Focus::Memo => self.memo.caret_rect(),
+        }
+    }
+
     /// The field a newly opened editor starts in.
     pub fn focus_default(&mut self, hwnd: HWND) {
         self.focus_title(hwnd);

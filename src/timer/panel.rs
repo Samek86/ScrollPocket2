@@ -896,6 +896,17 @@ impl Panel for TimerPanel {
         }
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        if self.view != TimerView::Alarm {
+            return None;
+        }
+        match self.alarm_focus {
+            AlarmFocus::None => None,
+            AlarmFocus::Time => self.alarm_time.caret_rect(),
+            AlarmFocus::Label => self.alarm_label.caret_rect(),
+        }
+    }
+
     fn holds_open(&self) -> bool {
         self.alarm_focus != AlarmFocus::None
             && (self.alarm_time.has_keyboard() || self.alarm_label.has_keyboard())

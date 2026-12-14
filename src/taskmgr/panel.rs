@@ -725,6 +725,10 @@ impl Panel for TaskPanel {
         self.scroll != old
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        self.search.caret_rect()
+    }
+
     fn holds_open(&self) -> bool {
         self.search.has_keyboard()
     }

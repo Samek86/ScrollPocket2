@@ -33,7 +33,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR,
     LoadCursorW, LoadIconW, LoadImageW, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
     SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
     WM_LBUTTONUP, WM_MOUSEMOVE,
 };
@@ -135,6 +136,8 @@ struct Win {
     /// Root path being typed; committed with Apply or Enter.
     team_root: Field,
     team_drag: bool,
+    /// The IME is composing: its keys must not reach the field.
+    ime_composing: bool,
     team_status: Connection,
     team_checking: bool,
     team_status_key: Option<(bool, String)>,
@@ -317,6 +320,7 @@ impl Win {
             import_status: None,
             team_root: Field::default().with_max(512),
             team_drag: false,
+            ime_composing: false,
             team_status: Connection::Disabled,
             team_checking: false,
             team_status_key: None,
@@ -353,7 +357,26 @@ impl Win {
                 self.redraw();
                 return None;
             }
+            WM_IME_STARTCOMPOSITION => {
+                self.ime_composing = true;
+                self.place_ime();
+                return None;
+            }
+            WM_IME_ENDCOMPOSITION => {
+                self.ime_composing = false;
+                return None;
+            }
+            WM_IME_COMPOSITION => {
+                if self.team_root.active() {
+                    self.place_ime();
+                    self.redraw();
+                }
+                return None;
+            }
             WM_KEYDOWN if self.team_root.active() => {
+                if self.ime_composing {
+                    return Some(LRESULT(0));
+                }
                 let key = VIRTUAL_KEY(wparam.0 as u16);
                 if self.team_root.on_key(key) {
                     self.redraw();
@@ -423,6 +446,24 @@ impl Win {
         let x = (lparam.0 & 0xFFFF) as i16 as f32;
         let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
         (x / self.scale, y / self.scale)
+    }
+
+    /// Puts the IME's composition and candidate windows at the team folder
+    /// field's caret. Settings draws in DIPs, so scale to client pixels.
+    fn place_ime(&self) {
+        if !self.team_root.active() {
+            return;
+        }
+        let Some(caret) = self.team_root.caret_rect() else {
+            return;
+        };
+        let scale = unsafe { GetDpiForWindow(self.hwnd) } as f32 / 96.0;
+        crate::ui::ime::place(
+            self.hwnd,
+            (caret.x * scale).round() as i32,
+            (caret.y * scale).round() as i32,
+            (caret.h * scale).round() as i32,
+        );
     }
 
     /// Matches the drawing surface to the client area and redraws.

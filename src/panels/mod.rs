@@ -233,6 +233,11 @@ pub trait Panel {
     fn on_key(&mut self, _key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
         false
     }
+    /// The active text input's caret (DIP, panel coordinates), for the
+    /// IME's composition window.
+    fn caret_rect(&self) -> Option<RectF> {
+        None
+    }
     /// The right mouse button was released at a point of the island.
     fn on_context_menu(&mut self, _x: f32, _y: f32, _ctx: &mut Ctx) -> bool {
         false

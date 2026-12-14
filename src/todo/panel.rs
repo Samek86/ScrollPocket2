@@ -889,6 +889,10 @@ impl Panel for TodoPanel {
         true
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        self.field.caret_rect()
+    }
+
     fn holds_open(&self) -> bool {
         self.field.has_keyboard()
     }

@@ -103,6 +103,8 @@ pub struct Field {
     follow: bool,
     secret: bool,
     hint: bool,
+    /// The caret as drawn last, in the panel's DIP coordinates.
+    caret: Option<RectF>,
     last_click: Option<(i32, f32, f32)>,
     /// `on_key` took a Backspace whose `WM_CHAR` is still on its way.
     skip_backspace: bool,
@@ -124,6 +126,7 @@ impl Default for Field {
             follow: false,
             secret: false,
             hint: false,
+            caret: None,
             last_click: None,
             skip_backspace: false,
         }
@@ -161,6 +164,12 @@ impl Field {
 
     pub fn active(&self) -> bool {
         self.keys.active()
+    }
+
+    /// Where the caret was drawn, for the IME's composition window.
+    /// `None` while inactive or showing the hint.
+    pub fn caret_rect(&self) -> Option<RectF> {
+        if self.hint || !self.active() { None } else { self.caret }
     }
 
     pub fn focus(&mut self, hwnd: HWND) {
@@ -309,6 +318,7 @@ impl Field {
         self.sync();
         self.secret = secret;
         self.area = r;
+        self.caret = None;
         let theme = p.theme.clone();
         if self.text.is_empty() && !self.active() {
             self.hint = true;
@@ -359,7 +369,9 @@ impl Field {
         if self.active() {
             let x = caret.map_or(r.x, |c| r.x - self.scroll + c.x).min(r.x + r.w - CARET_W);
             let y = r.y + (r.h - CARET_H) / 2.0;
-            p.round_rect(RectF { x, y, w: CARET_W, h: CARET_H }, CARET_W / 2.0, theme.text);
+            let rect = RectF { x, y, w: CARET_W, h: CARET_H };
+            self.caret = Some(rect);
+            p.round_rect(rect, CARET_W / 2.0, theme.text);
         }
         p.pop_clip();
         self.layout = Some(layout);
