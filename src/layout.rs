@@ -191,6 +191,16 @@ pub fn position_for_island(monitor: RectI, center: f32, width: i32) -> f32 {
     clamp_position(DEFAULT_ISLAND_POSITION + (left - centred as f32) / monitor.width() as f32)
 }
 
+/// A physical screen point as DIPs from the island's top-left. Mouse input
+/// arrives either in screen coordinates or in window coordinates; both end
+/// up here, so a resized island and its drawn content use the same origin.
+pub fn screen_to_island_dip(screen: (i32, i32), target: RectI, scale: f32) -> (f32, f32) {
+    (
+        (screen.0 - target.left) as f32 / scale,
+        (screen.1 - target.top) as f32 / scale,
+    )
+}
+
 /// The island's screen rectangle at its configured horizontal position, at
 /// the top of the monitor.
 pub fn island_rect(monitor: RectI, scale: f32, cfg: &IslandCfg, size: SizeClass) -> RectI {
@@ -504,5 +514,47 @@ mod tests {
         assert_eq!(dragged_open_size(900.0, 500.0, 5000.0, 5000.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
         let cfg = IslandCfg { expanded_w: 100.0, expanded_h: 5000.0, ..IslandCfg::default() };
         assert_eq!(cfg.expanded_size(), clamp_open_size(100.0, 5000.0));
+    }
+
+    #[test]
+    fn a_point_on_the_open_island_keeps_its_dip_after_a_resize() {
+        let monitor = RectI { left: -1600, top: 0, right: 0, bottom: 1000 };
+        for shape in [Shape::Hanging, Shape::Floating, Shape::None] {
+            for scale in [1.0, 1.25, 1.5] {
+                let mut cfg = IslandCfg { shape, ..IslandCfg::default() };
+                for (w, h) in [(900.0, 500.0), (700.0, 350.0), (1100.0, 650.0), (520.0, 200.0)] {
+                    cfg.expanded_w = w;
+                    cfg.expanded_h = h;
+                    let target = island_rect(monitor, scale, &cfg, SizeClass::Expanded);
+                    let frame = frame_rect(monitor, scale, &cfg);
+                    let (cw, ch) = island_size_dip(&cfg, SizeClass::Expanded);
+                    let sh = shoulder_dip(&cfg, SizeClass::Expanded);
+                    let body = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: ch };
+                    // A tab-row point, and the resize grip's corner.
+                    for dip in [
+                        (body.x + body.w * 0.25, 20.0),
+                        (body.x + body.w - 4.0, body.h - 4.0),
+                    ] {
+                        let screen = (
+                            target.left + (dip.0 * scale).round() as i32,
+                            target.top + (dip.1 * scale).round() as i32,
+                        );
+                        assert!(
+                            frame.contains(screen.0, screen.1),
+                            "{shape:?} {scale} {w}x{h}"
+                        );
+                        let back = screen_to_island_dip(screen, target, scale);
+                        assert!(
+                            (back.0 - dip.0).abs() <= 0.5 / scale + 1e-4,
+                            "{shape:?} {scale} {w}x{h}: {back:?} vs {dip:?}"
+                        );
+                        assert!(
+                            (back.1 - dip.1).abs() <= 0.5 / scale + 1e-4,
+                            "{shape:?} {scale} {w}x{h}: {back:?} vs {dip:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

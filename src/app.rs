@@ -18,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_TOPMOST, IDC_SIZENWSE, IDC_SIZENS, KillTimer, LoadCursorW, PostMessageW,
+    GetCursorPos, HWND_TOPMOST, IDC_SIZENS, IDC_SIZENWSE, KillTimer, LoadCursorW, PostMessageW,
     RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetCursor,
     SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -34,7 +34,7 @@ use crate::events::{
 };
 use crate::layout::{
     RectF, RectI, SizeClass, corner_radius, dragged_open_size, frame_rect, island_rect,
-    island_size_dip, position_for_island, resize_grip,
+    island_size_dip, position_for_island, resize_grip, screen_to_island_dip,
 };
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
@@ -803,9 +803,7 @@ impl App {
             self.hits.clear();
         }
         // 縮小中はピル非表示でも、縮み終わるまで visual を隠さない。
-        let show = !self.paused
-            && self.presence != Presence::Hidden
-            && (!hidden || self.shrinking);
+        let show = !self.paused && self.presence != Presence::Hidden && (!hidden || self.shrinking);
         if let Err(e) = self.visual.set_visible(show) {
             log::debug(&format!("island visibility failed: {e}"));
         }
@@ -1073,10 +1071,7 @@ impl App {
     /// Shows the tooltip for the panel or tab under the pointer, or hides
     /// it when there is none, the pocket is closed, or the pointer left.
     fn sync_tooltip(&mut self, tip: Option<MeasuredTooltip>) {
-        if self.size != SizeClass::Expanded
-            || self.paused
-            || self.presence == Presence::Hidden
-        {
+        if self.size != SizeClass::Expanded || self.paused || self.presence == Presence::Hidden {
             self.hide_tooltip();
             return;
         }
@@ -1116,6 +1111,80 @@ impl App {
     fn hide_tooltip(&mut self) {
         if let Some(tooltip) = self.tooltip.as_mut() {
             tooltip.hide();
+        }
+    }
+
+    /// The cursor in physical screen coordinates.
+    fn cursor_pos(&self) -> Option<(i32, i32)> {
+        let mut cursor = POINT::default();
+        unsafe { GetCursorPos(&mut cursor) }
+            .is_ok()
+            .then_some((cursor.x, cursor.y))
+    }
+
+    /// Moves the shown tooltip to `cursor` without redrawing its content.
+    fn move_tooltip_to(&mut self, cursor: (i32, i32)) {
+        let Some(tooltip) = self.tooltip.as_mut() else {
+            return;
+        };
+        if !tooltip.is_shown() {
+            return;
+        }
+        if !self.window_rect.contains(cursor.0, cursor.1) {
+            tooltip.hide();
+            return;
+        }
+        tooltip.move_to(cursor);
+    }
+
+    /// Keeps a shown tooltip under the pointer on mouse moves that do not
+    /// need a redraw (moving within the same tab, for instance).
+    fn move_tooltip(&mut self) {
+        if !self.tooltip.as_ref().is_some_and(|t| t.is_shown()) {
+            return;
+        }
+        if let Some(cursor) = self.cursor_pos() {
+            self.move_tooltip_to(cursor);
+        }
+    }
+
+    /// Re-reads what is under the pointer after the island's layout changed.
+    /// A resize can move a tab under a pointer that did not move, leaving the
+    /// old hover (and its tooltip) on the wrong tab.
+    fn refresh_hover(&mut self) {
+        if self.size != SizeClass::Expanded || self.paused || self.presence == Presence::Hidden {
+            return;
+        }
+        let Some(cursor) = self.cursor_pos() else {
+            return;
+        };
+        if !self.window_rect.contains(cursor.0, cursor.1) {
+            // The pointer is elsewhere (Settings, another screen): the old
+            // hover must not survive the new layout.
+            let hover_changed = self.tab_bar.hover.take().is_some();
+            let panel_changed = self.panels[self.active].on_leave();
+            self.hide_tooltip();
+            if hover_changed || panel_changed {
+                self.redraw();
+            }
+            return;
+        }
+        let (x, y) = screen_to_island_dip(cursor, self.target_rect, self.monitor.scale);
+        let hover = hit_test(&self.hits, x, y).and_then(|h| match &h.action {
+            Action::SelectTab(id) => Some(StripHover::Tab(*id)),
+            Action::ScrollTabs(dir) => Some(StripHover::Scroll(*dir)),
+            Action::OpenSettings => Some(StripHover::Settings),
+            _ => None,
+        });
+        let panel_changed = self.with_active(|p, ctx| p.on_hover(x, y, ctx));
+        let hover_changed = hover != self.tab_bar.hover;
+        if hover_changed {
+            self.tab_bar.hover = hover;
+        }
+        if hover_changed || panel_changed {
+            self.redraw();
+        } else {
+            self.move_tooltip_to(cursor);
         }
     }
 
@@ -1277,6 +1346,7 @@ impl App {
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
         let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+        self.refresh_hover();
     }
 
     fn collapse(&mut self) {
@@ -1365,8 +1435,7 @@ impl App {
     }
 
     fn dip_from_lparam(&self, lparam: LPARAM) -> (f32, f32) {
-        let (x, y) = self.island_px(lparam);
-        (x as f32 / self.monitor.scale, y as f32 / self.monitor.scale)
+        screen_to_island_dip(self.screen_px(lparam), self.target_rect, self.monitor.scale)
     }
 
     /// A mouse message's point in physical screen coordinates.
@@ -1491,6 +1560,7 @@ impl App {
             let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
         }
         self.set_resize_cursor();
+        self.refresh_hover();
         true
     }
 
@@ -1520,6 +1590,7 @@ impl App {
             log::debug(&format!("resize failed: {e}"));
         }
         self.redraw();
+        self.refresh_hover();
     }
 
     /// Ends a resize drag. Returns true when there was one.
@@ -1542,10 +1613,8 @@ impl App {
         }
         let w = crate::settings::model::slider_toml(w, 1.0);
         let h = crate::settings::model::slider_toml(h, 1.0);
-        match crate::settings::edit::save_keys(
-            "island",
-            &[("expanded_w", &w), ("expanded_h", &h)],
-        ) {
+        match crate::settings::edit::save_keys("island", &[("expanded_w", &w), ("expanded_h", &h)])
+        {
             Ok(_) => crate::settings::window::reread(),
             Err(e) => log::debug(&format!("open size not saved: {e}")),
         }
@@ -2011,6 +2080,7 @@ impl App {
             log::debug(&format!("place failed: {e}"));
         }
         self.redraw();
+        self.refresh_hover();
     }
 
     /// Dragged files go to the tabs there are.
@@ -2222,6 +2292,7 @@ impl App {
     pub fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         if msg == WM_MOUSEMOVE {
             self.note_pointer_inside(lparam);
+            self.move_tooltip();
         }
         match msg {
             WM_APP_EVENT => {
