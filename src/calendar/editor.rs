@@ -75,6 +75,7 @@ pub struct Editor {
     custom_time: Field,
     memo: TextBox,
     focus: Focus,
+    field_pressed: bool,
     custom_date: Day,
     error: Option<String>,
     memo_rect: RectF,
@@ -140,6 +141,7 @@ impl Editor {
             custom_time,
             memo,
             focus: Focus::None,
+            field_pressed: false,
             custom_date,
             error: None,
             memo_rect: RectF::default(),
@@ -171,6 +173,19 @@ impl Editor {
             || self.end.has_keyboard()
             || self.custom_time.has_keyboard()
             || self.memo.keys.has_keyboard()
+    }
+
+    /// The focused field's caret, for the IME's composition window.
+    pub fn caret_rect(&self) -> Option<RectF> {
+        match self.focus {
+            Focus::None => None,
+            Focus::Title => self.title.caret_rect(),
+            Focus::Date => self.date.caret_rect(),
+            Focus::Start => self.start.caret_rect(),
+            Focus::End => self.end.caret_rect(),
+            Focus::CustomTime => self.custom_time.caret_rect(),
+            Focus::Memo => self.memo.caret_rect(),
+        }
     }
 
     /// The field a newly opened editor starts in.
@@ -433,6 +448,17 @@ impl Editor {
         self.scroll != old
     }
 
+    fn focused_field(&mut self) -> Option<&mut Field> {
+        match self.focus {
+            Focus::Title => Some(&mut self.title),
+            Focus::Date => Some(&mut self.date),
+            Focus::Start => Some(&mut self.start),
+            Focus::End => Some(&mut self.end),
+            Focus::CustomTime => Some(&mut self.custom_time),
+            Focus::None | Focus::Memo => None,
+        }
+    }
+
     pub fn on_char(&mut self, c: char, ctx: &mut Ctx) -> EditorOutcome {
         if self.focus == Focus::None {
             return EditorOutcome::None;
@@ -447,23 +473,34 @@ impl Editor {
         if c == '\r' {
             return self.save();
         }
-        match self.focus {
-            Focus::Title => self.title.type_char(c),
-            Focus::Date => self.date.type_char(c),
-            Focus::Start => self.start.type_char(c),
-            Focus::End => self.end.type_char(c),
-            Focus::CustomTime => self.custom_time.type_char(c),
-            _ => return EditorOutcome::None,
-        }
+        let Some(field) = self.focused_field() else {
+            return EditorOutcome::None;
+        };
+        field.on_char(c, ctx.hwnd);
         self.error = None;
         EditorOutcome::Changed
     }
 
     pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        self.focus == Focus::Memo && self.memo.on_key(key)
+        match self.focus {
+            Focus::None => false,
+            Focus::Memo => self.memo.on_key(key),
+            _ => self.focused_field().is_some_and(|field| field.on_key(key)),
+        }
     }
 
     pub fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.title.press(x, y) {
+            self.focus_title(ctx.hwnd);
+            self.field_pressed = true;
+            return true;
+        }
+        if self.date.press(x, y) {
+            self.focus_date(ctx.hwnd);
+            self.field_pressed = true;
+            return true;
+        }
+        self.field_pressed = false;
         if !self.memo_rect.contains(x, y) {
             return false;
         }
@@ -472,7 +509,13 @@ impl Editor {
     }
 
     pub fn on_press_move(&mut self, x: f32, y: f32) {
-        self.memo.drag(x, y);
+        if self.field_pressed {
+            if let Some(field) = self.focused_field() {
+                field.drag(x, y);
+            }
+        } else {
+            self.memo.drag(x, y);
+        }
     }
 
     fn label(&self, p: &mut Painter, r: RectF, text: &str) {
@@ -622,8 +665,8 @@ impl Editor {
         let label_x = r.x + PAD;
         let value_x = r.x + PAD + LABEL_W;
         let value_w = r.w - PAD * 2.0 - LABEL_W;
-        let label = |p: &mut Painter, y: f32, text: &str| {
-            self.label(
+        let label = |this: &Self, p: &mut Painter, y: f32, text: &str| {
+            this.label(
                 p,
                 RectF {
                     x: label_x,
@@ -642,7 +685,7 @@ impl Editor {
         };
 
         // Date, with first generation's Today and Tomorrow shortcuts.
-        label(p, y, i18n::text(key::CALENDAR_DATE));
+        label(self, p, y, i18n::text(key::CALENDAR_DATE));
         let date = row(y);
         let shortcut_style = TextStyle {
             size: 12.0,
@@ -715,14 +758,14 @@ impl Editor {
         Self::hit(hits, shortcut, EditorAction::Tomorrow);
         y += ROW;
 
-        label(p, y, i18n::text(key::CALENDAR_TITLE));
+        label(self, p, y, i18n::text(key::CALENDAR_TITLE));
         let title_r = row(y);
         self.value_box(p, title_r, self.focus == Focus::Title);
         self.title.draw(p, title_r.inset(8.0), "", 12.5);
         Self::hit(hits, title_r, EditorAction::FocusTitle);
         y += ROW;
 
-        label(p, y, i18n::text(key::CALENDAR_ALL_DAY));
+        label(self, p, y, i18n::text(key::CALENDAR_ALL_DAY));
         let all = RectF { w: 120.0, ..row(y) };
         let on = self.event.is_all_day;
         let t = theme.text;
@@ -775,7 +818,7 @@ impl Editor {
             i18n::text(key::CALENDAR_START),
             i18n::text(key::CALENDAR_END)
         );
-        label(p, y, &time_label);
+        label(self, p, y, &time_label);
         let time_row = row(y);
         let half = (time_row.w - 8.0) / 2.0;
         let start_r = RectF {
@@ -842,7 +885,7 @@ impl Editor {
         }
         y += ROW;
 
-        label(p, y, i18n::text(key::CALENDAR_CATEGORY));
+        label(self, p, y, i18n::text(key::CALENDAR_CATEGORY));
         let cat = row(y);
         self.value_box(p, cat, false);
         let colour = category_colour(&self.event.category);
@@ -882,7 +925,7 @@ impl Editor {
         Self::hit(hits, cat, EditorAction::NextCategory);
         y += ROW;
 
-        label(p, y, i18n::text(key::CALENDAR_REMINDER));
+        label(self, p, y, i18n::text(key::CALENDAR_REMINDER));
         let rem = row(y);
         self.value_box(p, rem, false);
         p.text(
@@ -912,7 +955,7 @@ impl Editor {
         y += ROW;
 
         if self.event.reminder_kind == ReminderKind::Custom {
-            label(p, y, i18n::text(key::CALENDAR_REMINDER_TIME));
+            label(self, p, y, i18n::text(key::CALENDAR_REMINDER_TIME));
             let custom = row(y);
             self.value_box(p, custom, self.focus == Focus::CustomTime);
             let cm = RectF {
@@ -987,7 +1030,7 @@ impl Editor {
             y += ROW;
         }
 
-        label(p, y, i18n::text(key::CALENDAR_MEMO));
+        label(self, p, y, i18n::text(key::CALENDAR_MEMO));
         let memo = RectF {
             x: value_x,
             y,

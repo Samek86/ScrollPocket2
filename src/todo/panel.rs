@@ -89,6 +89,8 @@ pub struct TodoPanel {
     open: bool,
     loaded: bool,
     field: Field,
+    field_rect: RectF,
+    field_pressed: bool,
     mode: EditMode,
     scroll: f32,
     group_first: usize,
@@ -110,6 +112,37 @@ pub struct TodoPanel {
 }
 
 impl TodoPanel {
+    fn move_field(&mut self, x: f32, y: f32) {
+        if self.field_pressed {
+            self.move_field(x, y);
+            return;
+        }
+        if self.group_drag.is_some() {
+            let to = self.group_drop_index_at(x, y);
+            if let Some(drag) = self.group_drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+            return;
+        }
+        if self.item_drag.is_some() {
+            let to = self.item_drop_index_at(x, y);
+            if let Some(drag) = self.item_drag.as_mut() {
+                drag.follow(x, y, to);
+            }
+        }
+    }
+
+    fn press_field(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if !self.field_rect.contains(x, y) {
+            self.field_pressed = false;
+            return false;
+        }
+        self.field.focus(ctx.hwnd);
+        self.field.press(x, y);
+        self.field_pressed = true;
+        true
+    }
+
     pub fn new() -> Self {
         TodoPanel {
             store: TodoSetting::default(),
@@ -121,6 +154,8 @@ impl TodoPanel {
             open: false,
             loaded: false,
             field: Field::default(),
+            field_rect: RectF::default(),
+            field_pressed: false,
             mode: EditMode::AddItem,
             scroll: 0.0,
             group_first: 0,
@@ -496,8 +531,9 @@ impl TodoPanel {
         }
     }
 
-    fn draw_field(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_field(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
+        self.field_rect = RectF { x: r.x, w: r.w - 36.0, ..r };
         p.round_rect(
             r,
             r.h / 2.0,
@@ -916,7 +952,10 @@ impl Panel for TodoPanel {
         self.draw_field(p, field, hits);
     }
 
-    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+    fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.field_rect.contains(x, y) {
+            return self.press_field(x, y, ctx);
+        }
         if let Some(&(index, rect)) = self
             .group_rects
             .iter()
@@ -948,21 +987,6 @@ impl Panel for TodoPanel {
         true
     }
 
-    fn on_press_move(&mut self, x: f32, y: f32) {
-        if self.group_drag.is_some() {
-            let to = self.group_drop_index_at(x, y);
-            if let Some(drag) = self.group_drag.as_mut() {
-                drag.follow(x, y, to);
-            }
-            return;
-        }
-        if self.item_drag.is_some() {
-            let to = self.item_drop_index_at(x, y);
-            if let Some(drag) = self.item_drag.as_mut() {
-                drag.follow(x, y, to);
-            }
-        }
-    }
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
         if let Some(drag) = self.group_drag.take() {
@@ -1109,7 +1133,7 @@ impl Panel for TodoPanel {
         }
     }
 
-    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+    fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
         if !self.field.active() {
             return false;
         }
@@ -1122,9 +1146,26 @@ impl Panel for TodoPanel {
                     self.field.release();
                 }
             }
-            c => self.field.type_char(c),
+            c => self.field.on_char(c, ctx.hwnd),
         }
         true
+    }
+
+    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if key == VK_ESCAPE {
+            let had_drag = self.group_drag.take().is_some() | self.item_drag.take().is_some();
+            if had_drag {
+                return true;
+            }
+        }
+        self.field.active() && self.field.on_key(key)
+    }
+
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.field_pressed {
+            self.field.drag(x, y);
+        }
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -1150,14 +1191,8 @@ impl Panel for TodoPanel {
         true
     }
 
-    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
-        if key == VK_ESCAPE {
-            let had_drag = self.group_drag.take().is_some() | self.item_drag.take().is_some();
-            if had_drag {
-                return true;
-            }
-        }
-        false
+    fn caret_rect(&self) -> Option<RectF> {
+        self.field.caret_rect()
     }
 
     fn holds_open(&self) -> bool {

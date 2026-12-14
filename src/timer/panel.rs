@@ -89,6 +89,9 @@ pub struct TimerPanel {
     alarm_time: Field,
     alarm_label: Field,
     alarm_focus: AlarmFocus,
+    alarm_time_rect: RectF,
+    alarm_label_rect: RectF,
+    alarm_pressed: bool,
     alarm_error: bool,
     popups: Vec<PopupKind>,
     preset_row: RectF,
@@ -118,6 +121,40 @@ fn field_with(text: String) -> Field {
 }
 
 impl TimerPanel {
+    fn move_alarm_field(&mut self, x: f32, y: f32) {
+        if !self.alarm_pressed {
+            return;
+        }
+        match self.alarm_focus {
+            AlarmFocus::Time => self.alarm_time.drag(x, y),
+            AlarmFocus::Label => self.alarm_label.drag(x, y),
+            AlarmFocus::None => {}
+        }
+    }
+
+    fn press_alarm_field(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.view != TimerView::Alarm {
+            self.alarm_pressed = false;
+            return false;
+        }
+        let which = if self.alarm_time_rect.contains(x, y) {
+            AlarmFocus::Time
+        } else if self.alarm_label_rect.contains(x, y) {
+            AlarmFocus::Label
+        } else {
+            self.alarm_pressed = false;
+            return false;
+        };
+        self.focus_alarm(which, ctx.hwnd);
+        match which {
+            AlarmFocus::Time => self.alarm_time.press(x, y),
+            AlarmFocus::Label => self.alarm_label.press(x, y),
+            AlarmFocus::None => false,
+        };
+        self.alarm_pressed = true;
+        true
+    }
+
     pub fn new() -> Self {
         let store = TimerSetting::load(TimerSetting::file_path());
         let state = TimerState::new(&store);
@@ -130,6 +167,9 @@ impl TimerPanel {
             view: TimerView::Countdown,
             alarm_clock: AlarmClock::default(),
             alarm_focus: AlarmFocus::None,
+            alarm_time_rect: RectF::default(),
+            alarm_label_rect: RectF::default(),
+            alarm_pressed: false,
             alarm_error: false,
             popups: Vec::new(),
             preset_row: RectF::default(),
@@ -471,10 +511,9 @@ impl TimerPanel {
     }
 
     fn draw_alarm_field(
-        &self,
         p: &mut Painter,
         r: RectF,
-        field: &Field,
+        field: &mut Field,
         hint: &str,
         focused: bool,
         action: TimerAction,
@@ -492,7 +531,7 @@ impl TimerPanel {
         hits.push(HitRegion { rect: r, action: Action::Timer(action), drag: false });
     }
 
-    fn draw_alarm(&self, p: &mut Painter, rows: &Rows, hits: &mut Vec<HitRegion>) {
+    fn draw_alarm(&mut self, p: &mut Painter, rows: &Rows, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let time_text = ClockTime::parse(&self.alarm_time.text)
             .map(ClockTime::format)
@@ -517,19 +556,21 @@ impl TimerPanel {
             w: (rows.presets.w - time_box.w - 6.0).max(0.0),
             ..rows.presets
         };
-        self.draw_alarm_field(
+        self.alarm_time_rect = time_box;
+        self.alarm_label_rect = label_box;
+        Self::draw_alarm_field(
             p,
             time_box,
-            &self.alarm_time,
+            &mut self.alarm_time,
             i18n::text(key::TIMER_ALARM_TIME_HINT),
             self.alarm_focus == AlarmFocus::Time,
             TimerAction::FocusAlarmTime,
             hits,
         );
-        self.draw_alarm_field(
+        Self::draw_alarm_field(
             p,
             label_box,
-            &self.alarm_label,
+            &mut self.alarm_label,
             i18n::text(key::TIMER_ALARM_LABEL_HINT),
             self.alarm_focus == AlarmFocus::Label,
             TimerAction::FocusAlarmLabel,
@@ -871,7 +912,7 @@ impl Panel for TimerPanel {
         changed
     }
 
-    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+    fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
         if self.alarm_focus == AlarmFocus::None || self.view != TimerView::Alarm {
             return false;
         }
@@ -886,17 +927,17 @@ impl Panel for TimerPanel {
             return true;
         }
         match self.alarm_focus {
-            AlarmFocus::Time => self.alarm_time.type_char(c),
-            AlarmFocus::Label => self.alarm_label.type_char(c),
+            AlarmFocus::Time => self.alarm_time.on_char(c, ctx.hwnd),
+            AlarmFocus::Label => self.alarm_label.on_char(c, ctx.hwnd),
             AlarmFocus::None => return false,
         }
         self.alarm_error = false;
         true
     }
 
-    fn on_press(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+    fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
         if self.view != TimerView::Countdown {
-            return false;
+            return self.press_alarm_field(x, y, ctx);
         }
         if let Some(&(index, rect)) = self
             .preset_chips
@@ -910,6 +951,10 @@ impl Panel for TimerPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.alarm_pressed {
+            self.move_alarm_field(x, y);
+            return;
+        }
         if self.preset_drag.is_some() {
             let to = self.preset_drop_index_at(x, y);
             if let Some(drag) = self.preset_drag.as_mut() {
@@ -949,6 +994,14 @@ impl Panel for TimerPanel {
         if self.alarm_focus == AlarmFocus::None || self.view != TimerView::Alarm {
             return false;
         }
+        let handled = match self.alarm_focus {
+            AlarmFocus::Time => self.alarm_time.on_key(key),
+            AlarmFocus::Label => self.alarm_label.on_key(key),
+            AlarmFocus::None => false,
+        };
+        if handled {
+            return true;
+        }
         match key {
             VK_RETURN => {
                 self.commit_alarm(Local::now().naive_local());
@@ -961,6 +1014,19 @@ impl Panel for TimerPanel {
                 true
             }
             _ => false,
+        }
+    }
+
+
+
+    fn caret_rect(&self) -> Option<RectF> {
+        if self.view != TimerView::Alarm {
+            return None;
+        }
+        match self.alarm_focus {
+            AlarmFocus::None => None,
+            AlarmFocus::Time => self.alarm_time.caret_rect(),
+            AlarmFocus::Label => self.alarm_label.caret_rect(),
         }
     }
 

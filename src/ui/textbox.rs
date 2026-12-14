@@ -26,6 +26,7 @@ const CTRL_A: char = '\u{1}';
 const CTRL_C: char = '\u{3}';
 const CTRL_V: char = '\u{16}';
 const CTRL_X: char = '\u{18}';
+const CTRL_Y: char = '\u{19}';
 const CTRL_Z: char = '\u{1a}';
 const CTRL_BACKSPACE: char = '\u{7f}';
 
@@ -44,6 +45,8 @@ pub struct TextBox {
     /// The size passed to `draw` is the user's own (memo editor): the
     /// app-wide text size does not multiply it.
     pub unscaled: bool,
+    /// The caret as drawn last, in the panel's DIP coordinates.
+    caret_rect: Option<RectF>,
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -58,6 +61,12 @@ fn into_view(scroll: f32, top: f32, bottom: f32, h: f32) -> f32 {
 impl TextBox {
     pub fn text(&self) -> &str {
         self.text.as_str()
+    }
+
+    /// Where the caret was drawn, for the IME's composition window.
+    /// `None` while the box does not have the keyboard.
+    pub fn caret_rect(&self) -> Option<RectF> {
+        if self.keys.active() { self.caret_rect } else { None }
     }
 
     /// Another text, with the caret at its end.
@@ -184,6 +193,9 @@ impl TextBox {
             CTRL_Z => {
                 self.text.undo();
             }
+            CTRL_Y => {
+                self.text.redo();
+            }
             '\t' => self.text.type_char('\t'),
             c if c.is_control() => return,
             c => self.text.type_char(c),
@@ -206,6 +218,7 @@ impl TextBox {
 
     pub fn draw(&mut self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
         let theme = p.theme.clone();
+        self.caret_rect = None;
         let st = TextStyle { size, color: theme.text, unscaled: self.unscaled, ..TextStyle::default() };
         self.area = r;
         self.lines = p.lines(self.text(), r.w, &st);
@@ -225,7 +238,9 @@ impl TextBox {
         p.draw_lines(&lines, origin.0, origin.1, theme.text);
         if let Some((x, y, h)) = caret.filter(|_| self.keys.active()) {
             let x = (origin.0 + x).min(r.x + r.w - CARET_W);
-            p.round_rect(RectF { x, y: origin.1 + y, w: CARET_W, h }, CARET_W / 2.0, theme.text);
+            let rect = RectF { x, y: origin.1 + y, w: CARET_W, h };
+            self.caret_rect = Some(rect);
+            p.round_rect(rect, CARET_W / 2.0, theme.text);
         }
         p.pop_clip();
         if self.text().is_empty() && !self.keys.active() {

@@ -222,6 +222,8 @@ pub struct ClipPanel {
     next_id: u64,
     tab: Option<ClipKind>,
     search: Field,
+    search_rect: RectF,
+    search_pressed: bool,
     paused: bool,
     scroll: f32,
     thumbs: HashMap<u64, ID2D1Bitmap1>,
@@ -266,6 +268,8 @@ impl ClipPanel {
             next_id,
             tab: None,
             search: Field::default(),
+            search_rect: RectF::default(),
+            search_pressed: false,
             paused: false,
             scroll: 0.0,
             thumbs: HashMap::new(),
@@ -563,7 +567,7 @@ impl ClipPanel {
         }
     }
 
-    fn draw_head(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_head(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = r.x;
         for (label, kind) in TABS {
@@ -607,6 +611,7 @@ impl ClipPanel {
         hits.push(HitRegion { rect: pause, action: Action::Clip(ClipAction::TogglePause), drag: false });
         let available = (pause.x - x - 12.0).max(0.0);
         let search_w = SEARCH_W.min(available);
+        self.search_rect = RectF::default();
         if search_w >= 40.0 {
             let search = RectF {
                 x: pause.x - 6.0 - search_w,
@@ -614,6 +619,7 @@ impl ClipPanel {
                 w: search_w,
                 h: r.h,
             };
+            self.search_rect = search;
             p.round_rect(search, r.h / 2.0, faint(theme.text, if self.search.active() { 0x24 } else { 0x14 }));
             p.icon(GLYPH_SEARCH, RectF { x: search.x + 6.0, w: 18.0, ..search }, 11.0, theme.subtext);
             let field = RectF { x: search.x + 26.0, w: (search.w - 32.0).max(0.0), ..search };
@@ -1286,6 +1292,9 @@ impl Panel for ClipPanel {
                 .is_some_and(|edit| edit.text.on_key(key));
         }
         let typing = self.search.has_keyboard();
+        if self.search.active() && self.search.on_key(key) {
+            return true;
+        }
         match key {
             VK_UP => self.move_selection(false),
             VK_DOWN => self.move_selection(true),
@@ -1349,11 +1358,17 @@ impl Panel for ClipPanel {
         if !self.search.active() {
             return false;
         }
-        if c == '\u{1b}' && self.search.text.is_empty() {
-            self.search.release();
+        if c == '\u{1b}' {
+            if self.search.text.is_empty() {
+                self.search.release();
+            } else {
+                self.search.text.clear();
+                self.scroll = 0.0;
+                self.dismiss_preview();
+            }
             return true;
         }
-        self.search.type_char(c);
+        self.search.on_char(c, ctx.hwnd);
         self.scroll = 0.0;
         self.dismiss_preview();
         true
@@ -1369,15 +1384,22 @@ impl Panel for ClipPanel {
             self.pin_drag = Some(ReorderDrag::new(index, x, y, rect));
             return true;
         }
-        let Some(edit) = &mut self.edit else {
+        if let Some(edit) = &mut self.edit {
+            if edit.field_rect.contains(x, y) {
+                edit.text.keys.focus(ctx.hwnd);
+                self.edit_pressed = edit.text.press(x, y);
+                return true;
+            }
+            self.edit_pressed = false;
             return false;
-        };
-        if edit.field_rect.contains(x, y) {
-            edit.text.keys.focus(ctx.hwnd);
-            self.edit_pressed = edit.text.press(x, y);
+        }
+        if self.search_rect.contains(x, y) {
+            self.search.focus(ctx.hwnd);
+            self.search.press(x, y);
+            self.search_pressed = true;
             return true;
         }
-        self.edit_pressed = false;
+        self.search_pressed = false;
         false
     }
 
@@ -1400,10 +1422,14 @@ impl Panel for ClipPanel {
             }
             return;
         }
-        if self.edit_pressed
-            && let Some(edit) = &mut self.edit
-        {
-            edit.text.drag(x, y);
+        if let Some(edit) = &mut self.edit {
+            if self.edit_pressed {
+                edit.text.drag(x, y);
+            }
+            return;
+        }
+        if self.search_pressed {
+            self.search.drag(x, y);
         }
     }
 
@@ -1516,6 +1542,14 @@ impl Panel for ClipPanel {
 
     fn on_leave(&mut self) -> bool {
         self.clear_hover()
+    }
+
+    fn caret_rect(&self) -> Option<RectF> {
+        if let Some(edit) = &self.edit {
+            edit.text.caret_rect()
+        } else {
+            self.search.caret_rect()
+        }
     }
 
     fn holds_open(&self) -> bool {

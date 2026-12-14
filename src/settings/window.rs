@@ -22,7 +22,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY};
 use windows::Win32::UI::Shell::{
     Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
     FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, ShellExecuteW,
@@ -33,8 +33,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR,
     LoadCursorW, LoadIconW, LoadImageW, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
     SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
+    WM_LBUTTONUP, WM_MOUSEMOVE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
@@ -133,6 +135,9 @@ struct Win {
     import_status: Option<String>,
     /// Root path being typed; committed with Apply or Enter.
     team_root: Field,
+    team_drag: bool,
+    /// The IME is composing: its keys must not reach the field.
+    ime_composing: bool,
     team_status: Connection,
     team_checking: bool,
     team_status_key: Option<(bool, String)>,
@@ -314,6 +319,8 @@ impl Win {
             import_running: false,
             import_status: None,
             team_root: Field::default().with_max(512),
+            team_drag: false,
+            ime_composing: false,
             team_status: Connection::Disabled,
             team_checking: false,
             team_status_key: None,
@@ -350,6 +357,32 @@ impl Win {
                 self.redraw();
                 return None;
             }
+            WM_IME_STARTCOMPOSITION => {
+                self.ime_composing = true;
+                self.place_ime();
+                return None;
+            }
+            WM_IME_ENDCOMPOSITION => {
+                self.ime_composing = false;
+                return None;
+            }
+            WM_IME_COMPOSITION => {
+                if self.team_root.active() {
+                    self.place_ime();
+                    self.redraw();
+                }
+                return None;
+            }
+            WM_KEYDOWN if self.team_root.active() => {
+                if self.ime_composing {
+                    return Some(LRESULT(0));
+                }
+                let key = VIRTUAL_KEY(wparam.0 as u16);
+                if self.team_root.on_key(key) {
+                    self.redraw();
+                    return Some(LRESULT(0));
+                }
+            }
             WM_CHAR if self.team_root.active() => {
                 match char::from_u32(wparam.0 as u32) {
                     Some('\r') => self.apply_team_root(),
@@ -357,13 +390,25 @@ impl Win {
                         self.team_root.text = self.cfg.team.root_path.clone();
                         self.team_root.release();
                     }
-                    Some(c) => self.team_root.type_char(c),
+                    Some(c) => self.team_root.on_char(c, self.hwnd),
                     None => {}
                 }
                 self.redraw();
             }
             WM_LBUTTONDOWN => self.on_down(self.dip(lparam)),
+            WM_MOUSEMOVE if self.team_drag => {
+                let (x, y) = self.dip(lparam);
+                self.team_root.drag(x, y);
+                self.redraw();
+            }
             WM_MOUSEMOVE if self.drag.is_some() => self.on_drag(self.dip(lparam).0),
+            WM_LBUTTONUP if self.team_drag => {
+                self.team_drag = false;
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                self.redraw();
+            }
             WM_LBUTTONUP if self.drag.is_some() => self.on_drag_end(),
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
@@ -402,6 +447,24 @@ impl Win {
         (x / self.scale, y / self.scale)
     }
 
+    /// Puts the IME's composition and candidate windows at the team folder
+    /// field's caret. Settings draws in DIPs, so scale to client pixels.
+    fn place_ime(&self) {
+        if !self.team_root.active() {
+            return;
+        }
+        let Some(caret) = self.team_root.caret_rect() else {
+            return;
+        };
+        let scale = unsafe { GetDpiForWindow(self.hwnd) } as f32 / 96.0;
+        crate::ui::ime::place(
+            self.hwnd,
+            (caret.x * scale).round() as i32,
+            (caret.y * scale).round() as i32,
+            (caret.h * scale).round() as i32,
+        );
+    }
+
     /// Matches the drawing surface to the client area and redraws.
     fn layout(&mut self) {
         let mut r = RECT::default();
@@ -433,22 +496,29 @@ impl Win {
         let accent = self.cfg.active_theme().accent;
         let theme = Theme { text: WHITE, subtext: faint(0x9E), accent: Rgba(accent.0, accent.1, accent.2, 0xFF), ..Theme::default() };
         let (w, h) = self.size;
-        let mut hits = Vec::new();
+        let hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let surface = self.surface.clone();
         let dwrite = self.dev.dwrite.clone();
         self.clamp_scroll();
         let blur = crate::render::transparency_enabled();
-        let res = draw_on(&surface, &dwrite, &self.text, &theme, self.scale, |p| {
+        let text = std::mem::take(&mut self.text);
+        let scale = self.scale;
+        let res = draw_on(&surface, &dwrite, &text, &theme, scale, |p| {
             if !blur {
                 aurora(p, w, h);
             }
-            self.draw_sidebar(p, h, &mut hits);
-            self.draw_page(p, RectF { x: SIDEBAR_W, y: 0.0, w: w - SIDEBAR_W, h }, &mut hits);
+            self.draw_sidebar(p, h, &mut hits.borrow_mut());
+            self.draw_page(
+                p,
+                RectF { x: SIDEBAR_W, y: 0.0, w: w - SIDEBAR_W, h },
+                &mut hits.borrow_mut(),
+            );
         });
+        self.text = text;
         if let Err(e) = res {
             log::debug(&format!("settings draw failed: {e}"));
         }
-        self.hits = hits;
+        self.hits = hits.take();
     }
 
     fn draw_sidebar(&self, p: &mut Painter, h: f32, hits: &mut Vec<(RectF, Hit)>) {
@@ -488,8 +558,8 @@ impl Win {
         self.scroll = self.scroll.clamp(0.0, (total - view_h + 20.0).max(0.0));
     }
 
-    fn draw_page(&self, p: &mut Painter, area: RectF, hits: &mut Vec<(RectF, Hit)>) {
-        let page = &self.pages[self.page];
+    fn draw_page(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<(RectF, Hit)>) {
+        let page = self.pages[self.page].clone();
         let title = TextStyle { size: 26.0, weight: 700, color: WHITE, ..TextStyle::default() };
         p.text(page.title, RectF { x: area.x + PAD, y: 22.0, w: area.w - 2.0 * PAD, h: 36.0 }, &title);
         let view = RectF { x: area.x, y: TOP, w: area.w, h: area.h - TOP };
@@ -534,7 +604,7 @@ impl Win {
         p.progress(RectF { x: open.x + 16.0, y: open.y + open.h - 22.0, w: open.w - 32.0, h: 4.0 }, 0.4, theme.accent);
     }
 
-    fn draw_row(&self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
+    fn draw_row(&mut self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
         p.round_rect(r, 12.0, faint(0x0C));
         let label = TextStyle { size: 13.5, weight: 600, color: WHITE, ..TextStyle::default() };
         let has_desc = !row.desc.is_empty();
@@ -789,6 +859,7 @@ impl Win {
         };
         if !matches!(hit, Hit::TeamRootFocus) {
             self.team_root.release();
+            self.team_drag = false;
         }
         match hit {
             Hit::Nav(i) => {
@@ -824,7 +895,14 @@ impl Win {
                 return;
             }
             Hit::Cal(h) => self.on_calendar(h),
-            Hit::TeamRootFocus => self.team_root.focus(self.hwnd),
+            Hit::TeamRootFocus => {
+                self.team_root.focus(self.hwnd);
+                self.team_root.press(x, y);
+                self.team_drag = true;
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+            }
             Hit::TeamRootBrowse => {
                 self.team_root.release();
                 let title = i18n::text_in(self.cfg.language, key::TEAM_ROOT).to_owned();

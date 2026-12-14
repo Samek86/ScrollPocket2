@@ -130,6 +130,7 @@ pub struct TextTemplatePanel {
     subject: Field,
     body: TextBox,
     body_pressed: bool,
+    field_pressed: bool,
     scroll: f32,
     list: RectF,
     search_rect: RectF,
@@ -175,6 +176,7 @@ impl TextTemplatePanel {
             subject: Field::default().with_max(300),
             body: TextBox::default(),
             body_pressed: false,
+            field_pressed: false,
             scroll: 0.0,
             list: RectF::default(),
             search_rect: RectF::default(),
@@ -346,6 +348,19 @@ impl TextTemplatePanel {
             Focus::Search
         } else {
             Focus::None
+        }
+    }
+
+    fn field_mut(&mut self, which: Focus) -> Option<&mut Field> {
+        match which {
+            Focus::Search => Some(&mut self.search),
+            Focus::Name => Some(&mut self.name),
+            Focus::Tags => Some(&mut self.tags),
+            Focus::To => Some(&mut self.to),
+            Focus::Cc => Some(&mut self.cc),
+            Focus::Bcc => Some(&mut self.bcc),
+            Focus::Subject => Some(&mut self.subject),
+            Focus::None | Focus::Body => None,
         }
     }
 
@@ -1366,7 +1381,7 @@ impl Panel for TextTemplatePanel {
                 match c {
                     '\u{1b}' | '\r' => self.search.release(),
                     _ => {
-                        self.search.type_char(c);
+                        self.search.on_char(c, ctx.hwnd);
                         self.scroll = 0.0;
                     }
                 }
@@ -1377,7 +1392,7 @@ impl Panel for TextTemplatePanel {
                     '\u{1b}' => self.name.release(),
                     '\r' => self.focus(Focus::Tags, ctx.hwnd),
                     _ => {
-                        self.name.type_char(c);
+                        self.name.on_char(c, ctx.hwnd);
                         self.sync_editor();
                     }
                 }
@@ -1395,7 +1410,7 @@ impl Panel for TextTemplatePanel {
                         ctx.hwnd,
                     ),
                     _ => {
-                        self.tags.type_char(c);
+                        self.tags.on_char(c, ctx.hwnd);
                         self.sync_editor();
                     }
                 }
@@ -1413,12 +1428,9 @@ impl Panel for TextTemplatePanel {
                     };
                     self.focus(next, ctx.hwnd);
                 } else {
-                    match self.active_focus() {
-                        Focus::To => self.to.type_char(c),
-                        Focus::Cc => self.cc.type_char(c),
-                        Focus::Bcc => self.bcc.type_char(c),
-                        Focus::Subject => self.subject.type_char(c),
-                        _ => {}
+                    let which = self.active_focus();
+                    if let Some(field) = self.field_mut(which) {
+                        field.on_char(c, ctx.hwnd);
                     }
                     self.sync_editor();
                 }
@@ -1440,11 +1452,19 @@ impl Panel for TextTemplatePanel {
         if key == VK_ESCAPE && self.drag.take().is_some() {
             return true;
         }
-        if self.active_focus() != Focus::Body {
+        let which = self.active_focus();
+        if which == Focus::None {
             return false;
         }
-        let handled = self.body.on_key(key);
-        if handled {
+        if which == Focus::Body {
+            let handled = self.body.on_key(key);
+            if handled {
+                self.sync_editor();
+            }
+            return handled;
+        }
+        let handled = self.field_mut(which).is_some_and(|field| field.on_key(key));
+        if handled && which != Focus::Search {
             self.sync_editor();
         }
         handled
@@ -1470,6 +1490,7 @@ impl Panel for TextTemplatePanel {
             return true;
         }
         self.body_pressed = false;
+        self.field_pressed = false;
         for (rect, focus) in [
             (self.name_rect, Focus::Name),
             (self.tags_rect, Focus::Tags),
@@ -1481,6 +1502,10 @@ impl Panel for TextTemplatePanel {
         ] {
             if rect.contains(x, y) {
                 self.focus(focus, ctx.hwnd);
+                if let Some(field) = self.field_mut(focus) {
+                    field.press(x, y);
+                    self.field_pressed = true;
+                }
                 return true;
             }
         }
@@ -1497,6 +1522,11 @@ impl Panel for TextTemplatePanel {
         }
         if self.body_pressed {
             self.body.drag(x, y);
+        } else if self.field_pressed {
+            let which = self.active_focus();
+            if let Some(field) = self.field_mut(which) {
+                field.drag(x, y);
+            }
         }
     }
 
@@ -1549,6 +1579,20 @@ impl Panel for TextTemplatePanel {
             return false;
         }
         true
+    }
+
+    fn caret_rect(&self) -> Option<RectF> {
+        match self.active_focus() {
+            Focus::None => None,
+            Focus::Search => self.search.caret_rect(),
+            Focus::Name => self.name.caret_rect(),
+            Focus::Tags => self.tags.caret_rect(),
+            Focus::To => self.to.caret_rect(),
+            Focus::Cc => self.cc.caret_rect(),
+            Focus::Bcc => self.bcc.caret_rect(),
+            Focus::Subject => self.subject.caret_rect(),
+            Focus::Body => self.body.caret_rect(),
+        }
     }
 
     fn holds_open(&self) -> bool {

@@ -1,6 +1,7 @@
 pub mod edit;
 pub mod field;
 pub mod hit;
+pub mod ime;
 pub mod painter;
 pub mod tabs;
 pub mod reorder;

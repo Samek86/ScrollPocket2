@@ -146,6 +146,8 @@ pub struct TaskPanel {
     end: EndState,
     end_procs: Vec<ProcId>,
     search: Field,
+    search_rect: RectF,
+    search_pressed: bool,
     view: TaskView,
     rows: usize,
     startup: Vec<StartupEntry>,
@@ -166,6 +168,8 @@ impl TaskPanel {
             end: EndState::Idle,
             end_procs: Vec::new(),
             search: Field::default(),
+            search_rect: RectF::default(),
+            search_pressed: false,
             view: TaskView::Apps,
             rows: 8,
             startup: Vec::new(),
@@ -305,7 +309,7 @@ impl TaskPanel {
         ]
     }
 
-    fn draw_toolbar(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_toolbar(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let st = TextStyle { size: 10.5, weight: 600, color: theme.text, ..TextStyle::default() };
         let mut x = r.x + r.w;
@@ -329,6 +333,7 @@ impl TaskPanel {
             x -= 4.0;
         }
         let search = RectF { x: r.x, y: r.y, w: (x - r.x).max(60.0), h: r.h };
+        self.search_rect = search;
         p.round_rect(search, 8.0, faint(theme.text, 0x10));
         let inner = RectF { x: search.x + 8.0, w: (search.w - 16.0).max(0.0), ..search };
         self.search.draw(p, inner, i18n::text(key::TASK_SEARCH), 11.5);
@@ -655,7 +660,7 @@ impl Panel for TaskPanel {
         }
     }
 
-    fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+    fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
         if !self.search.active() {
             return false;
         }
@@ -665,7 +670,7 @@ impl Panel for TaskPanel {
                 self.search.text.clear();
                 self.search.release();
             }
-            c => self.search.type_char(c),
+            c => self.search.on_char(c, ctx.hwnd),
         }
         true
     }
@@ -673,6 +678,9 @@ impl Panel for TaskPanel {
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
         if !self.search.active() {
             return false;
+        }
+        if self.search.on_key(key) {
+            return true;
         }
         match key {
             VK_RETURN => self.search.release(),
@@ -683,6 +691,23 @@ impl Panel for TaskPanel {
             _ => return false,
         }
         true
+    }
+
+    fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if !self.search_rect.contains(x, y) {
+            self.search_pressed = false;
+            return false;
+        }
+        self.search.focus(ctx.hwnd);
+        self.search.press(x, y);
+        self.search_pressed = true;
+        true
+    }
+
+    fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.search_pressed {
+            self.search.drag(x, y);
+        }
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -698,6 +723,10 @@ impl Panel for TaskPanel {
         self.scroll = (self.scroll - delta as f32 / 120.0 * 3.0)
             .clamp(0.0, self.scroll_max as f32);
         self.scroll != old
+    }
+
+    fn caret_rect(&self) -> Option<RectF> {
+        self.search.caret_rect()
     }
 
     fn holds_open(&self) -> bool {

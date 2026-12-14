@@ -7,7 +7,7 @@ pub const MAX_TEXT: usize = 20_000;
 /// Steps that can be undone.
 const MAX_UNDO: usize = 100;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Text {
     text: String,
     /// Where the next character goes, and where the selection began (bytes).
@@ -15,8 +15,26 @@ pub struct Text {
     anchor: usize,
     /// The text and the caret before each step.
     before: Vec<(String, usize)>,
+    /// What `undo` took back, to do again.
+    after: Vec<(String, usize)>,
     /// The last step was typing a word's letter: the next one joins it.
     in_word: bool,
+    /// Most characters this text takes; a field's own limit.
+    limit: Option<usize>,
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Text {
+            text: String::new(),
+            caret: 0,
+            anchor: 0,
+            before: Vec::new(),
+            after: Vec::new(),
+            in_word: false,
+            limit: None,
+        }
+    }
 }
 
 impl Text {
@@ -55,6 +73,27 @@ impl Text {
         self.go_to(self.text.len(), true);
     }
 
+    /// The word (or run of blanks) at `at`, selected.
+    pub fn select_word(&mut self, at: usize) {
+        let at = whole(&self.text, at);
+        let Some(c) = self.text[at..].chars().next() else { return };
+        let blank = c.is_whitespace();
+        let start = self.text[..at]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace() != blank)
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let end = self.text[at..]
+            .find(|c: char| c.is_whitespace() != blank)
+            .map_or(self.text.len(), |i| at + i);
+        self.go_to(start, false);
+        self.go_to(end, true);
+    }
+
+    /// This text may hold at most `max` characters from now on.
+    pub fn set_limit(&mut self, max: usize) {
+        self.limit = Some(max);
+    }
     pub fn type_char(&mut self, c: char) {
         let joins = self.in_word && self.selection().is_empty() && !c.is_whitespace();
         self.replace(self.selection(), c.encode_utf8(&mut [0; 4]), joins);
@@ -102,6 +141,16 @@ impl Text {
     /// False when there is nothing left to undo.
     pub fn undo(&mut self) -> bool {
         let Some((text, caret)) = self.before.pop() else { return false };
+        self.after.push((self.text.clone(), self.caret));
+        self.text = text;
+        self.go_to(caret, false);
+        true
+    }
+
+    /// False when there is nothing to do again.
+    pub fn redo(&mut self) -> bool {
+        let Some((text, caret)) = self.after.pop() else { return false };
+        self.before.push((self.text.clone(), self.caret));
         self.text = text;
         self.go_to(caret, false);
         true
@@ -117,8 +166,10 @@ impl Text {
 
     /// `joins`: part of the step before. Text past the limit is left out.
     fn replace(&mut self, gone: Range<usize>, with: &str, joins: bool) {
-        let room = MAX_TEXT.saturating_sub(self.text.chars().count() - self.text[gone.clone()].chars().count());
+        let limit = self.limit.unwrap_or(MAX_TEXT);
+        let room = limit.saturating_sub(self.text.chars().count() - self.text[gone.clone()].chars().count());
         let with: String = with.chars().take(room).collect();
+        self.after.clear();
         if !joins {
             self.before.push((self.text.clone(), self.caret));
             if self.before.len() > MAX_UNDO {
@@ -262,5 +313,45 @@ mod tests {
         let mut t = Text::new(s);
         t.go_to(3, false);
         assert_eq!(t.caret(), 1);
+    }
+    #[test]
+    fn redo_does_again_what_was_undone() {
+        let mut t = typed("milk");
+        t.insert("!");
+        assert_eq!(t.as_str(), "milk!");
+        assert!(t.undo());
+        assert_eq!(t.as_str(), "milk");
+        assert!(t.redo());
+        assert_eq!(t.as_str(), "milk!");
+        assert!(t.undo());
+        t.type_char('?');
+        assert!(!t.redo());
+        assert_eq!(t.as_str(), "milk?");
+    }
+
+    #[test]
+    fn a_limit_cuts_typing_and_pasting() {
+        let mut t = Text::default();
+        t.set_limit(3);
+        t.insert("abcd");
+        assert_eq!(t.as_str(), "abc");
+        t.type_char('x');
+        assert_eq!(t.as_str(), "abc");
+        t.select_all();
+        t.insert("xy");
+        assert_eq!(t.as_str(), "xy");
+    }
+
+    #[test]
+    fn double_click_selects_the_word_or_blanks_under_it() {
+        let mut t = Text::new("one two  three");
+        t.select_word(1);
+        assert_eq!(t.selected(), "one");
+        t.select_word(4);
+        assert_eq!(t.selected(), "two");
+        t.select_word(7);
+        assert_eq!(t.selected(), "  ");
+        t.select_word(9);
+        assert_eq!(t.selected(), "three");
     }
 }
