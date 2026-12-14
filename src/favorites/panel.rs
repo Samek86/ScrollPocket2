@@ -2446,6 +2446,14 @@ impl Panel for FavoritesPanel {
         false
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        if let Some(editor) = &self.editor {
+            editor.caret_rect()
+        } else {
+            self.search.caret_rect()
+        }
+    }
+
     fn holds_open(&self) -> bool {
         self.menu_open
             || self.editor.is_some()

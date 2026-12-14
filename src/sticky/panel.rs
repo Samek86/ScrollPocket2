@@ -1027,6 +1027,14 @@ impl Panel for StickyPanel {
         true
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        match self.active_focus() {
+            Focus::None => None,
+            Focus::Title => self.title.caret_rect(),
+            Focus::Body => self.body.caret_rect(),
+        }
+    }
+
     fn holds_open(&self) -> bool {
         self.title.has_keyboard() || self.body.keys.has_keyboard()
     }

@@ -368,6 +368,11 @@ impl Editor {
         }
     }
 
+    /// The focused field's caret, for the IME's composition window.
+    pub fn caret_rect(&self) -> Option<RectF> {
+        self.slots.get(self.focus)?.field.caret_rect()
+    }
+
     fn text(&self, id: FieldId) -> &str {
         self.slots
             .iter()

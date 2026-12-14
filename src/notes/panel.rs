@@ -2896,6 +2896,16 @@ impl Panel for NotesPanel {
         false
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        if let Some(rect) = self.prompt.as_ref().and_then(|prompt| prompt.field.caret_rect()) {
+            return Some(rect);
+        }
+        if let Some(rect) = self.search.caret_rect() {
+            return Some(rect);
+        }
+        self.text.caret_rect()
+    }
+
     fn holds_open(&self) -> bool {
         self.menu_open
             || self.prompt.is_some()

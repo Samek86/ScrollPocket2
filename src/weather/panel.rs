@@ -1828,6 +1828,14 @@ impl Panel for WeatherPanel {
         true
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        if self.editing.is_some() {
+            self.field.caret_rect()
+        } else {
+            None
+        }
+    }
+
     fn holds_open(&self) -> bool {
         self.editing.is_some() && self.field.has_keyboard()
     }

@@ -1706,6 +1706,10 @@ impl Panel for CalendarPanel {
         self.hovered.take().is_some()
     }
 
+    fn caret_rect(&self) -> Option<RectF> {
+        self.editor.as_ref().and_then(|editor| editor.caret_rect())
+    }
+
     fn holds_open(&self) -> bool {
         self.editor.is_some()
     }
