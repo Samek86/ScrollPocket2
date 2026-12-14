@@ -50,7 +50,7 @@ use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
-use crate::ui::tabs::{draw_settings_tooltip, draw_tabs};
+use crate::ui::tabs::{StripHover, draw_hover_tooltip, draw_tabs};
 use crate::window::hotkeys::{Hotkey, Hotkeys, Job};
 use crate::window::mousehook::{MouseHook, WheelDir};
 use crate::window::tray::{Tray, TrayCommand};
@@ -877,9 +877,7 @@ impl App {
                         p.push_clip(area);
                         panels[active].draw(p, area, &mut hits);
                         p.pop_clip();
-                        if tab_bar.settings_hover {
-                            draw_settings_tooltip(p, full);
-                        }
+                        draw_hover_tooltip(p, full, tab_bar);
                     }
 
                     SizeClass::Slim => {
@@ -1114,6 +1112,7 @@ impl App {
         if self.size != SizeClass::Expanded {
             return;
         }
+        self.tab_bar.hover = None;
         overlay::set_click_through(self.hwnd(), true);
         self.dwell.block_until_leave();
         self.dragging = None;
@@ -1503,6 +1502,9 @@ impl App {
     /// while the island is visible.
     fn apply_visibility(&mut self) {
         let show = !self.paused && self.presence != Presence::Hidden;
+        if !show {
+            self.tab_bar.hover = None;
+        }
         self.update_volume_keys();
         self.sync_visual_visibility();
         self.sync_window_input();
@@ -1942,11 +1944,15 @@ impl App {
                 }
                 self.track_leave();
                 let (x, y) = self.dip_from_lparam(lparam);
-                let over_settings = hit_test(&self.hits, x, y)
-                    .is_some_and(|h| matches!(&h.action, Action::OpenSettings));
+                let hover = hit_test(&self.hits, x, y).and_then(|h| match &h.action {
+                    Action::SelectTab(id) => Some(StripHover::Tab(*id)),
+                    Action::ScrollTabs(dir) => Some(StripHover::Scroll(*dir)),
+                    Action::OpenSettings => Some(StripHover::Settings),
+                    _ => None,
+                });
                 let mut redraw = self.with_active(|p, ctx| p.on_hover(x, y, ctx));
-                if over_settings != self.tab_bar.settings_hover {
-                    self.tab_bar.settings_hover = over_settings;
+                if hover != self.tab_bar.hover {
+                    self.tab_bar.hover = hover;
                     redraw = true;
                 }
                 if redraw {
@@ -1956,7 +1962,7 @@ impl App {
             }
             WM_MOUSELEAVE => {
                 self.tracking_leave = false;
-                let hover_changed = std::mem::take(&mut self.tab_bar.settings_hover);
+                let hover_changed = self.tab_bar.hover.take().is_some();
                 let panel_changed = self.panels[self.active].on_leave();
                 if panel_changed || hover_changed {
                     self.redraw();

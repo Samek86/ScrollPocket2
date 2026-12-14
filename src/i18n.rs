@@ -76,6 +76,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
     let (ja, en, ko) = match key {
         key::SETTINGS_TITLE => ("設定", "Settings", "설정"),
         key::SETTINGS_OPEN => ("設定を開く", "Open settings", "설정 열기"),
+        key::TABS_SCROLL_LEFT => (
+            "タブを左へスクロール",
+            "Scroll tabs left",
+            "탭을 왼쪽으로 스크롤",
+        ),
+        key::TABS_SCROLL_RIGHT => (
+            "タブを右へスクロール",
+            "Scroll tabs right",
+            "탭을 오른쪽으로 스크롤",
+        ),
         key::LANGUAGE_LABEL => ("言語", "Language", "언어"),
         key::LANGUAGE_DESC => (
             "設定画面とメニューの表示言語",
@@ -1489,6 +1499,8 @@ pub fn text_in(language: Language, key: &str) -> &str {
 pub mod key {
     pub const SETTINGS_TITLE: &str = "settings.title";
     pub const SETTINGS_OPEN: &str = "settings.open";
+    pub const TABS_SCROLL_LEFT: &str = "tabs.scroll_left";
+    pub const TABS_SCROLL_RIGHT: &str = "tabs.scroll_right";
     pub const LANGUAGE_LABEL: &str = "settings.language";
     pub const LANGUAGE_DESC: &str = "settings.language.desc";
     pub const LANGUAGE_JA: &str = "language.ja";
@@ -2216,6 +2228,17 @@ mod tests {
         assert_eq!(text_in(Language::Ja, key::SETTINGS_OPEN), "設定を開く");
         assert_eq!(text_in(Language::En, key::SETTINGS_OPEN), "Open settings");
         assert_eq!(text_in(Language::Ko, key::SETTINGS_OPEN), "설정 열기");
+    }
+
+    #[test]
+    fn tab_strip_scroll_labels_are_translated() {
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [key::TABS_SCROLL_LEFT, key::TABS_SCROLL_RIGHT] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
     }
 
     #[test]
