@@ -320,7 +320,7 @@ mod tests {
             title: "a very long date title".into(),
             ..CalendarTip::default()
         };
-        assert_eq!(tip.width_with(|s, _| s.chars().count() as f32, 120.0), 120.0);
+        assert_eq!(tip.width_with(|s, _| s.chars().count() as f32, 30.0), 30.0);
     }
 
     #[test]
