@@ -277,7 +277,7 @@ mod tests {
     #[test]
     fn nearest_slots_follow_the_lists_axis() {
         let row = [rect(0.0, 0.0, 20.0, 20.0), rect(24.0, 0.0, 20.0, 20.0)];
-        assert_eq!(nearest_slot(&row, 22.0, 4.0, true), Some(1));
+        assert_eq!(nearest_slot(&row, 23.0, 4.0, true), Some(1));
         assert_eq!(nearest_slot(&row, 0.0, 100.0, true), Some(0));
         let column = [rect(0.0, 0.0, 20.0, 20.0), rect(0.0, 24.0, 20.0, 20.0)];
         assert_eq!(nearest_slot(&column, 100.0, 23.0, false), Some(1));

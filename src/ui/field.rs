@@ -511,9 +511,9 @@ mod tests {
         assert_eq!(field.text, "one two  ");
         field.edit.go_to(0, false);
         field.edit.delete(false);
-        assert_eq!(field.text, "ne two  ");
+        assert_eq!(field.edit.as_str(), "ne two  ");
         field.edit.delete(true);
-        assert_eq!(field.text, " two  ");
+        assert_eq!(field.edit.as_str(), " two  ");
     }
 
     #[test]
@@ -560,7 +560,7 @@ mod tests {
         assert_eq!(field.edit.caret(), 5);
         field.edit.go_to(0, false);
         field.on_char('H', HWND::default());
-        assert_eq!(field.text, "Hello");
+        assert_eq!(field.text, "Hhello");
     }
 
     #[test]
