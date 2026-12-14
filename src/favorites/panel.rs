@@ -46,6 +46,7 @@ const GAP: f32 = 6.0;
 const INDENT: f32 = 14.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 const DRAG_START: f32 = 4.0;
+const TAB_PLUS_W: f32 = 26.0;
 
 const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_RIGHT: char = '\u{E76C}';
@@ -131,6 +132,19 @@ struct Drag {
     target: Option<DropTarget>,
 }
 
+/// A favourites tab being dragged. `grab` keeps the point that was pressed
+/// under the pointer; `to` is `None` while the pointer is outside the strip.
+#[derive(Clone, Debug)]
+struct TabDrag {
+    from: usize,
+    start: (f32, f32),
+    grab: f32,
+    width: f32,
+    x: f32,
+    moved: bool,
+    to: Option<usize>,
+}
+
 #[derive(Clone, Debug)]
 enum MenuAction {
     AddTab,
@@ -184,6 +198,9 @@ pub struct FavoritesPanel {
     tree_rows: Vec<TreeRow>,
     item_rows: Vec<ItemRow>,
     tab_rects: Vec<(RectF, usize)>,
+    tab_drag: Option<TabDrag>,
+    tab_widths: Vec<f32>,
+    tab_start: f32,
     drag: Option<Drag>,
     drop_hover: Option<DropTarget>,
     status: String,
@@ -222,6 +239,9 @@ impl FavoritesPanel {
             tree_rows: Vec::new(),
             item_rows: Vec::new(),
             tab_rects: Vec::new(),
+            tab_drag: None,
+            tab_widths: Vec::new(),
+            tab_start: 0.0,
             drag: None,
             drop_hover: None,
             status: String::new(),
@@ -232,7 +252,11 @@ impl FavoritesPanel {
     }
 
     fn reload(&mut self) {
-        let was = self.tabs.get(self.selected).map(|tab| tab.file_name.clone());
+        self.tab_drag = None;
+        let was = self
+            .tabs
+            .get(self.selected)
+            .map(|tab| tab.file_name.clone());
         self.tabs = load_tabs();
         if self.team_enabled {
             self.tabs.extend(super::load_team_tabs_from(
@@ -254,7 +278,11 @@ impl FavoritesPanel {
     /// Team paths are resolved only on an enabled open or a config change.
     fn configure_team(&mut self, cfg: &Config) -> bool {
         let enabled = cfg.team.enabled;
-        let root = if enabled { crate::team::active_root(&cfg.team) } else { None };
+        let root = if enabled {
+            crate::team::active_root(&cfg.team)
+        } else {
+            None
+        };
         let changed = self.team_enabled != enabled || self.team_root != root;
         self.team_enabled = enabled;
         self.team_root = root;
@@ -270,7 +298,10 @@ impl FavoritesPanel {
     }
 
     fn is_expanded(&self, folder: &Folder) -> bool {
-        self.expanded.get(&folder.id).copied().unwrap_or(folder.expanded)
+        self.expanded
+            .get(&folder.id)
+            .copied()
+            .unwrap_or(folder.expanded)
     }
 
     fn tab_title(&self, tab: &Tab) -> String {
@@ -283,6 +314,68 @@ impl FavoritesPanel {
             format!("{}: {name}", i18n::text(key::TEAM_SCOPE))
         } else {
             name
+        }
+    }
+
+    fn tab_drop_rect(&self) -> RectF {
+        RectF {
+            w: (self.tabs_rect.w - TAB_PLUS_W).max(0.0),
+            ..self.tabs_rect
+        }
+    }
+
+    fn tab_plus_rect(&self) -> RectF {
+        RectF {
+            x: self.tabs_rect.x + self.tabs_rect.w - TAB_PLUS_W,
+            y: self.tabs_rect.y + 1.0,
+            w: TAB_PLUS_W,
+            h: (self.tabs_rect.h - 2.0).max(0.0),
+        }
+    }
+
+    fn tab_chip_rect(&self, index: usize) -> Option<RectF> {
+        let width = *self.tab_widths.get(index)?;
+        let x =
+            self.tab_start + self.tab_widths[..index].iter().sum::<f32>() + TAB_GAP * index as f32;
+        Some(RectF {
+            x,
+            y: self.tabs_rect.y + 1.0,
+            w: width,
+            h: (self.tabs_rect.h - 2.0).max(0.0),
+        })
+    }
+
+    fn tab_index_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.tab_drop_rect().contains(x, y) {
+            return None;
+        }
+        self.tab_rects
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, index)| *index)
+    }
+
+    fn tab_drop_at(&self, x: f32, y: f32) -> Option<usize> {
+        tab_drop_target(&self.tab_rects, self.tab_drop_rect(), x, y)
+    }
+
+    fn select_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.selected = index;
+        self.selected_folder = self.tab().and_then(Tab::first_folder_id);
+        self.selected_item = None;
+        self.list_scroll = 0.0;
+        self.tree_scroll = 0.0;
+        self.search.text.clear();
+        self.search.release();
+    }
+
+    fn move_tab_to(&mut self, from: usize, to: usize) {
+        if move_element(&mut self.tabs, from, to) {
+            self.selected = selected_after_tab_move(self.selected, from, to, self.tabs.len());
+            self.persist_order();
         }
     }
 
@@ -310,8 +403,7 @@ impl FavoritesPanel {
             .iter()
             .filter(|tab| {
                 !tab.is_team()
-                    || tab.source.as_deref().and_then(Path::parent)
-                        == Some(personal_dir.as_path())
+                    || tab.source.as_deref().and_then(Path::parent) == Some(personal_dir.as_path())
             })
             .cloned()
             .collect();
@@ -332,7 +424,10 @@ impl FavoritesPanel {
             let tabs: Vec<Tab> = self
                 .tabs
                 .iter()
-                .filter(|tab| tab.is_team() && tab.source.as_deref().and_then(Path::parent) == Some(dir.as_path()))
+                .filter(|tab| {
+                    tab.is_team()
+                        && tab.source.as_deref().and_then(Path::parent) == Some(dir.as_path())
+                })
                 .cloned()
                 .collect();
             if let Err(e) = super::save_order_to(&dir, &tabs) {
@@ -435,9 +530,10 @@ impl FavoritesPanel {
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| crate::config::data_dir().join("FavoriteData"));
             let shared_dir = match &tab.origin {
-                TabOrigin::Team { shared: Some(shared), .. } if *shared != source => {
-                    shared.parent().map(Path::to_path_buf)
-                }
+                TabOrigin::Team {
+                    shared: Some(shared),
+                    ..
+                } if *shared != source => shared.parent().map(Path::to_path_buf),
                 TabOrigin::Team { shared: None, .. } if !root.as_os_str().is_empty() => {
                     Some(crate::team::favorite_dir(&root))
                 }
@@ -495,7 +591,11 @@ impl FavoritesPanel {
                     return;
                 }
             }
-            if let TabOrigin::Team { shared: Some(shared), .. } = &tab.origin {
+            if let TabOrigin::Team {
+                shared: Some(shared),
+                ..
+            } = &tab.origin
+            {
                 if tab.source.as_ref() != Some(shared) {
                     if let Err(e) = super::delete_tab_file(shared) {
                         self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
@@ -546,7 +646,10 @@ impl FavoritesPanel {
         if plan == super::launch::LaunchPlan::Nothing {
             return;
         }
-        log::debug(&format!("favourites: open {} ({:?})", favorite.name, favorite.kind));
+        log::debug(&format!(
+            "favourites: open {} ({:?})",
+            favorite.name, favorite.kind
+        ));
         super::launch::execute(plan);
         ctx.tx.send(AppEvent::CloseIsland);
     }
@@ -579,7 +682,9 @@ impl FavoritesPanel {
     }
 
     fn copy_text(&self, hwnd: HWND, text: &str) {
-        if let Err(e) = crate::clipboard::watch::write(hwnd, crate::clipboard::watch::Payload::Text(text)) {
+        if let Err(e) =
+            crate::clipboard::watch::write(hwnd, crate::clipboard::watch::Payload::Text(text))
+        {
             log::debug(&format!("favourites: copy failed: {e}"));
         }
     }
@@ -638,7 +743,9 @@ impl FavoritesPanel {
                 if let Some(folder) = tab.folder_mut(&folder_id) {
                     if let Some(at) = folder.items.iter().position(|&i| i == new_index) {
                         folder.items.remove(at);
-                        folder.items.insert(position.min(folder.items.len()), new_index);
+                        folder
+                            .items
+                            .insert(position.min(folder.items.len()), new_index);
                     }
                 }
             }
@@ -676,7 +783,11 @@ impl FavoritesPanel {
         let Some(tab) = self.tab_mut() else {
             return;
         };
-        fn locate(roots: &[Folder], id: &str, parent: Option<&str>) -> Option<(Option<String>, usize, usize)> {
+        fn locate(
+            roots: &[Folder],
+            id: &str,
+            parent: Option<&str>,
+        ) -> Option<(Option<String>, usize, usize)> {
             for (n, folder) in roots.iter().enumerate() {
                 if folder.id == id {
                     return Some((parent.map(str::to_string), n, roots.len()));
@@ -700,7 +811,10 @@ impl FavoritesPanel {
 
     fn all_folders(&self) -> Vec<(String, String)> {
         fn walk(folder: &Folder, depth: usize, out: &mut Vec<(String, String)>) {
-            out.push((folder.id.clone(), format!("{}{}", "  ".repeat(depth), folder.name)));
+            out.push((
+                folder.id.clone(),
+                format!("{}{}", "  ".repeat(depth), folder.name),
+            ));
             for child in &folder.children {
                 walk(child, depth + 1, out);
             }
@@ -714,7 +828,11 @@ impl FavoritesPanel {
         out
     }
 
-    fn choose_menu(&mut self, hwnd: HWND, entries: Vec<(String, MenuAction)>) -> Option<MenuAction> {
+    fn choose_menu(
+        &mut self,
+        hwnd: HWND,
+        entries: Vec<(String, MenuAction)>,
+    ) -> Option<MenuAction> {
         if entries.is_empty() {
             return None;
         }
@@ -723,11 +841,18 @@ impl FavoritesPanel {
             .enumerate()
             .map(|(i, (label, _))| (i as u32 + 1, label.clone()))
             .collect();
-        let refs: Vec<(u32, &str)> = numbered.iter().map(|(id, label)| (*id, label.as_str())).collect();
+        let refs: Vec<(u32, &str)> = numbered
+            .iter()
+            .map(|(id, label)| (*id, label.as_str()))
+            .collect();
         self.menu_open = true;
         let chosen = crate::shelf::context_menu(hwnd, &refs);
         self.menu_open = false;
-        chosen.and_then(|id| entries.get(id as usize - 1).map(|(_, action)| action.clone()))
+        chosen.and_then(|id| {
+            entries
+                .get(id as usize - 1)
+                .map(|(_, action)| action.clone())
+        })
     }
 
     fn run_menu(&mut self, action: MenuAction, ctx: &mut Ctx) {
@@ -746,7 +871,8 @@ impl FavoritesPanel {
             }
             MenuAction::RenameFolder(id) => {
                 if let Some(folder) = self.tab().and_then(|tab| tab.folder(&id)) {
-                    let editor = Editor::rename_folder(&id, &folder.name, folder.color, &folder.icon);
+                    let editor =
+                        Editor::rename_folder(&id, &folder.name, folder.color, &folder.icon);
                     self.open_editor(editor, ctx.hwnd);
                 }
             }
@@ -755,7 +881,9 @@ impl FavoritesPanel {
             MenuAction::AddItem => self.add_new_item(ctx),
             MenuAction::OpenItem(index) => self.open_item(index, ctx),
             MenuAction::OpenFolder(index) => self.open_containing(index),
-            MenuAction::ReadOnly(index) => self.open_with(index, DoubleClickKind::ReadOnlyOpen, ctx),
+            MenuAction::ReadOnly(index) => {
+                self.open_with(index, DoubleClickKind::ReadOnlyOpen, ctx)
+            }
             MenuAction::CopyOpen(index) => self.open_with(index, DoubleClickKind::CopyOpen, ctx),
             MenuAction::CopyPath(index) => {
                 if let Some(item) = self.tab().and_then(|tab| tab.items.get(index)) {
@@ -794,7 +922,6 @@ impl FavoritesPanel {
         }
     }
 
-
     fn context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
         if self.editor.is_some() {
             return true;
@@ -815,10 +942,22 @@ impl FavoritesPanel {
             let entries = match index {
                 Some(index) => vec![
                     (i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab),
-                    (i18n::text(key::FAV_RENAME_TAB).to_string(), MenuAction::RenameTab(index)),
-                    (i18n::text(key::FAV_DELETE_TAB).to_string(), MenuAction::DeleteTab(index)),
-                    (i18n::text(key::FAV_MOVE_LEFT).to_string(), MenuAction::MoveTab(index, -1)),
-                    (i18n::text(key::FAV_MOVE_RIGHT).to_string(), MenuAction::MoveTab(index, 1)),
+                    (
+                        i18n::text(key::FAV_RENAME_TAB).to_string(),
+                        MenuAction::RenameTab(index),
+                    ),
+                    (
+                        i18n::text(key::FAV_DELETE_TAB).to_string(),
+                        MenuAction::DeleteTab(index),
+                    ),
+                    (
+                        i18n::text(key::FAV_MOVE_LEFT).to_string(),
+                        MenuAction::MoveTab(index, -1),
+                    ),
+                    (
+                        i18n::text(key::FAV_MOVE_RIGHT).to_string(),
+                        MenuAction::MoveTab(index, 1),
+                    ),
                 ],
                 None => vec![(i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab)],
             };
@@ -828,17 +967,42 @@ impl FavoritesPanel {
             return true;
         }
         if self.tree_area.contains(x, y) {
-            let row = self.tree_rows.iter().find(|row| row.rect.contains(x, y)).cloned();
+            let row = self
+                .tree_rows
+                .iter()
+                .find(|row| row.rect.contains(x, y))
+                .cloned();
             let entries = match row {
                 Some(row) => vec![
-                    (i18n::text(key::FAV_ADD_CHILD_FOLDER).to_string(), MenuAction::AddChildFolder(row.id.clone())),
-                    (i18n::text(key::FAV_ADD_FOLDER).to_string(), MenuAction::AddRootFolder),
-                    (i18n::text(key::FAV_RENAME_FOLDER).to_string(), MenuAction::RenameFolder(row.id.clone())),
-                    (i18n::text(key::FAV_MOVE_UP).to_string(), MenuAction::MoveFolder(row.id.clone(), -1)),
-                    (i18n::text(key::FAV_MOVE_DOWN).to_string(), MenuAction::MoveFolder(row.id.clone(), 1)),
-                    (i18n::text(key::FAV_DELETE_FOLDER).to_string(), MenuAction::DeleteFolder(row.id)),
+                    (
+                        i18n::text(key::FAV_ADD_CHILD_FOLDER).to_string(),
+                        MenuAction::AddChildFolder(row.id.clone()),
+                    ),
+                    (
+                        i18n::text(key::FAV_ADD_FOLDER).to_string(),
+                        MenuAction::AddRootFolder,
+                    ),
+                    (
+                        i18n::text(key::FAV_RENAME_FOLDER).to_string(),
+                        MenuAction::RenameFolder(row.id.clone()),
+                    ),
+                    (
+                        i18n::text(key::FAV_MOVE_UP).to_string(),
+                        MenuAction::MoveFolder(row.id.clone(), -1),
+                    ),
+                    (
+                        i18n::text(key::FAV_MOVE_DOWN).to_string(),
+                        MenuAction::MoveFolder(row.id.clone(), 1),
+                    ),
+                    (
+                        i18n::text(key::FAV_DELETE_FOLDER).to_string(),
+                        MenuAction::DeleteFolder(row.id),
+                    ),
                 ],
-                None => vec![(i18n::text(key::FAV_ADD_FOLDER).to_string(), MenuAction::AddRootFolder)],
+                None => vec![(
+                    i18n::text(key::FAV_ADD_FOLDER).to_string(),
+                    MenuAction::AddRootFolder,
+                )],
             };
             if let Some(action) = self.choose_menu(ctx.hwnd, entries) {
                 self.run_menu(action, ctx);
@@ -846,28 +1010,56 @@ impl FavoritesPanel {
             return true;
         }
         if self.list_area.contains(x, y) {
-            let row = self.item_rows.iter().find(|row| row.rect.contains(x, y)).cloned();
+            let row = self
+                .item_rows
+                .iter()
+                .find(|row| row.rect.contains(x, y))
+                .cloned();
             let mut entries: Vec<(String, MenuAction)> = Vec::new();
             if let Some(row) = row {
                 let item = self.tab().and_then(|tab| tab.items.get(row.index)).cloned();
-                entries.push((i18n::text(key::FAV_OPEN).to_string(), MenuAction::OpenItem(row.index)));
+                entries.push((
+                    i18n::text(key::FAV_OPEN).to_string(),
+                    MenuAction::OpenItem(row.index),
+                ));
                 if let Some(item) = &item {
                     if item.kind.has_path() && !item.full_path.is_empty() {
-                        entries.push((i18n::text(key::FAV_OPEN_FOLDER).to_string(), MenuAction::OpenFolder(row.index)));
+                        entries.push((
+                            i18n::text(key::FAV_OPEN_FOLDER).to_string(),
+                            MenuAction::OpenFolder(row.index),
+                        ));
                     }
                     if item.is_excel {
-                        entries.push((i18n::text(key::FAV_READ_ONLY).to_string(), MenuAction::ReadOnly(row.index)));
+                        entries.push((
+                            i18n::text(key::FAV_READ_ONLY).to_string(),
+                            MenuAction::ReadOnly(row.index),
+                        ));
                     }
                     if item.kind.has_path() {
-                        entries.push((i18n::text(key::FAV_COPY_OPEN).to_string(), MenuAction::CopyOpen(row.index)));
+                        entries.push((
+                            i18n::text(key::FAV_COPY_OPEN).to_string(),
+                            MenuAction::CopyOpen(row.index),
+                        ));
                     }
-                    entries.push((i18n::text(key::FAV_COPY_PATH).to_string(), MenuAction::CopyPath(row.index)));
+                    entries.push((
+                        i18n::text(key::FAV_COPY_PATH).to_string(),
+                        MenuAction::CopyPath(row.index),
+                    ));
                     if item.kind.has_path() {
-                        entries.push((i18n::text(key::FAV_COPY_FOLDER_PATH).to_string(), MenuAction::CopyFolderPath(row.index)));
+                        entries.push((
+                            i18n::text(key::FAV_COPY_FOLDER_PATH).to_string(),
+                            MenuAction::CopyFolderPath(row.index),
+                        ));
                     }
                 }
-                entries.push((i18n::text(key::FAV_EDIT).to_string(), MenuAction::EditItem(row.index)));
-                entries.push((i18n::text(key::FAV_DUPLICATE).to_string(), MenuAction::DuplicateItem(row.index)));
+                entries.push((
+                    i18n::text(key::FAV_EDIT).to_string(),
+                    MenuAction::EditItem(row.index),
+                ));
+                entries.push((
+                    i18n::text(key::FAV_DUPLICATE).to_string(),
+                    MenuAction::DuplicateItem(row.index),
+                ));
                 let folders = self.all_folders();
                 for (folder_id, label) in folders {
                     entries.push((
@@ -875,9 +1067,15 @@ impl FavoritesPanel {
                         MenuAction::MoveItemTo(row.index, folder_id),
                     ));
                 }
-                entries.push((i18n::text(key::FAV_DELETE).to_string(), MenuAction::DeleteItem(row.index)));
+                entries.push((
+                    i18n::text(key::FAV_DELETE).to_string(),
+                    MenuAction::DeleteItem(row.index),
+                ));
                 if item.is_some_and(|item| item.kind.has_path() && !item.full_path.is_empty()) {
-                    entries.push((i18n::text(key::FAV_PROPERTIES).to_string(), MenuAction::Properties(row.index)));
+                    entries.push((
+                        i18n::text(key::FAV_PROPERTIES).to_string(),
+                        MenuAction::Properties(row.index),
+                    ));
                 }
             }
             entries.push((i18n::text(key::FAV_ADD).to_string(), MenuAction::AddItem));
@@ -971,35 +1169,66 @@ impl FavoritesPanel {
     fn draw_tabs(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         self.tab_rects.clear();
         if self.tabs.is_empty() {
+            self.tab_widths.clear();
             return;
         }
         let theme = p.theme.clone();
-        let style = TextStyle { size: 12.0, ..TextStyle::default() };
+        let style = TextStyle {
+            size: 12.0,
+            ..TextStyle::default()
+        };
         let titles: Vec<String> = self.tabs.iter().map(|tab| self.tab_title(tab)).collect();
         let widths: Vec<f32> = titles
             .iter()
             .map(|title| (p.text_width(title, &style) + 22.0).clamp(44.0, 140.0))
             .collect();
-        let plus_w = 26.0;
-        let total: f32 = widths.iter().sum::<f32>() + TAB_GAP * self.tabs.len().saturating_sub(1) as f32;
-        self.tab_scroll = self.tab_scroll.clamp(0.0, (total - (r.w - plus_w)).max(0.0));
-        let mut x = if total <= r.w - plus_w {
-            r.x + (r.w - plus_w - total) / 2.0
+        let content = RectF {
+            w: (r.w - TAB_PLUS_W).max(0.0),
+            ..r
+        };
+        let total: f32 =
+            widths.iter().sum::<f32>() + TAB_GAP * self.tabs.len().saturating_sub(1) as f32;
+        self.tab_scroll = self.tab_scroll.clamp(0.0, (total - content.w).max(0.0));
+        let mut x = if total <= content.w {
+            r.x + (content.w - total) / 2.0
         } else {
             r.x - self.tab_scroll
         };
+        self.tab_start = x;
 
         p.push_clip(r);
         for (i, _tab) in self.tabs.iter().enumerate() {
-            let chip = RectF { x, y: r.y + 1.0, w: widths[i], h: r.h - 2.0 };
-            if chip.x + chip.w >= r.x && chip.x <= r.x + r.w - plus_w {
+            let chip = RectF {
+                x,
+                y: r.y + 1.0,
+                w: widths[i],
+                h: r.h - 2.0,
+            };
+            if let Some(seen) = clip_rect(chip, content) {
                 let on = i == self.selected;
-                let bg = if on { faint(theme.accent, 0x38) } else { faint(theme.text, 0x10) };
+                let dragged = self
+                    .tab_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.moved && drag.from == i);
+                let bg = if dragged {
+                    faint(theme.text, 0x08)
+                } else if on {
+                    faint(theme.accent, 0x38)
+                } else {
+                    faint(theme.text, 0x10)
+                };
                 p.round_rect(chip, chip.h / 2.0, bg);
-                let color = if on { theme.text } else { theme.subtext };
+                let mut color = if on { theme.text } else { theme.subtext };
+                if dragged {
+                    color = faint(color, 0x38);
+                }
                 p.text(
                     &titles[i],
-                    RectF { x: chip.x + 8.0, w: chip.w - 16.0, ..chip },
+                    RectF {
+                        x: chip.x + 8.0,
+                        w: chip.w - 16.0,
+                        ..chip
+                    },
                     &TextStyle {
                         size: 12.0,
                         weight: if on { 600 } else { 400 },
@@ -1008,18 +1237,64 @@ impl FavoritesPanel {
                         ..TextStyle::default()
                     },
                 );
-                if let Some(seen) = clip_rect(chip, r) {
-                    hits.push(HitRegion {
-                        rect: seen,
-                        action: Action::Fav(FavAction::SelectTab(i)),
-                        drag: false,
-                    });
-                    self.tab_rects.push((seen, i));
-                }
+                hits.push(HitRegion {
+                    rect: seen,
+                    action: Action::Fav(FavAction::SelectTab(i)),
+                    drag: false,
+                });
+                self.tab_rects.push((seen, i));
             }
             x += widths[i] + TAB_GAP;
         }
-        let plus = RectF { x: r.x + r.w - plus_w, y: r.y + 1.0, w: plus_w, h: r.h - 2.0 };
+        self.tab_widths = widths;
+
+        if let Some(drag) = self.tab_drag.as_ref().filter(|drag| drag.moved) {
+            p.push_clip(content);
+            if let Some(to) = drag.to.filter(|to| *to != drag.from) {
+                let boundary = tab_insertion_boundary(drag.from, to);
+                let x = tab_boundary_x(&self.tab_widths, self.tab_start, boundary)
+                    .clamp(content.x, content.x + content.w);
+                draw_tab_insert_line(p, x, r.y + 1.0, r.h - 2.0, theme.accent);
+            }
+            if let Some(title) = titles.get(drag.from) {
+                let ghost = RectF {
+                    x: drag.x - drag.grab,
+                    y: r.y + 1.0,
+                    w: drag.width,
+                    h: r.h - 2.0,
+                };
+                let on = drag.from == self.selected;
+                let base = if on { theme.text } else { theme.subtext };
+                p.round_rect(
+                    ghost,
+                    ghost.h / 2.0,
+                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x18),
+                );
+                p.text(
+                    title,
+                    RectF {
+                        x: ghost.x + 8.0,
+                        w: ghost.w - 16.0,
+                        ..ghost
+                    },
+                    &TextStyle {
+                        size: 12.0,
+                        weight: if on { 600 } else { 400 },
+                        color: faint(base, 0xC0),
+                        align: Align::Center,
+                        ..TextStyle::default()
+                    },
+                );
+            }
+            p.pop_clip();
+        }
+
+        let plus = RectF {
+            x: r.x + r.w - TAB_PLUS_W,
+            y: r.y + 1.0,
+            w: TAB_PLUS_W,
+            h: r.h - 2.0,
+        };
         p.round_rect(plus, plus.h / 2.0, faint(theme.text, 0x14));
         p.icon(GLYPH_ADD, plus, 11.0, theme.subtext);
         hits.push(HitRegion {
@@ -1164,13 +1439,28 @@ impl FavoritesPanel {
         let theme = p.theme.clone();
         self.tree_rows.clear();
         p.round_rect(r, 8.0, faint(theme.text, 0x08));
-        let header = RectF { x: r.x + 8.0, y: r.y + 4.0, w: r.w - 16.0, h: 20.0 };
+        let header = RectF {
+            x: r.x + 8.0,
+            y: r.y + 4.0,
+            w: r.w - 16.0,
+            h: 20.0,
+        };
         p.text(
             i18n::text(key::FAV_FOLDERS),
             header,
-            &TextStyle { size: 10.5, weight: 600, color: theme.subtext, ..TextStyle::default() },
+            &TextStyle {
+                size: 10.5,
+                weight: 600,
+                color: theme.subtext,
+                ..TextStyle::default()
+            },
         );
-        let add = RectF { x: r.x + r.w - 24.0, y: r.y + 2.0, w: 22.0, h: 22.0 };
+        let add = RectF {
+            x: r.x + r.w - 24.0,
+            y: r.y + 2.0,
+            w: 22.0,
+            h: 22.0,
+        };
         p.icon(GLYPH_ADD, add, 11.0, theme.subtext);
         hits.push(HitRegion {
             rect: add,
@@ -1188,8 +1478,17 @@ impl FavoritesPanel {
         if roots.is_empty() {
             p.text(
                 i18n::text(key::FAV_NO_FOLDERS),
-                RectF { x: rows_rect.x + 6.0, y: rows_rect.y + 4.0, w: rows_rect.w - 12.0, h: 30.0 },
-                &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: rows_rect.x + 6.0,
+                    y: rows_rect.y + 4.0,
+                    w: rows_rect.w - 12.0,
+                    h: 30.0,
+                },
+                &TextStyle {
+                    size: 10.5,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             return;
         }
@@ -1205,16 +1504,29 @@ impl FavoritesPanel {
             if y + row_h() < rows_rect.y || y > rows_rect.y + rows_rect.h {
                 continue;
             }
-            let row = RectF { x: rows_rect.x, y, w: rows_rect.w, h: row_h() };
+            let row = RectF {
+                x: rows_rect.x,
+                y,
+                w: rows_rect.w,
+                h: row_h(),
+            };
             let selected = self.selected_folder.as_deref() == Some(folder.id.as_str());
             let drop = self.drop_hover == Some(DropTarget::Folder(folder.id.clone()));
             if selected || drop {
-                p.round_rect(row, 5.0, faint(theme.accent, if drop { 0x55 } else { 0x28 }));
+                p.round_rect(
+                    row,
+                    5.0,
+                    faint(theme.accent, if drop { 0x55 } else { 0x28 }),
+                );
             }
             let indent = *depth as f32 * INDENT;
             let expanded = self.is_expanded(folder);
             if !folder.children.is_empty() {
-                let arrow = RectF { x: row.x + 2.0 + indent, w: 16.0, ..row };
+                let arrow = RectF {
+                    x: row.x + 2.0 + indent,
+                    w: 16.0,
+                    ..row
+                };
                 p.icon(
                     if expanded { GLYPH_DOWN } else { GLYPH_RIGHT },
                     arrow,
@@ -1231,14 +1543,22 @@ impl FavoritesPanel {
             }
             p.icon(
                 GLYPH_FOLDER,
-                RectF { x: row.x + 20.0 + indent, w: 16.0, ..row },
+                RectF {
+                    x: row.x + 20.0 + indent,
+                    w: 16.0,
+                    ..row
+                },
                 12.0,
                 folder.color.unwrap_or(theme.text),
             );
             let text_x = row.x + 40.0 + indent;
             p.text(
                 &folder.name,
-                RectF { x: text_x, w: (row.x + row.w - text_x - 4.0).max(0.0), ..row },
+                RectF {
+                    x: text_x,
+                    w: (row.x + row.w - text_x - 4.0).max(0.0),
+                    ..row
+                },
                 &TextStyle {
                     size: 13.0,
                     weight: if selected { 600 } else { 400 },
@@ -1264,7 +1584,12 @@ impl FavoritesPanel {
         p.pop_clip();
     }
 
-    fn flatten_folder<'a>(&self, folder: &'a Folder, depth: usize, out: &mut Vec<(&'a Folder, usize)>) {
+    fn flatten_folder<'a>(
+        &self,
+        folder: &'a Folder,
+        depth: usize,
+        out: &mut Vec<(&'a Folder, usize)>,
+    ) {
         out.push((folder, depth));
         if self.is_expanded(folder) {
             for child in &folder.children {
@@ -1290,8 +1615,18 @@ impl FavoritesPanel {
         };
         p.text(
             &title,
-            RectF { x: r.x + 8.0, y: r.y + 4.0, w: r.w - 16.0, h: 20.0 },
-            &TextStyle { size: 10.5, weight: 600, color: theme.subtext, ..TextStyle::default() },
+            RectF {
+                x: r.x + 8.0,
+                y: r.y + 4.0,
+                w: r.w - 16.0,
+                h: 20.0,
+            },
+            &TextStyle {
+                size: 10.5,
+                weight: 600,
+                color: theme.subtext,
+                ..TextStyle::default()
+            },
         );
         let rows_rect = RectF {
             x: r.x + 2.0,
@@ -1305,7 +1640,11 @@ impl FavoritesPanel {
         };
         let indices: Vec<usize> = if !query.is_empty() {
             matching_items(tab, &query)
-        } else if let Some(folder) = self.selected_folder.as_deref().and_then(|id| tab.folder(id)) {
+        } else if let Some(folder) = self
+            .selected_folder
+            .as_deref()
+            .and_then(|id| tab.folder(id))
+        {
             folder.items.clone()
         } else {
             Vec::new()
@@ -1319,8 +1658,17 @@ impl FavoritesPanel {
             };
             p.text(
                 i18n::text(message),
-                RectF { x: rows_rect.x + 6.0, y: rows_rect.y + 4.0, w: rows_rect.w - 12.0, h: 30.0 },
-                &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: rows_rect.x + 6.0,
+                    y: rows_rect.y + 4.0,
+                    w: rows_rect.w - 12.0,
+                    h: 30.0,
+                },
+                &TextStyle {
+                    size: 10.5,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             return;
         }
@@ -1328,22 +1676,38 @@ impl FavoritesPanel {
         self.list_scroll = self.list_scroll.clamp(0.0, (all - rows_rect.h).max(0.0));
         p.push_clip(rows_rect);
         for (n, index) in indices.iter().copied().enumerate() {
-            let Some(item) = items.get(index) else { continue };
+            let Some(item) = items.get(index) else {
+                continue;
+            };
             let y = rows_rect.y + n as f32 * item_h() - self.list_scroll;
             if y + item_h() < rows_rect.y || y > rows_rect.y + rows_rect.h {
                 continue;
             }
-            let row = RectF { x: rows_rect.x, y, w: rows_rect.w, h: item_h() };
+            let row = RectF {
+                x: rows_rect.x,
+                y,
+                w: rows_rect.w,
+                h: item_h(),
+            };
             let selected = self.selected_item == Some(index);
             let drop = self.drop_hover == Some(DropTarget::Item(index));
             if selected || drop {
-                p.round_rect(row, 5.0, faint(theme.accent, if drop { 0x55 } else { 0x28 }));
+                p.round_rect(
+                    row,
+                    5.0,
+                    faint(theme.accent, if drop { 0x55 } else { 0x28 }),
+                );
             }
             let base = item.font_color.unwrap_or(theme.text);
             let color = if item.is_missing() { dim(base) } else { base };
             p.icon(
                 kind_glyph(item.kind),
-                RectF { x: row.x + 6.0, w: 18.0, y: row.y + 2.0, h: 18.0 },
+                RectF {
+                    x: row.x + 6.0,
+                    w: 18.0,
+                    y: row.y + 2.0,
+                    h: 18.0,
+                },
                 12.0,
                 color,
             );
@@ -1355,8 +1719,17 @@ impl FavoritesPanel {
             };
             p.text(
                 name,
-                RectF { x: text_x, y: row.y + 1.0, w: row.w - text_x - 6.0, h: 19.0 },
-                &TextStyle { size: 13.0, color, ..TextStyle::default() },
+                RectF {
+                    x: text_x,
+                    y: row.y + 1.0,
+                    w: row.w - text_x - 6.0,
+                    h: 19.0,
+                },
+                &TextStyle {
+                    size: 13.0,
+                    color,
+                    ..TextStyle::default()
+                },
             );
             let mut detail = if !query.is_empty() && !item.folder_name.is_empty() {
                 format!("{} · {}", item.folder_name, item.full_path)
@@ -1370,8 +1743,17 @@ impl FavoritesPanel {
             }
             p.text(
                 &detail,
-                RectF { x: text_x, y: row.y + 19.0, w: row.w - text_x - 6.0, h: 15.0 },
-                &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+                RectF {
+                    x: text_x,
+                    y: row.y + 19.0,
+                    w: row.w - text_x - 6.0,
+                    h: 15.0,
+                },
+                &TextStyle {
+                    size: 10.5,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             if let Some(seen) = clip_rect(row, rows_rect) {
                 hits.push(HitRegion {
@@ -1416,6 +1798,82 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
         h: bottom - top,
     })
 }
+
+/// Moves one element to its final index, not a swap with a neighbour.
+fn move_element<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from >= items.len() || to >= items.len() || from == to {
+        return false;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    true
+}
+
+/// The selected index after `from` was removed and inserted at `to`, so the
+/// same tab stays selected.
+fn selected_after_tab_move(selected: usize, from: usize, to: usize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let selected = selected.min(len - 1);
+    if from == to || from >= len || to >= len {
+        return selected;
+    }
+    if selected == from {
+        return to;
+    }
+    if from < to {
+        if selected > from && selected <= to {
+            return selected - 1;
+        }
+    } else if selected >= to && selected < from {
+        return selected + 1;
+    }
+    selected
+}
+
+/// The tab whose left edge is nearest `x`, like the main tab strip's slot.
+fn tab_drop_index(chips: &[(RectF, usize)], x: f32) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for &(rect, index) in chips {
+        let distance = (x - rect.x).abs();
+        if best.is_none_or(|(_, best_distance)| distance <= best_distance) {
+            best = Some((index, distance));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+fn tab_drop_target(chips: &[(RectF, usize)], strip: RectF, x: f32, y: f32) -> Option<usize> {
+    if !strip.contains(x, y) {
+        return None;
+    }
+    tab_drop_index(chips, x)
+}
+
+/// The gap a drop at `to` inserts into, in the order as it is now.
+fn tab_insertion_boundary(from: usize, to: usize) -> usize {
+    if to > from { to + 1 } else { to }
+}
+
+/// The x of the gap before `boundary` (0..=widths.len()).
+fn tab_boundary_x(widths: &[f32], start: f32, boundary: usize) -> f32 {
+    let boundary = boundary.min(widths.len());
+    start + widths[..boundary].iter().sum::<f32>() + TAB_GAP * boundary as f32 - TAB_GAP / 2.0
+}
+
+fn draw_tab_insert_line(p: &mut Painter, x: f32, y: f32, h: f32, color: Rgba) {
+    p.round_rect(
+        RectF {
+            x: x - 1.0,
+            y: y - 2.0,
+            w: 2.0,
+            h: h + 4.0,
+        },
+        1.0,
+        color,
+    );
+}
 fn confirm(hwnd: HWND, text: &str) -> bool {
     let text = HSTRING::from(text);
     let caption = HSTRING::from("ScrollPocket");
@@ -1428,7 +1886,6 @@ fn confirm(hwnd: HWND, text: &str) -> bool {
         ) == IDYES
     }
 }
-
 
 impl Panel for FavoritesPanel {
     fn id(&self) -> PanelId {
@@ -1447,6 +1904,7 @@ impl Panel for FavoritesPanel {
         self.close_editor();
         self.drag = None;
         self.drop_hover = None;
+        self.tab_drag = None;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -1456,7 +1914,11 @@ impl Panel for FavoritesPanel {
             p.text(
                 i18n::text(key::FAVORITES_EMPTY),
                 RectF { h: 20.0, ..area },
-                &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() },
+                &TextStyle {
+                    size: 12.0,
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
             );
             hits.push(HitRegion {
                 rect: area,
@@ -1469,7 +1931,12 @@ impl Panel for FavoritesPanel {
         self.tabs_rect = tabs;
         self.draw_tabs(p, tabs, hits);
 
-        let tools = RectF { x: area.x, y: area.y + TAB_H + GAP, w: area.w, h: SEARCH_H };
+        let tools = RectF {
+            x: area.x,
+            y: area.y + TAB_H + GAP,
+            w: area.w,
+            h: SEARCH_H,
+        };
         self.draw_search_and_tools(p, tools, hits);
 
         let status_h = if self.status.is_empty() { 0.0 } else { 18.0 };
@@ -1492,8 +1959,17 @@ impl Panel for FavoritesPanel {
         if !self.status.is_empty() {
             p.text(
                 &self.status,
-                RectF { x: body.x + 4.0, y: body.y + body.h + 2.0, w: body.w - 8.0, h: 14.0 },
-                &TextStyle { size: 9.5, color: Rgba(0xFF, 0x8A, 0x80, 0xFF), ..TextStyle::default() },
+                RectF {
+                    x: body.x + 4.0,
+                    y: body.y + body.h + 2.0,
+                    w: body.w - 8.0,
+                    h: 14.0,
+                },
+                &TextStyle {
+                    size: 9.5,
+                    color: Rgba(0xFF, 0x8A, 0x80, 0xFF),
+                    ..TextStyle::default()
+                },
             );
         }
         if let Some(editor) = &mut self.editor {
@@ -1502,7 +1978,9 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
-        let Action::Fav(action) = action else { return false };
+        let Action::Fav(action) = action else {
+            return false;
+        };
         if let Some(editor) = &mut self.editor {
             let outcome = editor.handle(action, ctx.hwnd);
             match outcome {
@@ -1517,22 +1995,14 @@ impl Panel for FavoritesPanel {
                     };
                     picker::pick(ctx.tx.clone(), ctx.hwnd, target);
                 }
-                Outcome::PickIcon => picker::pick(ctx.tx.clone(), ctx.hwnd, super::PickTarget::EditorIcon),
+                Outcome::PickIcon => {
+                    picker::pick(ctx.tx.clone(), ctx.hwnd, super::PickTarget::EditorIcon)
+                }
             }
             return true;
         }
         match action {
-            FavAction::SelectTab(index) => {
-                if *index < self.tabs.len() {
-                    self.selected = *index;
-                    self.selected_folder = self.tab().and_then(Tab::first_folder_id);
-                    self.selected_item = None;
-                    self.list_scroll = 0.0;
-                    self.tree_scroll = 0.0;
-                    self.search.text.clear();
-                    self.search.release();
-                }
-            }
+            FavAction::SelectTab(index) => self.select_tab(*index),
             FavAction::AddTab => self.add_tab(ctx.hwnd),
             FavAction::ToggleFolder(id) => {
                 let current = self
@@ -1561,7 +2031,8 @@ impl Panel for FavoritesPanel {
             FavAction::AddItem => self.add_new_item(ctx),
             FavAction::EditFolder(id) => {
                 if let Some(folder) = self.tab().and_then(|tab| tab.folder(id)) {
-                    let editor = Editor::rename_folder(id, &folder.name, folder.color, &folder.icon);
+                    let editor =
+                        Editor::rename_folder(id, &folder.name, folder.color, &folder.icon);
                     self.open_editor(editor, ctx.hwnd);
                 }
             }
@@ -1585,8 +2056,12 @@ impl Panel for FavoritesPanel {
                     self.copy_text(ctx.hwnd, &item.folder);
                 }
             }
-            FavAction::ReadOnlyItem(index) => self.open_with(*index, DoubleClickKind::ReadOnlyOpen, ctx),
-            FavAction::CopyOpenItem(index) => self.open_with(*index, DoubleClickKind::CopyOpen, ctx),
+            FavAction::ReadOnlyItem(index) => {
+                self.open_with(*index, DoubleClickKind::ReadOnlyOpen, ctx)
+            }
+            FavAction::CopyOpenItem(index) => {
+                self.open_with(*index, DoubleClickKind::CopyOpen, ctx)
+            }
             FavAction::Properties(index) => self.properties(*index),
             FavAction::EditorBlock => {}
             _ => return false,
@@ -1652,7 +2127,9 @@ impl Panel for FavoritesPanel {
                     };
                     picker::pick(ctx.tx.clone(), ctx.hwnd, target);
                 }
-                Outcome::PickIcon => picker::pick(ctx.tx.clone(), ctx.hwnd, super::PickTarget::EditorIcon),
+                Outcome::PickIcon => {
+                    picker::pick(ctx.tx.clone(), ctx.hwnd, super::PickTarget::EditorIcon)
+                }
             }
             return true;
         }
@@ -1680,6 +2157,10 @@ impl Panel for FavoritesPanel {
             }
             return true;
         }
+        if key == VK_ESCAPE && self.tab_drag.is_some() {
+            self.tab_drag = None;
+            return true;
+        }
         if key == VK_ESCAPE && self.search.active() {
             self.search.text.clear();
             self.search.release();
@@ -1696,12 +2177,31 @@ impl Panel for FavoritesPanel {
         if self.editor.is_some() {
             return false;
         }
+        if let Some(index) = self.tab_index_at(x, y) {
+            if let Some(chip) = self.tab_chip_rect(index) {
+                self.tab_drag = Some(TabDrag {
+                    from: index,
+                    start: (x, y),
+                    grab: x - chip.x,
+                    width: chip.w,
+                    x,
+                    moved: false,
+                    to: Some(index),
+                });
+                return true;
+            }
+        }
         if self.search_rect.contains(x, y) {
             self.search.focus(ctx.hwnd);
             return true;
         }
         if self.tree_rect.contains(x, y) {
-            if let Some(row) = self.tree_rows.iter().find(|row| row.rect.contains(x, y)).cloned() {
+            if let Some(row) = self
+                .tree_rows
+                .iter()
+                .find(|row| row.rect.contains(x, y))
+                .cloned()
+            {
                 self.selected_folder = Some(row.id.clone());
                 self.selected_item = None;
                 self.drag = Some(Drag {
@@ -1715,7 +2215,12 @@ impl Panel for FavoritesPanel {
             return false;
         }
         if self.list_rect.contains(x, y) {
-            if let Some(row) = self.item_rows.iter().find(|row| row.rect.contains(x, y)).cloned() {
+            if let Some(row) = self
+                .item_rows
+                .iter()
+                .find(|row| row.rect.contains(x, y))
+                .cloned()
+            {
                 self.selected_item = Some(row.index);
                 self.drag = Some(Drag {
                     kind: DragKind::Item(row.index),
@@ -1730,6 +2235,18 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if let Some(drag) = self.tab_drag.as_ref() {
+            if !drag.moved && (x - drag.start.0).hypot(y - drag.start.1) < DRAG_START {
+                return;
+            }
+            let to = self.tab_drop_at(x, y);
+            if let Some(drag) = self.tab_drag.as_mut() {
+                drag.moved = true;
+                drag.x = x;
+                drag.to = to;
+            }
+            return;
+        }
         let Some(drag) = self.drag.as_ref() else {
             return;
         };
@@ -1755,6 +2272,20 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if let Some(drag) = self.tab_drag.take() {
+            if !drag.moved {
+                if let Some(index) = self.tab_index_at(x, y) {
+                    self.select_tab(index);
+                } else if self.tab_plus_rect().contains(x, y) {
+                    self.add_tab(ctx.hwnd);
+                }
+                return true;
+            }
+            if let Some(to) = self.tab_drop_at(x, y) {
+                self.move_tab_to(drag.from, to);
+            }
+            return true;
+        }
         let Some(drag) = self.drag.take() else {
             return false;
         };
@@ -1781,13 +2312,20 @@ impl Panel for FavoritesPanel {
                 Some(DropTarget::Item(target_index)) => {
                     let query = self.search.text.trim().to_string();
                     if query.is_empty() {
-                        let folder_id = self.tab().and_then(|tab| tab.items.get(index)).map(|item| item.folder_id.clone());
+                        let folder_id = self
+                            .tab()
+                            .and_then(|tab| tab.items.get(index))
+                            .map(|item| item.folder_id.clone());
                         if let Some(folder_id) = folder_id {
-                            let positions = self.tab().and_then(|tab| tab.folder(&folder_id)).map(|folder| {
-                                let from = folder.items.iter().position(|&i| i == index);
-                                let to = folder.items.iter().position(|&i| i == target_index);
-                                (from, to)
-                            });
+                            let positions =
+                                self.tab()
+                                    .and_then(|tab| tab.folder(&folder_id))
+                                    .map(|folder| {
+                                        let from = folder.items.iter().position(|&i| i == index);
+                                        let to =
+                                            folder.items.iter().position(|&i| i == target_index);
+                                        (from, to)
+                                    });
                             if let Some((Some(from), Some(to))) = positions {
                                 if let Some(tab) = self.tab_mut() {
                                     tab.reorder_item(&folder_id, from, to);
@@ -1800,7 +2338,10 @@ impl Panel for FavoritesPanel {
                 Some(DropTarget::ListEnd) => {
                     let query = self.search.text.trim().to_string();
                     if query.is_empty() {
-                        let folder_id = self.tab().and_then(|tab| tab.items.get(index)).map(|item| item.folder_id.clone());
+                        let folder_id = self
+                            .tab()
+                            .and_then(|tab| tab.items.get(index))
+                            .map(|item| item.folder_id.clone());
                         if let Some(folder_id) = folder_id {
                             let from = self
                                 .tab()
@@ -1858,6 +2399,9 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if self.tab_drag.is_some() {
+            return false;
+        }
         self.over_tree = self.tree_area.contains(x, y);
         self.over_list = self.list_area.contains(x, y);
         self.over_tabs = self.tabs_rect.contains(x, y);
@@ -1872,10 +2416,17 @@ impl Panel for FavoritesPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.menu_open || self.editor.is_some() || self.search.has_keyboard() || self.drag.is_some()
+        self.menu_open
+            || self.editor.is_some()
+            || self.search.has_keyboard()
+            || self.drag.is_some()
+            || self.tab_drag.is_some()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.tab_drag.is_some() {
+            return false;
+        }
         if let Some(editor) = &mut self.editor {
             editor.on_wheel(delta);
         } else if self.over_tabs {
@@ -1892,7 +2443,11 @@ impl Panel for FavoritesPanel {
 }
 
 fn folder_location(roots: &[Folder], id: &str) -> (Option<String>, usize, usize) {
-    fn walk(roots: &[Folder], id: &str, parent: Option<&str>) -> Option<(Option<String>, usize, usize)> {
+    fn walk(
+        roots: &[Folder],
+        id: &str,
+        parent: Option<&str>,
+    ) -> Option<(Option<String>, usize, usize)> {
         for (index, folder) in roots.iter().enumerate() {
             if folder.id == id {
                 return Some((parent.map(str::to_string), index, roots.len()));
@@ -1949,11 +2504,15 @@ DataDic:
     #[test]
     #[ignore = "a picture for the README"]
     fn picture_favorites() {
-        let tab = crate::favorites::parse_tab(PICTURE_YAML, "22222222-2222-2222-2222-222222222222.yaml").unwrap();
+        let tab =
+            crate::favorites::parse_tab(PICTURE_YAML, "22222222-2222-2222-2222-222222222222.yaml")
+                .unwrap();
         let mut panel = FavoritesPanel::new();
         panel.tabs = vec![tab];
         panel.selected_folder = panel.tabs[0].first_folder_id();
-        crate::ui::painter::shot::tab(PanelId::Favorites, |p, area, hits| panel.draw(p, area, hits));
+        crate::ui::painter::shot::tab(PanelId::Favorites, |p, area, hits| {
+            panel.draw(p, area, hits)
+        });
     }
 
     #[test]
@@ -1966,5 +2525,92 @@ DataDic:
         let item = panel.tabs[0].items.last().unwrap();
         assert_eq!(item.kind, Kind::Url);
         assert_eq!(item.folder_id, "play");
+    }
+
+    fn chip(x: f32, w: f32, index: usize) -> (RectF, usize) {
+        (
+            RectF {
+                x,
+                y: 0.0,
+                w,
+                h: TAB_H,
+            },
+            index,
+        )
+    }
+
+    #[test]
+    fn a_dropped_tab_is_inserted_instead_of_swapped() {
+        let mut tabs = vec![0, 1, 2, 3, 4];
+        assert!(move_element(&mut tabs, 0, 3));
+        assert_eq!(tabs, [1, 2, 3, 0, 4]);
+        assert!(move_element(&mut tabs, 4, 1));
+        assert_eq!(tabs, [1, 4, 2, 3, 0]);
+        assert!(!move_element(&mut tabs, 1, 1));
+        assert_eq!(tabs, [1, 4, 2, 3, 0]);
+        assert!(!move_element(&mut tabs, 8, 1));
+        assert_eq!(tabs, [1, 4, 2, 3, 0]);
+    }
+
+    #[test]
+    fn moving_a_tab_keeps_the_same_tab_selected() {
+        for len in 1..=7 {
+            for from in 0..len {
+                for to in 0..len {
+                    for selected in 0..len {
+                        let mut tabs: Vec<usize> = (0..len).collect();
+                        let selected_id = tabs[selected];
+                        move_element(&mut tabs, from, to);
+                        let now = selected_after_tab_move(selected, from, to, len);
+                        assert_eq!(
+                            tabs[now], selected_id,
+                            "len {len}, {from} -> {to}, selected {selected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_drop_slot_follows_variable_width_chips() {
+        let chips = vec![
+            chip(100.0, 44.0, 2),
+            chip(148.0, 100.0, 3),
+            chip(252.0, 60.0, 4),
+        ];
+        assert_eq!(tab_drop_index(&chips, 90.0), Some(2));
+        assert_eq!(tab_drop_index(&chips, 123.9), Some(2));
+        assert_eq!(tab_drop_index(&chips, 124.0), Some(3));
+        assert_eq!(tab_drop_index(&chips, 199.9), Some(3));
+        assert_eq!(tab_drop_index(&chips, 200.0), Some(4));
+        assert_eq!(tab_drop_index(&chips, 400.0), Some(4));
+        assert_eq!(tab_drop_index(&[], 100.0), None);
+    }
+
+    #[test]
+    fn a_drop_outside_the_strip_cancels() {
+        let chips = vec![chip(100.0, 44.0, 2), chip(148.0, 100.0, 3)];
+        let strip = RectF {
+            x: 100.0,
+            y: 0.0,
+            w: 200.0,
+            h: TAB_H,
+        };
+        assert_eq!(tab_drop_target(&chips, strip, 150.0, 10.0), Some(3));
+        assert_eq!(tab_drop_target(&chips, strip, 150.0, TAB_H + 1.0), None);
+        assert_eq!(tab_drop_target(&chips, strip, 50.0, 10.0), None);
+    }
+
+    #[test]
+    fn the_insert_line_sits_in_the_gap_before_the_final_slot() {
+        let widths = [44.0, 100.0, 60.0];
+        assert_eq!(tab_insertion_boundary(0, 2), 3);
+        assert_eq!(tab_insertion_boundary(2, 0), 0);
+        assert_eq!(tab_insertion_boundary(1, 1), 1);
+        assert_eq!(tab_boundary_x(&widths, 100.0, 0), 98.0);
+        assert_eq!(tab_boundary_x(&widths, 100.0, 1), 146.0);
+        assert_eq!(tab_boundary_x(&widths, 100.0, 2), 250.0);
+        assert_eq!(tab_boundary_x(&widths, 100.0, 3), 314.0);
     }
 }
