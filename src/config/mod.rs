@@ -110,6 +110,11 @@ pub const OPEN_WIDTH_MAX: f32 = 1200.0;
 pub const OPEN_HEIGHT_MIN: f32 = 200.0;
 pub const OPEN_HEIGHT_MAX: f32 = 800.0;
 
+/// Keeps an open size inside the range Settings and the renderer support.
+pub fn clamp_open_size(w: f32, h: f32) -> (f32, f32) {
+    (w.clamp(OPEN_WIDTH_MIN, OPEN_WIDTH_MAX), h.clamp(OPEN_HEIGHT_MIN, OPEN_HEIGHT_MAX))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
@@ -226,10 +231,7 @@ pub struct IslandCfg {
 impl IslandCfg {
     /// The open size, kept inside the range the settings and renderer support.
     pub fn expanded_size(&self) -> (f32, f32) {
-        (
-            self.expanded_w.clamp(OPEN_WIDTH_MIN, OPEN_WIDTH_MAX),
-            self.expanded_h.clamp(OPEN_HEIGHT_MIN, OPEN_HEIGHT_MAX),
-        )
+        clamp_open_size(self.expanded_w, self.expanded_h)
     }
 
     /// Whether anything is drawn for the closed island. `show_pill = false`

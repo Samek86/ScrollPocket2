@@ -18,11 +18,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSKEYUP, WM_TIMER,
+    GetCursorPos, HWND_TOPMOST, IDC_SIZENWSE, KillTimer, LoadCursorW, PostMessageW,
+    RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetCursor,
+    SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCHAR,
+    WM_SYSKEYUP, WM_TIMER,
 };
 use windows::core::{HSTRING, Result, w};
 
@@ -32,8 +33,8 @@ use crate::events::{
     WM_APP_FOREGROUND, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_STICKY, WM_APP_TRAY,
 };
 use crate::layout::{
-    RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip,
-    position_for_island,
+    RectF, RectI, SizeClass, corner_radius, dragged_open_size, frame_rect, island_rect,
+    island_size_dip, position_for_island, resize_grip,
 };
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
@@ -104,6 +105,18 @@ struct PillDrag {
     position: f32,
     moved: bool,
 }
+
+/// A drag on the open island's bottom-right grip: where it started and the
+/// open size then. The island is centred, so the width follows at twice the
+/// horizontal pointer travel and the height at the vertical travel.
+#[derive(Clone, Copy, Debug)]
+struct ResizeDrag {
+    start_x: i32,
+    start_y: i32,
+    start_w: f32,
+    start_h: f32,
+}
+
 /// A press on a tab of the open island: a short one is a click, and moving
 /// `DRAG_START_DIP` starts reordering.
 #[derive(Clone, Copy, Debug)]
@@ -197,6 +210,8 @@ pub struct App {
     pressed_in: bool,
     /// A press on the closed pill, until the button comes up.
     pill_drag: Option<PillDrag>,
+    /// A drag on the open island's resize grip, until the button comes up.
+    resize_drag: Option<ResizeDrag>,
     /// A press on a tab until the button comes up.
     tab_press: Option<TabPress>,
     /// A tab press was cancelled after losing the mouse capture: swallow
@@ -439,6 +454,7 @@ impl App {
             press: None,
             pressed_in: false,
             pill_drag: None,
+            resize_drag: None,
             tab_press: None,
             swallow_tab_click: false,
             half_char: None,
@@ -944,6 +960,7 @@ impl App {
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.current(Self::now_ms()).cloned();
         let live = self.panels.iter().find_map(|p| p.live());
+        let grip = resize_grip(&self.cfg.current.island, size);
         let tab_bar = &mut self.tab_bar;
         let panels = &mut self.panels;
         let mut hits = Vec::new();
@@ -964,6 +981,20 @@ impl App {
                         panels[active].draw(p, area, &mut hits);
                         clip_hits(&mut hits, first_panel_hit, area);
                         p.pop_clip();
+                        if let Some(g) = grip {
+                            for radius in g.radii {
+                                p.arc(
+                                    g.center.0,
+                                    g.center.1,
+                                    radius,
+                                    g.from_deg,
+                                    g.to_deg,
+                                    1.2,
+                                    theme.subtext,
+                                );
+                            }
+                        }
+
                         tip = tabs::hover_tooltip(p, tab_bar, max_tip_w)
                             .or_else(|| panels[active].hover_tooltip(p, max_tip_w));
                     }
@@ -1197,7 +1228,7 @@ impl App {
     /// 上端ホイール。開いていなければ下で開き、開いていれば上で閉じる。
     /// presence で隠れている間とポーズ中は開かない。
     fn on_top_edge_wheel(&mut self, dir: WheelDir) {
-        if self.paused || self.presence == Presence::Hidden {
+        if self.paused || self.presence == Presence::Hidden || self.resize_drag.is_some() {
             return;
         }
         if !self.wheel_cooldown.allows(Self::now_ms()) {
@@ -1258,6 +1289,9 @@ impl App {
         }
         if self.size != SizeClass::Expanded {
             return;
+        }
+        if self.resize_drag.is_some() {
+            self.finish_resize();
         }
         self.tab_bar.hover = None;
         overlay::set_click_through(self.hwnd(), true);
@@ -1425,6 +1459,127 @@ impl App {
             log::debug(&format!("pill position not saved: {e}"));
         }
     }
+
+    /// Whether a DIP point is on the open island's resize grip.
+    fn over_resize_grip(&self, x: f32, y: f32) -> bool {
+        self.size == SizeClass::Expanded
+            && resize_grip(&self.cfg.current.island, self.size)
+                .is_some_and(|g| g.hit.contains(x, y))
+    }
+
+    /// Starts resizing the open island from its bottom-right grip.
+    fn begin_resize(&mut self, lparam: LPARAM) -> bool {
+        if self.size != SizeClass::Expanded || self.resize_drag.is_some() {
+            return false;
+        }
+        let (x, y) = self.dip_from_lparam(lparam);
+        if !self.over_resize_grip(x, y) {
+            return false;
+        }
+        let (start_x, start_y) = self.screen_px(lparam);
+        let (start_w, start_h) = self.cfg.current.island.expanded_size();
+        unsafe {
+            SetCapture(self.hwnd());
+        }
+        self.resize_drag = Some(ResizeDrag {
+            start_x,
+            start_y,
+            start_w,
+            start_h,
+        });
+        self.collapse_pending = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
+        }
+        self.set_resize_cursor();
+        true
+    }
+
+    /// Resizes the open island with the pointer, keeping the grip under it.
+    fn drag_resize_to(&mut self, lparam: LPARAM) {
+        let Some(drag) = self.resize_drag else {
+            return;
+        };
+        let (x, y) = self.screen_px(lparam);
+        let s = self.monitor.scale;
+        let (w, h) = dragged_open_size(
+            drag.start_w,
+            drag.start_h,
+            (x - drag.start_x) as f32 / s,
+            (y - drag.start_y) as f32 / s,
+        );
+        let (cw, ch) = self.cfg.current.island.expanded_size();
+        if (w - cw).abs() < 0.01 && (h - ch).abs() < 0.01 {
+            return;
+        }
+        self.cfg.current.island.expanded_w = w;
+        self.cfg.current.island.expanded_h = h;
+        if let Err(e) = self
+            .resize_content()
+            .and_then(|_| self.place(SizeClass::Expanded, false))
+        {
+            log::debug(&format!("resize failed: {e}"));
+        }
+        self.redraw();
+    }
+
+    /// Ends a resize drag. Returns true when there was one.
+    fn finish_resize(&mut self) -> bool {
+        let Some(drag) = self.resize_drag.take() else {
+            return false;
+        };
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        self.save_open_size(drag);
+        true
+    }
+
+    /// Writes the dragged open size once, through the same keys Settings uses.
+    fn save_open_size(&self, drag: ResizeDrag) {
+        let (w, h) = self.cfg.current.island.expanded_size();
+        if (w, h) == (drag.start_w, drag.start_h) {
+            return;
+        }
+        let w = crate::settings::model::slider_toml(w, 1.0);
+        let h = crate::settings::model::slider_toml(h, 1.0);
+        match crate::settings::edit::save_keys(
+            "island",
+            &[("expanded_w", &w), ("expanded_h", &h)],
+        ) {
+            Ok(_) => crate::settings::window::reread(),
+            Err(e) => log::debug(&format!("open size not saved: {e}")),
+        }
+    }
+
+    /// The resize grip's press target in physical screen coordinates.
+    fn resize_grip_screen_rect(&self) -> Option<RectI> {
+        let g = resize_grip(&self.cfg.current.island, self.size)?;
+        let s = self.monitor.scale;
+        Some(RectI {
+            left: self.target_rect.left + (g.hit.x * s).round() as i32,
+            top: self.target_rect.top + (g.hit.y * s).round() as i32,
+            right: self.target_rect.left + ((g.hit.x + g.hit.w) * s).round() as i32,
+            bottom: self.target_rect.top + ((g.hit.y + g.hit.h) * s).round() as i32,
+        })
+    }
+
+    fn cursor_over_resize_grip(&self) -> bool {
+        let Some(r) = self.resize_grip_screen_rect() else {
+            return false;
+        };
+        let mut pt = POINT::default();
+        unsafe { GetCursorPos(&mut pt).is_ok() && r.contains(pt.x, pt.y) }
+    }
+
+    fn set_resize_cursor(&self) {
+        unsafe {
+            if let Ok(cursor) = LoadCursorW(None, IDC_SIZENWSE) {
+                SetCursor(Some(cursor));
+            }
+        }
+    }
+
     /// Starts a possible click/drag on a tab. The press only becomes a drag
     /// after `DRAG_START_DIP`; until then a release is the usual click.
     fn begin_tab_press(&mut self, x: f32, y: f32) {
@@ -1915,6 +2070,7 @@ impl App {
             || self.pressed_in
             || self.pill_drag.is_some()
             || self.tab_press.is_some()
+            || self.resize_drag.is_some()
         {
             return;
         }
@@ -1967,6 +2123,9 @@ impl App {
     }
 
     fn schedule_collapse(&mut self) {
+        if self.resize_drag.is_some() {
+            return;
+        }
         self.collapse_pending = true;
         let delay = self.cfg.current.island.collapse_delay_ms;
         unsafe {
@@ -2088,9 +2247,21 @@ impl App {
                 self.on_foreground();
                 Some(LRESULT(0))
             }
+            WM_SETCURSOR => {
+                if self.resize_drag.is_some()
+                    || (self.size == SizeClass::Expanded && self.cursor_over_resize_grip())
+                {
+                    self.set_resize_cursor();
+                    return Some(LRESULT(1));
+                }
+                None
+            }
             WM_LBUTTONDOWN => {
                 self.swallow_tab_click = false;
                 self.begin_pill_drag(lparam);
+                if self.begin_resize(lparam) {
+                    return Some(LRESULT(0));
+                }
                 let (x, y) = self.dip_from_lparam(lparam);
                 self.begin_tab_press(x, y);
                 if let Some(h) = hit_test(&self.hits, x, y).filter(|h| h.drag).cloned() {
@@ -2196,6 +2367,9 @@ impl App {
             // Alt let go after Alt+Space: no menu to go into.
             WM_SYSKEYUP | WM_SYSCHAR if self.size == SizeClass::Expanded => Some(LRESULT(0)),
             WM_MOUSEWHEEL if self.size == SizeClass::Expanded => {
+                if self.resize_drag.is_some() {
+                    return Some(LRESULT(0));
+                }
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
                 let (sx, sy) = (
                     (lparam.0 & 0xFFFF) as i16 as i32,
@@ -2217,6 +2391,11 @@ impl App {
                 if hover_changed || wheel_changed {
                     self.redraw();
                 }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEMOVE if self.resize_drag.is_some() => {
+                self.drag_resize_to(lparam);
+                self.set_resize_cursor();
                 Some(LRESULT(0))
             }
             WM_MOUSEMOVE if self.pill_drag.is_some() => {
@@ -2254,6 +2433,9 @@ impl App {
             }
             // Taken away (another window came up): no button-up follows.
             WM_CAPTURECHANGED => {
+                if let Some(drag) = self.resize_drag.take() {
+                    self.save_open_size(drag);
+                }
                 self.pressed_in = false;
                 if let Some(drag) = self.pill_drag.take().filter(|d| d.moved) {
                     self.save_pill_position(drag.position);
@@ -2317,7 +2499,10 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
                 }
                 self.collapse_pending = false;
-                if !self.cursor_inside() && !self.panels[self.active].holds_open() {
+                if self.resize_drag.is_none()
+                    && !self.cursor_inside()
+                    && !self.panels[self.active].holds_open()
+                {
                     self.collapse();
                 }
                 Some(LRESULT(0))
@@ -2347,6 +2532,9 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_LBUTTONUP => {
+                if self.finish_resize() {
+                    return Some(LRESULT(0));
+                }
                 if self.finish_pill_drag() {
                     return Some(LRESULT(0));
                 }

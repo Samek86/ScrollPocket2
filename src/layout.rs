@@ -2,7 +2,9 @@
 
 use crate::config::{IslandCfg, Shape, clamp_position, DEFAULT_ISLAND_POSITION};
 
-pub use crate::config::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
+pub use crate::config::{
+    OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN, clamp_open_size,
+};
 
 /// Integer rectangle in physical pixels (screen coordinates). Right/bottom exclusive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -100,6 +102,55 @@ pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
         }
         SizeClass::Expanded => cfg.expanded_size(),
     }
+}
+
+/// Side of the square at the open island's bottom-right corner that starts
+/// a resize drag (DIPs). The rest of the island stays clickable.
+pub const RESIZE_GRIP_HIT_DIP: f32 = 22.0;
+
+/// The open island's resize grip, in DIPs from the island's top-left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResizeGrip {
+    /// The small press target at the bottom-right corner.
+    pub hit: RectF,
+    /// Centre of the corner's curvature.
+    pub center: (f32, f32),
+    /// Two concentric arcs, outer first.
+    pub radii: [f32; 2],
+    pub from_deg: f32,
+    pub to_deg: f32,
+}
+
+/// The grip of the open island. A hanging notch's shoulders are outside the
+/// body, so the corner is the body's bottom-right one. Other states have none.
+pub fn resize_grip(cfg: &IslandCfg, size: SizeClass) -> Option<ResizeGrip> {
+    if size != SizeClass::Expanded {
+        return None;
+    }
+    let (w, h) = island_size_dip(cfg, size);
+    let right = w - shoulder_dip(cfg, size);
+    let bottom = h;
+    let r = corner_radius(cfg, size, 1.0).max(0.0);
+    let hit = RectF {
+        x: right - RESIZE_GRIP_HIT_DIP,
+        y: bottom - RESIZE_GRIP_HIT_DIP,
+        w: RESIZE_GRIP_HIT_DIP,
+        h: RESIZE_GRIP_HIT_DIP,
+    };
+    Some(ResizeGrip {
+        hit,
+        center: (right - r, bottom - r),
+        radii: [(r - 3.0).max(1.0), (r - 6.0).max(0.5)],
+        from_deg: 35.0,
+        to_deg: 55.0,
+    })
+}
+
+/// Open size after dragging the bottom-right grip by `(dx, dy)` DIPs. The
+/// island stays centred on its anchor, so its right edge moves half as far
+/// as its width; the top edge stays where it is.
+pub fn dragged_open_size(start_w: f32, start_h: f32, dx: f32, dy: f32) -> (f32, f32) {
+    clamp_open_size(start_w + 2.0 * dx, start_h + dy)
 }
 
 /// Left edge for an island `width` physical pixels wide whose requested
@@ -398,5 +449,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_resize_grip_is_only_on_the_open_bottom_right_corner() {
+        let cfg = IslandCfg::default();
+        for size in SizeClass::ALL {
+            assert_eq!(resize_grip(&cfg, size).is_some(), size == SizeClass::Expanded);
+        }
+        let g = resize_grip(&cfg, SizeClass::Expanded).unwrap();
+        // The hanging body starts below the shoulders: 900 - 12 = 888.
+        assert_eq!(g.hit, RectF { x: 866.0, y: 478.0, w: 22.0, h: 22.0 });
+        assert_eq!(g.center, (860.0, 472.0));
+        assert_eq!(g.radii, [25.0, 22.0]);
+        for radius in g.radii {
+            for deg in [g.from_deg, g.to_deg] {
+                let a = deg.to_radians();
+                let x = g.center.0 + radius * a.cos();
+                let y = g.center.1 + radius * a.sin();
+                assert!(g.hit.contains(x, y), "arc point ({x}, {y}) left the hit area");
+            }
+        }
+    }
+
+    #[test]
+    fn the_resize_grip_follows_the_corner_radius_and_stays_in_its_hit_area() {
+        for shape in [Shape::Hanging, Shape::Floating, Shape::None] {
+            for radius in [12.0, 28.0, 40.0] {
+                let cfg = IslandCfg { shape, radius_expanded: radius, ..IslandCfg::default() };
+                let g = resize_grip(&cfg, SizeClass::Expanded).unwrap();
+                let (w, h) = island_size_dip(&cfg, SizeClass::Expanded);
+                let right = w - shoulder_dip(&cfg, SizeClass::Expanded);
+                assert_eq!(g.center, (right - radius, h - radius));
+                assert_eq!(g.hit, RectF { x: right - 22.0, y: h - 22.0, w: 22.0, h: 22.0 });
+                for r in g.radii {
+                    assert!(r > 0.0 && r < radius);
+                    for deg in [g.from_deg, g.to_deg] {
+                        let a = deg.to_radians();
+                        let x = g.center.0 + r * a.cos();
+                        let y = g.center.1 + r * a.sin();
+                        assert!(g.hit.contains(x, y), "{shape:?} r={radius} arc r={r} at {deg}: ({x}, {y})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_the_grip_clamps_like_expanded_size() {
+        assert_eq!(dragged_open_size(900.0, 500.0, 0.0, 0.0), (900.0, 500.0));
+        // The island is centred, so the right edge moves half the width.
+        assert_eq!(dragged_open_size(900.0, 500.0, 100.0, 50.0), (1100.0, 550.0));
+        assert_eq!(dragged_open_size(900.0, 500.0, -1000.0, -1000.0), (OPEN_WIDTH_MIN, OPEN_HEIGHT_MIN));
+        assert_eq!(dragged_open_size(900.0, 500.0, 5000.0, 5000.0), (OPEN_WIDTH_MAX, OPEN_HEIGHT_MAX));
+        let cfg = IslandCfg { expanded_w: 100.0, expanded_h: 5000.0, ..IslandCfg::default() };
+        assert_eq!(cfg.expanded_size(), clamp_open_size(100.0, 5000.0));
     }
 }
