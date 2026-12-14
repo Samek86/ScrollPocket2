@@ -31,6 +31,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
 };
+use crate::ui::tooltip::{CalendarTip, MeasuredTooltip, Tooltip};
 use crate::{log, shelf};
 
 /// The day's column, and the space between it and the month (DIP).
@@ -871,19 +872,20 @@ impl CalendarPanel {
         }
     }
 
-    fn draw_hover(&self, p: &mut Painter) {
-        let Some(day) = self.hovered else { return };
-        let Some((_, anchor)) = self.day_cells.iter().find(|(d, _)| *d == day) else {
-            return;
-        };
-        let area = self.month_area;
-        if area.w <= 0.0 || area.h <= 0.0 {
-            return;
+    /// The hover card for the day under the pointer, or none when the day has
+    /// no local event, feed event or holiday.
+    fn hover_tip(&self) -> Option<CalendarTip> {
+        let day = self.hovered?;
+        if !self.day_cells.iter().any(|(d, _)| *d == day) {
+            return None;
         }
         let local = self.setting.events_on(day);
         let feed = feeds::on(day);
-        let holiday = self.holidays.holidays_on(day);
-        let mut lines: Vec<(Rgba, String)> = Vec::new();
+        let holidays = self.holidays.holidays_on(day);
+        if local.is_empty() && feed.is_empty() && holidays.is_empty() {
+            return None;
+        }
+        let mut events: Vec<(Rgba, String)> = Vec::new();
         for event in local.iter().take(5) {
             let title = if event.title.trim().is_empty() {
                 i18n::text(key::CALENDAR_UNTITLED)
@@ -896,129 +898,25 @@ impl CalendarPanel {
             } else {
                 format!("{when}  {title}")
             };
-            lines.push((category_colour(&event.category), line));
+            events.push((category_colour(&event.category), line));
         }
-        for (colour, event) in feed.iter().take(5usize.saturating_sub(lines.len())) {
-            lines.push((
+        for (colour, event) in feed.iter().take(5usize.saturating_sub(events.len())) {
+            events.push((
                 *colour,
                 format!("{}  {}", event_time(event, day), event.title),
             ));
         }
-        let capacity = (((area.h - 4.0 - 34.0 - holiday.len() as f32 * 16.0) / 18.0)
-            .floor()
-            .max(2.0)) as usize;
-        if lines.len() > capacity {
-            lines.truncate(capacity.saturating_sub(1).max(1));
-        }
-        let hidden = local.len() + feed.len() - lines.len();
-        let rows = lines.len().max(1) + usize::from(hidden > 0);
-        let h = (34.0 + holiday.len() as f32 * 16.0 + rows as f32 * 18.0).min(area.h - 4.0);
-        let w = 300.0f32.min(area.w - 6.0);
-        let right = anchor.x + anchor.w + 4.0 + w <= area.x + area.w;
-        let x = if right {
-            anchor.x + anchor.w + 4.0
-        } else {
-            (anchor.x - w - 4.0).max(area.x + 3.0)
-        };
-        let y = (anchor.y + anchor.h + 3.0)
-            .min(area.y + area.h - h - 3.0)
-            .max(area.y + 3.0);
-        let r = RectF { x, y, w, h };
-        let theme = p.theme.clone();
-        p.round_rect(r, 8.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4));
-        p.round_rect(
-            RectF { h: 1.0, ..r },
-            0.5,
-            Rgba(theme.text.0, theme.text.1, theme.text.2, 0x28),
-        );
-        let mut ty = r.y + 7.0;
-        p.text(
-            &text::date_long(day),
-            RectF {
-                x: r.x + 10.0,
-                y: ty,
-                w: r.w - 20.0,
-                h: 17.0,
-            },
-            &TextStyle {
-                size: 11.5,
-                weight: 600,
-                color: theme.text,
-                ellipsis: true,
-                ..TextStyle::default()
-            },
-        );
-        ty += 18.0;
-        for holiday in holiday {
-            p.text(
-                &format!("{}: {}", i18n::text(key::CALENDAR_HOLIDAY), holiday.name),
-                RectF {
-                    x: r.x + 10.0,
-                    y: ty,
-                    w: r.w - 20.0,
-                    h: 15.0,
-                },
-                &TextStyle {
-                    size: 10.5,
-                    color: Rgba(0xFF, 0x8B, 0x85, 0xFF),
-                    ellipsis: true,
-                    ..TextStyle::default()
-                },
-            );
-            ty += 16.0;
-        }
-        if lines.is_empty() {
-            p.text(
-                i18n::text(key::CALENDAR_NO_EVENTS),
-                RectF {
-                    x: r.x + 10.0,
-                    y: ty,
-                    w: r.w - 20.0,
-                    h: 17.0,
-                },
-                &TextStyle {
-                    size: 10.5,
-                    color: theme.subtext,
-                    ..TextStyle::default()
-                },
-            );
-            return;
-        }
-        for (colour, line) in lines {
-            p.circle(r.x + 14.0, ty + 7.0, 2.5, colour);
-            p.text(
-                &line,
-                RectF {
-                    x: r.x + 22.0,
-                    y: ty,
-                    w: r.w - 32.0,
-                    h: 17.0,
-                },
-                &TextStyle {
-                    size: 10.5,
-                    color: theme.text,
-                    ellipsis: true,
-                    ..TextStyle::default()
-                },
-            );
-            ty += 18.0;
-        }
-        if hidden > 0 {
-            p.text(
-                &format!("+{hidden} {}", i18n::text(key::CALENDAR_MORE)),
-                RectF {
-                    x: r.x + 22.0,
-                    y: ty,
-                    w: r.w - 32.0,
-                    h: 15.0,
-                },
-                &TextStyle {
-                    size: 9.5,
-                    color: theme.subtext,
-                    ..TextStyle::default()
-                },
-            );
-        }
+        let hidden = local.len() + feed.len() - events.len();
+        let more = (hidden > 0).then(|| format!("+{hidden} {}", i18n::text(key::CALENDAR_MORE)));
+        Some(CalendarTip {
+            title: text::date_long(day),
+            holidays: holidays
+                .iter()
+                .map(|h| format!("{}: {}", i18n::text(key::CALENDAR_HOLIDAY), h.name))
+                .collect(),
+            events,
+            more,
+        })
     }
 
     fn detail_items(&self) -> Vec<DetailItem<'_>> {
@@ -1560,7 +1458,6 @@ impl Panel for CalendarPanel {
             today,
             hits,
         );
-        self.draw_hover(p);
         if let Some(editor) = &mut self.editor {
             editor.draw(p, area, hits);
         }
@@ -1571,11 +1468,13 @@ impl Panel for CalendarPanel {
         match a {
             CalAction::Move(by) => {
                 self.month = self.month.moved(*by);
+                self.hovered = None;
                 self.save_view();
                 true
             }
             CalAction::MoveYears(by) => {
                 self.month = self.month.moved(by.saturating_mul(12));
+                self.hovered = None;
                 self.save_view();
                 true
             }
@@ -1772,6 +1671,10 @@ impl Panel for CalendarPanel {
         }
     }
 
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        Some(Tooltip::Calendar(self.hover_tip()?).measure(p, max_w))
+    }
+
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         if self.editor.is_some() {
             self.over_day = false;
@@ -1841,6 +1744,7 @@ impl Panel for CalendarPanel {
             return true;
         }
         self.month = self.month.moved(-notches);
+        self.hovered = None;
         self.save_view();
         true
     }
@@ -1849,6 +1753,58 @@ impl Panel for CalendarPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hover_day() -> Day {
+        Day {
+            year: 2001,
+            month: 2,
+            day: 3,
+        }
+    }
+
+    #[test]
+    fn a_day_with_nothing_has_no_hover_tooltip() {
+        let mut c = CalendarPanel::bare();
+        let day = hover_day();
+        c.hovered = Some(day);
+        c.day_cells = vec![(day, RectF::default())];
+        assert!(c.hover_tip().is_none());
+    }
+
+    #[test]
+    fn a_day_with_a_local_event_has_a_hover_tooltip() {
+        let mut c = CalendarPanel::bare();
+        let day = hover_day();
+        add(&mut c.setting, day, "Dentist", "10:00", false, "仕事");
+        c.hovered = Some(day);
+        c.day_cells = vec![(day, RectF::default())];
+        let tip = c.hover_tip().expect("an event's day has a tooltip");
+        assert_eq!(tip.title, text::date_long(day));
+        assert_eq!(tip.events.len(), 1);
+        assert!(tip.more.is_none());
+    }
+
+    #[test]
+    fn a_day_with_only_a_holiday_has_a_hover_tooltip() {
+        let mut c = CalendarPanel::bare();
+        let day = hover_day();
+        let mut cache = HolidayCache::default();
+        cache.replace(
+            vec![crate::calendar::store::CalendarHoliday::new(
+                day,
+                "Holiday".into(),
+            )],
+            "test",
+            chrono::Local::now().naive_local(),
+        );
+        c.holidays = cache;
+        c.hovered = Some(day);
+        c.day_cells = vec![(day, RectF::default())];
+        let tip = c.hover_tip().expect("a holiday's day has a tooltip");
+        assert_eq!(tip.holidays.len(), 1);
+        assert!(tip.holidays[0].contains("Holiday"));
+        assert!(tip.events.is_empty());
+    }
 
     #[test]
     fn an_event_says_when_it_is_on_the_day_shown() {

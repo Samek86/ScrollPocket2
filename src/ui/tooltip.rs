@@ -1,25 +1,29 @@
-//! Tooltips for icon-only buttons.
+//! Hover tooltips.
 //!
-//! A tooltip is drawn at once while the pointer is over its button, below it
-//! when there is room and above it otherwise, clamped to the pocket. It adds
-//! no hit region, so it never takes a click.
+//! The text and size are worked out here; the tooltip's own window
+//! (`window::tooltip`) draws them above the pocket, at the cursor. Tooltips
+//! never take a click and never move to stay inside the pocket.
 
 use crate::config::Rgba;
 use crate::layout::RectF;
 use crate::ui::painter::{Align, Painter, TextStyle};
 
-const PAD_X: f32 = 10.0;
+/// Space between the text and the left/right edge.
+pub const PAD_X: f32 = 10.0;
+/// The top-left of a tooltip from the cursor (DIP).
+pub const CURSOR_OFFSET: (f32, f32) = (14.0, 18.0);
 const HEIGHT: f32 = 26.0;
-const GAP: f32 = 6.0;
-const MARGIN: f32 = 6.0;
 const RADIUS: f32 = 8.0;
 const TEXT_SIZE: f32 = 11.0;
 const ACCENT_W: f32 = 16.0;
 const ACCENT_H: f32 = 2.0;
+/// Where an event's colour dot and text start.
+const DOT_X: f32 = 14.0;
+const EVENT_X: f32 = 22.0;
 const BG: Rgba = Rgba(0x12, 0x16, 0x1A, 0xF2);
 const FG: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
 
-fn text_style() -> TextStyle {
+fn label_style() -> TextStyle {
     TextStyle {
         size: TEXT_SIZE,
         weight: 500,
@@ -29,116 +33,306 @@ fn text_style() -> TextStyle {
     }
 }
 
-/// The size of a tooltip for `label`, no wider than `bounds`.
-pub fn size(p: &Painter, label: &str, bounds: RectF) -> (f32, f32) {
-    let max_w = (bounds.w - 2.0 * MARGIN).max(0.0);
-    let w = (p.text_width(label, &text_style()) + 2.0 * PAD_X).min(max_w);
-    (w, HEIGHT)
+/// The kind of line in a calendar tooltip, for measuring it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Title,
+    Holiday,
+    Event,
+    More,
 }
 
-/// Places a tooltip of `size` below `anchor`, or above it when the bottom has
-/// no room, keeping it inside `bounds`.
-pub fn place(anchor: RectF, size: (f32, f32), bounds: RectF) -> RectF {
-    let w = size.0.min((bounds.w - 2.0 * MARGIN).max(0.0));
-    let h = size.1.min((bounds.h - 2.0 * MARGIN).max(0.0));
-    let min_x = bounds.x + MARGIN;
-    let max_x = (bounds.x + bounds.w - w - MARGIN).max(min_x);
-    let x = (anchor.x + (anchor.w - w) / 2.0).clamp(min_x, max_x);
+impl RowKind {
+    fn size(self) -> f32 {
+        match self {
+            RowKind::Title => 11.5,
+            RowKind::Holiday | RowKind::Event => 10.5,
+            RowKind::More => 9.5,
+        }
+    }
 
-    let below = anchor.y + anchor.h + GAP;
-    let above = anchor.y - GAP - h;
-    let min_y = bounds.y + MARGIN;
-    let max_y = (bounds.y + bounds.h - h - MARGIN).max(min_y);
-    let y = if below <= max_y {
-        below
-    } else if above >= min_y {
-        above
-    } else {
-        below.clamp(min_y, max_y)
-    };
-    RectF { x, y, w, h }
+    fn weight(self) -> u16 {
+        match self {
+            RowKind::Title => 600,
+            _ => 400,
+        }
+    }
+
+    fn style(self) -> TextStyle {
+        TextStyle {
+            size: self.size(),
+            weight: self.weight(),
+            ..TextStyle::default()
+        }
+    }
 }
 
-/// Draws `label` as a small dark rounded label next to `anchor`.
-pub fn draw(p: &mut Painter, bounds: RectF, anchor: RectF, label: &str) {
-    if label.is_empty() {
-        return;
+/// The calendar's hover card: a date, its holidays, up to five events and
+/// how many more there are.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CalendarTip {
+    pub title: String,
+    pub holidays: Vec<String>,
+    pub events: Vec<(Rgba, String)>,
+    pub more: Option<String>,
+}
+
+impl CalendarTip {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_empty()
+            && self.holidays.is_empty()
+            && self.events.is_empty()
+            && self.more.is_none()
     }
-    let (w, h) = size(p, label, bounds);
-    if w <= 0.0 || h <= 0.0 {
-        return;
+
+    /// The width of the longest line plus its padding, capped by `max_w`.
+    /// `measure` returns the width of one line's text.
+    pub fn width_with(
+        &self,
+        mut measure: impl FnMut(&str, RowKind) -> f32,
+        max_w: f32,
+    ) -> f32 {
+        let mut w: f32 = 0.0;
+        if !self.title.is_empty() {
+            w = w.max(PAD_X + measure(&self.title, RowKind::Title) + PAD_X);
+        }
+        for holiday in &self.holidays {
+            w = w.max(PAD_X + measure(holiday, RowKind::Holiday) + PAD_X);
+        }
+        for (_, event) in &self.events {
+            w = w.max(EVENT_X + measure(event, RowKind::Event) + PAD_X);
+        }
+        if let Some(more) = &self.more {
+            w = w.max(EVENT_X + measure(more, RowKind::More) + PAD_X);
+        }
+        w.min(max_w.max(0.0))
     }
-    let r = place(anchor, (w, h), bounds);
-    p.round_rect(r, RADIUS, BG);
-    let accent = p.theme.accent;
-    let accent_w = ACCENT_W.min(r.w);
-    p.round_rect(
-        RectF {
-            x: r.x + (r.w - accent_w) / 2.0,
-            y: r.y + 1.0,
-            w: accent_w,
-            h: ACCENT_H,
-        },
-        ACCENT_H / 2.0,
-        Rgba(accent.0, accent.1, accent.2, 0xCC),
-    );
-    p.text(label, r, &text_style());
+
+    pub fn height(&self) -> f32 {
+        let rows = self.events.len() + usize::from(self.more.is_some());
+        34.0 + self.holidays.len() as f32 * 16.0 + rows as f32 * 18.0
+    }
+
+    fn measure(&self, p: &Painter, max_w: f32) -> (f32, f32) {
+        (
+            self.width_with(|s, kind| p.text_width(s, &kind.style()), max_w),
+            self.height(),
+        )
+    }
+}
+
+/// What a hover tooltip says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tooltip {
+    Label(String),
+    Calendar(CalendarTip),
+}
+
+impl Tooltip {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Tooltip::Label(label) => label.is_empty(),
+            Tooltip::Calendar(tip) => tip.is_empty(),
+        }
+    }
+
+    /// Measures the tooltip, no wider than `max_w` (the screen).
+    pub fn measure(&self, p: &Painter, max_w: f32) -> MeasuredTooltip {
+        let max_w = max_w.max(0.0);
+        let (w, h) = match self {
+            Tooltip::Label(label) => (
+                (p.text_width(label, &label_style()) + 2.0 * PAD_X).min(max_w),
+                HEIGHT,
+            ),
+            Tooltip::Calendar(tip) => tip.measure(p, max_w),
+        };
+        MeasuredTooltip {
+            content: self.clone(),
+            w,
+            h,
+        }
+    }
+}
+
+/// A tooltip whose size is known, ready to draw in its own window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeasuredTooltip {
+    pub content: Tooltip,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl MeasuredTooltip {
+    pub fn draw(&self, p: &mut Painter) {
+        match &self.content {
+            Tooltip::Label(label) => self.draw_label(p, label),
+            Tooltip::Calendar(tip) => self.draw_calendar(p, tip),
+        }
+    }
+
+    fn draw_label(&self, p: &mut Painter, label: &str) {
+        let r = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: self.w,
+            h: self.h,
+        };
+        p.round_rect(r, RADIUS, BG);
+        let accent = p.theme.accent;
+        let accent_w = ACCENT_W.min(r.w);
+        p.round_rect(
+            RectF {
+                x: r.x + (r.w - accent_w) / 2.0,
+                y: r.y + 1.0,
+                w: accent_w,
+                h: ACCENT_H,
+            },
+            ACCENT_H / 2.0,
+            Rgba(accent.0, accent.1, accent.2, 0xCC),
+        );
+        p.text(label, r, &label_style());
+    }
+
+    fn draw_calendar(&self, p: &mut Painter, tip: &CalendarTip) {
+        let theme = p.theme.clone();
+        let r = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: self.w,
+            h: self.h,
+        };
+        p.round_rect(
+            r,
+            RADIUS,
+            Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4),
+        );
+        p.round_rect(
+            RectF { h: 1.0, ..r },
+            0.5,
+            Rgba(theme.text.0, theme.text.1, theme.text.2, 0x28),
+        );
+        let text_w = (r.w - 2.0 * PAD_X).max(0.0);
+        let mut ty = r.y + 7.0;
+        p.text(
+            &tip.title,
+            RectF {
+                x: r.x + PAD_X,
+                y: ty,
+                w: text_w,
+                h: 17.0,
+            },
+            &TextStyle {
+                size: RowKind::Title.size(),
+                weight: RowKind::Title.weight(),
+                color: theme.text,
+                ellipsis: true,
+                ..TextStyle::default()
+            },
+        );
+        ty += 18.0;
+        for holiday in &tip.holidays {
+            p.text(
+                holiday,
+                RectF {
+                    x: r.x + PAD_X,
+                    y: ty,
+                    w: text_w,
+                    h: 15.0,
+                },
+                &TextStyle {
+                    size: RowKind::Holiday.size(),
+                    color: Rgba(0xFF, 0x8B, 0x85, 0xFF),
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            ty += 16.0;
+        }
+        for (colour, line) in &tip.events {
+            p.circle(r.x + DOT_X, ty + 7.0, 2.5, *colour);
+            p.text(
+                line,
+                RectF {
+                    x: r.x + EVENT_X,
+                    y: ty,
+                    w: (r.w - EVENT_X - PAD_X).max(0.0),
+                    h: 17.0,
+                },
+                &TextStyle {
+                    size: RowKind::Event.size(),
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            ty += 18.0;
+        }
+        if let Some(more) = &tip.more {
+            p.text(
+                more,
+                RectF {
+                    x: r.x + EVENT_X,
+                    y: ty,
+                    w: (r.w - EVENT_X - PAD_X).max(0.0),
+                    h: 15.0,
+                },
+                &TextStyle {
+                    size: RowKind::More.size(),
+                    color: theme.subtext,
+                    ..TextStyle::default()
+                },
+            );
+        }
+    }
+}
+
+/// The top-left of a tooltip for `cursor` (screen pixels). Never clamped:
+/// the tooltip may leave the pocket or the screen.
+pub fn place_at(cursor: (i32, i32), offset: (i32, i32)) -> (i32, i32) {
+    (cursor.0 + offset.0, cursor.1 + offset.1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn bounds() -> RectF {
-        RectF {
-            x: 0.0,
-            y: 0.0,
-            w: 520.0,
-            h: 400.0,
-        }
-    }
-
-    fn button(x: f32, y: f32) -> RectF {
-        RectF {
-            x,
-            y,
-            w: 32.0,
-            h: 32.0,
-        }
-    }
-
     #[test]
-    fn a_tooltip_sits_centred_below_its_button() {
-        let r = place(button(100.0, 4.0), (80.0, 26.0), bounds());
-        assert_eq!((r.x, r.y, r.w, r.h), (76.0, 42.0, 80.0, 26.0));
-    }
-
-    #[test]
-    fn a_tooltip_flips_above_when_the_bottom_has_no_room() {
-        let r = place(button(100.0, 360.0), (80.0, 26.0), bounds());
-        assert_eq!(r.y, 328.0);
-    }
-
-    #[test]
-    fn a_tooltip_clamps_to_the_pocket_sides() {
-        let left = place(button(0.0, 4.0), (80.0, 26.0), bounds());
-        assert_eq!(left.x, 6.0);
-        let right = place(button(500.0, 4.0), (80.0, 26.0), bounds());
-        assert_eq!(right.x, 434.0);
-    }
-
-    #[test]
-    fn a_tooltip_stays_inside_when_neither_side_fits() {
-        let tight = RectF {
-            x: 0.0,
-            y: 0.0,
-            w: 100.0,
-            h: 60.0,
+    fn a_calendars_width_is_its_longest_measured_line_plus_padding() {
+        let event = "a long event line";
+        let more = "+3 more";
+        let tip = CalendarTip {
+            title: "date".into(),
+            holidays: vec!["holiday".into()],
+            events: vec![(Rgba(1, 2, 3, 0xFF), event.into())],
+            more: Some(more.into()),
         };
-        let r = place(button(30.0, 20.0), (80.0, 26.0), tight);
-        assert!(r.x >= tight.x + MARGIN);
-        assert!(r.x + r.w <= tight.x + tight.w - MARGIN);
-        assert!(r.y >= tight.y + MARGIN);
-        assert!(r.y + r.h <= tight.y + tight.h - MARGIN);
+        let w = tip.width_with(|s, _| s.chars().count() as f32, 1000.0);
+        let expected = (PAD_X + "date".len() as f32 + PAD_X)
+            .max(PAD_X + "holiday".len() as f32 + PAD_X)
+            .max(EVENT_X + event.len() as f32 + PAD_X)
+            .max(EVENT_X + more.len() as f32 + PAD_X);
+        assert_eq!(w, expected);
+    }
+
+    #[test]
+    fn a_calendars_width_is_capped_by_the_screen() {
+        let tip = CalendarTip {
+            title: "a very long date title".into(),
+            ..CalendarTip::default()
+        };
+        assert_eq!(tip.width_with(|s, _| s.chars().count() as f32, 120.0), 120.0);
+    }
+
+    #[test]
+    fn an_empty_calendar_tip_has_nothing_to_show() {
+        assert!(CalendarTip::default().is_empty());
+        assert!(Tooltip::Label(String::new()).is_empty());
+    }
+
+    #[test]
+    fn a_tooltip_sits_below_and_right_of_the_cursor_without_clamping() {
+        assert_eq!(place_at((100, 200), (14, 18)), (114, 218));
+        assert_eq!(place_at((1910, 1070), (14, 18)), (1924, 1088));
+        assert_eq!(place_at((-20, 5), (14, 18)), (-6, 23));
     }
 }

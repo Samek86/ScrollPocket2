@@ -8,7 +8,7 @@ use crate::layout::RectF;
 use crate::panels::PanelId;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::Painter;
-use crate::ui::tooltip;
+use crate::ui::tooltip::{self, MeasuredTooltip};
 
 pub const TAB_ROW_HEIGHT: f32 = 40.0;
 const TAB_SIZE: f32 = 32.0;
@@ -119,20 +119,23 @@ impl Default for TabBar {
         }
     }
 }
-
-/// The label of the tab-strip button under the pointer, drawn at once.
-pub fn draw_hover_tooltip(p: &mut Painter, full: RectF, bar: &TabBar) {
-    let Some(anchor) = bar.hover_rect else {
-        return;
-    };
+/// The label of the tab-strip button under the pointer, measured for the
+/// tooltip window.
+pub fn hover_tooltip(p: &Painter, bar: &TabBar, max_w: f32) -> Option<MeasuredTooltip> {
+    if bar.hover_rect.is_none() {
+        return None;
+    }
     let label = match bar.hover {
         Some(StripHover::Tab(id)) => id.title(),
         Some(StripHover::Scroll(dir)) if dir < 0 => i18n::text(key::TABS_SCROLL_LEFT),
         Some(StripHover::Scroll(_)) => i18n::text(key::TABS_SCROLL_RIGHT),
         Some(StripHover::Settings) => i18n::text(key::SETTINGS_OPEN),
-        None => return,
+        None => return None,
     };
-    tooltip::draw(p, full, anchor, label);
+    if label.is_empty() {
+        return None;
+    }
+    Some(tooltip::Tooltip::Label(label.to_string()).measure(p, max_w))
 }
 
 /// Where `tabs` tabs go when they fit: the first one's left edge, and how far

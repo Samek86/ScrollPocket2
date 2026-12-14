@@ -4,3 +4,4 @@ pub mod tray;
 pub mod hotkeys;
 pub mod keyhook;
 pub mod mousehook;
+pub mod tooltip;
