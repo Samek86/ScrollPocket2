@@ -285,6 +285,46 @@ pub struct Theme {
     pub subtext: Rgba,
     pub accent: Rgba,
 }
+impl Theme {
+    /// Whether the surface behind the panels is light. The tint decides:
+    /// every built-in dark theme has a dark tint, whatever its text colour.
+    pub fn is_light(&self) -> bool {
+        luma(self.tint) >= 150.0
+    }
+
+    /// Text and icons on top of this theme's accent colour.
+    pub fn on_accent(&self) -> Rgba {
+        ink_on(self.accent)
+    }
+}
+
+/// Black or white, whichever reads better on `c`.
+pub fn ink_on(c: Rgba) -> Rgba {
+    if luma(c) > 140.0 { Rgba(0x10, 0x10, 0x12, 0xFF) } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) }
+}
+
+fn luma(c: Rgba) -> f32 {
+    0.299 * f32::from(c.0) + 0.587 * f32::from(c.1) + 0.114 * f32::from(c.2)
+}
+
+fn relative_luminance(c: Rgba) -> f32 {
+    let channel = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(c.0) + 0.7152 * channel(c.1) + 0.0722 * channel(c.2)
+}
+
+/// WCAG contrast ratio between two opaque colours.
+pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// The main colour on a light surface: blue instead of the dark theme's cyan.
+pub const MAIN_COLOR_LIGHT: Rgba = Rgba(0x0F, 0x71, 0xC4, 0xFF);
+
 
 /// メインカラー。黒い背景の上の文字・アイコン・アクセントに使う鮮やかなシアン。
 /// 初代の紫を直書きせず、この定数を使う。
@@ -295,7 +335,7 @@ pub const MAIN_COLOR_DEEP: Rgba = Rgba(0x12, 0x83, 0x8F, 0xFF);
 const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
 const WHITE_DIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x99);
 const INK: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xFF);
-const INK_DIM: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0x99);
+const INK_DIM: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xB3);
 
 impl Default for Theme {
     /// A dark glass theme; user themes fill missing fields from this.
@@ -400,10 +440,10 @@ fn builtin_themes() -> [(&'static str, Theme); 9] {
             "light",
             Theme {
                 backdrop: Backdrop::Glass,
-                tint: Rgba(0xF2, 0xF2, 0xF7, 0xB3),
+                tint: Rgba(0xEE, 0xEE, 0xEE, 0xF2),
                 text: INK,
                 subtext: INK_DIM,
-                accent: MAIN_COLOR,
+                accent: MAIN_COLOR_LIGHT,
             },
         ),
         ("ocean", glass((0x0B, 0x25, 0x3B), Rgba(0x66, 0xCC, 0xFF, 0xFF))),
@@ -857,6 +897,42 @@ impl ConfigHolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn composite(over: Rgba, under: Rgba) -> Rgba {
+        let a = u32::from(over.3);
+        let mix = |f: u8, b: u8| ((u32::from(f) * a + u32::from(b) * (255 - a) + 127) / 255) as u8;
+        Rgba(mix(over.0, under.0), mix(over.1, under.1), mix(over.2, under.2), 0xFF)
+    }
+
+    #[test]
+    fn the_light_theme_is_bright_with_readable_ink_and_a_blue_accent() {
+        let c = parse("").unwrap();
+        let theme = &c.themes["light"];
+        assert_eq!(theme.tint, Rgba(0xEE, 0xEE, 0xEE, 0xF2));
+        assert_eq!(theme.text, Rgba(0x1C, 0x1C, 0x1E, 0xFF));
+        assert_eq!(theme.subtext, Rgba(0x1C, 0x1C, 0x1E, 0xB3));
+        assert_eq!(theme.accent, Rgba(0x0F, 0x71, 0xC4, 0xFF));
+        assert_eq!(theme.accent, MAIN_COLOR_LIGHT);
+        assert!(theme.is_light());
+        let surface = Rgba(0xEE, 0xEE, 0xEE, 0xFF);
+        let subtext = composite(theme.subtext, surface);
+        assert!(contrast_ratio(theme.text, surface) >= 4.5);
+        assert!(contrast_ratio(subtext, surface) >= 4.5);
+    }
+
+    #[test]
+    fn every_dark_builtin_is_not_light() {
+        let c = Config::default();
+        for name in ["glass", "black", "graphite", "ocean", "forest", "sunset", "rose", "violet"] {
+            assert!(!c.themes[name].is_light(), "{name}");
+        }
+    }
+
+    #[test]
+    fn accent_ink_is_black_on_cyan_and_white_on_light_blue() {
+        assert_eq!(Theme::default().on_accent(), Rgba(0x10, 0x10, 0x12, 0xFF));
+        let light = Theme { accent: MAIN_COLOR_LIGHT, ..Theme::default() };
+        assert_eq!(light.on_accent(), Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+    }
 
 
     #[test]

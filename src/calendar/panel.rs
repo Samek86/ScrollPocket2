@@ -21,7 +21,7 @@ use super::remind::{self, Reminder, Reminders, when_text};
 use super::store::{self, CalendarEvent, CalendarSetting, HolidayCache};
 use super::text;
 use super::words::DAY_MIN;
-use crate::config::{Rgba, data_dir};
+use crate::config::{Rgba, Theme, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -47,6 +47,46 @@ const BUTTON: f32 = 26.0;
 const HEAD_GAP: f32 = 2.0;
 /// The mark on the closed island for one that was missed.
 const MISSED: Rgba = Rgba(0xFF, 0xC4, 0x4D, 0xFF);
+const MISSED_ON_LIGHT: Rgba = Rgba(0x8A, 0x52, 0x00, 0xFF);
+const SUNDAY: Rgba = Rgba(0xFF, 0x7B, 0x75, 0xFF);
+const SATURDAY: Rgba = Rgba(0x75, 0xB9, 0xFF, 0xFF);
+const HOLIDAY: Rgba = Rgba(0xFF, 0x8B, 0x85, 0xFF);
+const SUNDAY_ON_LIGHT: Rgba = Rgba(0xB0, 0x2A, 0x24, 0xFF);
+const SATURDAY_ON_LIGHT: Rgba = Rgba(0x17, 0x5F, 0x9E, 0xFF);
+const HOLIDAY_ON_LIGHT: Rgba = Rgba(0xB0, 0x2A, 0x24, 0xFF);
+
+fn sunday(theme: &Theme) -> Rgba {
+    if theme.is_light() { SUNDAY_ON_LIGHT } else { SUNDAY }
+}
+
+fn saturday(theme: &Theme) -> Rgba {
+    if theme.is_light() { SATURDAY_ON_LIGHT } else { SATURDAY }
+}
+
+fn holiday_colour(theme: &Theme) -> Rgba {
+    if theme.is_light() { HOLIDAY_ON_LIGHT } else { HOLIDAY }
+}
+
+fn missed_colour(theme: &Theme) -> Rgba {
+    if theme.is_light() { MISSED_ON_LIGHT } else { MISSED }
+}
+
+fn feed_colour(colour: Rgba, theme: &Theme) -> Rgba {
+    if !theme.is_light() {
+        return colour;
+    }
+    let dark = |v: u8| ((u16::from(v) * 60) / 100) as u8;
+    Rgba(dark(colour.0), dark(colour.1), dark(colour.2), colour.3)
+}
+
+fn number_outside_month(theme: &Theme) -> Rgba {
+    let sub = theme.subtext;
+    if theme.is_light() {
+        Rgba(sub.0, sub.1, sub.2, 0x99)
+    } else {
+        Rgba(sub.0, sub.1, sub.2, sub.3 / 2)
+    }
+}
 const WHEEL_NOTCH: i32 = 120;
 /// Calendar reminders are looked at as often as the first generation did.
 const REMINDER_LOOK_MS: u32 = 30_000;
@@ -601,8 +641,8 @@ impl CalendarPanel {
         for i in 0..7 {
             let wd = text::weekday_column(i, self.week_starts());
             let colour = match wd {
-                6 => Rgba(0xFF, 0x7B, 0x75, 0xFF),
-                5 => Rgba(0x75, 0xB9, 0xFF, 0xFF),
+                6 => sunday(&theme),
+                5 => saturday(&theme),
                 _ => theme.subtext,
             };
             p.text(
@@ -642,14 +682,15 @@ impl CalendarPanel {
             let mut feed_titles = [(Rgba(0, 0, 0, 0), ""); 2];
             let mut feed_title_count = 0;
             for (colour, event) in &self.feed_cache {
+                let colour = feed_colour(*colour, &theme);
                 if touches_day(event, *d) {
                     feed_count += 1;
                     if feed_dot_count < 3 {
-                        feed_dots[feed_dot_count] = *colour;
+                        feed_dots[feed_dot_count] = colour;
                         feed_dot_count += 1;
                     }
                     if feed_title_count < 2 && !event.title.trim().is_empty() {
-                        feed_titles[feed_title_count] = (*colour, event.title.as_str());
+                        feed_titles[feed_title_count] = (colour, event.title.as_str());
                         feed_title_count += 1;
                     }
                 }
@@ -671,7 +712,12 @@ impl CalendarPanel {
                     hit,
                     4.0,
                     1.5,
-                    Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x99),
+                    Rgba(
+                        theme.accent.0,
+                        theme.accent.1,
+                        theme.accent.2,
+                        if theme.is_light() { 0xFF } else { 0x99 },
+                    ),
                 );
             } else if is_hovered && !is_today {
                 p.round_rect(
@@ -681,16 +727,11 @@ impl CalendarPanel {
                 );
             }
             let mut number_colour = if !ours {
-                Rgba(
-                    theme.subtext.0,
-                    theme.subtext.1,
-                    theme.subtext.2,
-                    theme.subtext.3 / 2,
-                )
+                number_outside_month(&theme)
             } else if weekend == 6 || !holiday.is_empty() {
-                Rgba(0xFF, 0x7B, 0x75, 0xFF)
+                sunday(&theme)
             } else if weekend == 5 {
-                Rgba(0x75, 0xB9, 0xFF, 0xFF)
+                saturday(&theme)
             } else {
                 theme.text
             };
@@ -746,7 +787,7 @@ impl CalendarPanel {
                     },
                     &TextStyle {
                         size: 8.5,
-                        color: Rgba(0xFF, 0x8B, 0x85, 0xFF),
+                        color: holiday_colour(&theme),
                         ellipsis: true,
                         align: Align::Center,
                         ..TextStyle::default()
@@ -1023,7 +1064,7 @@ impl CalendarPanel {
                 },
                 &TextStyle {
                     size: 10.5,
-                    color: Rgba(0xFF, 0x8B, 0x85, 0xFF),
+                    color: holiday_colour(&theme),
                     ellipsis: true,
                     ..TextStyle::default()
                 },
@@ -1130,7 +1171,7 @@ impl CalendarPanel {
                             h: row.h - 6.0,
                         },
                         1.5,
-                        *colour,
+                        feed_colour(*colour, &theme),
                     );
                     p.text(
                         &event.title,
@@ -1378,12 +1419,7 @@ fn event_time(e: &Event, day: Day) -> String {
 
 /// Black or white, whichever reads better on the accent.
 pub(crate) fn on_accent(c: Rgba) -> Rgba {
-    let light = 0.299 * f32::from(c.0) + 0.587 * f32::from(c.1) + 0.114 * f32::from(c.2);
-    if light > 140.0 {
-        Rgba(0x10, 0x10, 0x12, 0xFF)
-    } else {
-        Rgba(0xFF, 0xFF, 0xFF, 0xFF)
-    }
+    crate::config::ink_on(c)
 }
 
 /// The first generation's category colours: red, blue, then green.
@@ -1733,10 +1769,10 @@ impl Panel for CalendarPanel {
     }
 
     /// One was said that the user may have missed.
-    fn strip_indicator(&self) -> Option<StripIndicator> {
+    fn strip_indicator(&self, theme: &Theme) -> Option<StripIndicator> {
         self.reminders.unseen().then_some(StripIndicator {
             glyph: GLYPH_BELL,
-            color: MISSED,
+            color: missed_colour(theme),
         })
     }
 

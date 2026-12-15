@@ -416,6 +416,7 @@ impl StickyPanel {
         self.list = r;
         self.list_rows.clear();
         let theme = p.theme.clone();
+        let outline = crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x30);
         let notes = self.shown();
         if notes.is_empty() {
             self.scroll = 0.0;
@@ -466,16 +467,16 @@ impl StickyPanel {
                 );
             }
             let color = palette::get(&note.color_key);
-            p.round_rect(
-                RectF {
-                    x: row.x + 5.0,
-                    y: row.y + 7.0,
-                    w: 5.0,
-                    h: row.h - 14.0,
-                },
-                2.5,
-                color.background,
-            );
+            let stripe = RectF {
+                x: row.x + 5.0,
+                y: row.y + 7.0,
+                w: 5.0,
+                h: row.h - 14.0,
+            };
+            p.round_rect(stripe, 2.5, color.background);
+            if theme.is_light() {
+                p.round_rect_stroke(stripe, 2.5, 1.0, outline);
+            }
             let title = if note.title.trim().is_empty() {
                 i18n::text(key::STICKY_UNTITLED)
             } else {
@@ -552,16 +553,16 @@ impl StickyPanel {
                 };
                 reorder::draw_ghost_box(p, ghost, 8.0, &theme);
                 let color = palette::get(&note.color_key);
-                p.round_rect(
-                    RectF {
-                        x: ghost.x + 5.0,
-                        y: ghost.y + 7.0,
-                        w: 5.0,
-                        h: ghost.h - 14.0,
-                    },
-                    2.5,
-                    color.background,
-                );
+                let stripe = RectF {
+                    x: ghost.x + 5.0,
+                    y: ghost.y + 7.0,
+                    w: 5.0,
+                    h: ghost.h - 14.0,
+                };
+                p.round_rect(stripe, 2.5, color.background);
+                if theme.is_light() {
+                    p.round_rect_stroke(stripe, 2.5, 1.0, outline);
+                }
                 let title = if note.title.trim().is_empty() {
                     i18n::text(key::STICKY_UNTITLED)
                 } else {
@@ -601,6 +602,7 @@ impl StickyPanel {
         hits: &mut Vec<HitRegion>,
     ) {
         let theme = p.theme.clone();
+        let outline = crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x30);
         let (side, step) = if compact { (20.0, 24.0) } else { (24.0, 30.0) };
         let mut x = r.x;
         for color in palette::COLORS {
@@ -624,6 +626,9 @@ impl StickyPanel {
                     border,
                 );
                 p.round_rect(swatch, 5.0, color.background);
+            }
+            if theme.is_light() {
+                p.round_rect_stroke(swatch, 5.0, 1.0, outline);
             }
             hits.push(HitRegion {
                 rect: RectF {

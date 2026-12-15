@@ -53,6 +53,16 @@ const GLYPH_DONE: char = '\u{E73E}';
 
 const OVERDUE: crate::config::Rgba = crate::config::Rgba(0xFF, 0x8A, 0x80, 0xFF);
 const HIGH: crate::config::Rgba = crate::config::Rgba(0xE6, 0xC8, 0x5C, 0xFF);
+const OVERDUE_ON_LIGHT: crate::config::Rgba = crate::config::Rgba(0xB3, 0x26, 0x1E, 0xFF);
+const HIGH_ON_LIGHT: crate::config::Rgba = crate::config::Rgba(0x7A, 0x5A, 0x00, 0xFF);
+
+fn overdue_color(theme: &crate::config::Theme) -> crate::config::Rgba {
+    if theme.is_light() { OVERDUE_ON_LIGHT } else { OVERDUE }
+}
+
+fn high_color(theme: &crate::config::Theme) -> crate::config::Rgba {
+    if theme.is_light() { HIGH_ON_LIGHT } else { HIGH }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TodoAction {
@@ -509,16 +519,17 @@ impl TodoPanel {
             x -= GROUP_BUTTON;
             let cell = RectF { x, y: r.y, w: GROUP_BUTTON, h: r.h };
             let dangerous = action == TodoAction::DeleteGroup && self.delete_group_armed.is_some();
+            let danger = overdue_color(&theme);
             if dangerous {
                 p.round_rect(
                     RectF { y: cell.y + 2.0, h: cell.h - 4.0, ..cell },
                     7.0,
-                    crate::config::Rgba(OVERDUE.0, OVERDUE.1, OVERDUE.2, 0x30),
+                    crate::config::Rgba(danger.0, danger.1, danger.2, 0x30),
                 );
             }
             let enabled = action != TodoAction::DeleteGroup || groups.len() > 1;
             let color = if dangerous {
-                OVERDUE
+                danger
             } else if enabled {
                 theme.subtext
             } else {
@@ -568,6 +579,8 @@ impl TodoPanel {
         self.item_area = r;
         self.list = r;
         let theme = p.theme.clone();
+        let overdue_tint = overdue_color(&theme);
+        let high_tint = high_color(&theme);
         let items = self.store.shown_items(self.store.selected_group(), self.store.show_completed());
         if items.is_empty() {
             self.scroll = 0.0;
@@ -593,7 +606,7 @@ impl TodoPanel {
             let overdue = item.is_overdue_at(now);
             let editing = matches!(&self.mode, EditMode::RenameItem(id) if id == item.id());
             if overdue {
-                p.round_rect(row, 7.0, crate::config::Rgba(OVERDUE.0, OVERDUE.1, OVERDUE.2, 0x12));
+                p.round_rect(row, 7.0, crate::config::Rgba(overdue_tint.0, overdue_tint.1, overdue_tint.2, 0x12));
             } else if editing {
                 p.round_rect(row, 7.0, crate::config::Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x18));
             }
@@ -694,10 +707,10 @@ impl TodoPanel {
                 parts.push(text);
             }
             let meta_color = if overdue {
-                OVERDUE
+                overdue_tint
             } else {
                 match item.priority() {
-                    Priority::High => HIGH,
+                    Priority::High => high_tint,
                     Priority::Low => theme.subtext,
                     Priority::Normal => theme.subtext,
                 }

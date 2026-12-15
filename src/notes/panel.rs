@@ -50,6 +50,11 @@ const GLYPH_PREVIEW: char = '\u{E890}';
 const GLYPH_EDIT: char = '\u{E70F}';
 
 const DANGER: crate::config::Rgba = crate::config::Rgba(0xFF, 0x6B, 0x62, 0xFF);
+const DANGER_ON_LIGHT: crate::config::Rgba = crate::config::Rgba(0xB3, 0x26, 0x1E, 0xFF);
+
+fn danger_color(theme: &crate::config::Theme) -> crate::config::Rgba {
+    if theme.is_light() { DANGER_ON_LIGHT } else { DANGER }
+}
 
 /// Actions the memo tree and its prompts can perform.
 #[derive(Clone, Debug, PartialEq)]
@@ -1779,7 +1784,7 @@ impl NotesPanel {
                 &TextStyle {
                     size: 10.0,
                     color: if self.work_read_only {
-                        DANGER
+                        danger_color(&theme)
                     } else {
                         theme.subtext
                     },
@@ -2255,15 +2260,15 @@ impl NotesPanel {
         };
         if self.selected.is_some() {
             let (status, color) = if let Some(note) = &self.status_note {
-                (note.as_str(), if self.save_failed { DANGER } else { theme.subtext })
+                (note.as_str(), if self.save_failed { danger_color(&theme) } else { theme.subtext })
             } else if self.save_failed {
-                (i18n::text(key::MEMO_SAVE_FAILED), DANGER)
+                (i18n::text(key::MEMO_SAVE_FAILED), danger_color(&theme))
             } else if self.dirty {
                 (i18n::text(key::MEMO_UNSAVED), theme.subtext)
             } else if !self.lock_message.is_empty() {
-                (self.lock_message.as_str(), DANGER)
+                (self.lock_message.as_str(), danger_color(&theme))
             } else if self.work_read_only {
-                (i18n::text(key::MEMO_READ_ONLY), DANGER)
+                (i18n::text(key::MEMO_READ_ONLY), danger_color(&theme))
             } else if self.saved_at.is_some() {
                 (i18n::text(key::MEMO_SAVED), theme.accent)
             } else {

@@ -1291,7 +1291,7 @@ impl PinWindow {
             tint: Rgba(0, 0, 0, 0xFF),
             text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
             subtext: Rgba(0xFF, 0xFF, 0xFF, 0x99),
-            accent: self.theme.accent,
+            accent: MAIN_COLOR,
         };
         self.visual.set_theme(&theme)?;
         let (w, h) = (
@@ -1491,7 +1491,7 @@ impl PinWindow {
             tint: Rgba(0, 0, 0, 0xFF),
             text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
             subtext: Rgba(0xFF, 0xFF, 0xFF, 0x99),
-            accent: self.theme.accent,
+            accent: MAIN_COLOR,
         };
         let (w, h) = self.size;
         let bitmap = self.bitmap.clone();

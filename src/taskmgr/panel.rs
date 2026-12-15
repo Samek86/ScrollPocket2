@@ -13,7 +13,7 @@ use super::calc::{AppRow, ProcId, filter_rows};
 use super::endtask::{self, EndEvent, EndState, FORCE_AFTER_MS, end_step};
 use super::sampler::{Sampler, SystemSample};
 use super::startup::{self, StartupEntry};
-use crate::config::{Rgba, SortBy};
+use crate::config::{Rgba, SortBy, Theme};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -63,6 +63,12 @@ const C_DISK: Rgba = Rgba(0xFF, 0xB8, 0x4D, 0xFF);
 const C_NET: Rgba = Rgba(0x4D, 0xA6, 0xFF, 0xFF);
 const C_HOT: Rgba = Rgba(0xFF, 0xB8, 0x4D, 0xFF);
 const C_DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
+const C_MEM_ON_LIGHT: Rgba = Rgba(0x6B, 0x3F, 0xA0, 0xFF);
+const C_GPU_ON_LIGHT: Rgba = Rgba(0x1F, 0x7A, 0x3D, 0xFF);
+const C_DISK_ON_LIGHT: Rgba = Rgba(0x8A, 0x5A, 0x00, 0xFF);
+const C_NET_ON_LIGHT: Rgba = Rgba(0x14, 0x63, 0xB8, 0xFF);
+const C_HOT_ON_LIGHT: Rgba = Rgba(0x8A, 0x5A, 0x00, 0xFF);
+const C_DANGER_ON_LIGHT: Rgba = Rgba(0xC4, 0x2B, 0x23, 0xFF);
 const TILE_VALUE: f32 = 12.0;
 const GLYPH_CLOSE: char = '\u{E711}';
 const GLYPH_OPEN: char = '\u{E8A7}';
@@ -271,6 +277,17 @@ struct Tile<'a> {
 fn faint(c: Rgba, a: u8) -> Rgba {
     Rgba(c.0, c.1, c.2, a)
 }
+fn danger(theme: &Theme) -> Rgba {
+    if theme.is_light() { C_DANGER_ON_LIGHT } else { C_DANGER }
+}
+
+fn chart_colors(theme: &Theme) -> (Rgba, Rgba, Rgba, Rgba, Rgba) {
+    if theme.is_light() {
+        (C_MEM_ON_LIGHT, C_GPU_ON_LIGHT, C_DISK_ON_LIGHT, C_NET_ON_LIGHT, C_HOT_ON_LIGHT)
+    } else {
+        (C_MEM, C_GPU, C_DISK, C_NET, C_HOT)
+    }
+}
 
 /// The text size for a value `w` wide at `TILE_VALUE`, to fit into `room`.
 fn value_size(w: f32, room: f32) -> f32 {
@@ -292,8 +309,9 @@ fn draw_tile(p: &mut Painter, r: RectF, t: &Tile) {
 }
 
 impl TaskPanel {
-    fn tiles(&self, s: &SystemSample, accent: Rgba) -> [Tile<'static>; 5] {
+    fn tiles(&self, s: &SystemSample, theme: &Theme) -> [Tile<'static>; 5] {
         let h = &self.hist;
+        let (mem, gpu_color, disk, net, _) = chart_colors(theme);
         let gpu = match (s.gpu, s.gpu_temp_c) {
             (Some(g), Some(t)) => format!("{g:.0}% {t}°"),
             (Some(g), None) => format!("{g:.0}%"),
@@ -301,11 +319,11 @@ impl TaskPanel {
         };
         let mem_pct = if s.mem_total > 0 { s.mem_used * 100 / s.mem_total } else { 0 };
         [
-            Tile { label: "CPU", value: format!("{:.0}%", s.cpu), points: h.cpu.points(100.0), color: accent },
-            Tile { label: "RAM", value: format!("{mem_pct}%"), points: h.mem.points(100.0), color: C_MEM },
-            Tile { label: "GPU", value: gpu, points: h.gpu.points(100.0), color: C_GPU },
-            Tile { label: "DISK", value: fmt_rate(s.disk_bps), points: h.disk.points(RATE_FLOOR), color: C_DISK },
-            Tile { label: "NET", value: fmt_rate(s.net_bps), points: h.net.points(RATE_FLOOR), color: C_NET },
+            Tile { label: "CPU", value: format!("{:.0}%", s.cpu), points: h.cpu.points(100.0), color: theme.accent },
+            Tile { label: "RAM", value: format!("{mem_pct}%"), points: h.mem.points(100.0), color: mem },
+            Tile { label: "GPU", value: gpu, points: h.gpu.points(100.0), color: gpu_color },
+            Tile { label: "DISK", value: fmt_rate(s.disk_bps), points: h.disk.points(RATE_FLOOR), color: disk },
+            Tile { label: "NET", value: fmt_rate(s.net_bps), points: h.net.points(RATE_FLOOR), color: net },
         ]
     }
 
@@ -382,7 +400,7 @@ impl TaskPanel {
         let theme = p.theme.clone();
         let ending = endtask::target(&self.end) == Some(row.key.as_str());
         if ending {
-            p.round_rect(r, 7.0, faint(C_DANGER, 0x26));
+            p.round_rect(r, 7.0, faint(danger(&theme), 0x26));
         }
         let icon = RectF { x: r.x + 4.0, y: r.y + (r.h - ICON) / 2.0, w: ICON, h: ICON };
         match row.exe_path.as_ref().and_then(|p| self.icons.get(p)).and_then(Option::as_ref) {
@@ -402,7 +420,11 @@ impl TaskPanel {
             self.draw_end_controls(p, RectF { x: right - w, w, ..r }, hits);
             return;
         }
-        let cpu_c = if row.cpu >= 50.0 { C_HOT } else { theme.text };
+        let cpu_c = if row.cpu >= 50.0 {
+            if theme.is_light() { C_HOT_ON_LIGHT } else { C_HOT }
+        } else {
+            theme.text
+        };
         let num = TextStyle { size: 12.0, color: cpu_c, align: Align::Right, ..TextStyle::default() };
         p.text(&format!("{:.1}%", row.cpu), RectF { x: right - 176.0, w: 46.0, ..r }, &num);
         let mem = TextStyle { color: theme.subtext, ..num };
@@ -487,13 +509,13 @@ impl TaskPanel {
             EndState::Confirm { .. } => {
                 let w = end_button_width(p, "End");
                 let b = RectF { x: cancel.x - 6.0 - w, w, ..cancel };
-                pill(p, b, "End", C_DANGER, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+                pill(p, b, "End", danger(&theme), Rgba(0xFF, 0xFF, 0xFF, 0xFF));
                 hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ConfirmEnd), drag: false });
             }
             EndState::OfferForce { .. } => {
                 let w = end_button_width(p, "Force end");
                 let b = RectF { x: cancel.x - 6.0 - w, w, ..cancel };
-                pill(p, b, "Force end", C_DANGER, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+                pill(p, b, "Force end", danger(&theme), Rgba(0xFF, 0xFF, 0xFF, 0xFF));
                 hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ForceEnd), drag: false });
             }
             _ => {
@@ -555,7 +577,7 @@ impl Panel for TaskPanel {
             p.text("Measuring…", area, &st);
             return;
         };
-        let tiles = self.tiles(&s, theme.accent);
+        let tiles = self.tiles(&s, &theme);
         let tw = (area.w - GAP * 4.0) / 5.0;
         for (i, t) in tiles.iter().enumerate() {
             let r = RectF { x: area.x + i as f32 * (tw + GAP), y: area.y, w: tw, h: TILE_H };

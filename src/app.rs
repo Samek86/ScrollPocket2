@@ -1031,7 +1031,7 @@ impl App {
                         }
                     }
                     SizeClass::Idle => {
-                        let dot = panels.iter().find_map(|p| p.strip_indicator());
+                        let dot = panels.iter().find_map(|p| p.strip_indicator(&theme));
                         draw_idle(
                             p,
                             full,
@@ -1063,7 +1063,7 @@ impl App {
                     SizeClass::Level | SizeClass::Popup => {}
                     SizeClass::Collapsed => {
                         let indicators: Vec<_> =
-                            panels.iter().filter_map(|p| p.strip_indicator()).collect();
+                            panels.iter().filter_map(|p| p.strip_indicator(&theme)).collect();
                         let mut x = full.x + full.w - 14.0 - 16.0 * indicators.len() as f32;
                         for ind in indicators {
                             p.icon(

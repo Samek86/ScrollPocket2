@@ -18,7 +18,7 @@ use super::{
     DoubleClickKind, Favorite, Folder, Kind, News, Tab, TabOrigin, extract_url, load_tabs,
     matching_items, new_id, picker,
 };
-use crate::config::{Config, Rgba};
+use crate::config::{Config, Rgba, Theme, contrast_ratio};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -47,6 +47,33 @@ const INDENT: f32 = 14.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 const DRAG_START: f32 = 4.0;
 const TAB_PLUS_W: f32 = 26.0;
+const ERROR: Rgba = Rgba(0xFF, 0x8A, 0x80, 0xFF);
+const ERROR_ON_LIGHT: Rgba = Rgba(0xB0, 0x2A, 0x24, 0xFF);
+
+pub(crate) fn error_color(theme: &Theme) -> Rgba {
+    if theme.is_light() { ERROR_ON_LIGHT } else { ERROR }
+}
+
+/// A stored colour can be white or a pastel from the first generation.
+/// Keep its hue, but darken it until it can be read on a light island.
+fn readable_color(color: Rgba, theme: &Theme) -> Rgba {
+    if !theme.is_light() {
+        return color;
+    }
+    let bg = Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF);
+    if contrast_ratio(color, bg) >= 4.5 {
+        return color;
+    }
+    for step in 1..=20 {
+        let scale = (20 - step) as f32 / 20.0;
+        let channel = |v: u8| (f32::from(v) * scale).round() as u8;
+        let darker = Rgba(channel(color.0), channel(color.1), channel(color.2), color.3);
+        if contrast_ratio(darker, bg) >= 4.5 {
+            return darker;
+        }
+    }
+    theme.text
+}
 
 const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_RIGHT: char = '\u{E76C}';
@@ -1553,7 +1580,7 @@ impl FavoritesPanel {
                     ..row
                 },
                 12.0,
-                folder.color.unwrap_or(theme.text),
+                folder.color.map_or(theme.text, |c| readable_color(c, &theme)),
             );
             let text_x = row.x + 40.0 + indent;
             p.text(
@@ -1566,7 +1593,7 @@ impl FavoritesPanel {
                 &TextStyle {
                     size: 13.0,
                     weight: if selected { 600 } else { 400 },
-                    color: folder.color.unwrap_or(theme.text),
+                    color: folder.color.map_or(theme.text, |c| readable_color(c, &theme)),
                     ..TextStyle::default()
                 },
             );
@@ -1702,7 +1729,7 @@ impl FavoritesPanel {
                     faint(theme.accent, if drop { 0x55 } else { 0x28 }),
                 );
             }
-            let base = item.font_color.unwrap_or(theme.text);
+            let base = item.font_color.map_or(theme.text, |c| readable_color(c, &theme));
             let color = if item.is_missing() { dim(base) } else { base };
             p.icon(
                 kind_glyph(item.kind),
@@ -1971,7 +1998,7 @@ impl Panel for FavoritesPanel {
                 },
                 &TextStyle {
                     size: 9.5,
-                    color: Rgba(0xFF, 0x8A, 0x80, 0xFF),
+                    color: error_color(&p.theme),
                     ..TextStyle::default()
                 },
             );

@@ -375,6 +375,7 @@ pub fn draw_tabs(
     };
     let mut layout = StripLayout::new(full, order.len(), bar);
     let theme = p.theme.clone();
+    let light = theme.is_light();
     let drag = bar.drag;
     if !layout.scrolling {
         bar.max = 0.0;
@@ -385,7 +386,15 @@ pub fn draw_tabs(
                 bar.hover_rect = Some(r);
             }
             let selected = id == active;
-            let base = if selected { theme.text } else { theme.subtext };
+            let hovered = bar.hover == Some(StripHover::Tab(id));
+            if hovered && light {
+                p.round_rect(
+                    r,
+                    8.0,
+                    crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+                );
+            }
+            let base = if selected || (hovered && light) { theme.text } else { theme.subtext };
             let dragged = drag.is_some_and(|d| d.id == id);
             let color = if dragged {
                 crate::config::Rgba(base.0, base.1, base.2, 0x38)
@@ -474,7 +483,15 @@ pub fn draw_tabs(
             bar.hover_rect = Some(hit);
         }
         let selected = id == active;
-        let base = if selected { theme.text } else { theme.subtext };
+        let hovered = bar.hover == Some(StripHover::Tab(id));
+        if hovered && light {
+            p.round_rect(
+                r,
+                8.0,
+                crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+            );
+        }
+        let base = if selected || (hovered && light) { theme.text } else { theme.subtext };
         let dragged = drag.is_some_and(|d| d.id == id);
         let color = if dragged {
             crate::config::Rgba(base.0, base.1, base.2, 0x38)
