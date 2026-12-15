@@ -1102,6 +1102,7 @@ impl Win {
     fn apply_saved(&mut self, cfg: Config) {
         self.cfg = cfg;
         i18n::set_language(self.cfg.language);
+        crate::ui::painter::set_text_scale(self.cfg.text_size.scale());
         self.pages = pages_for(&self.cfg);
         self.apply_titlebar();
     }
