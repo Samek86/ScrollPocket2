@@ -21,6 +21,7 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::settings::edit::{save_key, save_keys, toml_array, toml_string};
 use crate::timer::now_ms;
+use crate::ui::cursor::CursorKind;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
@@ -1764,7 +1765,9 @@ impl Panel for WeatherPanel {
         self.drag = Some(ReorderDrag::new(index, x, y, rect));
         true
     }
-
+    fn cursor_at(&self, x: f32, y: f32) -> Option<CursorKind> {
+        (self.editing.is_some() && self.field_rect.contains(x, y)).then_some(CursorKind::Text)
+    }
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
         let Some(drag) = self.drag.take() else {

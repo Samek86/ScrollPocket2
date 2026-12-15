@@ -8,6 +8,7 @@ use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::render::device::RenderDevice;
+use crate::ui::cursor::CursorKind;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::Painter;
 use crate::ui::tooltip::MeasuredTooltip;
@@ -269,6 +270,11 @@ pub trait Panel {
     /// The pointer is over a vertical resize handle, or dragging one.
     fn wants_vertical_resize_cursor(&self) -> bool {
         false
+    }
+    /// The cursor over content that has no hit region of its own, such as
+    /// a text field. `None` leaves the decision to the hit regions.
+    fn cursor_at(&self, _x: f32, _y: f32) -> Option<CursorKind> {
+        None
     }
     /// In use though the pointer is elsewhere: the island stays open.
     fn holds_open(&self) -> bool {

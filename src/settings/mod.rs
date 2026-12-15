@@ -3,4 +3,5 @@
 pub mod calendars;
 pub mod edit;
 pub mod model;
+pub mod palette;
 pub mod window;

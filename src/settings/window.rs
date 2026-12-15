@@ -10,8 +10,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, SpriteVisual};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1SvgDocument;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
@@ -25,15 +26,16 @@ use windows::Win32::UI::Shell::{
     FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, KillTimer, PostMessageW, SetTimer, WM_APP, WM_TIMER, HWND_NOTOPMOST, HWND_TOPMOST,
-    SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-    GetClientRect, GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR,
-    LoadCursorW, LoadIconW, LoadImageW, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
-    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
-    WM_LBUTTONUP, WM_MOUSEMOVE,
+    CS_HREDRAW, CS_VREDRAW, HTCLIENT, KillTimer, PostMessageW, SetTimer, WM_APP, WM_TIMER,
+    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetCursorPos, GetSystemMetrics,
+    GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadCursorW,
+    LoadIconW, LoadImageW, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
+    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETCURSOR, WM_SIZE, WNDCLASSEXW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WM_LBUTTONUP, WM_MOUSEMOVE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
@@ -41,6 +43,7 @@ use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
 use super::model::{Control, Page, PageId, Row, move_tab, pages_for, slider_toml, slider_value, toggle_panel};
+use super::palette::Palette;
 use crate::config::{self, Config, Rgba, Theme, DEFAULT_ISLAND_POSITION};
 use crate::i18n::{self, key};
 use crate::import::{ImportReport, SourceKind};
@@ -53,6 +56,7 @@ use crate::ui::painter::{
 };
 use crate::team::{self, Connection};
 use crate::ui::field::Field;
+use crate::ui::cursor::CursorKind;
 
 const CLASS: PCWSTR = w!("ScrollPocket2Settings");
 const START_W: f32 = 940.0;
@@ -64,12 +68,10 @@ const PAD: f32 = 28.0;
 const TOP: f32 = 78.0;
 const ROW_GAP: f32 = 8.0;
 const WHEEL_STEP: f32 = 60.0;
-const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
-const BG: Rgba = Rgba(0x0E, 0x0E, 0x0F, 0xFF);
 const LOGO_SVG: &str = include_str!("../../res/scrollpocket2.svg");
 
-fn faint(a: u8) -> Rgba {
-    Rgba(0xFF, 0xFF, 0xFF, a)
+fn faint(text: Rgba, a: u8) -> Rgba {
+    Rgba(text.0, text.1, text.2, a)
 }
 
 thread_local! {
@@ -185,6 +187,7 @@ pub fn reread() {
     if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
         w.cfg = read_config();
         w.pages = pages_for(&w.cfg);
+        w.apply_titlebar();
         w.redraw();
     }
 }
@@ -223,8 +226,8 @@ fn create(dev: &RenderDevice) -> Result<()> {
         )?;
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
         let _ = SetWindowPos(hwnd, None, 0, 0, (START_W * scale) as i32, (START_H * scale) as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
-        glass(hwnd);
         let win = Win::new(hwnd, dev.clone(), scale)?;
+        win.apply_titlebar();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(win)) as isize);
         OPEN.with(|o| o.set(hwnd.0 as isize));
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -246,10 +249,11 @@ pub fn raise(h: HWND) {
     }
 }
 
-/// Dark title bar. The window paints its own opaque background.
-pub fn glass(hwnd: HWND) {
+/// Dark title bar for dark themes, light for light ones. The window paints
+/// its own opaque background.
+pub fn glass(hwnd: HWND, light: bool) {
     unsafe {
-        let dark = BOOL(1);
+        let dark = BOOL(if light { 0 } else { 1 });
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark as *const BOOL).cast(), size_of::<BOOL>() as u32);
     }
 }
@@ -335,6 +339,7 @@ impl Win {
 
     fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_SETCURSOR => return self.on_set_cursor(lparam),
             WM_SIZE => self.layout(),
             WM_DPICHANGED => {
                 self.scale = (wparam.0 & 0xFFFF) as f32 / 96.0;
@@ -348,6 +353,7 @@ impl Win {
                 // Pick up edits made in the file or the island meanwhile.
                 self.cfg = read_config();
                 self.pages = pages_for(&self.cfg);
+                self.apply_titlebar();
                 if !self.team_root.active() {
                     self.team_root.text = self.cfg.team.root_path.clone();
                 }
@@ -439,6 +445,37 @@ impl Win {
         Some(LRESULT(0))
     }
 
+    /// The pointer's shape: an I-beam over the team folder field, a hand over
+    /// everything else clickable, and the arrow elsewhere. Non-client areas
+    /// keep the resize cursors Windows gives them.
+    fn on_set_cursor(&mut self, lparam: LPARAM) -> Option<LRESULT> {
+        if (lparam.0 & 0xFFFF) as u32 != HTCLIENT {
+            return None;
+        }
+        let kind = if self.team_drag {
+            CursorKind::Text
+        } else if self.drag.is_some() {
+            CursorKind::Hand
+        } else {
+            let mut at = POINT::default();
+            let ok = unsafe { GetCursorPos(&mut at) }.is_ok();
+            let mut client = at;
+            let ok = ok && unsafe { ScreenToClient(self.hwnd, &mut client) }.as_bool();
+            let (x, y) = if ok {
+                (client.x as f32 / self.scale, client.y as f32 / self.scale)
+            } else {
+                (-1.0, -1.0)
+            };
+            match self.hits.iter().rev().find(|(r, _)| r.contains(x, y)) {
+                Some((_, Hit::TeamRootFocus)) => CursorKind::Text,
+                Some(_) => CursorKind::Hand,
+                None => CursorKind::Arrow,
+            }
+        };
+        kind.apply();
+        Some(LRESULT(1))
+    }
+
     fn dip(&self, lparam: LPARAM) -> (f32, f32) {
         let x = (lparam.0 & 0xFFFF) as i16 as f32;
         let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
@@ -491,8 +528,15 @@ impl Win {
     }
 
     fn redraw(&mut self) {
-        let accent = self.cfg.active_theme().accent;
-        let theme = Theme { text: WHITE, subtext: faint(0x9E), accent: Rgba(accent.0, accent.1, accent.2, 0xFF), ..Theme::default() };
+        let active = self.cfg.active_theme();
+        let palette = Palette::from_theme(active);
+        let theme = Theme {
+            backdrop: active.backdrop,
+            tint: palette.bg,
+            text: palette.text,
+            subtext: palette.subtext,
+            accent: palette.accent,
+        };
         let (w, h) = self.size;
         let hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let surface = self.surface.clone();
@@ -518,7 +562,7 @@ impl Win {
 
     fn draw_sidebar(&self, p: &mut Painter, h: f32, hits: &mut Vec<(RectF, Hit)>) {
         let accent = p.theme.accent;
-        p.round_rect(RectF { x: 0.0, y: 0.0, w: SIDEBAR_W, h }, 0.0, faint(0x0A));
+        p.round_rect(RectF { x: 0.0, y: 0.0, w: SIDEBAR_W, h }, 0.0, faint(p.theme.text, 0x0A));
         let logo_rect = RectF { x: 22.0, y: 24.0, w: 34.0, h: 34.0 };
         let mut logo = self.logo.take();
         if logo.is_none() {
@@ -538,19 +582,19 @@ impl Win {
             }
         }
         self.logo.set(logo);
-        let title = TextStyle { size: 17.0, weight: 700, color: WHITE, ..TextStyle::default() };
+        let title = TextStyle { size: 17.0, weight: 700, color: p.theme.text, ..TextStyle::default() };
         p.text("ScrollPocket2", RectF { x: 66.0, y: 22.0, w: 150.0, h: 24.0 }, &title);
-        let sub = TextStyle { size: 11.5, color: faint(0x88), ..TextStyle::default() };
+        let sub = TextStyle { size: 11.5, color: faint(p.theme.text, 0x88), ..TextStyle::default() };
         p.text(i18n::text_in(self.cfg.language, key::SETTINGS_TITLE), RectF { x: 66.0, y: 44.0, w: 150.0, h: 16.0 }, &sub);
         for (i, page) in self.pages.iter().enumerate() {
             let r = RectF { x: 12.0, y: 84.0 + i as f32 * 40.0, w: SIDEBAR_W - 24.0, h: 36.0 };
             let on = i == self.page;
             if on {
-                p.round_rect(r, 9.0, faint(0x16));
+                p.round_rect(r, 9.0, faint(p.theme.text, 0x16));
                 p.round_rect(RectF { x: r.x, y: r.y + 10.0, w: 3.0, h: 16.0 }, 1.5, accent);
             }
-            p.icon(page.glyph, RectF { x: r.x + 10.0, w: 24.0, ..r }, 14.0, if on { WHITE } else { faint(0xB0) });
-            let st = TextStyle { size: 13.0, weight: if on { 600 } else { 400 }, color: if on { WHITE } else { faint(0xC8) }, ..TextStyle::default() };
+            p.icon(page.glyph, RectF { x: r.x + 10.0, w: 24.0, ..r }, 14.0, if on { p.theme.text } else { faint(p.theme.text, 0xB0) });
+            let st = TextStyle { size: 13.0, weight: if on { 600 } else { 400 }, color: if on { p.theme.text } else { faint(p.theme.text, 0xC8) }, ..TextStyle::default() };
             p.text(page.title, RectF { x: r.x + 42.0, w: r.w - 48.0, ..r }, &st);
             hits.push((r, Hit::Nav(i)));
         }
@@ -571,7 +615,7 @@ impl Win {
 
     fn draw_page(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<(RectF, Hit)>) {
         let page = self.pages[self.page].clone();
-        let title = TextStyle { size: 26.0, weight: 700, color: WHITE, ..TextStyle::default() };
+        let title = TextStyle { size: 26.0, weight: 700, color: p.theme.text, ..TextStyle::default() };
         p.text(page.title, RectF { x: area.x + PAD, y: 22.0, w: area.w - 2.0 * PAD, h: 36.0 }, &title);
         let view = RectF { x: area.x, y: TOP, w: area.w, h: area.h - TOP };
         let x = area.x + PAD;
@@ -596,7 +640,7 @@ impl Win {
 
     /// The island as it will look: closed and open, in the current theme.
     fn draw_preview(&self, p: &mut Painter, r: RectF) {
-        p.round_rect(r, 14.0, faint(0x0A));
+        p.round_rect(r, 14.0, faint(p.theme.text, 0x0A));
         let theme = self.cfg.active_theme();
         let isl = &self.cfg.island;
         let fill = Rgba(theme.tint.0, theme.tint.1, theme.tint.2, theme.tint.3.max(0xC0));
@@ -616,13 +660,13 @@ impl Win {
     }
 
     fn draw_row(&mut self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
-        p.round_rect(r, 12.0, faint(0x0C));
-        let label = TextStyle { size: 13.5, weight: 600, color: WHITE, ..TextStyle::default() };
+        p.round_rect(r, 12.0, faint(p.theme.text, 0x0C));
+        let label = TextStyle { size: 13.5, weight: 600, color: p.theme.text, ..TextStyle::default() };
         let has_desc = !row.desc.is_empty();
         let ly = if has_desc { r.y + 12.0 } else { r.y + (TOP_ROW_H - 20.0) / 2.0 };
         p.text(row.label, RectF { x: r.x + 18.0, y: ly, w: r.w * 0.55, h: 20.0 }, &label);
         if has_desc {
-            let d = TextStyle { size: 11.5, color: faint(0x96), ..TextStyle::default() };
+            let d = TextStyle { size: 11.5, color: faint(p.theme.text, 0x96), ..TextStyle::default() };
             p.text(row.desc, RectF { x: r.x + 18.0, y: r.y + 33.0, w: r.w * 0.55, h: 18.0 }, &d);
         }
         let cy = r.y + if has_desc { 32.0 } else { TOP_ROW_H / 2.0 };
@@ -667,14 +711,14 @@ impl Win {
                         .sum::<f32>()
                     - 6.0;
                 let bg = RectF { x: x - 3.0, y: cy - 16.0, w: right - x + 3.0, h: 32.0 };
-                p.round_rect(bg, 16.0, faint(0x10));
+                p.round_rect(bg, 16.0, faint(p.theme.text, 0x10));
                 for (v, l) in options.iter() {
                     let s = RectF { x, y: cy - 13.0, w: seg_w(p, l), h: 26.0 };
                     let on = *v == cur;
                     if on {
-                        p.round_rect(s, 13.0, faint(0x2A));
+                        p.round_rect(s, 13.0, faint(p.theme.text, 0x2A));
                     }
-                    let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: if on { WHITE } else { faint(0xA8) }, align: Align::Center, ..TextStyle::default() };
+                    let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: if on { p.theme.text } else { faint(p.theme.text, 0xA8) }, align: Align::Center, ..TextStyle::default() };
                     draw_label_button(p, s, l, &st);
                     hits.push((s, Hit::Choice(table, key, v)));
                     x += s.w;
@@ -687,7 +731,7 @@ impl Win {
                 };
                 let track = RectF { x: right - 230.0, y: cy - 10.0, w: 230.0, h: 20.0 };
                 p.slider(track, (v - min) / (max - min), p.theme.accent);
-                let st = TextStyle { size: 12.0, color: faint(0xC8), align: Align::Right, mono: true, ..TextStyle::default() };
+                let st = TextStyle { size: 12.0, color: faint(p.theme.text, 0xC8), align: Align::Right, mono: true, ..TextStyle::default() };
                 p.text(&format!("{}{unit}", slider_toml(v, *step)), RectF { x: track.x - 92.0, y: cy - 9.0, w: 80.0, h: 18.0 }, &st);
                 hits.push((RectF { x: track.x - 8.0, w: track.w + 16.0, ..track }, Hit::Slider(i, track)));
             }
@@ -707,7 +751,7 @@ impl Win {
             Control::TeamRoot => {
                 let x = r.x + r.w * 0.56;
                 let field = RectF { x, y: r.y + 25.0, w: right - x, h: 30.0 };
-                p.round_rect(field, 8.0, faint(0x18));
+                p.round_rect(field, 8.0, faint(p.theme.text, 0x18));
                 self.team_root.draw(
                     p,
                     RectF { x: field.x + 8.0, w: field.w - 16.0, ..field },
@@ -724,19 +768,20 @@ impl Win {
             }
             Control::TeamStatus => {
                 let language = self.cfg.language;
+                let light = p.theme.is_light();
                 let (text, color) = if self.team_checking {
-                    (i18n::text_in(language, key::TEAM_STATUS_CHECKING), faint(0xC8))
+                    (i18n::text_in(language, key::TEAM_STATUS_CHECKING), faint(p.theme.text, 0xC8))
                 } else {
                     match self.team_status {
-                        Connection::Disabled => (i18n::text_in(language, key::TEAM_STATUS_DISABLED), faint(0x96)),
-                        Connection::NotSet => (i18n::text_in(language, key::TEAM_STATUS_NOT_SET), faint(0xC8)),
+                        Connection::Disabled => (i18n::text_in(language, key::TEAM_STATUS_DISABLED), faint(p.theme.text, 0x96)),
+                        Connection::NotSet => (i18n::text_in(language, key::TEAM_STATUS_NOT_SET), faint(p.theme.text, 0xC8)),
                         Connection::Reachable => (
                             i18n::text_in(language, key::TEAM_STATUS_REACHABLE),
-                            Rgba(0x7C, 0xE3, 0x9A, 0xFF),
+                            if light { Rgba(0x1F, 0x7A, 0x3D, 0xFF) } else { Rgba(0x7C, 0xE3, 0x9A, 0xFF) },
                         ),
                         Connection::Unreachable => (
                             i18n::text_in(language, key::TEAM_STATUS_UNREACHABLE),
-                            Rgba(0xFF, 0x8A, 0x80, 0xFF),
+                            if light { Rgba(0xB3, 0x26, 0x1E, 0xFF) } else { Rgba(0xFF, 0x8A, 0x80, 0xFF) },
                         ),
                     }
                 };
@@ -778,7 +823,7 @@ impl Win {
             hits.push((folder, Hit::ImportBackup(ImportPick::Folder)));
             hits.push((zip, Hit::ImportBackup(ImportPick::Zip)));
         }
-        let st = TextStyle { size: 11.5, color: faint(0xB0), ..TextStyle::default() };
+        let st = TextStyle { size: 11.5, color: faint(p.theme.text, 0xB0), ..TextStyle::default() };
         if self.import_running {
             p.text(
                 i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_RUNNING),
@@ -1016,6 +1061,12 @@ impl Win {
             self.team_status = Connection::NotSet;
         }
     }
+
+    /// The title bar follows the selected theme, also while the window is open.
+    fn apply_titlebar(&self) {
+        glass(self.hwnd, self.cfg.active_theme().is_light());
+    }
+
     /// Sets one key in config.toml (the island reloads it by itself).
     fn write(&mut self, table: &str, key: &str, value: &str) {
         self.write_all(table, &[(key, value)]);
@@ -1027,6 +1078,7 @@ impl Win {
                 self.cfg = c;
                 i18n::set_language(self.cfg.language);
                 self.pages = pages_for(&self.cfg);
+                self.apply_titlebar();
                 if table == "team" {
                     self.team_root.text = self.cfg.team.root_path.clone();
                     self.refresh_team_status(true);
@@ -1075,15 +1127,15 @@ fn seg_w(p: &Painter, label: &str) -> f32 {
 /// An on/off switch with its right edge at `right`; returns its rect.
 pub fn switch(p: &mut Painter, right: f32, cy: f32, on: bool) -> RectF {
     let t = RectF { x: right - 42.0, y: cy - 11.0, w: 42.0, h: 22.0 };
-    p.round_rect(t, 11.0, if on { p.theme.accent } else { faint(0x30) });
+    p.round_rect(t, 11.0, if on { p.theme.accent } else { faint(p.theme.text, 0x30) });
     let kx = if on { t.x + t.w - 11.0 } else { t.x + 11.0 };
-    p.circle(kx, cy, 8.0, if on { Rgba(0x10, 0x10, 0x12, 0xFF) } else { faint(0xE0) });
+    p.circle(kx, cy, 8.0, if on { p.theme.on_accent() } else { faint(p.theme.text, 0xE0) });
     t
 }
 
 /// Paints the window's opaque background.
 fn background(p: &mut Painter, w: f32, h: f32) {
-    p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, 0.0, BG);
+    p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, 0.0, p.theme.tint);
 }
 
 /// 初代バックアップのフォルダーを選ぶ。閉じられたら None。
@@ -1158,7 +1210,7 @@ fn import_summary(report: &ImportReport) -> String {
 }
 
 fn draw_data(p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
-    let mono = TextStyle { size: 12.0, color: faint(0xD8), mono: true, ..TextStyle::default() };
+    let mono = TextStyle { size: 12.0, color: faint(p.theme.text, 0xD8), mono: true, ..TextStyle::default() };
     let dir = config::data_dir();
     p.text(&dir.to_string_lossy(), RectF { x: r.x + 18.0, y: r.y + 58.0, w: r.w - 36.0, h: 18.0 }, &mono);
     draw_buttons(p, r.x + 18.0, r.y + 86.0, [("Open data folder", Hit::OpenData), ("Open config file", Hit::OpenConfig)], hits);
@@ -1185,8 +1237,8 @@ fn button_width(p: &Painter, label: &str) -> f32 {
 /// A pill button at (`x`, `y`); returns where it is.
 fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
     let b = RectF { x, y, w: button_width(p, label), h: 30.0 };
-    p.round_rect(b, 15.0, faint(0x1C));
-    let st = TextStyle { size: 12.0, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
+    p.round_rect(b, 15.0, faint(p.theme.text, 0x1C));
+    let st = TextStyle { size: 12.0, weight: 600, color: p.theme.text, align: Align::Center, ..TextStyle::default() };
     draw_label_button(p, b, label, &st);
     b
 }
@@ -1194,8 +1246,8 @@ fn button(p: &mut Painter, x: f32, y: f32, label: &str) -> RectF {
 /// タブの上下移動ボタン。押せないときは色を落とす。
 fn order_button(p: &mut Painter, x: f32, cy: f32, w: f32, label: &str, enabled: bool) -> RectF {
     let b = RectF { x, y: cy - 15.0, w, h: 30.0 };
-    p.round_rect(b, 15.0, if enabled { faint(0x1C) } else { faint(0x0A) });
-    let color = if enabled { WHITE } else { faint(0x50) };
+    p.round_rect(b, 15.0, if enabled { faint(p.theme.text, 0x1C) } else { faint(p.theme.text, 0x0A) });
+    let color = if enabled { p.theme.text } else { faint(p.theme.text, 0x50) };
     let st = TextStyle { size: 12.0, weight: 600, color, align: Align::Center, ..TextStyle::default() };
     draw_label_button(p, b, label, &st);
     b

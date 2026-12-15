@@ -1,4 +1,5 @@
 pub mod edit;
+pub mod cursor;
 pub mod field;
 pub mod hit;
 pub mod ime;
