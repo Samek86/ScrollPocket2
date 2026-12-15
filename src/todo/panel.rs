@@ -59,9 +59,49 @@ const GAP: f32 = 6.0;
 /// Space between the group chips and the first row.
 const LIST_TOP_GAP: f32 = 10.0;
 const WHEEL_STEP: f32 = 63.0;
-const GROUP_ARROW: f32 = 18.0;
-const GROUP_BUTTON: f32 = 22.0;
-const SHOW_DONE_W: f32 = 54.0;
+const GROUP_ARROW: f32 = 22.0;
+const GROUP_ARROW_ICON: f32 = 11.0;
+const GROUP_BUTTON: f32 = 26.0;
+const GROUP_BUTTON_ICON: f32 = 13.0;
+const SHOW_DONE_CHECK_W: f32 = 20.0;
+const SHOW_DONE_CHECK_ICON: f32 = 12.0;
+/// Room on each side of the measured label in the completed-visibility button.
+const SHOW_DONE_TEXT_MARGIN: f32 = 8.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GroupActions {
+    arrow_w: f32,
+    arrow_icon: f32,
+    button_w: f32,
+    button_icon: f32,
+    done_check_w: f32,
+    done_icon: f32,
+    done_text_margin: f32,
+}
+
+/// The group row's action sizes at one app-wide text size.
+fn group_actions_for(scale: f32) -> GroupActions {
+    GroupActions {
+        arrow_w: GROUP_ARROW * scale,
+        arrow_icon: GROUP_ARROW_ICON * scale,
+        button_w: GROUP_BUTTON * scale,
+        button_icon: GROUP_BUTTON_ICON * scale,
+        done_check_w: SHOW_DONE_CHECK_W * scale,
+        done_icon: SHOW_DONE_CHECK_ICON * scale,
+        done_text_margin: SHOW_DONE_TEXT_MARGIN * scale,
+    }
+}
+
+fn group_h_for(scale: f32) -> f32 {
+    GROUP_H * scale
+}
+
+/// The completed-visibility button: its check column, measured label and margins.
+fn show_done_width_for_text(text_width: f32, scale: f32) -> f32 {
+    let actions = group_actions_for(scale);
+    actions.done_check_w + text_width.max(0.0).ceil() + 2.0 * actions.done_text_margin
+}
+
 /// Padding on each side of a group or scope chip.
 const CHIP_PAD_X: f32 = 12.0;
 const CHIP_MIN_W: f32 = 34.0;
@@ -511,8 +551,13 @@ impl TodoPanel {
         let selected = groups.iter().position(|g| g.id() == self.store.selected_group()).unwrap_or(0);
         self.group_first = self.group_first.min(selected);
 
-        let actions_w = SHOW_DONE_W + 3.0 * GROUP_BUTTON;
-        let room = (r.w - actions_w - 2.0 * GROUP_ARROW - 2.0).max(0.0);
+        let scale = crate::ui::painter::text_scale();
+        let sizes = group_actions_for(scale);
+        let done_label = i18n::text(key::TODO_DONE_SHORT);
+        let done_style = TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() };
+        let done_w = show_done_width_for_text(p.text_width(done_label, &done_style), scale);
+        let actions_w = done_w + 3.0 * sizes.button_w;
+        let room = (r.w - actions_w - 2.0 * sizes.arrow_w - 2.0).max(0.0);
         let label = TextStyle { size: 11.0, color: theme.text, align: Align::Center, ..TextStyle::default() };
         let widths: Vec<f32> = groups
             .iter()
@@ -530,8 +575,8 @@ impl TodoPanel {
         self.group_first = self.group_first.min(groups.len() - 1);
 
         let arrow = |at: f32, glyph: char, on: bool, p: &mut Painter| {
-            let cell = RectF { x: at, y: r.y, w: GROUP_ARROW, h: r.h };
-            p.icon(glyph, cell, 9.0, if on { theme.text } else { crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55) });
+            let cell = RectF { x: at, y: r.y, w: sizes.arrow_w, h: r.h };
+            p.icon(glyph, cell, sizes.arrow_icon, if on { theme.text } else { crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55) });
             cell
         };
         if groups.len() > 1 {
@@ -539,13 +584,13 @@ impl TodoPanel {
             if selected > 0 {
                 hits.push(HitRegion { rect: left, action: Action::Todo(TodoAction::GroupStep(-1)), drag: false });
             }
-            let right = arrow(r.x + GROUP_ARROW + room + 2.0, GLYPH_FORWARD, selected + 1 < groups.len(), p);
+            let right = arrow(r.x + sizes.arrow_w + room + 2.0, GLYPH_FORWARD, selected + 1 < groups.len(), p);
             if selected + 1 < groups.len() {
                 hits.push(HitRegion { rect: right, action: Action::Todo(TodoAction::GroupStep(1)), drag: false });
             }
         }
 
-        let mut x = r.x + GROUP_ARROW;
+        let mut x = r.x + sizes.arrow_w;
         for (i, group) in groups.iter().enumerate().skip(self.group_first).take(count) {
             let chip = RectF { x, y: r.y + 1.0, w: widths[i], h: r.h - 2.0 };
             let on = i == selected;
@@ -618,15 +663,22 @@ impl TodoPanel {
         }
 
         let mut x = r.x + r.w;
-        let done = RectF { x: x - SHOW_DONE_W, y: r.y, w: SHOW_DONE_W, h: r.h };
-        p.icon(if self.store.show_completed() { GLYPH_CHECKED } else { GLYPH_BOX }, RectF { x: done.x, w: 17.0, ..done }, 10.0, theme.subtext);
+        let done = RectF { x: x - done_w, y: r.y, w: done_w, h: r.h };
+        let check = RectF { x: done.x, w: sizes.done_check_w, ..done };
+        p.icon(
+            if self.store.show_completed() { GLYPH_CHECKED } else { GLYPH_BOX },
+            check,
+            sizes.done_icon,
+            theme.subtext,
+        );
+        let done_text_x = check.x + check.w + sizes.done_text_margin;
         p.text(
-            i18n::text(key::TODO_DONE_SHORT),
-            RectF { x: done.x + 17.0, w: done.w - 17.0, ..done },
-            &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+            done_label,
+            RectF { x: done_text_x, w: (done.x + done.w - done_text_x).max(0.0), ..done },
+            &done_style,
         );
         hits.push(HitRegion { rect: done, action: Action::Todo(TodoAction::ToggleDoneVisible), drag: false });
-        x -= SHOW_DONE_W;
+        x -= done_w;
 
         let buttons = [
             (GLYPH_DELETE, TodoAction::DeleteGroup),
@@ -634,8 +686,8 @@ impl TodoPanel {
             (GLYPH_ADD, TodoAction::AddGroup),
         ];
         for (glyph, action) in buttons {
-            x -= GROUP_BUTTON;
-            let cell = RectF { x, y: r.y, w: GROUP_BUTTON, h: r.h };
+            x -= sizes.button_w;
+            let cell = RectF { x, y: r.y, w: sizes.button_w, h: r.h };
             let dangerous = action == TodoAction::DeleteGroup && self.delete_group_armed.is_some();
             let danger = overdue_color(&theme);
             if dangerous {
@@ -653,7 +705,7 @@ impl TodoPanel {
             } else {
                 crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55)
             };
-            p.icon(glyph, cell, 11.0, color);
+            p.icon(glyph, cell, sizes.button_icon, color);
             if enabled {
                 hits.push(HitRegion { rect: cell, action: Action::Todo(action), drag: false });
             }
@@ -1128,11 +1180,12 @@ impl Panel for TodoPanel {
         } else {
             area
         };
-        let groups = RectF { h: GROUP_H, ..area };
+        let group_h = group_h_for(crate::ui::painter::text_scale());
+        let groups = RectF { h: group_h, ..area };
         let field = RectF { y: area.y + area.h - FIELD_H, h: FIELD_H, ..area };
         let list = RectF {
-            y: area.y + GROUP_H + LIST_TOP_GAP,
-            h: (area.h - GROUP_H - FIELD_H - LIST_TOP_GAP - GAP).max(0.0),
+            y: area.y + group_h + LIST_TOP_GAP,
+            h: (area.h - group_h - FIELD_H - LIST_TOP_GAP - GAP).max(0.0),
             ..area
         };
         self.draw_groups(p, groups, hits);
@@ -1397,6 +1450,43 @@ mod tests {
         let label = chip_label_rect(chip);
         assert_eq!(label.x - chip.x, CHIP_PAD_X);
         assert!((chip.x + chip.w - label.x - label.w - CHIP_PAD_X).abs() < 0.001);
+    }
+
+    #[test]
+    fn group_actions_have_roomier_base_sizes() {
+        let actions = group_actions_for(1.0);
+        assert_eq!(actions.arrow_w, 22.0);
+        assert_eq!(actions.arrow_icon, 11.0);
+        assert_eq!(actions.button_w, 26.0);
+        assert_eq!(actions.button_icon, 13.0);
+        assert_eq!(actions.done_check_w, 20.0);
+        assert_eq!(actions.done_icon, 12.0);
+        assert_eq!(group_h_for(1.0), 26.0);
+    }
+
+    #[test]
+    fn group_action_cells_icons_and_rows_follow_text_scale() {
+        let base = group_actions_for(1.0);
+        for scale in [0.9, 1.3] {
+            let actions = group_actions_for(scale);
+            assert!((actions.arrow_w - base.arrow_w * scale).abs() < 0.001);
+            assert!((actions.arrow_icon - base.arrow_icon * scale).abs() < 0.001);
+            assert!((actions.button_w - base.button_w * scale).abs() < 0.001);
+            assert!((actions.button_icon - base.button_icon * scale).abs() < 0.001);
+            assert!((actions.done_check_w - base.done_check_w * scale).abs() < 0.001);
+            assert!((actions.done_icon - base.done_icon * scale).abs() < 0.001);
+            assert!((group_h_for(scale) - GROUP_H * scale).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn completed_button_width_follows_measured_label_width() {
+        let short = show_done_width_for_text(20.0, 1.0);
+        let long = show_done_width_for_text(80.0, 1.0);
+        assert_eq!(short, SHOW_DONE_CHECK_W + 20.0 + 2.0 * SHOW_DONE_TEXT_MARGIN);
+        assert_eq!(long - short, 60.0);
+        assert!(show_done_width_for_text(20.0, 1.3) > short);
+        assert!(show_done_width_for_text(20.0, 0.9) < short);
     }
 
     #[test]
