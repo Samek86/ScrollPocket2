@@ -55,7 +55,7 @@ use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_te
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{self, StripHover, draw_tabs};
 use crate::ui::tooltip::{ANCHOR_GAP, MeasuredTooltip, place_anchored, place_at_cursor};
-use crate::window::hotkeys::{Hotkey, Hotkeys, Job};
+use crate::window::hotkeys::{Hotkeys, Job, JOBS};
 use crate::window::mousehook::{MouseHook, WheelDir};
 use crate::window::tooltip::TooltipWindow;
 use crate::window::tray::{Tray, TrayCommand};
@@ -574,12 +574,48 @@ impl App {
         }
     }
 
-    /// Registers the key that opens the island from any app.
+    /// Registers every configured shortcut. A key another app owns is only
+    /// logged; the rest keep working.
     fn update_hotkeys(&mut self) {
-        let key = Hotkey::parse("ctrl+alt+s").unwrap_or_default();
-        if !self.hotkeys.set(self.hwnd(), Job::ToggleIsland, key) {
-            // 設定項目がないので、取られていたらログだけにする。
-            log::debug("Ctrl+Alt+S is taken by another app");
+        for job in JOBS {
+            let key = self.cfg.current.shortcut(job);
+            if !self.hotkeys.set(self.hwnd(), job, key) {
+                log::debug(&format!(
+                    "shortcut {} ({key}) is taken by another app",
+                    job.config_key()
+                ));
+            }
+        }
+    }
+
+    fn run_shortcut(&mut self, job: Job) {
+        match job {
+            Job::ToggleIsland => self.toggle_island(),
+            Job::StickyNoteCreate => crate::sticky::create_note_global(),
+            Job::StickyNoteHide => crate::sticky::hide_active_note(),
+            Job::StickyNoteDelete => crate::sticky::delete_active_note(),
+            Job::StickyNoteShowAllHidden => crate::sticky::show_all_notes(),
+            Job::StickyNoteHideAll => crate::sticky::hide_all_notes(),
+            Job::CaptureStartSelection => {
+                // ポケットを閉じてから範囲を選ぶ。
+                self.collapse();
+                crate::capture::start_region_selection(self.hwnd());
+            }
+            Job::CaptureOpenImageFile => crate::capture::open_image_file(self.hwnd()),
+            Job::CaptureOpenClipboardImage => crate::capture::open_clipboard_image(self.hwnd()),
+            Job::CaptureBringAllToFront => crate::capture::bring_all(),
+            Job::CaptureOpenClipboardPath => {
+                let _ = crate::capture::open_clipboard_path(self.hwnd());
+            }
+            Job::CaptureToggleDesktopIcons => {
+                if !crate::capture::toggle_desktop_icons() {
+                    log::debug("desktop icon list not found");
+                }
+            }
+            Job::ClockToggleDesktop => crate::clock::toggle_desktop(),
+            Job::SettingsOpen => self.open_settings(),
+            // 既存の部品だけで安全に作れる実装がないため、既定は off。
+            Job::ExplorerNewFile => log::debug("Explorer.NewFile is not implemented"),
         }
     }
 
@@ -2514,8 +2550,8 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_HOTKEY => {
-                if Job::from_id(wparam.0) == Some(Job::ToggleIsland) {
-                    self.toggle_island();
+                if let Some(job) = Job::from_id(wparam.0) {
+                    self.run_shortcut(job);
                 }
                 Some(LRESULT(0))
             }

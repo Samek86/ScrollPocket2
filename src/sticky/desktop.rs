@@ -1478,7 +1478,7 @@ impl Desktop {
         window.update_note(note);
     }
 
-    fn id_for(&self, hwnd: HWND) -> Option<String> {
+    pub(crate) fn id_for(&self, hwnd: HWND) -> Option<String> {
         self.windows
             .iter()
             .find(|(_, window)| window.hwnd == hwnd)

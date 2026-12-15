@@ -109,6 +109,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::PAGE_GENERAL => ("一般", "General", "일반"),
         key::PAGE_APPEARANCE => ("外観", "Appearance", "모양"),
         key::PAGE_BEHAVIOUR => ("動作", "Behaviour", "동작"),
+        key::PAGE_SHORTCUTS => ("ショートカット", "Shortcuts", "단축키"),
         key::PAGE_POPUPS => ("ポップアップ", "Popups", "팝업"),
         key::PAGE_TABS => ("タブ", "Tabs", "탭"),
         key::PAGE_TEAM => ("チーム", "Team", "팀"),
@@ -1499,6 +1500,163 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "%APPDATA%\\ScrollPocket에서 ScrollPocket 1 데이터를 찾았습니다.\nScrollPocket2로 가져올까요?\n\n가져오기 전에 현재 데이터를 Backups에 보관합니다.",
         ),
 
+        key::SHORTCUT_HINT => (
+            "クリックしてキーを登録（Esc で取消、Delete で Off）。重複した組み合わせは相手を Off にします",
+            "Click to assign a key (Esc cancels, Delete turns off). A duplicate turns the other shortcut off",
+            "클릭해서 키를 등록하세요 (Esc 취소, Delete 끄기). 중복된 조합은 다른 쪽을 끕니다",
+        ),
+        key::SHORTCUT_PRESS_KEYS => (
+            "キーを押してください",
+            "Press a key combination",
+            "키를 눌러 주세요",
+        ),
+        key::SHORTCUT_OFF => ("Off", "Off", "끔"),
+        key::SHORTCUT_RESET => ("既定に戻す", "Reset", "기본값으로"),
+        key::SHORTCUT_CONFLICT => (
+            "重複したショートカットを Off にしました",
+            "Duplicate shortcut turned off",
+            "중복된 단축키를 껐습니다",
+        ),
+        key::SHORTCUT_NEED_MODIFIER => (
+            "Ctrl・Alt・Win のいずれかと組み合わせてください",
+            "Use Ctrl, Alt or Win together with the key",
+            "Ctrl, Alt, Win 중 하나와 함께 눌러 주세요",
+        ),
+        key::SHORTCUT_TOGGLE_ISLAND => ("ポケットの開閉", "Toggle pocket", "포켓 열기/닫기"),
+        key::SHORTCUT_TOGGLE_ISLAND_DESC => (
+            "ピルの表示に関係なく、ポケットを開きます。開いているときは閉じます",
+            "Opens the pocket from any app, or closes it",
+            "어느 앱에서나 포켓을 열거나 닫습니다",
+        ),
+        key::SHORTCUT_STICKY_CREATE => ("付箋を新規作成", "New sticky note", "새 메모지"),
+        key::SHORTCUT_STICKY_CREATE_DESC => (
+            "新しい付箋をデスクトップに開きます",
+            "Creates a sticky note on the desktop",
+            "바탕 화면에 새 메모지를 엽니다",
+        ),
+        key::SHORTCUT_STICKY_HIDE => (
+            "アクティブな付箋を隠す",
+            "Hide active sticky note",
+            "활성 메모지 숨기기",
+        ),
+        key::SHORTCUT_STICKY_HIDE_DESC => (
+            "手前で使っている付箋を隠します",
+            "Hides the sticky note you are using",
+            "사용 중인 메모지를 숨깁니다",
+        ),
+        key::SHORTCUT_STICKY_DELETE => (
+            "アクティブな付箋を削除",
+            "Delete active sticky note",
+            "활성 메모지 삭제",
+        ),
+        key::SHORTCUT_STICKY_DELETE_DESC => (
+            "手前で使っている付箋をゴミ箱へ移します",
+            "Moves the sticky note you are using to the trash",
+            "사용 중인 메모지를 휴지통으로 옮깁니다",
+        ),
+        key::SHORTCUT_STICKY_SHOW_ALL => (
+            "隠した付箋をすべて表示",
+            "Show all hidden sticky notes",
+            "숨긴 메모지 모두 표시",
+        ),
+        key::SHORTCUT_STICKY_SHOW_ALL_DESC => (
+            "隠していた付箋をまとめてデスクトップに表示します",
+            "Shows every hidden sticky note on the desktop",
+            "숨긴 메모지를 모두 바탕 화면에 표시합니다",
+        ),
+        key::SHORTCUT_STICKY_HIDE_ALL => (
+            "付箋をすべて隠す",
+            "Hide all sticky notes",
+            "메모지 모두 숨기기",
+        ),
+        key::SHORTCUT_STICKY_HIDE_ALL_DESC => (
+            "デスクトップに出ている付箋をまとめて隠します",
+            "Hides every sticky note on the desktop",
+            "바탕 화면의 메모지를 모두 숨깁니다",
+        ),
+        key::SHORTCUT_CAPTURE_REGION => ("範囲キャプチャ", "Region capture", "범위 캡처"),
+        key::SHORTCUT_CAPTURE_REGION_DESC => (
+            "画面の範囲を選んで、キャプチャをデスクトップに表示します",
+            "Select a region and show it as a capture",
+            "화면 범위를 선택해 캡처로 표시합니다",
+        ),
+        key::SHORTCUT_CAPTURE_IMAGE_FILE => (
+            "画像ファイルを開く",
+            "Open image file",
+            "이미지 파일 열기",
+        ),
+        key::SHORTCUT_CAPTURE_IMAGE_FILE_DESC => (
+            "画像ファイルを選んで、キャプチャとして表示します",
+            "Choose an image file and show it as a capture",
+            "이미지 파일을 선택해 캡처로 표시합니다",
+        ),
+        key::SHORTCUT_CAPTURE_CLIPBOARD_IMAGE => (
+            "クリップボード画像を開く",
+            "Open clipboard image",
+            "클립보드 이미지 열기",
+        ),
+        key::SHORTCUT_CAPTURE_CLIPBOARD_IMAGE_DESC => (
+            "クリップボードの画像をキャプチャとして表示します",
+            "Shows the clipboard image as a capture",
+            "클립보드 이미지를 캡처로 표시합니다",
+        ),
+        key::SHORTCUT_CAPTURE_BRING_ALL => (
+            "キャプチャを前面へ",
+            "Bring captures to front",
+            "캡처를 앞으로",
+        ),
+        key::SHORTCUT_CAPTURE_BRING_ALL_DESC => (
+            "表示中のキャプチャウィンドウを前面へ戻します",
+            "Brings the visible capture windows back to the front",
+            "표시 중인 캡처 창을 앞으로 가져옵니다",
+        ),
+        key::SHORTCUT_CAPTURE_CLIPBOARD_PATH => (
+            "クリップボードのパスを開く",
+            "Open clipboard path",
+            "클립보드 경로 열기",
+        ),
+        key::SHORTCUT_CAPTURE_CLIPBOARD_PATH_DESC => (
+            "クリップボードのファイルパスまたは URL を開きます",
+            "Opens the file path or URL on the clipboard",
+            "클립보드의 파일 경로나 URL을 엽니다",
+        ),
+        key::SHORTCUT_CAPTURE_DESKTOP_ICONS => (
+            "デスクトップアイコン切替",
+            "Toggle desktop icons",
+            "바탕 화면 아이콘 전환",
+        ),
+        key::SHORTCUT_CAPTURE_DESKTOP_ICONS_DESC => (
+            "デスクトップアイコンの表示と非表示を切り替えます",
+            "Shows or hides the desktop icons",
+            "바탕 화면 아이콘을 표시하거나 숨깁니다",
+        ),
+        key::SHORTCUT_CLOCK_DESKTOP => (
+            "デスクトップ時計の表示切替",
+            "Toggle desktop clock",
+            "바탕 화면 시계 전환",
+        ),
+        key::SHORTCUT_CLOCK_DESKTOP_DESC => (
+            "デスクトップ時計を表示、または隠します",
+            "Shows or hides the desktop clock",
+            "바탕 화면 시계를 표시하거나 숨깁니다",
+        ),
+        key::SHORTCUT_SETTINGS_OPEN => ("設定を開く", "Open settings", "설정 열기"),
+        key::SHORTCUT_SETTINGS_OPEN_DESC => (
+            "ScrollPocket2 の設定画面を開きます",
+            "Opens ScrollPocket2 settings",
+            "ScrollPocket2 설정을 엽니다",
+        ),
+        key::SHORTCUT_EXPLORER_NEW_FILE => (
+            "Explorer で新規ファイル",
+            "New file in Explorer",
+            "Explorer에 새 파일",
+        ),
+        key::SHORTCUT_EXPLORER_NEW_FILE_DESC => (
+            "前面の Explorer フォルダーに空のテキストファイルを作ります（未実装）",
+            "Creates an empty text file in the front Explorer folder (not implemented)",
+            "앞쪽 Explorer 폴더에 빈 텍스트 파일을 만듭니다 (미구현)",
+        ),
+
         key::UP => ("上へ", "Up", "위로"),
         key::DOWN => ("下へ", "Down", "아래로"),
 
@@ -1537,6 +1695,7 @@ pub mod key {
     pub const PAGE_GENERAL: &str = "settings.page.general";
     pub const PAGE_APPEARANCE: &str = "settings.page.appearance";
     pub const PAGE_BEHAVIOUR: &str = "settings.page.behaviour";
+    pub const PAGE_SHORTCUTS: &str = "settings.page.shortcuts";
     pub const PAGE_POPUPS: &str = "settings.page.popups";
     pub const PAGE_TABS: &str = "settings.page.tabs";
     pub const PAGE_TEAM: &str = "settings.page.team";
@@ -2210,7 +2369,43 @@ pub mod key {
     pub const IMPORT_BACKUP_HINT: &str = "settings.import_backup.hint";
     pub const FIRST_GEN_IMPORT_TITLE: &str = "first_gen_import.title";
     pub const FIRST_GEN_IMPORT_MESSAGE: &str = "first_gen_import.message";
+    pub const SHORTCUT_HINT: &str = "shortcuts.hint";
+    pub const SHORTCUT_PRESS_KEYS: &str = "shortcuts.press_keys";
+    pub const SHORTCUT_OFF: &str = "shortcuts.off";
+    pub const SHORTCUT_RESET: &str = "shortcuts.reset";
+    pub const SHORTCUT_CONFLICT: &str = "shortcuts.conflict";
+    pub const SHORTCUT_NEED_MODIFIER: &str = "shortcuts.need_modifier";
 
+    pub const SHORTCUT_TOGGLE_ISLAND: &str = "shortcuts.toggle_island";
+    pub const SHORTCUT_TOGGLE_ISLAND_DESC: &str = "shortcuts.toggle_island.desc";
+    pub const SHORTCUT_STICKY_CREATE: &str = "shortcuts.sticky_create";
+    pub const SHORTCUT_STICKY_CREATE_DESC: &str = "shortcuts.sticky_create.desc";
+    pub const SHORTCUT_STICKY_HIDE: &str = "shortcuts.sticky_hide";
+    pub const SHORTCUT_STICKY_HIDE_DESC: &str = "shortcuts.sticky_hide.desc";
+    pub const SHORTCUT_STICKY_DELETE: &str = "shortcuts.sticky_delete";
+    pub const SHORTCUT_STICKY_DELETE_DESC: &str = "shortcuts.sticky_delete.desc";
+    pub const SHORTCUT_STICKY_SHOW_ALL: &str = "shortcuts.sticky_show_all";
+    pub const SHORTCUT_STICKY_SHOW_ALL_DESC: &str = "shortcuts.sticky_show_all.desc";
+    pub const SHORTCUT_STICKY_HIDE_ALL: &str = "shortcuts.sticky_hide_all";
+    pub const SHORTCUT_STICKY_HIDE_ALL_DESC: &str = "shortcuts.sticky_hide_all.desc";
+    pub const SHORTCUT_CAPTURE_REGION: &str = "shortcuts.capture_region";
+    pub const SHORTCUT_CAPTURE_REGION_DESC: &str = "shortcuts.capture_region.desc";
+    pub const SHORTCUT_CAPTURE_IMAGE_FILE: &str = "shortcuts.capture_image_file";
+    pub const SHORTCUT_CAPTURE_IMAGE_FILE_DESC: &str = "shortcuts.capture_image_file.desc";
+    pub const SHORTCUT_CAPTURE_CLIPBOARD_IMAGE: &str = "shortcuts.capture_clipboard_image";
+    pub const SHORTCUT_CAPTURE_CLIPBOARD_IMAGE_DESC: &str = "shortcuts.capture_clipboard_image.desc";
+    pub const SHORTCUT_CAPTURE_BRING_ALL: &str = "shortcuts.capture_bring_all";
+    pub const SHORTCUT_CAPTURE_BRING_ALL_DESC: &str = "shortcuts.capture_bring_all.desc";
+    pub const SHORTCUT_CAPTURE_CLIPBOARD_PATH: &str = "shortcuts.capture_clipboard_path";
+    pub const SHORTCUT_CAPTURE_CLIPBOARD_PATH_DESC: &str = "shortcuts.capture_clipboard_path.desc";
+    pub const SHORTCUT_CAPTURE_DESKTOP_ICONS: &str = "shortcuts.capture_desktop_icons";
+    pub const SHORTCUT_CAPTURE_DESKTOP_ICONS_DESC: &str = "shortcuts.capture_desktop_icons.desc";
+    pub const SHORTCUT_CLOCK_DESKTOP: &str = "shortcuts.clock_desktop";
+    pub const SHORTCUT_CLOCK_DESKTOP_DESC: &str = "shortcuts.clock_desktop.desc";
+    pub const SHORTCUT_SETTINGS_OPEN: &str = "shortcuts.settings_open";
+    pub const SHORTCUT_SETTINGS_OPEN_DESC: &str = "shortcuts.settings_open.desc";
+    pub const SHORTCUT_EXPLORER_NEW_FILE: &str = "shortcuts.explorer_new_file";
+    pub const SHORTCUT_EXPLORER_NEW_FILE_DESC: &str = "shortcuts.explorer_new_file.desc";
     pub const UP: &str = "settings.up";
     pub const DOWN: &str = "settings.down";
 
@@ -2923,6 +3118,56 @@ mod tests {
                 key::CAPTURE_COPY_PATH,
                 key::CAPTURE_REGION_HINT,
                 key::CAPTURE_WINDOW_HINT,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+    #[test]
+    fn shortcut_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::PAGE_SHORTCUTS), "ショートカット");
+        assert_eq!(text_in(Language::En, key::PAGE_SHORTCUTS), "Shortcuts");
+        assert_eq!(text_in(Language::Ko, key::PAGE_SHORTCUTS), "단축키");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::SHORTCUT_HINT,
+                key::SHORTCUT_PRESS_KEYS,
+                key::SHORTCUT_OFF,
+                key::SHORTCUT_RESET,
+                key::SHORTCUT_CONFLICT,
+                key::SHORTCUT_NEED_MODIFIER,
+                key::SHORTCUT_TOGGLE_ISLAND,
+                key::SHORTCUT_TOGGLE_ISLAND_DESC,
+                key::SHORTCUT_STICKY_CREATE,
+                key::SHORTCUT_STICKY_CREATE_DESC,
+                key::SHORTCUT_STICKY_HIDE,
+                key::SHORTCUT_STICKY_HIDE_DESC,
+                key::SHORTCUT_STICKY_DELETE,
+                key::SHORTCUT_STICKY_DELETE_DESC,
+                key::SHORTCUT_STICKY_SHOW_ALL,
+                key::SHORTCUT_STICKY_SHOW_ALL_DESC,
+                key::SHORTCUT_STICKY_HIDE_ALL,
+                key::SHORTCUT_STICKY_HIDE_ALL_DESC,
+                key::SHORTCUT_CAPTURE_REGION,
+                key::SHORTCUT_CAPTURE_REGION_DESC,
+                key::SHORTCUT_CAPTURE_IMAGE_FILE,
+                key::SHORTCUT_CAPTURE_IMAGE_FILE_DESC,
+                key::SHORTCUT_CAPTURE_CLIPBOARD_IMAGE,
+                key::SHORTCUT_CAPTURE_CLIPBOARD_IMAGE_DESC,
+                key::SHORTCUT_CAPTURE_BRING_ALL,
+                key::SHORTCUT_CAPTURE_BRING_ALL_DESC,
+                key::SHORTCUT_CAPTURE_CLIPBOARD_PATH,
+                key::SHORTCUT_CAPTURE_CLIPBOARD_PATH_DESC,
+                key::SHORTCUT_CAPTURE_DESKTOP_ICONS,
+                key::SHORTCUT_CAPTURE_DESKTOP_ICONS_DESC,
+                key::SHORTCUT_CLOCK_DESKTOP,
+                key::SHORTCUT_CLOCK_DESKTOP_DESC,
+                key::SHORTCUT_SETTINGS_OPEN,
+                key::SHORTCUT_SETTINGS_OPEN_DESC,
+                key::SHORTCUT_EXPLORER_NEW_FILE,
+                key::SHORTCUT_EXPLORER_NEW_FILE_DESC,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

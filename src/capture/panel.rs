@@ -708,7 +708,7 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
 }
 
-fn pick_image(hwnd: HWND) -> Option<String> {
+pub(crate) fn pick_image(hwnd: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{

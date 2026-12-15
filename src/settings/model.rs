@@ -5,6 +5,7 @@ use crate::config::{Backdrop, Config, Dodge, FollowMode, Idle, Language, Shape, 
 use crate::i18n::{self, key};
 use crate::layout::{OPEN_HEIGHT_MAX, OPEN_HEIGHT_MIN, OPEN_WIDTH_MAX, OPEN_WIDTH_MIN};
 use crate::panels::PanelId;
+use crate::window::hotkeys::{Hotkey, Job, JOBS};
 
 #[derive(Clone)]
 pub enum Control {
@@ -31,6 +32,8 @@ pub enum Control {
     TeamRoot,
     /// Whether that root answers.
     TeamStatus,
+    /// グローバルショートカット1件。
+    Shortcut(Job),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,12 +42,14 @@ pub enum PageId {
     Team,
     Appearance,
     Behaviour,
+    Shortcuts,
     Popups,
     Tabs,
     Calendar,
     Clipboard,
     DataAbout,
 }
+
 
 #[derive(Clone)]
 pub struct Row {
@@ -105,7 +110,67 @@ fn tab_rows(cfg: &Config) -> Vec<Row> {
         })
         .collect()
 }
+pub fn shortcut_label_key(job: Job) -> &'static str {
+    match job {
+        Job::ToggleIsland => key::SHORTCUT_TOGGLE_ISLAND,
+        Job::StickyNoteCreate => key::SHORTCUT_STICKY_CREATE,
+        Job::StickyNoteHide => key::SHORTCUT_STICKY_HIDE,
+        Job::StickyNoteDelete => key::SHORTCUT_STICKY_DELETE,
+        Job::StickyNoteShowAllHidden => key::SHORTCUT_STICKY_SHOW_ALL,
+        Job::StickyNoteHideAll => key::SHORTCUT_STICKY_HIDE_ALL,
+        Job::CaptureStartSelection => key::SHORTCUT_CAPTURE_REGION,
+        Job::CaptureOpenImageFile => key::SHORTCUT_CAPTURE_IMAGE_FILE,
+        Job::CaptureOpenClipboardImage => key::SHORTCUT_CAPTURE_CLIPBOARD_IMAGE,
+        Job::CaptureBringAllToFront => key::SHORTCUT_CAPTURE_BRING_ALL,
+        Job::CaptureOpenClipboardPath => key::SHORTCUT_CAPTURE_CLIPBOARD_PATH,
+        Job::CaptureToggleDesktopIcons => key::SHORTCUT_CAPTURE_DESKTOP_ICONS,
+        Job::ClockToggleDesktop => key::SHORTCUT_CLOCK_DESKTOP,
+        Job::SettingsOpen => key::SHORTCUT_SETTINGS_OPEN,
+        Job::ExplorerNewFile => key::SHORTCUT_EXPLORER_NEW_FILE,
+    }
+}
 
+pub fn shortcut_desc_key(job: Job) -> &'static str {
+    match job {
+        Job::ToggleIsland => key::SHORTCUT_TOGGLE_ISLAND_DESC,
+        Job::StickyNoteCreate => key::SHORTCUT_STICKY_CREATE_DESC,
+        Job::StickyNoteHide => key::SHORTCUT_STICKY_HIDE_DESC,
+        Job::StickyNoteDelete => key::SHORTCUT_STICKY_DELETE_DESC,
+        Job::StickyNoteShowAllHidden => key::SHORTCUT_STICKY_SHOW_ALL_DESC,
+        Job::StickyNoteHideAll => key::SHORTCUT_STICKY_HIDE_ALL_DESC,
+        Job::CaptureStartSelection => key::SHORTCUT_CAPTURE_REGION_DESC,
+        Job::CaptureOpenImageFile => key::SHORTCUT_CAPTURE_IMAGE_FILE_DESC,
+        Job::CaptureOpenClipboardImage => key::SHORTCUT_CAPTURE_CLIPBOARD_IMAGE_DESC,
+        Job::CaptureBringAllToFront => key::SHORTCUT_CAPTURE_BRING_ALL_DESC,
+        Job::CaptureOpenClipboardPath => key::SHORTCUT_CAPTURE_CLIPBOARD_PATH_DESC,
+        Job::CaptureToggleDesktopIcons => key::SHORTCUT_CAPTURE_DESKTOP_ICONS_DESC,
+        Job::ClockToggleDesktop => key::SHORTCUT_CLOCK_DESKTOP_DESC,
+        Job::SettingsOpen => key::SHORTCUT_SETTINGS_OPEN_DESC,
+        Job::ExplorerNewFile => key::SHORTCUT_EXPLORER_NEW_FILE_DESC,
+    }
+}
+
+fn shortcut_rows(language: Language) -> Vec<Row> {
+    JOBS.into_iter()
+        .map(|job| {
+            row(
+                i18n::text_in(language, shortcut_label_key(job)),
+                i18n::text_in(language, shortcut_desc_key(job)),
+                Control::Shortcut(job),
+            )
+        })
+        .collect()
+}
+
+/// `job` 以外で `key` を使っているアクション。Off 同士は重複としない。
+pub fn shortcut_conflicts(cfg: &Config, job: Job, key: Hotkey) -> Vec<Job> {
+    if !key.is_on() {
+        return Vec::new();
+    }
+    JOBS.into_iter()
+        .filter(|&other| other != job && cfg.shortcut(other) == key)
+        .collect()
+}
 pub fn pages() -> Vec<Page> {
     pages_for(&Config::default())
 }
@@ -312,6 +377,12 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     slider("popups", "duration_ms", 800.0, 5000.0, 100.0, " ms", |c| c.popups.duration_ms as f32),
                 ),
             ],
+        },
+        Page {
+            id: PageId::Shortcuts,
+            title: t(key::PAGE_SHORTCUTS),
+            glyph: '\u{E765}',
+            rows: shortcut_rows(language),
         },
         Page {
             id: PageId::Popups,
@@ -697,5 +768,21 @@ mod tests {
             }
         }
         assert_eq!(seen, ["expanded_w", "expanded_h"]);
+    }
+
+    #[test]
+    fn the_shortcuts_page_lists_every_job_and_finds_duplicates() {
+        let pages = pages();
+        let page = pages.iter().find(|p| p.id == PageId::Shortcuts).unwrap();
+        assert_eq!(page.rows.len(), JOBS.len());
+        assert!(page.rows.iter().all(|r| matches!(&r.control, Control::Shortcut(_))));
+
+        let c = crate::config::parse("[shortcuts]\ncapture_start_selection = \"alt+n\"\n").unwrap();
+        let alt_n = Hotkey::parse("alt+n").unwrap();
+        assert_eq!(
+            shortcut_conflicts(&c, Job::StickyNoteCreate, alt_n),
+            [Job::CaptureStartSelection]
+        );
+        assert!(shortcut_conflicts(&c, Job::StickyNoteCreate, Hotkey::default()).is_empty());
     }
 }
