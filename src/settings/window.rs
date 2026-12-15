@@ -1,4 +1,4 @@
-//! The Settings window: a normal app window with Windows 11 acrylic glass,
+//! The Settings window: a normal app window with an opaque dark background,
 //! a sidebar of pages and switch / choice / slider rows. Every change is
 //! written straight into config.toml, which the island already watches, so
 //! it applies live.
@@ -11,16 +11,13 @@ use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Direct2D::ID2D1SvgDocument;
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY};
 use windows::Win32::UI::Shell::{
@@ -68,6 +65,8 @@ const TOP: f32 = 78.0;
 const ROW_GAP: f32 = 8.0;
 const WHEEL_STEP: f32 = 60.0;
 const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
+const BG: Rgba = Rgba(0x0E, 0x0E, 0x0F, 0xFF);
+const LOGO_SVG: &str = include_str!("../../res/scrollpocket2.svg");
 
 fn faint(a: u8) -> Rgba {
     Rgba(0xFF, 0xFF, 0xFF, a)
@@ -119,6 +118,8 @@ struct Win {
     content: SpriteVisual,
     surface: CompositionDrawingSurface,
     text: TextCache,
+    /// The sidebar logo; the inner `None` means it could not be loaded.
+    logo: Cell<Option<Option<ID2D1SvgDocument>>>,
     pages: Vec<Page>,
     page: usize,
     cfg: Config,
@@ -245,15 +246,11 @@ pub fn raise(h: HWND) {
     }
 }
 
-/// Dark title bar and acrylic glass behind the whole window.
+/// Dark title bar. The window paints its own opaque background.
 pub fn glass(hwnd: HWND) {
     unsafe {
         let dark = BOOL(1);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark as *const BOOL).cast(), size_of::<BOOL>() as u32);
-        let kind = DWMSBT_TRANSIENTWINDOW;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const std::ffi::c_void, size_of_val(&kind) as u32);
-        let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
     }
 }
 
@@ -307,6 +304,7 @@ impl Win {
             content,
             surface,
             text: TextCache::default(),
+            logo: Cell::new(None),
             pages: pages_for(&cfg),
             page: 0,
             cfg,
@@ -500,13 +498,10 @@ impl Win {
         let surface = self.surface.clone();
         let dwrite = self.dev.dwrite.clone();
         self.clamp_scroll();
-        let blur = crate::render::transparency_enabled();
         let text = std::mem::take(&mut self.text);
         let scale = self.scale;
         let res = draw_on(&surface, &dwrite, &text, &theme, scale, |p| {
-            if !blur {
-                aurora(p, w, h);
-            }
+            background(p, w, h);
             self.draw_sidebar(p, h, &mut hits.borrow_mut());
             self.draw_page(
                 p,
@@ -523,14 +518,30 @@ impl Win {
 
     fn draw_sidebar(&self, p: &mut Painter, h: f32, hits: &mut Vec<(RectF, Hit)>) {
         let accent = p.theme.accent;
-        p.round_rect(RectF { x: 0.0, y: 0.0, w: SIDEBAR_W, h }, 0.0, faint(0x07));
-        // A tiny island as the logo.
-        p.round_rect(RectF { x: 22.0, y: 30.0, w: 34.0, h: 13.0 }, 6.5, Rgba(0, 0, 0, 0xFF));
-        p.circle(49.0, 36.5, 2.6, accent);
+        p.round_rect(RectF { x: 0.0, y: 0.0, w: SIDEBAR_W, h }, 0.0, faint(0x0A));
+        let logo_rect = RectF { x: 22.0, y: 24.0, w: 34.0, h: 34.0 };
+        let mut logo = self.logo.take();
+        if logo.is_none() {
+            logo = Some(
+                p.load_svg(LOGO_SVG)
+                    .inspect_err(|e| log::debug(&format!("settings logo: {e}")))
+                    .ok(),
+            );
+        }
+        match logo.as_ref().and_then(|doc| doc.as_ref()) {
+            Some(doc) => p.svg(doc, logo_rect),
+            // The old pill, if the SVG cannot be read.
+            None => {
+                let pill = RectF { x: 22.0, y: logo_rect.y + (logo_rect.h - 13.0) / 2.0, w: 34.0, h: 13.0 };
+                p.round_rect(pill, 6.5, Rgba(0, 0, 0, 0xFF));
+                p.circle(49.0, logo_rect.y + logo_rect.h / 2.0, 2.6, accent);
+            }
+        }
+        self.logo.set(logo);
         let title = TextStyle { size: 17.0, weight: 700, color: WHITE, ..TextStyle::default() };
-        p.text("ScrollPocket2", RectF { x: 66.0, y: 24.0, w: 150.0, h: 24.0 }, &title);
+        p.text("ScrollPocket2", RectF { x: 66.0, y: 22.0, w: 150.0, h: 24.0 }, &title);
         let sub = TextStyle { size: 11.5, color: faint(0x88), ..TextStyle::default() };
-        p.text(i18n::text_in(self.cfg.language, key::SETTINGS_TITLE), RectF { x: 66.0, y: 45.0, w: 150.0, h: 16.0 }, &sub);
+        p.text(i18n::text_in(self.cfg.language, key::SETTINGS_TITLE), RectF { x: 66.0, y: 44.0, w: 150.0, h: 16.0 }, &sub);
         for (i, page) in self.pages.iter().enumerate() {
             let r = RectF { x: 12.0, y: 84.0 + i as f32 * 40.0, w: SIDEBAR_W - 24.0, h: 36.0 };
             let on = i == self.page;
@@ -1070,18 +1081,9 @@ pub fn switch(p: &mut Painter, right: f32, cy: f32, on: bool) -> RectF {
     t
 }
 
-/// With Windows' transparency off there is no acrylic: paint a deep
-/// background with soft colour glows so the frosted cards still read as glass.
-pub fn aurora(p: &mut Painter, w: f32, h: f32) {
-    p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, 0.0, Rgba(0x0E, 0x0E, 0x14, 0xFF));
-    let a = p.theme.accent;
-    for (cx, cy, r, c) in [
-        (w * 0.85, h * 0.10, h * 0.70, Rgba(a.0, a.1, a.2, 0x40)),
-        (w * 0.30, h * 1.00, h * 0.80, Rgba(0x8A, 0x3F, 0xFC, 0x55)),
-        (w * 0.02, h * 0.15, h * 0.45, Rgba(0xFF, 0x3D, 0x9A, 0x38)),
-    ] {
-        p.glow(cx, cy, r, c);
-    }
+/// Paints the window's opaque background.
+fn background(p: &mut Painter, w: f32, h: f32) {
+    p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, 0.0, BG);
 }
 
 /// 初代バックアップのフォルダーを選ぶ。閉じられたら None。
