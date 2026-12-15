@@ -121,6 +121,17 @@ fn hand(
     );
 }
 
+fn date_rect(cx: f32, cy: f32, radius: f32) -> RectF {
+    let w = radius * 0.62;
+    let h = (radius * 0.22).clamp(14.0, 23.0);
+    RectF {
+        x: cx - w / 2.0,
+        y: cy + radius * 0.40 - 10.0,
+        w,
+        h,
+    }
+}
+
 /// Draws the face into `rect` (a square is expected; the smaller side wins).
 pub fn draw_face(
     p: &mut Painter,
@@ -173,20 +184,13 @@ pub fn draw_face(
 
     if options.date {
         let label = format!("{}/{}", now.month(), now.day());
-        let w = radius * 0.62;
-        let h = (radius * 0.22).clamp(14.0, 23.0);
-        let r = RectF {
-            x: cx - w / 2.0,
-            y: cy + radius * 0.40,
-            w,
-            h,
-        };
+        let r = date_rect(cx, cy, radius);
         p.round_rect(r, 3.0, colors.date_bg);
         p.text(
             &label,
             r,
             &TextStyle {
-                size: (h * 0.62).clamp(8.0, 13.0),
+                size: (r.h * 0.62).clamp(8.0, 13.0),
                 weight: 600,
                 color: colors.text,
                 align: Align::Center,
@@ -284,6 +288,15 @@ mod tests {
         assert!(crate::config::contrast_ratio(colors.face, colors.text) >= 4.5);
         assert!(crate::config::contrast_ratio(colors.face, colors.ticks) >= 4.5);
         assert_eq!(colors.second, crate::config::MAIN_COLOR_LIGHT);
+    }
+
+    #[test]
+    fn the_date_sits_ten_dips_above_its_old_place() {
+        let (cx, cy, radius) = (120.0, 90.0, 80.0);
+        let r = date_rect(cx, cy, radius);
+        assert_eq!(r.y, cy + radius * 0.40 - 10.0);
+        assert_eq!(r.w, radius * 0.62);
+        assert_eq!(r.h, (radius * 0.22).clamp(14.0, 23.0));
     }
 
     #[test]
