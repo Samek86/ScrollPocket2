@@ -1,5 +1,5 @@
 //! The round desktop clock. It has no taskbar button or Alt-Tab entry;
-//! dragging anywhere moves it, a right click puts it away.
+//! dragging anywhere moves it, a right click opens its menu.
 
 use std::sync::Once;
 
@@ -39,6 +39,7 @@ pub enum WindowMsg {
     Moved = 1,
     Dpi = 2,
     Hide = 3,
+    Menu = 4,
 }
 
 impl WindowMsg {
@@ -47,6 +48,7 @@ impl WindowMsg {
             1 => Some(WindowMsg::Moved),
             2 => Some(WindowMsg::Dpi),
             3 => Some(WindowMsg::Hide),
+            4 => Some(WindowMsg::Menu),
             _ => None,
         }
     }
@@ -90,7 +92,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_NCCALCSIZE if wp.0 != 0 => LRESULT(0),
             WM_NCHITTEST => LRESULT(HTCAPTION as isize),
             WM_RBUTTONUP | WM_NCRBUTTONUP => {
-                post(hwnd, WindowMsg::Hide);
+                post(hwnd, WindowMsg::Menu);
                 LRESULT(0)
             }
             WM_EXITSIZEMOVE => {
