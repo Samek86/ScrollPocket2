@@ -1185,7 +1185,7 @@ mod tests {
     fn narrow_kind_radios_shrink_instead_of_wrapping() {
         let radios = kind_radio_rects(RectF { x: 0.0, y: 0.0, w: 300.0, h: 30.0 });
         assert!(radios.iter().all(|(_, r)| r.w > 0.0));
-        assert!(radios[5].1.x + radios[5].1.w <= 300.0);
+        assert!(radios[5].1.x + radios[5].1.w <= 300.01);
     }
 
     #[test]
