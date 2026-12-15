@@ -6,6 +6,7 @@
 //! reader, and `panel` the tree/editor UI.
 
 pub mod markdown;
+pub mod mermaid;
 pub mod migration;
 pub mod panel;
 pub mod settings;

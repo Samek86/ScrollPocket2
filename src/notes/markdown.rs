@@ -4,10 +4,11 @@
 //! inline emphasis/links) and leaves the drawing to DirectWrite. Nothing here
 //! opens a web view or touches the network.
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 #[cfg(windows)]
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_WEIGHT, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
 };
 #[cfg(windows)]
 use windows::core::w;
@@ -48,6 +49,25 @@ impl Span {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellAlign {
+    None,
+    Left,
+    Center,
+    Right,
+}
+
+impl CellAlign {
+    fn from_pulldown(alignment: Alignment) -> CellAlign {
+        match alignment {
+            Alignment::None => CellAlign::None,
+            Alignment::Left => CellAlign::Left,
+            Alignment::Center => CellAlign::Center,
+            Alignment::Right => CellAlign::Right,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListMarker {
     Bullet,
     Number(u64),
@@ -71,6 +91,11 @@ pub enum BlockKind {
         marker: ListMarker,
         spans: Vec<Span>,
     },
+    Table {
+        alignments: Vec<CellAlign>,
+        header: Vec<Vec<Span>>,
+        rows: Vec<Vec<Vec<Span>>>,
+    },
     Rule,
 }
 
@@ -92,6 +117,26 @@ impl Block {
             BlockKind::Heading { spans, .. } | BlockKind::Paragraph(spans) => spans,
             BlockKind::ListItem { spans, .. } => spans,
             BlockKind::Code { text, .. } => return text.clone(),
+            BlockKind::Table { header, rows, .. } => {
+                let line = |cells: &[Vec<Span>]| {
+                    cells
+                        .iter()
+                        .map(|cell| cell.iter().map(|s| s.text.as_str()).collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                };
+                let mut out = String::new();
+                if !header.is_empty() {
+                    out.push_str(&line(header));
+                }
+                for row in rows {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(&line(row));
+                }
+                return out;
+            }
             BlockKind::Rule => return String::new(),
         };
         spans.iter().map(|s| s.text.as_str()).collect()
@@ -110,11 +155,24 @@ struct ItemState {
     spans: Vec<Span>,
 }
 
+#[derive(Clone, Debug)]
+struct TableState {
+    alignments: Vec<CellAlign>,
+    header: Vec<Vec<Span>>,
+    rows: Vec<Vec<Vec<Span>>>,
+    /// The cells of the row being read; the last one takes the inline text.
+    cells: Vec<Vec<Span>>,
+}
+
 fn inline_target<'a>(
     global: &'a mut Vec<Span>,
     items: &'a mut [ItemState],
     heading: bool,
+    table: &'a mut Option<TableState>,
 ) -> &'a mut Vec<Span> {
+    if let Some(cell) = table.as_mut().and_then(|t| t.cells.last_mut()) {
+        return cell;
+    }
     if !heading && let Some(item) = items.last_mut() {
         &mut item.spans
     } else {
@@ -127,6 +185,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_TABLES);
     let parser = Parser::new_ext(markdown, options);
     let mut blocks = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
@@ -136,6 +195,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
     let mut code: Option<(String, String)> = None;
     let mut lists: Vec<ListState> = Vec::new();
     let mut items: Vec<ItemState> = Vec::new();
+    let mut table: Option<TableState> = None;
     let mut quote_depth = 0usize;
 
     for event in parser {
@@ -186,6 +246,27 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                         spans: Vec::new(),
                     });
                 }
+                Tag::Table(alignments) => {
+                    table = Some(TableState {
+                        alignments: alignments
+                            .into_iter()
+                            .map(CellAlign::from_pulldown)
+                            .collect(),
+                        header: Vec::new(),
+                        rows: Vec::new(),
+                        cells: Vec::new(),
+                    });
+                }
+                Tag::TableHead | Tag::TableRow => {
+                    if let Some(table) = &mut table {
+                        table.cells.clear();
+                    }
+                }
+                Tag::TableCell => {
+                    if let Some(table) = &mut table {
+                        table.cells.push(Vec::new());
+                    }
+                }
                 Tag::Emphasis => push_style(&mut styles, |s| s.italic = true),
                 Tag::Strong => push_style(&mut styles, |s| s.bold = true),
                 Tag::Strikethrough => push_style(&mut styles, |s| s.strike = true),
@@ -234,6 +315,39 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                         }
                     }
                 }
+                TagEnd::TableHead => {
+                    if let Some(table) = &mut table {
+                        table.header = std::mem::take(&mut table.cells);
+                    }
+                }
+                TagEnd::TableRow => {
+                    if let Some(table) = &mut table {
+                        table.rows.push(std::mem::take(&mut table.cells));
+                    }
+                }
+                TagEnd::Table => {
+                    if let Some(mut current) = table.take() {
+                        let columns = current
+                            .alignments
+                            .len()
+                            .max(current.header.len())
+                            .max(current.rows.iter().map(Vec::len).max().unwrap_or(0));
+                        current.alignments.resize(columns, CellAlign::None);
+                        fit_cells(&mut current.header, columns);
+                        for row in &mut current.rows {
+                            fit_cells(row, columns);
+                        }
+                        push_block(
+                            &mut blocks,
+                            BlockKind::Table {
+                                alignments: current.alignments,
+                                header: current.header,
+                                rows: current.rows,
+                            },
+                            quote_depth,
+                        );
+                    }
+                }
                 TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
                     pop_style(&mut styles);
                 }
@@ -250,30 +364,51 @@ pub fn parse(markdown: &str) -> Vec<Block> {
                 if let Some((_, code_text)) = &mut code {
                     code_text.push_str(&text);
                 } else {
-                    let target = inline_target(&mut spans, &mut items, heading.is_some());
+                    let target =
+                        inline_target(&mut spans, &mut items, heading.is_some(), &mut table);
                     push_text(target, &text, *styles.last().unwrap(), &links);
                 }
             }
             Event::Code(text) => {
                 let mut style = *styles.last().unwrap();
                 style.code = true;
-                let target = inline_target(&mut spans, &mut items, heading.is_some());
+                let target = inline_target(&mut spans, &mut items, heading.is_some(), &mut table);
                 target.push(Span {
                     text: text.to_string(),
                     style,
                     link: links.last().cloned(),
                 });
             }
-            Event::InlineHtml(html) | Event::Html(html) => {
-                // Raw HTML is text here: no scripts, no browser, just words.
-                let target = inline_target(&mut spans, &mut items, heading.is_some());
-                push_text(target, &html, *styles.last().unwrap(), &links);
+            Event::InlineHtml(html) => {
+                // Tags are not shown: <br> is a line break, everything else
+                // disappears while its inner text stays as ordinary text.
+                if is_br_tag(&html) {
+                    inline_target(&mut spans, &mut items, heading.is_some(), &mut table)
+                        .push(Span::plain("\n"));
+                }
+            }
+            Event::Html(html) => {
+                let text = block_html_text(&html);
+                let text = text.trim();
+                if !text.is_empty() {
+                    push_block(
+                        &mut blocks,
+                        BlockKind::Paragraph(vec![Span {
+                            text: text.to_string(),
+                            style: *styles.last().unwrap(),
+                            link: None,
+                        }]),
+                        quote_depth,
+                    );
+                }
             }
             Event::SoftBreak => {
-                inline_target(&mut spans, &mut items, heading.is_some()).push(Span::plain(" "));
+                inline_target(&mut spans, &mut items, heading.is_some(), &mut table)
+                    .push(Span::plain("\n"));
             }
             Event::HardBreak => {
-                inline_target(&mut spans, &mut items, heading.is_some()).push(Span::plain("\n"));
+                inline_target(&mut spans, &mut items, heading.is_some(), &mut table)
+                    .push(Span::plain("\n"));
             }
             Event::Rule => push_block(&mut blocks, BlockKind::Rule, quote_depth),
             Event::TaskListMarker(checked) => {
@@ -284,7 +419,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
             Event::FootnoteReference(name) => {
                 let mut style = *styles.last().unwrap();
                 style.link = true;
-                inline_target(&mut spans, &mut items, heading.is_some()).push(Span {
+                inline_target(&mut spans, &mut items, heading.is_some(), &mut table).push(Span {
                     text: format!("[{name}]"),
                     style,
                     link: None,
@@ -293,7 +428,7 @@ pub fn parse(markdown: &str) -> Vec<Block> {
             Event::InlineMath(text) | Event::DisplayMath(text) => {
                 let mut style = *styles.last().unwrap();
                 style.code = true;
-                inline_target(&mut spans, &mut items, heading.is_some()).push(Span {
+                inline_target(&mut spans, &mut items, heading.is_some(), &mut table).push(Span {
                     text: text.to_string(),
                     style,
                     link: None,
@@ -310,6 +445,61 @@ pub fn parse(markdown: &str) -> Vec<Block> {
         push_block(&mut blocks, BlockKind::Paragraph(spans), quote_depth);
     }
     blocks
+}
+
+fn fit_cells(cells: &mut Vec<Vec<Span>>, columns: usize) {
+    cells.truncate(columns);
+    while cells.len() < columns {
+        cells.push(Vec::new());
+    }
+}
+
+/// The tag name of one raw HTML tag, and whether it is a closing tag.
+fn html_tag_name(html: &str) -> Option<(bool, &str)> {
+    let inner = html.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+    if inner.starts_with('!') || inner.starts_with('?') {
+        return None;
+    }
+    let (closing, rest) = match inner.strip_prefix('/') {
+        Some(rest) => (true, rest.trim_start()),
+        None => (false, inner),
+    };
+    let end = rest
+        .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
+        .unwrap_or(rest.len());
+    if end == 0 {
+        None
+    } else {
+        Some((closing, &rest[..end]))
+    }
+}
+
+fn is_br_tag(html: &str) -> bool {
+    matches!(html_tag_name(html), Some((false, name)) if name.eq_ignore_ascii_case("br"))
+}
+
+/// The words of an HTML block: `<br>` becomes a line break and every other tag
+/// disappears.
+fn block_html_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        match rest[start..].find('>') {
+            Some(end) => {
+                if is_br_tag(&rest[start..start + end + 1]) {
+                    out.push('\n');
+                }
+                rest = &rest[start + end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                return out;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn push_style(styles: &mut Vec<SpanStyle>, change: impl FnOnce(&mut SpanStyle)) {
@@ -458,6 +648,24 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
         let quote = block.quote_depth.min(4) as f32 * 12.0;
         let x = left + quote;
         let w = (width - quote).max(20.0);
+        if let BlockKind::Table {
+            alignments,
+            header,
+            rows,
+        } = &block.kind
+        {
+            y += 6.0;
+            y += draw_table(p, x, y, w, alignments, header, rows, base_size, scroll) + 8.0;
+            continue;
+        }
+        if let BlockKind::Code { language, text } = &block.kind
+            && language.trim().eq_ignore_ascii_case("mermaid")
+            && let Some(diagram) = super::mermaid::parse(text)
+        {
+            y += 6.0;
+            y += super::mermaid::draw(p, x, y, w, &diagram, base_size, scroll) + 8.0;
+            continue;
+        }
         let (spans, style, top, bottom, code_block, rule, marker) = match &block.kind {
             BlockKind::Heading { level, spans } => {
                 let size = match level {
@@ -572,6 +780,7 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                     Some(indent),
                 )
             }
+            BlockKind::Table { .. } => continue,
             BlockKind::Rule => (
                 Vec::new(),
                 TextStyle {
@@ -655,6 +864,257 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
     (y - area.y - 2.0).max(0.0)
 }
 
+#[cfg(windows)]
+fn cell_text(cell: &[Span]) -> String {
+    cell.iter().map(|s| s.text.as_str()).collect()
+}
+
+#[cfg(windows)]
+fn cell_width(p: &Painter, cell: &[Span], style: &TextStyle) -> f32 {
+    let text = cell_text(cell);
+    text.split('\n')
+        .map(|line| p.text_width(line, style))
+        .fold(0.0, f32::max)
+}
+
+#[cfg(windows)]
+fn set_cell_alignment(
+    layout: &windows::Win32::Graphics::DirectWrite::IDWriteTextLayout,
+    align: CellAlign,
+) {
+    unsafe {
+        match align {
+            CellAlign::Center => {
+                let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            CellAlign::Right => {
+                let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+            CellAlign::None | CellAlign::Left => {}
+        }
+    }
+}
+
+/// Draws a table with column widths shared by every row. `y` is the unscrolled
+/// top, like for the other blocks, and the returned height is unscrolled too.
+#[cfg(windows)]
+fn draw_table(
+    p: &mut Painter,
+    x: f32,
+    y: f32,
+    width: f32,
+    alignments: &[CellAlign],
+    header: &[Vec<Span>],
+    rows: &[Vec<Vec<Span>>],
+    base_size: f32,
+    scroll: f32,
+) -> f32 {
+    let columns = alignments.len();
+    if columns == 0 {
+        return 0.0;
+    }
+    let theme = p.theme.clone();
+    let body_style = TextStyle {
+        size: base_size,
+        color: theme.text,
+        unscaled: true,
+        ..TextStyle::default()
+    };
+    let head_style = TextStyle {
+        weight: 700,
+        ..body_style
+    };
+    let mut widths = vec![44.0f32; columns];
+    for (column, width) in widths.iter_mut().enumerate() {
+        let mut wanted = 44.0f32;
+        if let Some(cell) = header.get(column) {
+            wanted = wanted.max(cell_width(p, cell, &head_style));
+        }
+        for row in rows {
+            if let Some(cell) = row.get(column) {
+                wanted = wanted.max(cell_width(p, cell, &body_style));
+            }
+        }
+        *width = wanted;
+    }
+    let available = width.max(1.0);
+    let total: f32 = widths.iter().sum();
+    if total > 0.0 {
+        for width in &mut widths {
+            *width *= available / total;
+        }
+    }
+    for width in &mut widths {
+        *width = width.max(44.0);
+    }
+    let sum: f32 = widths.iter().sum();
+    if sum < available {
+        let extra = (available - sum) / columns as f32;
+        for width in &mut widths {
+            *width += extra;
+        }
+    } else if sum > available {
+        let reducible: f32 = widths.iter().map(|w| (*w - 44.0).max(0.0)).sum();
+        if reducible > 0.0 {
+            let excess = (sum - available).min(reducible);
+            for width in &mut widths {
+                let share = (*width - 44.0).max(0.0);
+                *width -= excess * share / reducible;
+            }
+        }
+    }
+    let table_w: f32 = widths.iter().sum();
+    let layout_width = |column: usize| (widths[column] - 12.0).max(1.0);
+
+    let mut header_layouts = Vec::new();
+    let mut header_h = 0.0f32;
+    if !header.is_empty() {
+        for column in 0..columns {
+            let spans = header.get(column).map(Vec::as_slice).unwrap_or(&[]);
+            let layout = rich_lines(p, spans, layout_width(column), &head_style);
+            let mut h = layout.as_ref().map(height_of).unwrap_or(0.0);
+            if h <= 0.0 {
+                h = base_size * 1.35;
+            }
+            header_h = header_h.max(h);
+            header_layouts.push(layout);
+        }
+        header_h += 8.0;
+    }
+
+    let mut row_layouts = Vec::with_capacity(rows.len());
+    let mut row_heights = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut layouts = Vec::with_capacity(columns);
+        let mut row_h = 0.0f32;
+        for column in 0..columns {
+            let spans = row.get(column).map(Vec::as_slice).unwrap_or(&[]);
+            let layout = rich_lines(p, spans, layout_width(column), &body_style);
+            let mut h = layout.as_ref().map(height_of).unwrap_or(0.0);
+            if h <= 0.0 {
+                h = base_size * 1.35;
+            }
+            row_h = row_h.max(h);
+            layouts.push(layout);
+        }
+        row_layouts.push(layouts);
+        row_heights.push(row_h + 8.0);
+    }
+
+    let top = y - scroll;
+    let total_h = header_h + row_heights.iter().sum::<f32>();
+    let border = Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55);
+    let mut row_y = top;
+    if !header.is_empty() {
+        p.round_rect(
+            RectF {
+                x,
+                y: row_y,
+                w: table_w,
+                h: header_h,
+            },
+            3.0,
+            Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14),
+        );
+        row_y += header_h;
+    }
+    for (index, row_h) in row_heights.iter().enumerate() {
+        if index % 2 == 0 {
+            p.round_rect(
+                RectF {
+                    x,
+                    y: row_y,
+                    w: table_w,
+                    h: *row_h,
+                },
+                0.0,
+                Rgba(theme.text.0, theme.text.1, theme.text.2, 0x08),
+            );
+        }
+        row_y += row_h;
+    }
+
+    let mut row_y = top;
+    if !header.is_empty() {
+        let mut cell_x = x;
+        for (column, layout) in header_layouts.iter().enumerate() {
+            if let Some(layout) = layout {
+                set_cell_alignment(layout, alignments[column]);
+                p.draw_lines(layout, cell_x + 6.0, row_y + 4.0, theme.text);
+            }
+            cell_x += widths[column];
+        }
+        row_y += header_h;
+    }
+    for (index, layouts) in row_layouts.iter().enumerate() {
+        let mut cell_x = x;
+        for (column, layout) in layouts.iter().enumerate() {
+            if let Some(layout) = layout {
+                set_cell_alignment(layout, alignments[column]);
+                p.draw_lines(layout, cell_x + 6.0, row_y + 4.0, theme.text);
+            }
+            cell_x += widths[column];
+        }
+        row_y += row_heights[index];
+    }
+
+    p.round_rect_stroke(
+        RectF {
+            x,
+            y: top,
+            w: table_w,
+            h: total_h,
+        },
+        4.0,
+        1.0,
+        border,
+    );
+    let mut line_x = x;
+    for width in widths.iter().take(columns - 1) {
+        line_x += width;
+        p.round_rect(
+            RectF {
+                x: line_x - 0.5,
+                y: top,
+                w: 1.0,
+                h: total_h,
+            },
+            0.5,
+            border,
+        );
+    }
+    let mut line_y = top;
+    if !header.is_empty() {
+        line_y += header_h;
+        p.round_rect(
+            RectF {
+                x,
+                y: line_y - 0.5,
+                w: table_w,
+                h: 1.0,
+            },
+            0.5,
+            border,
+        );
+    }
+    for (index, row_h) in row_heights.iter().enumerate() {
+        line_y += row_h;
+        if index + 1 < row_heights.len() {
+            p.round_rect(
+                RectF {
+                    x,
+                    y: line_y - 0.5,
+                    w: table_w,
+                    h: 1.0,
+                },
+                0.5,
+                border,
+            );
+        }
+    }
+    total_h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,5 +1190,52 @@ mod tests {
             })
             .collect();
         assert_eq!(depths, [0, 1]);
+    }
+    #[test]
+    fn tables_keep_alignment_header_and_inline_styles() {
+        let blocks = parse("| Name | Value |\n| :--: | --: |\n| **A** | `x` |\n");
+        assert_eq!(blocks.len(), 1);
+        let (alignments, header, rows) = match &blocks[0].kind {
+            BlockKind::Table {
+                alignments,
+                header,
+                rows,
+            } => (alignments, header, rows),
+            _ => panic!("table"),
+        };
+        assert_eq!(alignments, &vec![CellAlign::Center, CellAlign::Right]);
+        assert_eq!(header.len(), 2);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].len(), 2);
+        assert!(rows[0][0].iter().any(|s| s.style.bold && s.text == "A"));
+        assert!(rows[0][1].iter().any(|s| s.style.code && s.text == "x"));
+        assert_eq!(blocks[0].text(), "Name | Value\nA | x");
+    }
+
+    #[test]
+    fn single_newlines_and_br_are_line_breaks() {
+        let blocks = parse("a\nb");
+        assert_eq!(blocks.len(), 1);
+        assert!(matches!(blocks[0].kind, BlockKind::Paragraph(_)));
+        assert_eq!(blocks[0].text(), "a\nb");
+
+        let blocks = parse("a<br/>b<br />c<BR class=\"x\">d");
+        assert_eq!(blocks[0].text(), "a\nb\nc\nd");
+
+        let blocks = parse("a<span>b</span>c");
+        assert_eq!(blocks[0].text(), "abc");
+
+        let blocks = parse("a  \nb");
+        assert_eq!(blocks[0].text(), "a\nb");
+    }
+
+    #[test]
+    fn html_blocks_keep_words_but_not_tags() {
+        let blocks = parse("<div>hello<br>world</div>");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].text(), "hello\nworld");
+
+        let blocks = parse("<div> </div>");
+        assert!(blocks.is_empty());
     }
 }
