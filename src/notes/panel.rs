@@ -315,6 +315,34 @@ impl NotesPanel {
         }
     }
 
+    fn expanded_setting_key(&self) -> String {
+        self.vault_root.to_string_lossy().to_string()
+    }
+
+    /// Copies the open groups into the settings, sorted so the file stays
+    /// stable. Returns whether the setting changed.
+    fn sync_expanded_setting(&mut self) -> bool {
+        if self.vault_root.as_os_str().is_empty() {
+            return false;
+        }
+        let key = self.expanded_setting_key();
+        let mut paths: Vec<String> = self.expanded.iter().cloned().collect();
+        paths.sort();
+        if self.settings.memo_expanded_groups_by_work_folder.get(&key) == Some(&paths) {
+            return false;
+        }
+        self.settings
+            .memo_expanded_groups_by_work_folder
+            .insert(key, paths);
+        true
+    }
+
+    fn save_expanded_setting(&mut self) {
+        if self.sync_expanded_setting() {
+            self.save_settings();
+        }
+    }
+
     fn ensure_loaded(&mut self) {
         if self.loaded {
             return;
@@ -441,7 +469,19 @@ impl NotesPanel {
         self.work_status.clear();
         self.prepare_work_folder();
         self.expanded.clear();
-        self.expanded_started = false;
+        let expanded_key = self.expanded_setting_key();
+        match self
+            .settings
+            .memo_expanded_groups_by_work_folder
+            .get(&expanded_key)
+        {
+            Some(paths) => {
+                self.expanded.extend(paths.iter().cloned());
+                // A saved list, even an empty one, is the user's choice.
+                self.expanded_started = true;
+            }
+            None => self.expanded_started = false,
+        }
         self.selected = None;
         self.current_group = None;
         self.text.set("");
@@ -470,7 +510,7 @@ impl NotesPanel {
             .and_then(|path| self.canonical_memo_path(&path))
             .or_else(|| self.first_memo());
         if let Some(wanted) = wanted {
-            self.load_selected(wanted);
+            self.load_selected_without_expanding(wanted);
         }
         self.preview_dirty = true;
         self.last_shared_refresh = Instant::now();
@@ -535,6 +575,7 @@ impl NotesPanel {
         } else {
             vault::scan_vault(&self.vault_root)
         };
+        let scanned_ok = scanned.is_ok();
         match scanned {
             Ok(mut nodes) => {
                 apply_group_order(&mut nodes, &self.settings.memo_group_order);
@@ -545,8 +586,16 @@ impl NotesPanel {
                 self.nodes.clear();
             }
         }
-        let groups: HashSet<String> = self.all_group_paths().into_iter().collect();
-        self.expanded.retain(|path| groups.contains(path));
+        if scanned_ok {
+            // A failed scan (or a briefly unreachable share) must not wipe
+            // the saved open groups.
+            let groups: HashSet<String> = self.all_group_paths().into_iter().collect();
+            let expanded_before = self.expanded.len();
+            self.expanded.retain(|path| groups.contains(path));
+            if self.expanded.len() != expanded_before {
+                self.save_expanded_setting();
+            }
+        }
         if !self.expanded_started {
             for node in &self.nodes {
                 if node.is_folder {
@@ -558,7 +607,6 @@ impl NotesPanel {
         if let Some(selected) = self.selected.clone() {
             if let Some(found) = self.canonical_memo_path(&selected) {
                 self.selected = Some(found.clone());
-                self.expand_ancestors(&found);
             } else {
                 // Keep an unsaved editor when a scan fails or a share is
                 // briefly unreachable; the next refresh can recover it.
@@ -587,10 +635,14 @@ impl NotesPanel {
     }
 
     fn load_selected(&mut self, path: String) {
-        self.load_selected_with_lock(path, true);
+        self.load_selected_with_lock(path, true, true);
     }
 
-    fn load_selected_with_lock(&mut self, path: String, manage_lock: bool) {
+    fn load_selected_without_expanding(&mut self, path: String) {
+        self.load_selected_with_lock(path, true, false);
+    }
+
+    fn load_selected_with_lock(&mut self, path: String, manage_lock: bool, expand: bool) {
         if manage_lock {
             self.release_lock();
             self.lock_blocked = false;
@@ -613,7 +665,9 @@ impl NotesPanel {
         );
         self.preview_dirty = true;
         self.preview_scroll = 0.0;
-        self.expand_ancestors(&path);
+        if expand {
+            self.expand_ancestors(&path);
+        }
         if manage_lock && self.is_shared() {
             self.acquire_lock();
         }
@@ -672,8 +726,11 @@ impl NotesPanel {
             return;
         }
         self.load_selected(path.clone());
+        let expanded_changed = self.sync_expanded_setting();
         if self.is_primary_work_folder() {
             self.settings.set_selected_memo_relative_path(&path);
+        }
+        if self.is_primary_work_folder() || expanded_changed {
             self.save_settings();
         }
         if focus {
@@ -1004,7 +1061,7 @@ impl NotesPanel {
                 let relative = vault::relative_path(&self.vault_root, &conflict)
                     .unwrap_or_else(|_| name.clone());
                 self.reload_tree();
-                self.load_selected(relative);
+                self.load_selected_without_expanding(relative);
                 self.dirty = false;
                 self.save_failed = false;
                 self.status_note = Some(format!(
@@ -1174,7 +1231,8 @@ impl NotesPanel {
                     }
                     self.focus_editor(hwnd);
                 }
-                if self.is_primary_work_folder() {
+                let expanded_changed = self.sync_expanded_setting();
+                if self.is_primary_work_folder() || expanded_changed {
                     self.save_settings();
                 }
             }
@@ -1257,7 +1315,8 @@ impl NotesPanel {
             }
         }
         self.reload_tree();
-        if self.is_primary_work_folder() {
+        let expanded_changed = self.sync_expanded_setting();
+        if self.is_primary_work_folder() || expanded_changed {
             self.save_settings();
         }
     }
@@ -1275,8 +1334,11 @@ impl NotesPanel {
             Ok(new_path) => {
                 self.reload_tree();
                 self.load_selected(new_path.clone());
+                let expanded_changed = self.sync_expanded_setting();
                 if self.is_primary_work_folder() {
                     self.settings.set_selected_memo_relative_path(&new_path);
+                }
+                if self.is_primary_work_folder() || expanded_changed {
                     self.save_settings();
                 }
             }
@@ -1307,7 +1369,8 @@ impl NotesPanel {
                         self.load_selected(selected);
                     }
                 }
-                if self.is_primary_work_folder() {
+                let expanded_changed = self.sync_expanded_setting();
+                if self.is_primary_work_folder() || expanded_changed {
                     self.save_settings();
                 }
             }
@@ -1451,7 +1514,7 @@ impl NotesPanel {
             &vault::resolve_path(&self.vault_root, &found).unwrap_or_default(),
         );
         if stamp != self.loaded_stamp {
-            self.load_selected_with_lock(found, self.lock.is_none());
+            self.load_selected_with_lock(found, self.lock.is_none(), false);
         }
     }
 
@@ -2559,9 +2622,9 @@ impl Panel for NotesPanel {
         if !self.dirty {
             let current = self.selected.clone().unwrap_or_default();
             if let Some(selected) = self.canonical_memo_path(&current) {
-                self.load_selected(selected);
+                self.load_selected_without_expanding(selected);
             } else if let Some(first) = self.first_memo() {
-                self.load_selected(first);
+                self.load_selected_without_expanding(first);
             }
         }
         if self.settings.force_edit_mode_on_activate {
@@ -2733,6 +2796,7 @@ impl Panel for NotesPanel {
                 }
                 self.current_group = Some(path.clone());
                 self.scroll = self.scroll.max(0.0);
+                self.save_expanded_setting();
             }
             NoteAction::OpenMemo(path) => self.open_memo(path.clone(), true, ctx),
             NoteAction::NewMemoAt(parent) => {
@@ -3156,6 +3220,7 @@ impl Panel for NotesPanel {
                     self.expanded.insert(drag.path.clone());
                 }
                 self.current_group = Some(drag.path);
+                self.save_expanded_setting();
             } else {
                 self.open_memo(drag.path, true, ctx);
             }
@@ -3392,6 +3457,118 @@ mod tests {
         panel.preview = true;
         panel.preview_dirty = true;
         crate::ui::painter::shot::tab(PanelId::Notes, |p, area, hits| panel.draw(p, area, hits));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn test_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "scrollpocket2-panel-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn panel_with_vault(root: &std::path::Path, saved: Option<Vec<String>>) -> NotesPanel {
+        let mut panel = NotesPanel::default();
+        panel.settings = MemoSettings::load(root.join("Config").join("MemoSetting.yaml"));
+        panel.work_folders = vec![WorkFolder {
+            name: "Vault".into(),
+            path: root.to_path_buf(),
+            kind: super::super::workfolder::WorkFolderKind::Local,
+            primary: true,
+            connected: true,
+        }];
+        panel.work_index = 0;
+        if let Some(paths) = saved {
+            panel
+                .settings
+                .memo_expanded_groups_by_work_folder
+                .insert(root.to_string_lossy().to_string(), paths);
+        }
+        panel
+    }
+
+    fn make_nested_memo(root: &std::path::Path) -> String {
+        let group = vault::create_group(root, "", "A").unwrap();
+        let nested = vault::create_group(root, &group, "B").unwrap();
+        vault::create_memo(root, &nested, "Note").unwrap()
+    }
+
+    #[test]
+    fn a_saved_empty_group_list_keeps_every_folder_collapsed() {
+        let root = test_root("collapsed");
+        let memo = make_nested_memo(&root);
+        let mut panel = panel_with_vault(&root, Some(Vec::new()));
+        panel.use_scope_root();
+        assert_eq!(panel.selected.as_deref(), Some(memo.as_str()));
+        assert!(panel.expanded.is_empty());
+        assert!(panel.expanded_started);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restored_groups_are_not_reopened_by_the_initial_selection() {
+        let root = test_root("restored");
+        let memo = make_nested_memo(&root);
+        let mut panel = panel_with_vault(&root, Some(vec!["A".into()]));
+        panel.use_scope_root();
+        assert_eq!(panel.selected.as_deref(), Some(memo.as_str()));
+        assert!(panel.expanded.contains("A"));
+        assert!(!panel.expanded.contains("A/B"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_work_folder_without_saved_groups_keeps_the_top_level_default() {
+        let root = test_root("default");
+        make_nested_memo(&root);
+        let mut panel = panel_with_vault(&root, None);
+        panel.use_scope_root();
+        assert!(panel.expanded.contains("A"));
+        assert!(!panel.expanded.contains("A/B"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn expanded_groups_are_saved_sorted_and_an_empty_list_is_kept() {
+        let root = test_root("save");
+        let mut panel = panel_with_vault(&root, None);
+        panel.vault_root = root.clone();
+        panel.expanded = ["B".to_string(), "A".to_string()].into_iter().collect();
+        panel.save_expanded_setting();
+
+        let key = root.to_string_lossy().to_string();
+        let loaded = MemoSettings::load(root.join("Config").join("MemoSetting.yaml"));
+        assert_eq!(
+            loaded.memo_expanded_groups_by_work_folder.get(&key),
+            Some(&vec!["A".to_string(), "B".to_string()])
+        );
+
+        panel.expanded.clear();
+        panel.save_expanded_setting();
+        let loaded = MemoSettings::load(root.join("Config").join("MemoSetting.yaml"));
+        assert_eq!(
+            loaded.memo_expanded_groups_by_work_folder.get(&key),
+            Some(&Vec::new())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn groups_that_disappeared_are_dropped_from_the_saved_list() {
+        let root = test_root("vanished");
+        make_nested_memo(&root);
+        let key = root.to_string_lossy().to_string();
+        let mut panel = panel_with_vault(&root, Some(vec!["A".into(), "Gone".into()]));
+        panel.use_scope_root();
+        assert!(!panel.expanded.contains("Gone"));
+        let loaded = MemoSettings::load(root.join("Config").join("MemoSetting.yaml"));
+        assert_eq!(
+            loaded.memo_expanded_groups_by_work_folder.get(&key),
+            Some(&vec!["A".to_string()])
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
