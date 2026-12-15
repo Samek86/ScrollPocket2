@@ -144,8 +144,8 @@ impl TodoPanel {
             }
             return;
         }
-        if self.item_drag.is_some() {
-            let to = self.item_drop_index_at(x, y);
+        if let Some(from) = self.item_drag.map(|drag| drag.from) {
+            let to = self.item_drop_index_at(from, x, y);
             if let Some(drag) = self.item_drag.as_mut() {
                 drag.follow(x, y, to);
             }
@@ -224,7 +224,7 @@ impl TodoPanel {
             }
             let group = self.store.selected_group().to_owned();
             let show_completed = self.store.show_completed();
-            if let Some(to) = self.item_drop_index_at(x, y)
+            if let Some(to) = self.item_drop_index_at(drag.from, x, y)
                 && self
                     .store
                     .reorder_items(&group, show_completed, drag.from, to)
@@ -880,15 +880,16 @@ impl TodoPanel {
         self.group_rects.get(at).map(|(index, _)| *index)
     }
 
-    fn item_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
+    /// The drop slot for the item dragged from `from`. The caller passes
+    /// `from` because on release the drag has already been taken out.
+    fn item_drop_index_at(&self, from: usize, x: f32, y: f32) -> Option<usize> {
         if !self.item_area.contains(x, y) {
             return None;
         }
-        let drag = self.item_drag?;
         let items = self
             .store
             .shown_items(self.store.selected_group(), self.store.show_completed());
-        let status = items.get(drag.from)?.status();
+        let status = items.get(from)?.status();
         let rects: Vec<RectF> = self.item_rects.iter().map(|(_, rect)| *rect).collect();
         let at = reorder::nearest_slot(&rects, x, y, false)?;
         let target = self.item_rects.get(at).map(|(index, _)| *index)?;
