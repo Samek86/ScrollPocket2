@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub use crate::i18n::Language;
 pub use crate::storage::{cache_dir, config_path, data_dir};
+use crate::window::hotkeys::{Hotkey, Job};
 
 /// An RGBA colour, written in the config as `"#RRGGBB"` or `"#RRGGBBAA"`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -734,6 +735,23 @@ impl<'de> Deserialize<'de> for RemovedSection {
     }
 }
 
+/// `[shortcuts]`. Keys are the actions' config names; unknown names are kept
+/// and ignored, so a newer config still loads on an older app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShortcutsCfg(BTreeMap<String, Hotkey>);
+
+impl ShortcutsCfg {
+    pub fn get(&self, key: &str) -> Option<Hotkey> {
+        self.0.get(key).copied()
+    }
+}
+
+impl<'de> Deserialize<'de> for ShortcutsCfg {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(ShortcutsCfg(BTreeMap::deserialize(d)?))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -758,6 +776,7 @@ pub struct Config {
     pub popups: PopupsCfg,
     pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
+    pub shortcuts: ShortcutsCfg,
     pub taskmgr: TaskMgrCfg,
     pub weather: WeatherCfg,
     pub train: TrainCfg,
@@ -789,6 +808,7 @@ impl Default for Config {
             popups: PopupsCfg::default(),
             calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
+            shortcuts: ShortcutsCfg::default(),
             taskmgr: TaskMgrCfg::default(),
             weather: WeatherCfg::default(),
             train: TrainCfg::default(),
@@ -826,6 +846,11 @@ impl Config {
                 self.panels = with_panel(&self.panels, name);
             }
         }
+    }
+
+    /// The key for `job`, or its default when the config doesn't name it.
+    pub fn shortcut(&self, job: Job) -> Hotkey {
+        self.shortcuts.get(job.config_key()).unwrap_or_else(|| job.default_hotkey())
     }
 
     /// The selected theme, or `glass` when the name is unknown.
@@ -943,6 +968,31 @@ mod tests {
         assert_eq!(light.on_accent(), Rgba(0xFF, 0xFF, 0xFF, 0xFF));
     }
 
+
+    #[test]
+    fn shortcuts_take_defaults_and_unknown_action_keys_are_ignored() {
+        let c = parse("").unwrap();
+        assert_eq!(c.shortcut(Job::ToggleIsland), Hotkey::parse("ctrl+alt+s").unwrap());
+        assert_eq!(c.shortcut(Job::CaptureStartSelection), Hotkey::parse("ctrl+alt+c").unwrap());
+        assert_eq!(c.shortcut(Job::CaptureOpenImageFile), Hotkey::default());
+        assert_eq!(c.shortcut(Job::StickyNoteHideAll), Hotkey::default());
+
+        let c = parse(
+            "[shortcuts]\ncapture_start_selection = \"ctrl+shift+x\"\nsticky_note_hide = \"off\"\na_future_action = \"alt+f9\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.shortcut(Job::CaptureStartSelection), Hotkey::parse("ctrl+shift+x").unwrap());
+        assert_eq!(c.shortcut(Job::StickyNoteHide), Hotkey::default());
+        // 未知のアクション名は、値まで読めたうえで無視する。
+        assert_eq!(c.shortcuts.get("a_future_action"), Hotkey::parse("alt+f9"));
+        // 書かれていないアクションは既定のまま。
+        assert_eq!(c.shortcut(Job::ToggleIsland), Hotkey::parse("ctrl+alt+s").unwrap());
+    }
+
+    #[test]
+    fn a_broken_shortcut_value_is_reported_like_other_bad_values() {
+        assert!(parse("[shortcuts]\ncapture_start_selection = \"ctrl+nonsense\"\n").is_err());
+    }
 
     #[test]
     fn empty_text_gives_defaults() {

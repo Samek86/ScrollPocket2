@@ -6,6 +6,7 @@
 //! by side.
 
 pub mod data;
+mod desktop_icons;
 pub mod desktop;
 pub mod grab;
 pub mod ink;
@@ -15,14 +16,15 @@ pub mod path;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 use windows::core::{HSTRING, w};
 
 use crate::config::Theme;
-use crate::events::EventSender;
+use crate::events::{AppEvent, EventSender};
 use crate::render::device::RenderDevice;
 
 static LAST_CAPTURE_END_MS: AtomicU64 = AtomicU64::new(0);
@@ -192,6 +194,59 @@ pub fn archive(id: &str) -> bool {
 
 pub fn bring_all() {
     with_desktop(|store, desktop| desktop.bring_all(store));
+}
+/// Ctrl+Alt+C: choose a region and pin it, or copy it when the capture
+/// setting says clipboard only.
+pub fn start_region_selection(hwnd: HWND) {
+    let only_clipboard = with_store(|store| store.only_clipboard());
+    // The island must not be in the picture.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    std::thread::sleep(Duration::from_millis(160));
+    let shot = grab::select(grab::Mode::Region);
+    note_capture_finished();
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    let Some(shot) = shot else { return };
+    if only_clipboard {
+        copy_bgra(hwnd, shot.width, shot.height, &shot.bgra);
+        return;
+    }
+    let place = Some(shot.rect);
+    if add_shot(shot, "Screen", "", place).is_some() {
+        notify_changed();
+    }
+}
+
+/// The image file picker, also usable while the Capture tab is closed.
+pub fn open_image_file(hwnd: HWND) {
+    let Some(path) = panel::pick_image(hwnd) else { return };
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    if add_image_bytes(&bytes, "File", &path).is_some() {
+        notify_changed();
+    }
+}
+
+/// The clipboard image as a new pinned capture, without opening the tab.
+pub fn open_clipboard_image(hwnd: HWND) {
+    let Some(bytes) = crate::clipboard::watch::read_image(hwnd) else { return };
+    if add_image_bytes(&bytes, "Clipboard", "").is_some() {
+        notify_changed();
+    }
+}
+
+pub fn toggle_desktop_icons() -> bool {
+    desktop_icons::toggle()
+}
+
+fn notify_changed() {
+    STATE.with(|cell| {
+        if let Some(tx) = &cell.borrow().tx {
+            tx.send(AppEvent::CaptureChanged);
+        }
+    });
 }
 
 /// Pins all active captures in a grid on the island's monitor.

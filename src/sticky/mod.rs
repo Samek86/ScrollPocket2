@@ -11,6 +11,7 @@ pub mod rich;
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 #[allow(unused_imports)]
 pub use data::{
@@ -121,7 +122,96 @@ pub fn hide_note(id: &str) {
         desktop.close(id);
     });
 }
+/// Alt+N: a new note, pinned on the desktop.
+pub fn create_note_global() {
+    let id = with_store(|store| {
+        let id = store.create_note("");
+        let _ = store.save();
+        id
+    });
+    show_note(&id);
+}
 
+/// The note window in front, if any.
+fn active_note_id() -> Option<String> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    with_desktop(|_, desktop| desktop.id_for(hwnd)).flatten()
+}
+
+/// Alt+H: hides the note in front.
+pub fn hide_active_note() {
+    if let Some(id) = active_note_id() {
+        hide_note(&id);
+    }
+}
+
+/// Alt+Delete: moves the note in front to the trash.
+pub fn delete_active_note() {
+    let Some(id) = active_note_id() else { return };
+    with_store(|store| {
+        store.delete_note(&id);
+        let _ = store.save();
+    });
+    with_desktop(|store, desktop| {
+        desktop.flush_saves(store);
+        desktop.close(&id);
+    });
+}
+
+/// Alt+S: every note that is not in the trash, on the desktop.
+pub fn show_all_notes() {
+    let ids = with_store(|store| {
+        let ids: Vec<String> = store
+            .notes()
+            .iter()
+            .filter(|note| !note.is_deleted)
+            .map(|note| note.id.clone())
+            .collect();
+        for id in &ids {
+            if let Some(note) = store.note_mut(id) {
+                note.is_visible = true;
+                note.is_topmost = true;
+                note.keep_visible_when_folded = true;
+            }
+        }
+        let _ = store.save();
+        ids
+    });
+    with_desktop(|store, desktop| {
+        for id in &ids {
+            desktop.open(store, id);
+        }
+    });
+}
+
+/// Every note on the desktop, hidden at once.
+pub fn hide_all_notes() {
+    let ids = with_store(|store| {
+        let ids: Vec<String> = store
+            .notes()
+            .iter()
+            .filter(|note| !note.is_deleted && note.is_visible)
+            .map(|note| note.id.clone())
+            .collect();
+        for id in &ids {
+            if let Some(note) = store.note_mut(id) {
+                note.is_visible = false;
+                note.keep_visible_when_folded = false;
+            }
+        }
+        let _ = store.save();
+        ids
+    });
+    with_desktop(|store, desktop| {
+        desktop.flush_saves(store);
+        for id in &ids {
+            desktop.close(id);
+        }
+    });
+}
 pub fn sync_note(id: &str) {
     with_desktop(|store, desktop| desktop.sync(store, id));
 }

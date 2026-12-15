@@ -20,7 +20,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_ESCAPE,
+};
 use windows::Win32::UI::Shell::{
     Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
     FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH, ShellExecuteW,
@@ -34,16 +36,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO,
     WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETCURSOR, WM_SIZE, WNDCLASSEXW,
-    WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN,
+    WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, WM_LBUTTONUP, WM_MOUSEMOVE,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
 use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
-use super::model::{Control, Page, PageId, Row, move_tab, pages_for, slider_toml, slider_value, toggle_panel};
+use super::model::{
+    Control, Page, PageId, Row, move_tab, pages_for, shortcut_conflicts, shortcut_label_key,
+    slider_toml, slider_value, toggle_panel,
+};
 use super::palette::Palette;
+use crate::window::hotkeys::{self, Hotkey, Job};
 use crate::config::{self, Config, Rgba, Theme, DEFAULT_ISLAND_POSITION};
 use crate::i18n::{self, key};
 use crate::import::{ImportReport, SourceKind};
@@ -96,6 +102,8 @@ enum Hit {
     TeamRootFocus,
     TeamRootBrowse,
     TeamRootApply,
+    Shortcut(Job),
+    ResetShortcut(Job),
 }
 
 /// 取り込み元の選び方。
@@ -147,6 +155,10 @@ struct Win {
     team_generation: u64,
     team_tx: Sender<(u64, Connection)>,
     team_rx: Receiver<(u64, Connection)>,
+    /// Shortcut row waiting for a key combination.
+    capturing: Option<Job>,
+    /// What the last assignment did, shown above the rows.
+    shortcut_notice: Option<String>,
     scale: f32,
     size: (f32, f32),
 }
@@ -329,6 +341,8 @@ impl Win {
             team_generation: 0,
             team_tx,
             team_rx,
+            capturing: None,
+            shortcut_notice: None,
             scale,
             size: (0.0, 0.0),
         };
@@ -351,6 +365,7 @@ impl Win {
             }
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
+                self.capturing = None;
                 self.cfg = read_config();
                 self.pages = pages_for(&self.cfg);
                 self.apply_titlebar();
@@ -377,6 +392,13 @@ impl Win {
                 }
                 return None;
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.capturing.is_some() => {
+                if !self.ime_composing {
+                    self.on_capture_key(wparam.0 as u16);
+                }
+                return Some(LRESULT(0));
+            }
+            WM_CHAR if self.capturing.is_some() => return Some(LRESULT(0)),
             WM_KEYDOWN if self.team_root.active() => {
                 if self.ime_composing {
                     return Some(LRESULT(0));
@@ -617,6 +639,18 @@ impl Win {
         let page = self.pages[self.page].clone();
         let title = TextStyle { size: 26.0, weight: 700, color: p.theme.text, ..TextStyle::default() };
         p.text(page.title, RectF { x: area.x + PAD, y: 22.0, w: area.w - 2.0 * PAD, h: 36.0 }, &title);
+        if page.id == PageId::Shortcuts {
+            let hint = self
+                .shortcut_notice
+                .clone()
+                .unwrap_or_else(|| i18n::text_in(self.cfg.language, key::SHORTCUT_HINT).to_string());
+            let st = TextStyle { size: 11.5, color: faint(p.theme.text, 0x96), ..TextStyle::default() };
+            p.text(
+                &hint,
+                RectF { x: area.x + PAD, y: 56.0, w: area.w - 2.0 * PAD, h: 18.0 },
+                &st,
+            );
+        }
         let view = RectF { x: area.x, y: TOP, w: area.w, h: area.h - TOP };
         let x = area.x + PAD;
         let w = area.w - 2.0 * PAD;
@@ -791,6 +825,50 @@ impl Win {
                     &TextStyle { size: 12.0, color, align: Align::Right, ..TextStyle::default() },
                 );
             }
+            Control::Shortcut(job) => {
+                let language = self.cfg.language;
+                let capturing = self.capturing == Some(*job);
+                let current = self.cfg.shortcut(*job);
+                let key_label = if capturing {
+                    i18n::text_in(language, key::SHORTCUT_PRESS_KEYS).to_string()
+                } else if current.is_on() {
+                    current.to_string()
+                } else {
+                    i18n::text_in(language, key::SHORTCUT_OFF).to_string()
+                };
+                let reset_label = i18n::text_in(language, key::SHORTCUT_RESET);
+                let reset_w = button_width(p, reset_label);
+                let key_w = button_width(p, &key_label).max(118.0);
+                let key_rect = RectF { x: right - key_w, y: cy - 15.0, w: key_w, h: 30.0 };
+                if capturing {
+                    p.round_rect(
+                        RectF {
+                            x: key_rect.x - 2.0,
+                            y: key_rect.y - 2.0,
+                            w: key_rect.w + 4.0,
+                            h: key_rect.h + 4.0,
+                        },
+                        17.0,
+                        p.theme.accent,
+                    );
+                }
+                p.round_rect(
+                    key_rect,
+                    15.0,
+                    faint(p.theme.text, if capturing { 0x30 } else { 0x1C }),
+                );
+                let st = TextStyle {
+                    size: 12.0,
+                    weight: 600,
+                    color: p.theme.text,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                };
+                draw_label_button(p, key_rect, &key_label, &st);
+                hits.push((key_rect, Hit::Shortcut(*job)));
+                let reset = button(p, key_rect.x - 8.0 - reset_w, cy - 15.0, reset_label);
+                hits.push((reset, Hit::ResetShortcut(*job)));
+            }
         }
     }
 
@@ -917,10 +995,12 @@ impl Win {
             self.team_root.release();
             self.team_drag = false;
         }
+        let capturing = self.capturing.take();
         match hit {
             Hit::Nav(i) => {
                 self.page = i;
                 self.scroll = 0.0;
+                self.shortcut_notice = None;
             }
             Hit::Toggle(t, k, on) => self.write(t, k, &on.to_string()),
             Hit::Choice(t, k, v) if t.is_empty() && k == "language" => self.change_language(v),
@@ -969,7 +1049,65 @@ impl Win {
                 }
             }
             Hit::TeamRootApply => self.apply_team_root(),
+            Hit::Shortcut(job) => {
+                if capturing != Some(job) {
+                    self.capturing = Some(job);
+                    self.shortcut_notice = None;
+                }
+            }
+            Hit::ResetShortcut(job) => self.assign_shortcut(job, job.default_hotkey()),
         }
+        self.redraw();
+    }
+
+    /// Saves the key and, when it was used elsewhere, turns that other one
+    /// off. The whole table is written in one go.
+    fn assign_shortcut(&mut self, job: Job, key: Hotkey) {
+        let language = self.cfg.language;
+        let mut writes: Vec<(&str, String)> = vec![(job.config_key(), key.config_string())];
+        let mut names = Vec::new();
+        for other in shortcut_conflicts(&self.cfg, job, key) {
+            writes.push((other.config_key(), "off".to_string()));
+            names.push(i18n::text_in(language, shortcut_label_key(other)));
+        }
+        let refs: Vec<(&str, &str)> = writes.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.write_all("shortcuts", &refs);
+        self.shortcut_notice = (!names.is_empty()).then(|| {
+            format!(
+                "{} ({})",
+                i18n::text_in(language, key::SHORTCUT_CONFLICT),
+                names.join(", ")
+            )
+        });
+    }
+
+    /// The next key combination for the row being edited. Esc cancels,
+    /// Delete/Backspace turn it off, and a modifier is required.
+    fn on_capture_key(&mut self, vk: u16) {
+        let Some(job) = self.capturing else { return };
+        if vk == VK_ESCAPE.0 {
+            self.capturing = None;
+            self.redraw();
+            return;
+        }
+        if hotkeys::is_modifier_key(vk) {
+            return;
+        }
+        if vk == VK_DELETE.0 || vk == VK_BACK.0 {
+            self.capturing = None;
+            self.assign_shortcut(job, Hotkey::default());
+            self.redraw();
+            return;
+        }
+        let Some(key) = Hotkey::from_parts(hotkeys::pressed_modifiers(), vk) else {
+            self.shortcut_notice = Some(
+                i18n::text_in(self.cfg.language, key::SHORTCUT_NEED_MODIFIER).to_string(),
+            );
+            self.redraw();
+            return;
+        };
+        self.capturing = None;
+        self.assign_shortcut(job, key);
         self.redraw();
     }
 
