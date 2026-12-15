@@ -43,41 +43,62 @@ impl<'de> Deserialize<'de> for Rgba {
     }
 }
 
+pub const TEXT_SIZE_VERSION: u32 = 2;
+
 /// アプリ全体の文字サイズ。設定画面の「文字サイズ」で選ぶ。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TextSize {
+    ExtraSmall,
     Small,
     #[default]
     Normal,
     Large,
-    ExtraLarge,
 }
 
 impl TextSize {
     pub const fn scale(self) -> f32 {
         match self {
-            TextSize::Small => 0.9,
-            TextSize::Normal => 1.0,
-            TextSize::Large => 1.15,
-            TextSize::ExtraLarge => 1.3,
+            TextSize::ExtraSmall => 0.9,
+            TextSize::Small => 1.0,
+            TextSize::Normal => 1.15,
+            TextSize::Large => 1.3,
         }
     }
 
     pub const fn code(self) -> &'static str {
         match self {
+            TextSize::ExtraSmall => "extra_small",
             TextSize::Small => "small",
             TextSize::Normal => "normal",
             TextSize::Large => "large",
-            TextSize::ExtraLarge => "extra_large",
         }
     }
 
     pub fn from_code(code: &str) -> TextSize {
         match code {
+            "extra_small" => TextSize::ExtraSmall,
             "small" => TextSize::Small,
             "large" => TextSize::Large,
-            "extra_large" => TextSize::ExtraLarge,
             _ => TextSize::Normal,
+        }
+    }
+
+    /// The codes before `TEXT_SIZE_VERSION` meant other sizes.
+    fn from_legacy_code(code: &str) -> TextSize {
+        match code {
+            "small" => TextSize::ExtraSmall,
+            "normal" => TextSize::Small,
+            "large" => TextSize::Normal,
+            "extra_large" => TextSize::Large,
+            _ => TextSize::Normal,
+        }
+    }
+
+    fn from_saved(code: Option<&str>, version: i64) -> TextSize {
+        match code {
+            None => TextSize::Normal,
+            Some(code) if version >= i64::from(TEXT_SIZE_VERSION) => TextSize::from_code(code),
+            Some(code) => TextSize::from_legacy_code(code),
         }
     }
 }
@@ -762,6 +783,8 @@ pub struct Config {
     pub language: Language,
     /// アプリ全体の文字サイズ。未知の値は普通として読む。
     pub text_size: TextSize,
+    /// `TEXT_SIZE_VERSION` when `text_size` was written.
+    pub text_size_version: u32,
     /// 初代 ScrollPocket の自動取り込み確認を断った。
     pub first_gen_import_declined: bool,
     pub theme: String,
@@ -798,6 +821,7 @@ impl Default for Config {
             island: IslandCfg::default(),
             language: Language::Ja,
             text_size: TextSize::Normal,
+            text_size_version: TEXT_SIZE_VERSION,
             first_gen_import_declined: false,
             theme: "glass".into(),
             themes: BTreeMap::new(),
@@ -880,13 +904,20 @@ impl fmt::Display for ConfigError {
 
 /// Parses config text. Missing keys take defaults; built-in themes are always present.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
+    let to_error = |e: toml::de::Error| ConfigError {
+        line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1),
+        message: e.message().to_string(),
+    };
+    // The same codes meant other sizes before version 2, so read this first.
+    let raw: toml::Value = toml::from_str(text).map_err(to_error)?;
+    let saved_text_size = raw.get("text_size").and_then(toml::Value::as_str);
+    let saved_text_size_version = raw.get("text_size_version").and_then(toml::Value::as_integer).unwrap_or(0);
     // `[weather]` wins over the old `[widgets]` table as soon as it exists.
     let has_weather_table = text.lines().any(|l| l.trim_start().starts_with("[weather]"));
     let has_train_table = text.lines().any(|l| l.trim() == "[train]");
-    let mut cfg: Config = toml::from_str(text).map_err(|e| ConfigError {
-        line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1),
-        message: e.message().to_string(),
-    })?;
+    let mut cfg: Config = toml::from_str(text).map_err(to_error)?;
+    cfg.text_size = TextSize::from_saved(saved_text_size, saved_text_size_version);
+    cfg.text_size_version = TEXT_SIZE_VERSION;
     if let Some(old) = cfg.legacy_widgets.take()
         && !has_weather_table
     {
@@ -1360,23 +1391,65 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     }
     #[test]
     fn text_size_defaults_to_normal_and_unknown_codes_fall_back() {
-        assert_eq!(parse("").unwrap().text_size, TextSize::Normal);
-        assert_eq!(parse("text_size = \"small\"").unwrap().text_size, TextSize::Small);
-        assert_eq!(parse("text_size = \"large\"").unwrap().text_size, TextSize::Large);
-        assert_eq!(
-            parse("text_size = \"extra_large\"").unwrap().text_size,
-            TextSize::ExtraLarge
-        );
-        assert_eq!(parse("text_size = \"huge\"").unwrap().text_size, TextSize::Normal);
+        let default = parse("").unwrap();
+        assert_eq!(default.text_size, TextSize::Normal);
+        assert_eq!(default.text_size.scale(), 1.15);
+        assert_eq!(default.text_size_version, TEXT_SIZE_VERSION);
+
+        let old = parse("language = \"en\"").unwrap();
+        assert_eq!(old.text_size, TextSize::Normal);
+        assert_eq!(old.text_size.scale(), 1.15);
+        assert_eq!(old.text_size_version, TEXT_SIZE_VERSION);
+
+        for text in ["text_size = \"huge\"", "text_size = \"extra_small\""] {
+            assert_eq!(parse(text).unwrap().text_size, TextSize::Normal, "{text}");
+        }
+    }
+
+    #[test]
+    fn old_text_size_codes_keep_their_real_scale() {
+        for (code, expected, scale) in [
+            ("small", TextSize::ExtraSmall, 0.9),
+            ("normal", TextSize::Small, 1.0),
+            ("large", TextSize::Normal, 1.15),
+            ("extra_large", TextSize::Large, 1.3),
+        ] {
+            let c = parse(&format!("text_size = \"{code}\"")).unwrap();
+            assert_eq!(c.text_size, expected, "{code}");
+            assert_eq!(c.text_size.scale(), scale, "{code}");
+            assert_eq!(c.text_size_version, TEXT_SIZE_VERSION, "{code}");
+        }
+        let c = parse("text_size = \"normal\"\ntext_size_version = 1").unwrap();
+        assert_eq!(c.text_size, TextSize::Small);
+        assert_eq!(c.text_size.scale(), 1.0);
+    }
+
+    #[test]
+    fn version_two_reads_the_new_text_size_codes() {
+        for (code, expected, scale) in [
+            ("extra_small", TextSize::ExtraSmall, 0.9),
+            ("small", TextSize::Small, 1.0),
+            ("normal", TextSize::Normal, 1.15),
+            ("large", TextSize::Large, 1.3),
+        ] {
+            let c = parse(&format!("text_size = \"{code}\"\ntext_size_version = 2")).unwrap();
+            assert_eq!(c.text_size, expected, "{code}");
+            assert_eq!(c.text_size.scale(), scale, "{code}");
+            assert_eq!(c.text_size_version, TEXT_SIZE_VERSION, "{code}");
+        }
+        for code in ["extra_large", "huge"] {
+            let text = format!("text_size = \"{code}\"\ntext_size_version = 2");
+            assert_eq!(parse(&text).unwrap().text_size, TextSize::Normal, "{code}");
+        }
     }
 
     #[test]
     fn text_size_codes_and_scales_match() {
         for (size, code, scale) in [
-            (TextSize::Small, "small", 0.9),
-            (TextSize::Normal, "normal", 1.0),
-            (TextSize::Large, "large", 1.15),
-            (TextSize::ExtraLarge, "extra_large", 1.3),
+            (TextSize::ExtraSmall, "extra_small", 0.9),
+            (TextSize::Small, "small", 1.0),
+            (TextSize::Normal, "normal", 1.15),
+            (TextSize::Large, "large", 1.3),
         ] {
             assert_eq!(size.code(), code);
             assert_eq!(TextSize::from_code(code), size);

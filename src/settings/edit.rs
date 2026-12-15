@@ -91,6 +91,13 @@ fn value_end(lines: &[String], i: usize) -> usize {
     i
 }
 
+/// A text-size choice and the version that gives its code the new meaning.
+pub fn save_text_size(code: &str) -> Result<crate::config::Config, String> {
+    let value = toml_string(code);
+    let version = crate::config::TEXT_SIZE_VERSION.to_string();
+    save_keys("", &[("text_size", value.as_str()), ("text_size_version", version.as_str())])
+}
+
 /// Sets one key in config.toml on disk (the island reloads it by itself).
 /// Refuses a change the config would reject; returns the new config.
 pub fn save_key(table: &str, key: &str, value: &str) -> Result<crate::config::Config, String> {
