@@ -10,14 +10,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_C, VK_CONTROL,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-};
+use windows::Win32::Foundation::POINT;
 use windows::core::{HSTRING, PCWSTR};
 
 use super::clipboard_path;
 use crate::clipboard::watch;
+use crate::config::Theme;
+use crate::render::device::RenderDevice;
+use crate::sticky::menu::{self, ActionItem, MenuItem};
 
 const OPEN: usize = 1;
 const COPY: usize = 2;
@@ -85,7 +85,7 @@ pub fn openable(path: &str) -> bool {
 
 /// The Ctrl-drag entry point: copy the selection, find a path in it, and
 /// show the menu at the pointer.
-pub fn from_selection(hwnd: HWND, x: i32, y: i32) -> bool {
+pub fn from_selection(dev: &RenderDevice, theme: &Theme, hwnd: HWND, x: i32, y: i32) -> bool {
     if !enabled() {
         return false;
     }
@@ -95,46 +95,48 @@ pub fn from_selection(hwnd: HWND, x: i32, y: i32) -> bool {
     let Some(path) = clipboard_path(&text).filter(|path| openable(path)) else {
         return false;
     };
-    quick_menu(hwnd, &path, x, y)
+    quick_menu(dev, theme, hwnd, &path, x, y)
 }
 
-fn quick_menu(hwnd: HWND, path: &str, x: i32, y: i32) -> bool {
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
-        return false;
-    };
+fn quick_menu_items(path: &str) -> Vec<MenuItem> {
     let shown = if path.chars().count() > 90 {
         let head: String = path.chars().take(87).collect();
         format!("{head}…")
     } else {
         path.to_string()
     };
-    unsafe {
-        let label = HSTRING::from(shown);
-        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(label.as_ptr()));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        for (id, text) in [
-            (OPEN, crate::i18n::text(crate::i18n::key::CAPTURE_OPEN_PATH)),
-            (COPY, crate::i18n::text(crate::i18n::key::CAPTURE_COPY_PATH)),
-        ] {
-            let text = HSTRING::from(text);
-            let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(text.as_ptr()));
-        }
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            x,
-            y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        match command.0 as usize {
-            OPEN => open_path(path),
-            COPY => watch::write(hwnd, watch::Payload::Text(path)).is_ok(),
-            _ => false,
-        }
+    vec![
+        MenuItem::Action(ActionItem {
+            enabled: false,
+            ..ActionItem::new("0", shown)
+        }),
+        MenuItem::Separator,
+        MenuItem::action(
+            OPEN.to_string(),
+            crate::i18n::text(crate::i18n::key::CAPTURE_OPEN_PATH),
+        ),
+        MenuItem::action(
+            COPY.to_string(),
+            crate::i18n::text(crate::i18n::key::CAPTURE_COPY_PATH),
+        ),
+    ]
+}
+
+fn quick_menu(dev: &RenderDevice, theme: &Theme, hwnd: HWND, path: &str, x: i32, y: i32) -> bool {
+    let Some(chosen) = menu::show_at(
+        dev,
+        theme,
+        hwnd,
+        POINT { x, y },
+        quick_menu_items(path),
+        |_| {},
+    ) else {
+        return false;
+    };
+    match chosen.parse::<usize>() {
+        Ok(OPEN) => open_path(path),
+        Ok(COPY) => watch::write(hwnd, watch::Payload::Text(path)).is_ok(),
+        _ => false,
     }
 }
 
@@ -160,6 +162,18 @@ pub fn open_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quick_menu_keeps_the_path_label_disabled() {
+        let items = quick_menu_items("C:/tmp/a.txt");
+        assert!(matches!(
+            &items[0],
+            MenuItem::Action(a) if !a.enabled && a.label == "C:/tmp/a.txt"
+        ));
+        assert!(matches!(&items[1], MenuItem::Separator));
+        assert!(matches!(&items[2], MenuItem::Action(a) if a.id == OPEN.to_string()));
+        assert!(matches!(&items[3], MenuItem::Action(a) if a.id == COPY.to_string()));
+    }
 
     #[test]
     fn only_one_path_or_url_is_openable() {

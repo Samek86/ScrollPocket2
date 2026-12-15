@@ -910,7 +910,7 @@ impl Panel for ShelfPanel {
             (MENU_REMOVE, i18n::text(key::SHELF_REMOVE)),
         ];
         self.menu_open = true;
-        let chosen = context_menu(ctx.hwnd, &entries);
+        let chosen = context_menu(ctx.dev, ctx.cfg.active_theme(), ctx.hwnd, &entries);
         self.menu_open = false;
         match chosen {
             Some(MENU_OPEN) => self.open_paths(std::slice::from_ref(&path)),

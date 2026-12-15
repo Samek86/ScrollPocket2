@@ -1545,7 +1545,7 @@ impl NotesPanel {
         self.external_refresh();
     }
 
-    fn choose_group_menu(&mut self, hwnd: HWND, path: &str) {
+    fn choose_group_menu(&mut self, ctx: &Ctx, path: &str) {
         let groups = self.all_group_paths();
         let mut entries: Vec<(u32, String)> = Vec::with_capacity(groups.len() + 1);
         entries.push((0, i18n::text(key::MEMO_ROOT_GROUP).to_string()));
@@ -1556,7 +1556,7 @@ impl NotesPanel {
                 .map(|(i, group)| (i as u32 + 1, group.clone())),
         );
         self.menu_open = true;
-        let chosen = show_menu(hwnd, &entries);
+        let chosen = show_menu(ctx, &entries);
         self.menu_open = false;
         match chosen {
             Some(0) => self.move_to_group(path, ""),
@@ -1567,26 +1567,26 @@ impl NotesPanel {
         }
     }
 
-    fn empty_area_menu(&mut self, hwnd: HWND) {
+    fn empty_area_menu(&mut self, ctx: &Ctx) {
         let entries = [
             (1, i18n::text(key::MEMO_NEW_MEMO).to_string()),
             (2, i18n::text(key::MEMO_NEW_GROUP).to_string()),
         ];
         self.menu_open = true;
-        let chosen = show_menu(hwnd, &entries);
+        let chosen = show_menu(ctx, &entries);
         self.menu_open = false;
         match chosen {
             Some(1) => self.open_prompt(
                 PromptKind::NewMemo {
                     parent: String::new(),
                 },
-                hwnd,
+                ctx.hwnd,
             ),
             Some(2) => self.open_prompt(
                 PromptKind::NewGroup {
                     parent: String::new(),
                 },
-                hwnd,
+                ctx.hwnd,
             ),
             _ => {}
         }
@@ -1602,7 +1602,7 @@ impl NotesPanel {
             (3, i18n::text(key::MEMO_WORK_FOLDER_OPEN).to_string()),
         ];
         self.menu_open = true;
-        let chosen = show_menu(ctx.hwnd, &entries);
+        let chosen = show_menu(ctx, &entries);
         self.menu_open = false;
         match chosen {
             Some(1) => self.move_work_folder(index, -1),
@@ -1616,7 +1616,7 @@ impl NotesPanel {
         true
     }
 
-    fn choose_work_folder_menu(&mut self, hwnd: HWND) {
+    fn choose_work_folder_menu(&mut self, ctx: &Ctx) {
         let labels: Vec<String> = self
             .work_folders
             .iter()
@@ -1628,7 +1628,7 @@ impl NotesPanel {
             .map(|(index, label)| (index as u32 + 1, label))
             .collect();
         self.menu_open = true;
-        let chosen = show_menu(hwnd, &entries);
+        let chosen = show_menu(ctx, &entries);
         self.menu_open = false;
         if let Some(id) = chosen
             && id > 0
@@ -2600,12 +2600,12 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     })
 }
 
-fn show_menu(hwnd: HWND, entries: &[(u32, String)]) -> Option<u32> {
+fn show_menu(ctx: &Ctx, entries: &[(u32, String)]) -> Option<u32> {
     let refs: Vec<(u32, &str)> = entries
         .iter()
         .map(|(id, label)| (*id, label.as_str()))
         .collect();
-    crate::shelf::context_menu(hwnd, &refs)
+    crate::shelf::context_menu(ctx.dev, ctx.cfg.active_theme(), ctx.hwnd, &refs)
 }
 
 impl Panel for NotesPanel {
@@ -2827,7 +2827,7 @@ impl Panel for NotesPanel {
             }
             NoteAction::DeletePath(path) => self.delete_path(path),
             NoteAction::DuplicateMemo(path) => self.duplicate(path),
-            NoteAction::MoveToGroup(path) => self.choose_group_menu(ctx.hwnd, path),
+            NoteAction::MoveToGroup(path) => self.choose_group_menu(ctx, path),
             NoteAction::FocusEditor => self.focus_editor(ctx.hwnd),
             NoteAction::TogglePreview => {
                 self.flush_save();
@@ -2872,7 +2872,7 @@ impl Panel for NotesPanel {
             NoteAction::MoveWorkFolder { from, delta } => {
                 self.move_work_folder(*from, *delta)
             }
-            NoteAction::WorkFolderMenu => self.choose_work_folder_menu(ctx.hwnd),
+            NoteAction::WorkFolderMenu => self.choose_work_folder_menu(ctx),
             NoteAction::OpenExplorer(path) => self.open_in_explorer(path),
             NoteAction::SendToTodo(path) => self.send_to_todo(path, ctx),
             NoteAction::SendToCalendar(path) => self.send_to_calendar(path, ctx),
@@ -3009,7 +3009,7 @@ impl Panel for NotesPanel {
             .find(|(rect, _)| rect.contains(x, y))
             .map(|(_, row)| row.clone());
         let Some(row) = row else {
-            self.empty_area_menu(ctx.hwnd);
+            self.empty_area_menu(ctx);
             return true;
         };
         match row {
@@ -3023,7 +3023,7 @@ impl Panel for NotesPanel {
                     (5, i18n::text(key::MEMO_SHOW_IN_EXPLORER).to_string()),
                 ];
                 self.menu_open = true;
-                let chosen = show_menu(ctx.hwnd, &entries);
+                let chosen = show_menu(ctx, &entries);
                 self.menu_open = false;
                 match chosen {
                     Some(1) => self.open_prompt(PromptKind::NewMemo { parent: path }, ctx.hwnd),
@@ -3053,7 +3053,7 @@ impl Panel for NotesPanel {
                     (8, i18n::text(key::MEMO_SEND_CALENDAR).to_string()),
                 ];
                 self.menu_open = true;
-                let chosen = show_menu(ctx.hwnd, &entries);
+                let chosen = show_menu(ctx, &entries);
                 self.menu_open = false;
                 match chosen {
                     Some(1) => self.open_memo(path, true, ctx),
@@ -3065,7 +3065,7 @@ impl Panel for NotesPanel {
                         ctx.hwnd,
                     ),
                     Some(3) => self.duplicate(&path),
-                    Some(4) => self.choose_group_menu(ctx.hwnd, &path),
+                    Some(4) => self.choose_group_menu(ctx, &path),
                     Some(5) => self.delete_path(&path),
                     Some(6) => self.open_in_explorer(&path),
                     Some(7) => self.send_to_todo(&path, ctx),
@@ -3075,7 +3075,7 @@ impl Panel for NotesPanel {
                 true
             }
             Row::Message(_) => {
-                self.empty_area_menu(ctx.hwnd);
+                self.empty_area_menu(ctx);
                 true
             }
         }

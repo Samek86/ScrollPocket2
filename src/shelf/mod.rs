@@ -11,21 +11,21 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     IShellItem, SHCreateItemFromParsingName, SHGetIDListFromObject, SHOpenFolderAndSelectItems, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_STRING, SW_SHOWNORMAL, SetForegroundWindow,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Result, w};
 
+use crate::config::Theme;
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, Language, key};
 use crate::log;
 use crate::render::image::{icon_pixels, thumbnail_pixels};
+use crate::render::device::RenderDevice;
+use crate::sticky::menu::{self, MenuItem};
 
 pub const MOST: usize = 60;
 /// Pictures are kept at this size (px) and drawn smaller.
@@ -378,6 +378,16 @@ mod tests {
     }
 
     #[test]
+    fn context_menu_entries_keep_zero_as_a_real_id() {
+        let items = context_menu_items(&[(0, "root"), (7, "open")]);
+        assert_eq!(
+            items,
+            vec![MenuItem::action("0", "root"), MenuItem::action("7", "open")]
+        );
+        assert!(items.iter().all(|item| !matches!(item, MenuItem::Separator)));
+    }
+
+    #[test]
     fn files_are_there_once_and_not_more_than_fit() {
         let (a, all) = with(&[], &s(&["D:/a.txt", "D:/b.txt", "d:/A.TXT"]));
         assert_eq!((paths(&a), all), (vec!["D:/a.txt", "D:/b.txt"], true));
@@ -517,28 +527,23 @@ pub fn open(path: &str) -> bool {
     opened.0 as isize > 32
 }
 
+/// The entries as the app's own menu items. Ids stay strings so `0` is a
+/// real choice too; the shelf's entries have no separator marker.
+pub fn context_menu_items(entries: &[(u32, &str)]) -> Vec<MenuItem> {
+    entries
+        .iter()
+        .map(|(id, label)| MenuItem::action(id.to_string(), *label))
+        .collect()
+}
+
 /// A small context menu at the pointer. Returns the chosen entry's id.
-pub fn context_menu(hwnd: HWND, entries: &[(u32, &str)]) -> Option<u32> {
-    unsafe {
-        let popup = CreatePopupMenu().ok()?;
-        for (id, label) in entries {
-            let _ = AppendMenuW(popup, MF_STRING, *id as usize, &HSTRING::from(*label));
-        }
-        let mut at = POINT::default();
-        let _ = GetCursorPos(&mut at);
-        // Without this the menu does not go away when clicking elsewhere.
-        let _ = SetForegroundWindow(hwnd);
-        let chosen = TrackPopupMenu(
-            popup,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            at.x,
-            at.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(popup);
-        let id = chosen.0 as u32;
-        entries.iter().any(|(entry, _)| *entry == id).then_some(id)
-    }
+pub fn context_menu(
+    dev: &RenderDevice,
+    theme: &Theme,
+    hwnd: HWND,
+    entries: &[(u32, &str)],
+) -> Option<u32> {
+    let chosen = menu::show(dev, theme, hwnd, context_menu_items(entries), |_| {})?;
+    let id = chosen.parse::<u32>().ok()?;
+    entries.iter().any(|(entry, _)| *entry == id).then_some(id)
 }

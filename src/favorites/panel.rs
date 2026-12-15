@@ -898,7 +898,7 @@ impl FavoritesPanel {
 
     fn choose_menu(
         &mut self,
-        hwnd: HWND,
+        ctx: &Ctx,
         entries: Vec<(String, MenuAction)>,
     ) -> Option<MenuAction> {
         if entries.is_empty() {
@@ -914,7 +914,8 @@ impl FavoritesPanel {
             .map(|(id, label)| (*id, label.as_str()))
             .collect();
         self.menu_open = true;
-        let chosen = crate::shelf::context_menu(hwnd, &refs);
+        let chosen =
+            crate::shelf::context_menu(ctx.dev, ctx.cfg.active_theme(), ctx.hwnd, &refs);
         self.menu_open = false;
         chosen.and_then(|id| {
             entries
@@ -996,7 +997,7 @@ impl FavoritesPanel {
         }
         if self.tabs.is_empty() {
             let entries = vec![(i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab)];
-            if let Some(action) = self.choose_menu(ctx.hwnd, entries) {
+            if let Some(action) = self.choose_menu(ctx, entries) {
                 self.run_menu(action, ctx);
             }
             return true;
@@ -1029,7 +1030,7 @@ impl FavoritesPanel {
                 ],
                 None => vec![(i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab)],
             };
-            if let Some(action) = self.choose_menu(ctx.hwnd, entries) {
+            if let Some(action) = self.choose_menu(ctx, entries) {
                 self.run_menu(action, ctx);
             }
             return true;
@@ -1072,7 +1073,7 @@ impl FavoritesPanel {
                     MenuAction::AddRootFolder,
                 )],
             };
-            if let Some(action) = self.choose_menu(ctx.hwnd, entries) {
+            if let Some(action) = self.choose_menu(ctx, entries) {
                 self.run_menu(action, ctx);
             }
             return true;
@@ -1147,7 +1148,7 @@ impl FavoritesPanel {
                 }
             }
             entries.push((i18n::text(key::FAV_ADD).to_string(), MenuAction::AddItem));
-            if let Some(action) = self.choose_menu(ctx.hwnd, entries) {
+            if let Some(action) = self.choose_menu(ctx, entries) {
                 self.run_menu(action, ctx);
             }
             return true;
