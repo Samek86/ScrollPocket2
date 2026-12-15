@@ -705,6 +705,7 @@ impl App {
                 } else {
                     self.visual.set_pace(1.0);
                     let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
+                    self.visual.set_collapse_motion();
                     if let Err(e) = self.place(self.rest_size(), true) {
                         log::debug(&format!("popup close failed: {e}"));
                     }
@@ -1414,6 +1415,7 @@ impl App {
         self.visual.set_pace(1.0);
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         self.with_active(|p, ctx| p.on_close(ctx));
+        self.visual.set_collapse_motion();
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("collapse failed: {e}"));
             return;
