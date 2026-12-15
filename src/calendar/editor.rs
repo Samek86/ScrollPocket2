@@ -548,7 +548,7 @@ impl Editor {
                     ..r
                 },
                 1.0,
-                crate::config::Rgba(a.0, a.1, a.2, 0xB0),
+                crate::config::Rgba(a.0, a.1, a.2, if p.theme.is_light() { 0xFF } else { 0xB0 }),
             );
         }
     }
@@ -1057,7 +1057,11 @@ impl Editor {
                 },
                 &TextStyle {
                     size: 11.0,
-                    color: crate::config::Rgba(0xFF, 0x80, 0x78, 0xFF),
+                    color: if theme.is_light() {
+                        crate::config::Rgba(0xB0, 0x2A, 0x24, 0xFF)
+                    } else {
+                        crate::config::Rgba(0xFF, 0x80, 0x78, 0xFF)
+                    },
                     ..TextStyle::default()
                 },
             );

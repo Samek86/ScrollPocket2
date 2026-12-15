@@ -13,6 +13,16 @@ const CLOUD: Rgba = Rgba(0xE6, 0xEC, 0xF5, 0xFF);
 const DARK_CLOUD: Rgba = Rgba(0x9F, 0xAC, 0xC0, 0xFF);
 const DROP: Rgba = Rgba(0x5A, 0xB2, 0xFF, 0xFF);
 const FLAKE: Rgba = Rgba(0xBF, 0xE3, 0xFF, 0xFF);
+const SUN_ON_LIGHT: Rgba = Rgba(0x9A, 0x5E, 0x00, 0xFF);
+const MOON_ON_LIGHT: Rgba = Rgba(0x5A, 0x6B, 0x96, 0xFF);
+const CLOUD_ON_LIGHT: Rgba = Rgba(0x78, 0x86, 0x99, 0xFF);
+const DARK_CLOUD_ON_LIGHT: Rgba = Rgba(0x4A, 0x56, 0x68, 0xFF);
+const DROP_ON_LIGHT: Rgba = Rgba(0x14, 0x63, 0xB8, 0xFF);
+const FLAKE_ON_LIGHT: Rgba = Rgba(0x3A, 0x72, 0xA8, 0xFF);
+
+fn pick(light: bool, dark: Rgba, on_light: Rgba) -> Rgba {
+    if light { on_light } else { dark }
+}
 const RAYS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +42,7 @@ struct Pen<'a, 'b> {
     x: f32,
     y: f32,
     s: f32,
+    light: bool,
 }
 
 impl Pen<'_, '_> {
@@ -52,11 +63,12 @@ impl Pen<'_, '_> {
     }
 
     fn sun(&mut self, x: f32, y: f32, r: f32) {
-        self.circle(x, y, r, SUN);
+        let color = pick(self.light, SUN, SUN_ON_LIGHT);
+        self.circle(x, y, r, color);
         for i in 0..RAYS {
             let (sin, cos) = (i as f32 * std::f32::consts::TAU / RAYS as f32).sin_cos();
             let (a, b) = (r * 1.45, r * 1.95);
-            self.line((x + cos * a, y + sin * a), (x + cos * b, y + sin * b), r * 0.3, SUN);
+            self.line((x + cos * a, y + sin * a), (x + cos * b, y + sin * b), r * 0.3, color);
         }
     }
 
@@ -75,7 +87,7 @@ impl Pen<'_, '_> {
         let outer = arc(x, y, r, 15.0, 255.0);
         let inner = arc(x + d, y - d, r, 195.0, 75.0);
         let pts: Vec<Vector2> = outer.chain(inner).map(|(x, y)| self.at(x, y)).collect();
-        self.p.fill_polygon(&pts, MOON);
+        self.p.fill_polygon(&pts, pick(self.light, MOON, MOON_ON_LIGHT));
     }
 
     /// A cloud about 18 wide, its flat base at `base`.
@@ -92,7 +104,13 @@ impl Pen<'_, '_> {
 pub fn draw(p: &mut Painter, r: RectF, sky: Sky, day: bool) {
     let side = r.w.min(r.h);
     let (x, y) = (r.x + (r.w - side) / 2.0, r.y + (r.h - side) / 2.0);
-    let mut pen = Pen { p, x, y, s: side / 24.0 };
+    let light = p.theme.is_light();
+    let cloud = pick(light, CLOUD, CLOUD_ON_LIGHT);
+    let dark_cloud = pick(light, DARK_CLOUD, DARK_CLOUD_ON_LIGHT);
+    let drop = pick(light, DROP, DROP_ON_LIGHT);
+    let flake = pick(light, FLAKE, FLAKE_ON_LIGHT);
+    let sun = pick(light, SUN, SUN_ON_LIGHT);
+    let mut pen = Pen { p, x, y, s: side / 24.0, light };
     match sky {
         Sky::Clear if day => pen.sun(12.0, 12.0, 5.2),
         Sky::Clear => pen.moon(12.0, 12.0, 7.5),
@@ -102,37 +120,37 @@ pub fn draw(p: &mut Painter, r: RectF, sky: Sky, day: bool) {
             } else {
                 pen.moon(16.0, 8.0, 5.2);
             }
-            pen.cloud(1.5, 20.0, CLOUD);
+            pen.cloud(1.5, 20.0, cloud);
         }
         Sky::Cloudy => {
-            pen.cloud(5.5, 15.5, DARK_CLOUD);
-            pen.cloud(1.5, 19.5, CLOUD);
+            pen.cloud(5.5, 15.5, dark_cloud);
+            pen.cloud(1.5, 19.5, cloud);
         }
         Sky::Fog => {
-            pen.cloud(3.0, 13.5, CLOUD);
+            pen.cloud(3.0, 13.5, cloud);
             for (y, from, to) in [(16.5, 4.0, 20.0), (20.0, 6.5, 17.5)] {
-                pen.line((from, y), (to, y), 1.5, DARK_CLOUD);
+                pen.line((from, y), (to, y), 1.5, dark_cloud);
             }
         }
         Sky::Rain => {
-            pen.cloud(3.0, 14.5, CLOUD);
+            pen.cloud(3.0, 14.5, cloud);
             for x in [8.0, 12.5, 17.0] {
-                pen.line((x, 17.0), (x - 1.8, 21.0), 1.6, DROP);
+                pen.line((x, 17.0), (x - 1.8, 21.0), 1.6, drop);
             }
         }
         Sky::Snow => {
-            pen.cloud(3.0, 14.0, CLOUD);
+            pen.cloud(3.0, 14.0, cloud);
             for (x, y) in [(7.0, 17.5), (12.0, 20.5), (17.0, 17.5)] {
-                pen.circle(x, y, 1.3, FLAKE);
+                pen.circle(x, y, 1.3, flake);
             }
         }
         Sky::Storm => {
-            pen.cloud(3.0, 14.0, DARK_CLOUD);
+            pen.cloud(3.0, 14.0, dark_cloud);
             let bolt: Vec<Vector2> = [(13.2, 11.5), (9.0, 17.6), (11.8, 17.6), (10.4, 22.5), (15.2, 15.8), (12.4, 15.8)]
                 .iter()
                 .map(|(x, y)| pen.at(*x, *y))
                 .collect();
-            pen.p.fill_polygon(&bolt, SUN);
+            pen.p.fill_polygon(&bolt, sun);
         }
     }
 }

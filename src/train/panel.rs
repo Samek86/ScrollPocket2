@@ -398,7 +398,9 @@ impl TrainPanel {
     fn category_color(category: Category, theme: &crate::config::Theme) -> Rgba {
         match category {
             Category::Normal => theme.subtext,
+            Category::Delay if theme.is_light() => Rgba(0x8A, 0x5A, 0x00, 0xFF),
             Category::Delay => Rgba(0xFF, 0xC0, 0x5A, 0xFF),
+            Category::Suspended if theme.is_light() => Rgba(0xB3, 0x26, 0x1E, 0xFF),
             Category::Suspended => Rgba(0xFF, 0x70, 0x70, 0xFF),
             Category::Notice => theme.accent,
         }

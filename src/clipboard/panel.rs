@@ -61,6 +61,11 @@ const PREVIEW_META_H: f32 = 22.0;
 /// How long the bin waits for the confirming second click.
 const CLEAR_CONFIRM_MS: u64 = 3000;
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
+const DANGER_ON_LIGHT: Rgba = Rgba(0xB3, 0x26, 0x1E, 0xFF);
+
+fn danger_color(theme: &crate::config::Theme) -> Rgba {
+    if theme.is_light() { DANGER_ON_LIGHT } else { DANGER }
+}
 const WHEEL_STEP: f32 = 60.0;
 const PREVIEW_WHEEL_STEP: f32 = 48.0;
 /// Width of one inline row action icon.
@@ -592,11 +597,11 @@ impl ClipPanel {
         let right = r.x + r.w;
         let armed = clear_confirmed(self.clear_armed, tick_ms());
         let clear = if armed {
-            let st = TextStyle { size: 10.0, weight: 600, color: DANGER, align: Align::Center, ..TextStyle::default() };
+            let st = TextStyle { size: 10.0, weight: 600, color: danger_color(&theme), align: Align::Center, ..TextStyle::default() };
             let label = i18n::text(key::CLIP_CLEAR_UNPINNED);
             let w = label_button_width_for(p, label, &st, 10.0, false);
             let c = RectF { x: right - w, y: r.y, w, h: r.h };
-            p.round_rect(c, r.h / 2.0, faint(DANGER, 0x33));
+            p.round_rect(c, r.h / 2.0, faint(danger_color(&theme), 0x33));
             draw_label_button(p, c, label, &st);
             c
         } else {

@@ -302,7 +302,7 @@ const DETAIL_ROW_H: f32 = 42.0;
 const HEAD_H: f32 = 30.0;
 const WHEEL_STEP: f32 = 42.0;
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
-const ON_ICON: Rgba = Rgba(0x10, 0x10, 0x12, 0xFF);
+const DANGER_ON_LIGHT: Rgba = Rgba(0xC4, 0x2B, 0x23, 0xFF);
 const GLYPH_MUTE: char = '\u{E74F}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 const GLYPH_SUN: char = '\u{E706}';
@@ -448,6 +448,9 @@ fn tick_ms() -> u64 {
 
 fn fade(c: Rgba, a: u8) -> Rgba {
     Rgba(c.0, c.1, c.2, a)
+}
+fn danger(theme: &Theme) -> Rgba {
+    if theme.is_light() { DANGER_ON_LIGHT } else { DANGER }
 }
 
 pub fn tile_rows(count: usize, columns: usize) -> usize {
@@ -703,7 +706,7 @@ impl ControlsPanel {
                 h: 28.0,
             }
         };
-        let (bg, fg) = if muted { (fade(DANGER, 0x38), DANGER) } else { (fade(theme.text, 0x18), theme.text) };
+        let (bg, fg) = if muted { (fade(danger(&theme), 0x38), danger(&theme)) } else { (fade(theme.text, 0x18), theme.text) };
         p.round_rect(btn, 14.0, bg);
         p.icon(volume_glyph(level, muted), btn, 13.0, fg);
         if has {
@@ -955,7 +958,7 @@ impl ControlsPanel {
             hits.push(HitRegion { rect: rr, action: Action::Ctl(CtlAction::Rescan), drag: false });
         }
         if let Some(e) = st.error.as_ref().or(st.audio.error.as_ref()) {
-            let et = TextStyle { size: 11.0, color: DANGER, align: Align::Right, ..TextStyle::default() };
+            let et = TextStyle { size: 11.0, color: danger(&theme), align: Align::Right, ..TextStyle::default() };
             p.text(e, RectF { x: foot.x + 220.0, w: foot.w - 252.0, ..foot }, &et);
         }
 
@@ -1120,7 +1123,7 @@ impl ControlsPanel {
                     for (role, w) in Role::ALL.into_iter().zip(widths) {
                         let on = e.default_for(role);
                         let b = RectF { x, y: r.y + 13.0, w, h: 28.0 };
-                        let (bg, fg) = if on { (theme.accent, ON_ICON) } else { (fade(theme.text, 0x14), theme.text) };
+                        let (bg, fg) = if on { (theme.accent, theme.on_accent()) } else { (fade(theme.text, 0x14), theme.text) };
                         p.round_rect(b, 8.0, bg);
                         let label = role_label(role, compact);
                         let rt = TextStyle {
@@ -1190,7 +1193,7 @@ impl ControlsPanel {
                 );
                 let (status, color) = match st.audio.privacy.allowed {
                     Some(true) => (i18n::text(key::AUDIO_MIC_ALLOWED), theme.subtext),
-                    Some(false) => (i18n::text(key::AUDIO_MIC_BLOCKED), DANGER),
+                    Some(false) => (i18n::text(key::AUDIO_MIC_BLOCKED), danger(&theme)),
                     None => (i18n::text(key::AUDIO_MIC_UNKNOWN), theme.subtext),
                 };
                 let ss = TextStyle { size: 10.5, color, ..TextStyle::default() };
@@ -1213,7 +1216,7 @@ impl ControlsPanel {
                 let (label, color) = if app.allowed {
                     (i18n::text(key::AUDIO_APP_ACCESS_ALLOWED), theme.subtext)
                 } else {
-                    (i18n::text(key::AUDIO_APP_ACCESS_DENIED), DANGER)
+                    (i18n::text(key::AUDIO_APP_ACCESS_DENIED), danger(&theme))
                 };
                 let at = TextStyle { size: 10.5, color, align: Align::Right, ..TextStyle::default() };
                 p.text(label, RectF { x: r.x + r.w - 96.0, w: 84.0, ..r }, &at);
@@ -1310,7 +1313,7 @@ impl ControlsPanel {
                     for role in Role::ALL {
                         let value = defaults.get(role);
                         let name = value.map(|v| v.name.as_str()).unwrap_or_else(|| i18n::text(key::AUDIO_NONE));
-                        let color = if value.is_some() { theme.text } else { DANGER };
+                        let color = if value.is_some() { theme.text } else { danger(&theme) };
                         let t = TextStyle { size: 11.0, color, ..TextStyle::default() };
                         let line = format!("{} · {}: {name}", flow_label(flow), role_label(role, false));
                         p.text(&line, RectF { x: r.x + 12.0, y, w: r.w - 24.0, h: 18.0 }, &t);
@@ -1320,8 +1323,8 @@ impl ControlsPanel {
             }
             AudioBlock::Warning(i) => {
                 let Some(w) = st.audio.warnings.get(*i) else { return };
-                p.round_rect(r, 8.0, fade(DANGER, 0x20));
-                p.icon('\u{E7BA}', RectF { x: r.x + 8.0, w: 26.0, ..r }, 13.0, DANGER);
+                p.round_rect(r, 8.0, fade(danger(&theme), 0x20));
+                p.icon('\u{E7BA}', RectF { x: r.x + 8.0, w: 26.0, ..r }, 13.0, danger(&theme));
                 let t = TextStyle { size: 11.0, color: theme.text, ellipsis: false, ..TextStyle::default() };
                 p.text(&warning_text(w), RectF { x: r.x + 38.0, w: r.w - 46.0, ..r }, &t);
             }
@@ -1399,7 +1402,7 @@ impl ControlsPanel {
             x += 74.0;
         }
         if let Some(e) = &st.error {
-            let t = TextStyle { size: 11.0, color: DANGER, ..TextStyle::default() };
+            let t = TextStyle { size: 11.0, color: danger(&theme), ..TextStyle::default() };
             p.text(e, RectF { x, w: r.x + r.w - x - 30.0, ..r }, &t);
         }
         let gear = RectF { x: r.x + r.w - 26.0, w: 26.0, ..r };
@@ -1505,7 +1508,7 @@ impl ControlsPanel {
         p.text(link, lr, &lt);
         hits.push(HitRegion { rect: lr, action: Action::Ctl(CtlAction::MoreSettings), drag: false });
         if let Some(e) = &st.error {
-            let et = TextStyle { size: 11.0, color: DANGER, align: Align::Right, ..TextStyle::default() };
+            let et = TextStyle { size: 11.0, color: danger(&theme), align: Align::Right, ..TextStyle::default() };
             p.text(e, RectF { x: foot.x + 200.0, w: foot.w - 236.0, ..foot }, &et);
         }
         if matches!(kind, DetailKind::Wifi | DetailKind::Bluetooth | DetailKind::Cast) {
@@ -1588,13 +1591,13 @@ fn intersect(a: RectF, b: RectF) -> Option<RectF> {
     (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
 }
 
-/// An on/off switch like Windows' (accent pill with a dark knob when on).
+/// An on/off switch like Windows' (accent pill with a contrasting knob when on).
 fn draw_switch(p: &mut Painter, r: RectF, on: bool) {
     let theme = p.theme.clone();
     let knob_r = r.h / 2.0 - 4.0;
     if on {
         p.round_rect(r, r.h / 2.0, theme.accent);
-        p.circle(r.x + r.w - r.h / 2.0, r.y + r.h / 2.0, knob_r, ON_ICON);
+        p.circle(r.x + r.w - r.h / 2.0, r.y + r.h / 2.0, knob_r, theme.on_accent());
     } else {
         p.round_rect(r, r.h / 2.0, fade(theme.text, 0x30));
         p.circle(r.x + r.h / 2.0, r.y + r.h / 2.0, knob_r, theme.text);
@@ -1684,7 +1687,7 @@ fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut Vec<HitRegio
     let theme = p.theme.clone();
     let btn = RectF { h: cell.h - LABEL_H, ..cell };
     let (bg, fg) = match t.state {
-        TileState::On => (theme.accent, ON_ICON),
+        TileState::On => (theme.accent, theme.on_accent()),
         TileState::Off => (fade(theme.text, 0x16), theme.text),
         TileState::Missing => (fade(theme.text, 0x08), fade(theme.subtext, 0x70)),
     };

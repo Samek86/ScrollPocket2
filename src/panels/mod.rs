@@ -3,7 +3,7 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
-use crate::config::{Config, Rgba};
+use crate::config::{Config, Rgba, Theme};
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -212,7 +212,7 @@ pub trait Panel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>);
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool;
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool;
-    fn strip_indicator(&self) -> Option<StripIndicator> {
+    fn strip_indicator(&self, _theme: &Theme) -> Option<StripIndicator> {
         None
     }
     /// How often the open panel needs redrawing (e.g. a moving seek wave);

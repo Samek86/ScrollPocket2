@@ -36,6 +36,13 @@ const ERROR_MS: u64 = 5000;
 const TIMER_MS: u64 = 8000;
 const REMINDER_MS: u64 = 12_000;
 const LONG_MS: u64 = 3000;
+const ERROR_ACCENT: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
+const ERROR_ACCENT_ON_LIGHT: Rgba = Rgba(0xB3, 0x26, 0x1E, 0xFF);
+
+fn error_accent(theme: &crate::config::Theme) -> Rgba {
+    if theme.is_light() { ERROR_ACCENT_ON_LIGHT } else { ERROR_ACCENT }
+}
+
 
 impl PopupKind {
     /// How long this kind shows; `configured` is `popups.duration_ms`.
@@ -205,7 +212,7 @@ pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
         return draw_small(p, r, &c);
     }
     let theme = p.theme.clone();
-    let accent = if matches!(k, PopupKind::Error(_)) { Rgba(0xFF, 0x6B, 0x6B, 0xFF) } else { theme.accent };
+    let accent = if matches!(k, PopupKind::Error(_)) { error_accent(&theme) } else { theme.accent };
     let tile = RectF { x: r.x + 12.0, y: r.y + (r.h - 40.0) / 2.0, w: 40.0, h: 40.0 };
     p.round_rect(tile, 12.0, Rgba(accent.0, accent.1, accent.2, 0x2E));
     p.icon(c.glyph, tile, 18.0, accent);

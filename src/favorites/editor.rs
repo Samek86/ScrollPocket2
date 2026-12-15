@@ -683,7 +683,7 @@ impl Editor {
         p.text(
             title,
             RectF { x: r.x + 14.0, y: r.y + 8.0, w: r.w - 28.0, h: 24.0 },
-            &TextStyle { size: 13.0, weight: 600, ..TextStyle::default() },
+            &TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() },
         );
         let body = RectF {
             x: r.x + 12.0,
@@ -840,7 +840,7 @@ impl Editor {
             p.text(
                 &self.error,
                 RectF { x: r.x + 14.0, y: footer_y - 18.0, w: r.w - 28.0, h: 16.0 },
-                &TextStyle { size: 10.5, color: Rgba(0xFF, 0x8A, 0x80, 0xFF), ..TextStyle::default() },
+                &TextStyle { size: 10.5, color: super::panel::error_color(&theme), ..TextStyle::default() },
             );
         }
         let save_label = i18n::text(key::FAV_SAVE);
@@ -974,10 +974,15 @@ impl Editor {
         if row_y > body.y + body.h || row_y + 22.0 < body.y {
             return;
         }
+        let light = p.theme.is_light();
+        let outline = Rgba(p.theme.text.0, p.theme.text.1, p.theme.text.2, 0x30);
         let mut x = body.x + label_w;
         for color in PALETTE {
             let rect = RectF { x, y: row_y + 2.0, w: 18.0, h: 18.0 };
             p.round_rect(rect, 4.0, color);
+            if light {
+                p.round_rect_stroke(rect, 4.0, 1.0, outline);
+            }
             if let Some(seen) = clip(rect, body) {
                 hits.push(HitRegion {
                     rect: seen,

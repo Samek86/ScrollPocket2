@@ -40,6 +40,11 @@ const COPIED_MS: u64 = 1800;
 const DELETE_AGAIN: Duration = Duration::from_secs(3);
 
 const DANGER: Rgba = Rgba(0xFF, 0x6B, 0x62, 0xFF);
+const DANGER_ON_LIGHT: Rgba = Rgba(0xB3, 0x26, 0x1E, 0xFF);
+
+fn danger_color(theme: &crate::config::Theme) -> Rgba {
+    if theme.is_light() { DANGER_ON_LIGHT } else { DANGER }
+}
 const GLYPH_ADD: char = '\u{E710}';
 const GLYPH_SEARCH: char = '\u{E721}';
 
@@ -1151,7 +1156,7 @@ impl TextTemplatePanel {
             &TextStyle {
                 size: 10.5,
                 color: if copied && !self.copied_ok {
-                    DANGER
+                    danger_color(&theme)
                 } else {
                     theme.subtext
                 },
@@ -1179,7 +1184,7 @@ impl TextTemplatePanel {
                 let style = TextStyle {
                     size: 10.5,
                     weight: if armed { 600 } else { 500 },
-                    color: if armed { DANGER } else { theme.text },
+                    color: if armed { danger_color(&theme) } else { theme.text },
                     align: Align::Center,
                     ..TextStyle::default()
                 };
@@ -1199,12 +1204,12 @@ impl TextTemplatePanel {
                     .delete_armed
                     .is_some_and(|at| at.elapsed() < DELETE_AGAIN);
             if armed {
-                p.round_rect(rect, rect.h / 2.0, faint(DANGER, 0x33));
+                p.round_rect(rect, rect.h / 2.0, faint(danger_color(&theme), 0x33));
             }
             let style = TextStyle {
                 size: 10.5,
                 weight: if armed { 600 } else { 500 },
-                color: if armed { DANGER } else { theme.text },
+                color: if armed { danger_color(&theme) } else { theme.text },
                 align: Align::Center,
                 ..TextStyle::default()
             };

@@ -15,7 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_ESCAPE, VIRTUAL_
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use super::{AlarmClock, ClockTime, Mode, Phase, TimerSetting, TimerState, now_ms, remaining_text};
-use crate::config::{MAIN_COLOR, Rgba};
+use crate::config::{MAIN_COLOR, MAIN_COLOR_LIGHT, Rgba, Theme};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -34,8 +34,22 @@ const RING_W: f32 = 8.0;
 /// The closed island only needs to notice the end, not every second.
 const BACKGROUND_TICK_MS: u32 = 500;
 const WARNING: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
+const WARNING_ON_LIGHT: Rgba = Rgba(0xC4, 0x2B, 0x23, 0xFF);
 const PAUSED: Rgba = Rgba(0xE4, 0xE4, 0x00, 0xFF);
+const PAUSED_ON_LIGHT: Rgba = Rgba(0x7A, 0x65, 0x00, 0xFF);
 const WHITE_DIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x99);
+
+fn warning_color(theme: &Theme) -> Rgba {
+    if theme.is_light() { WARNING_ON_LIGHT } else { WARNING }
+}
+
+fn paused_color(theme: &Theme) -> Rgba {
+    if theme.is_light() { PAUSED_ON_LIGHT } else { PAUSED }
+}
+
+fn main_color(theme: &Theme) -> Rgba {
+    if theme.is_light() { MAIN_COLOR_LIGHT } else { MAIN_COLOR }
+}
 const GLYPH_BACK: char = '\u{E76B}';
 const GLYPH_FORWARD: char = '\u{E76C}';
 const GLYPH_TIMER: char = '\u{E916}';
@@ -539,7 +553,7 @@ impl TimerPanel {
         let mut style = TextStyle {
             size: (rows.time.h * 0.62).clamp(8.0, 58.0),
             weight: 600,
-            color: if self.alarm_error { WARNING } else { theme.text },
+            color: if self.alarm_error { warning_color(&theme) } else { theme.text },
             align: Align::Center,
             mono: true,
             ..TextStyle::default()
@@ -578,7 +592,7 @@ impl TimerPanel {
         );
 
         let status = self.alarm_status();
-        let color = if self.alarm_error { WARNING } else { theme.subtext };
+        let color = if self.alarm_error { warning_color(&theme) } else { theme.subtext };
         p.text(
             &status,
             rows.adjust,
@@ -737,16 +751,17 @@ impl Panel for TimerPanel {
             size = (size * room / width).max(10.0);
             style.size = size;
         }
+        let warn = warning_color(&theme);
         style.color = if done {
-            if flashing && !flash_on { Rgba(WARNING.0, WARNING.1, WARNING.2, 0x55) } else { WARNING }
+            if flashing && !flash_on { Rgba(warn.0, warn.1, warn.2, 0x55) } else { warn }
         } else if warning {
-            WARNING
+            warn
         } else if matches!(self.state.timer.state, super::State::Paused { .. }) {
-            PAUSED
+            paused_color(&theme)
         } else {
             theme.text
         };
-        let color = if warning || done { WARNING } else { theme.accent };
+        let color = if warning || done { warn } else { theme.accent };
         if ringed {
             let (cx, cy) = (rows.time.x + rows.time.w / 2.0, rows.time.y + rows.time.h / 2.0);
             let radius = (ring_d - RING_W) / 2.0;
@@ -1074,16 +1089,23 @@ impl Panel for TimerPanel {
         self.state.is_running().then(|| remaining_text(self.state.remaining_ms(now_ms())))
     }
 
-    fn strip_indicator(&self) -> Option<StripIndicator> {
+    fn strip_indicator(&self, theme: &Theme) -> Option<StripIndicator> {
         let now = now_ms();
+        let main = main_color(theme);
         let color = if matches!(self.state.timer.state, super::State::Done) {
-            if self.state.flash_on(now) { WARNING } else { WHITE_DIM }
+            if self.state.flash_on(now) {
+                warning_color(theme)
+            } else if theme.is_light() {
+                theme.subtext
+            } else {
+                WHITE_DIM
+            }
         } else if self.state.is_running() {
-            MAIN_COLOR
+            main
         } else if matches!(self.state.timer.state, super::State::Paused { .. }) {
-            PAUSED
+            paused_color(theme)
         } else if self.store.alarm_enabled && self.alarm_clock.next.is_some() {
-            return Some(StripIndicator { glyph: GLYPH_TIMER, color: MAIN_COLOR });
+            return Some(StripIndicator { glyph: GLYPH_TIMER, color: main });
         } else {
             return None;
         };
