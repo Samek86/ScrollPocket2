@@ -42,14 +42,14 @@ use crate::ui::reorder::{self, ReorderDrag};
 use crate::ui::textbox::TextBox;
 
 const HEAD_H: f32 = 26.0;
-const ROW_H: f32 = 42.0;
+const ROW_H: f32 = 28.0;
 
 /// Row height following the app-wide text size.
 fn row_h() -> f32 {
     crate::ui::painter::scaled_row(ROW_H)
 }
-const ROW_GAP: f32 = 4.0;
-const ROW_R: f32 = 9.0;
+const ROW_GAP: f32 = 2.0;
+const ROW_R: f32 = 7.0;
 const SEARCH_W: f32 = 150.0;
 const THUMB_PX: u32 = 512;
 const MAX_THUMBS: usize = 24;
@@ -64,9 +64,9 @@ const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 const WHEEL_STEP: f32 = 60.0;
 const PREVIEW_WHEEL_STEP: f32 = 48.0;
 /// Width of one inline row action icon.
-const ACTION_W: f32 = 26.0;
+const ACTION_W: f32 = 22.0;
 /// Distance from the pin icon to the delete icon.
-const ACTION_STEP: f32 = 28.0;
+const ACTION_STEP: f32 = 24.0;
 /// Both action icons, side by side.
 const ACTIONS_W: f32 = ACTION_STEP + ACTION_W;
 /// Space between the preview and the first action icon.
@@ -157,7 +157,7 @@ pub fn clamp_scroll(offset: f32, count: usize, row: f32, gap: f32, view: f32) ->
 }
 
 fn text_x(r: RectF) -> f32 {
-    r.x + 40.0
+    r.x + 34.0
 }
 
 fn time_rect(r: RectF) -> RectF {
@@ -656,10 +656,10 @@ impl ClipPanel {
         };
         p.round_rect(r, ROW_R, bg);
         if selected {
-            p.round_rect(RectF { x: r.x, y: r.y + 9.0, w: 3.0, h: r.h - 18.0 }, 1.5, theme.accent);
+            p.round_rect(RectF { x: r.x, y: r.y + 6.0, w: 3.0, h: r.h - 12.0 }, 1.5, theme.accent);
         }
 
-        let icon = RectF { x: r.x + 8.0, y: r.y + (r.h - 24.0) / 2.0, w: 24.0, h: 24.0 };
+        let icon = RectF { x: r.x + 8.0, y: r.y + (r.h - 20.0) / 2.0, w: 20.0, h: 20.0 };
         let glyph = if it.private {
             GLYPH_LOCK
         } else {
@@ -670,7 +670,7 @@ impl ClipPanel {
                 ClipKind::Files => GLYPH_FILES,
             }
         };
-        p.icon(glyph, icon, 14.0, if it.private { theme.accent } else { theme.subtext });
+        p.icon(glyph, icon, 13.0, if it.private { theme.accent } else { theme.subtext });
 
         let time = time_rect(r);
         let pin_slot = pin_slot_rect(r);
@@ -701,7 +701,7 @@ impl ClipPanel {
             hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Copy(it.id)), drag: false });
         }
         if hovered {
-            let pin = RectF { x: actions_x(r, measured), y: r.y + 8.0, w: ACTION_W, h: r.h - 16.0 };
+            let pin = RectF { x: actions_x(r, measured), y: r.y + 3.0, w: ACTION_W, h: r.h - 6.0 };
             let del = RectF { x: pin.x + ACTION_STEP, ..pin };
             p.round_rect(pin, 6.0, faint(theme.text, 0x10));
             p.round_rect(del, 6.0, faint(theme.text, 0x10));
