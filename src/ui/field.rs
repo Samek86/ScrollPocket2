@@ -18,11 +18,26 @@ use crate::clipboard::watch::{self, Payload};
 use crate::config::Rgba;
 use crate::layout::RectF;
 use crate::log;
-use crate::ui::painter::{Painter, TextStyle, layout_metrics};
+use crate::ui::painter::{Painter, TextStyle, effective_text_scale, layout_metrics, text_scale};
 
 pub const MAX_TEXT: usize = 64;
 const CARET_H: f32 = 14.0;
 const CARET_W: f32 = 1.5;
+
+/// Grows `r` to at least `h` high, keeping its horizontal middle line, so
+/// a line taller than its box (large text size) is not clipped top/bottom.
+fn fit_height(r: RectF, h: f32) -> RectF {
+    if r.h >= h {
+        r
+    } else {
+        RectF { y: r.y + (r.h - h) / 2.0, h, ..r }
+    }
+}
+
+/// The height of one line of `size` text as the painter scales it.
+fn line_height(size: f32) -> f32 {
+    size * effective_text_scale(size, text_scale()) * 1.4
+}
 
 /// What Ctrl and a letter arrive as.
 const CTRL_A: char = '\u{1}';
@@ -321,12 +336,14 @@ impl Field {
         self.area = r;
         self.caret = None;
         let theme = p.theme.clone();
+        let scaled = size * effective_text_scale(size, text_scale());
+        let line_h = line_height(size);
         if self.text.is_empty() && !self.active() {
             self.hint = true;
             self.layout = None;
             self.scroll = 0.0;
             let st = TextStyle { size, color: theme.subtext, ..TextStyle::default() };
-            p.text(hint, r, &st);
+            p.text(hint, fit_height(r, line_h), &st);
             return;
         }
         self.hint = false;
@@ -340,7 +357,7 @@ impl Field {
         let st = TextStyle { size, color: theme.text, ..TextStyle::default() };
         let Some(layout) = p.line(shown, &st) else {
             self.layout = None;
-            p.text(shown, r, &st);
+            p.text(shown, fit_height(r, line_h), &st);
             return;
         };
         let (wide, high) = layout_metrics(&layout);
@@ -353,7 +370,7 @@ impl Field {
             self.follow = false;
         }
         self.scroll = self.scroll.clamp(0.0, (wide - r.w).max(0.0));
-        p.push_clip(r);
+        p.push_clip(fit_height(r, high));
         if self.active() {
             let selection = self.edit.selection();
             if !selection.is_empty() {
@@ -369,8 +386,9 @@ impl Field {
         p.draw_lines(&layout, r.x - self.scroll, r.y + self.top, theme.text);
         if self.active() {
             let x = caret.map_or(r.x, |c| r.x - self.scroll + c.x).min(r.x + r.w - CARET_W);
-            let y = r.y + (r.h - CARET_H) / 2.0;
-            let rect = RectF { x, y, w: CARET_W, h: CARET_H };
+            let caret_h = CARET_H.max(high * 0.8).max(scaled);
+            let y = r.y + (r.h - caret_h) / 2.0;
+            let rect = RectF { x, y, w: CARET_W, h: caret_h };
             self.caret = Some(rect);
             p.round_rect(rect, CARET_W / 2.0, theme.text);
         }
@@ -474,6 +492,16 @@ impl Field {
 mod tests {
     use super::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
+
+    #[test]
+    fn fit_height_grows_a_short_box_around_its_middle() {
+        let r = RectF { x: 8.0, y: 100.0, w: 200.0, h: 11.0 };
+        assert_eq!(fit_height(r, 11.0), r);
+        assert_eq!(fit_height(r, 8.0), r);
+        let grown = fit_height(r, 23.0);
+        assert_eq!(grown, RectF { y: 94.0, h: 23.0, ..r });
+        assert_eq!(grown.y + grown.h / 2.0, r.y + r.h / 2.0);
+    }
 
     fn field_with(text: &str) -> Field {
         let mut field = Field::default();

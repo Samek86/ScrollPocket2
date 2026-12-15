@@ -14,12 +14,19 @@ use crate::clipboard::watch::{self, Payload};
 use crate::config::Rgba;
 use crate::layout::RectF;
 use crate::log;
-use crate::ui::painter::{Painter, TextStyle};
+use crate::ui::painter::{Painter, TextStyle, effective_text_scale, text_scale};
 
 const WHEEL_STEP: f32 = 48.0;
 const CARET_W: f32 = 1.5;
 /// Selections longer than this many lines are drawn up to there.
 const MAX_LINES: usize = 64;
+
+/// The height of the hint's line at the app-wide text size, unless this
+/// box has a size of its own.
+fn hint_height(size: f32, unscaled: bool, scale: f32) -> f32 {
+    let scale = if unscaled { 1.0 } else { effective_text_scale(size, scale) };
+    size * scale * 1.4
+}
 
 /// What Ctrl and a letter arrive as.
 const CTRL_A: char = '\u{1}';
@@ -244,7 +251,8 @@ impl TextBox {
         }
         p.pop_clip();
         if self.text().is_empty() && !self.keys.active() {
-            p.text(hint, RectF { h: size * 1.4, ..r }, &TextStyle { color: theme.subtext, ..st });
+            let h = hint_height(size, self.unscaled, text_scale());
+            p.text(hint, RectF { h, ..r }, &TextStyle { color: theme.subtext, ..st });
         }
     }
 
@@ -268,6 +276,13 @@ mod tests {
     use crate::ui::painter::shot;
 
     const AREA: RectF = RectF { x: 10.0, y: 10.0, w: 120.0, h: 60.0 };
+
+    #[test]
+    fn a_hint_follows_the_text_size_unless_the_box_has_its_own() {
+        assert_eq!(hint_height(12.0, false, 1.0), 16.8);
+        assert!((hint_height(12.0, false, 1.3) - 21.84).abs() < 0.001);
+        assert_eq!(hint_height(12.0, true, 1.3), 16.8);
+    }
 
     fn drawn(b: &mut TextBox) {
         shot::drawn(&shot::device(), (200, 100), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| b.draw(p, AREA, "", 13.0));
