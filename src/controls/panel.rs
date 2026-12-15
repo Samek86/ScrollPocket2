@@ -288,7 +288,7 @@ pub struct TileSpec {
 
 pub const TILE_COLUMNS: usize = 3;
 /// Every quick-settings item has this height; rows scroll vertically.
-pub const TILE_ITEM_H: f32 = 50.0;
+pub const TILE_ITEM_H: f32 = 65.0;
 /// Slider updates go out at most this often while dragging (~30 Hz).
 const SEND_EVERY_MS: u64 = 33;
 const GAP: f32 = 8.0;
@@ -1725,9 +1725,9 @@ fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut Vec<HitRegio
             let split_x = btn.x + (btn.w * 0.58).round();
             let left = RectF { w: split_x - btn.x, ..btn };
             let right = RectF { x: split_x, w: btn.x + btn.w - split_x, ..btn };
-            p.icon(t.glyph, left, 14.0, fg);
-            p.round_rect(RectF { x: split_x, y: btn.y + 8.0, w: 1.0, h: btn.h - 16.0 }, 0.5, fade(fg, 0x40));
-            p.icon(GLYPH_CHEVRON, right, 11.0, fg);
+            p.icon(t.glyph, left, 21.0, fg);
+            p.round_rect(RectF { x: split_x, y: btn.y + 12.0, w: 1.0, h: btn.h - 24.0 }, 0.5, fade(fg, 0x40));
+            p.icon(GLYPH_CHEVRON, right, 15.0, fg);
             if live {
                 hits.push(HitRegion { rect: left, action: Action::Ctl(CtlAction::Toggle(t.id)), drag: false });
                 hits.push(HitRegion { rect: right, action: Action::Ctl(CtlAction::More(t.id)), drag: false });
@@ -1735,15 +1735,15 @@ fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut Vec<HitRegio
         }
         TileKind::Open(chevron) => {
             if chevron {
-                p.icon(t.glyph, RectF { x: btn.x - 9.0, ..btn }, 14.0, fg);
-                p.icon(GLYPH_CHEVRON, RectF { x: btn.x + 13.0, ..btn }, 10.0, fg);
+                p.icon(t.glyph, RectF { x: btn.x - 9.0, ..btn }, 21.0, fg);
+                p.icon(GLYPH_CHEVRON, RectF { x: btn.x + 13.0, ..btn }, 14.0, fg);
             } else {
-                p.icon(t.glyph, btn, 14.0, fg);
+                p.icon(t.glyph, btn, 21.0, fg);
             }
             hits.push(HitRegion { rect: btn, action: Action::Ctl(CtlAction::More(t.id)), drag: false });
         }
         TileKind::Switch => {
-            p.icon(t.glyph, btn, 14.0, fg);
+            p.icon(t.glyph, btn, 21.0, fg);
             if live {
                 hits.push(HitRegion { rect: btn, action: Action::Ctl(CtlAction::Toggle(t.id)), drag: false });
             }
@@ -2158,8 +2158,8 @@ mod tests {
             ]
         );
         assert_eq!(tile_rows(t.len(), TILE_COLUMNS), 4);
-        assert_eq!(tile_content_height(t.len(), TILE_COLUMNS), 224.0);
-        assert_eq!(tile_scroll_max(t.len(), TILE_COLUMNS, 202.0), 22.0);
+        assert_eq!(tile_content_height(t.len(), TILE_COLUMNS), 284.0);
+        assert_eq!(tile_scroll_max(t.len(), TILE_COLUMNS, 202.0), 82.0);
         assert_eq!(tile_scroll_max(t.len(), TILE_COLUMNS, 442.0), 0.0);
     }
     #[test]
