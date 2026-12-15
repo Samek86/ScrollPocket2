@@ -98,6 +98,15 @@ enum Editing {
     Place(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressEnd {
+    Nothing,
+    Handled,
+    SelectPlace(usize),
+    Changed,
+}
+
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum WeatherAction {
     /// The next/previous saved place.
@@ -296,7 +305,7 @@ fn wind_detail(hour: &HourAhead) -> String {
 impl WeatherPanel {
     fn move_field(&mut self, x: f32, y: f32) {
         if self.field_pressed {
-            self.move_field(x, y);
+            self.field.drag(x, y);
             return;
         }
         let to = self.drop_index_at(x, y);
@@ -315,6 +324,49 @@ impl WeatherPanel {
         self.field_pressed = true;
         true
     }
+    /// A press on the place strip: starts a drag and drops any field drag
+    /// left over from an earlier press.
+    fn start_reorder(&mut self, x: f32, y: f32) -> bool {
+        self.field_pressed = false;
+        let Some(&(index, rect)) = self
+            .chip_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        else {
+            return false;
+        };
+        self.drag = Some(ReorderDrag::new(index, x, y, rect));
+        true
+    }
+
+    /// Finishes a press without needing the UI context. The caller saves a
+    /// `Changed` result and performs a click result.
+    fn end_press(&mut self, x: f32, y: f32) -> PressEnd {
+        self.field_pressed = false;
+        let Some(drag) = self.drag.take() else {
+            return PressEnd::Nothing;
+        };
+        if !drag.moved {
+            return self
+                .chip_rects
+                .iter()
+                .find(|(_, rect)| rect.contains(x, y))
+                .map_or(PressEnd::Handled, |&(index, _)| PressEnd::SelectPlace(index));
+        }
+        if let Some(to) = self.drop_index_at(x, y)
+            && reorder::move_element(&mut self.places, drag.from, to)
+        {
+            self.selected = reorder::selected_after_move(
+                self.selected,
+                drag.from,
+                to,
+                self.places.len(),
+            );
+            return PressEnd::Changed;
+        }
+        PressEnd::Handled
+    }
+
 
     pub fn new() -> Self {
         Self::default()
@@ -1755,45 +1807,29 @@ impl Panel for WeatherPanel {
         if self.editing.is_some() {
             return self.press_field(x, y, ctx);
         }
-        let Some(&(index, rect)) = self
-            .chip_rects
-            .iter()
-            .find(|(_, rect)| rect.contains(x, y))
-        else {
-            return false;
-        };
-        self.drag = Some(ReorderDrag::new(index, x, y, rect));
-        true
+        self.start_reorder(x, y)
     }
     fn cursor_at(&self, x: f32, y: f32) -> Option<CursorKind> {
         (self.editing.is_some() && self.field_rect.contains(x, y)).then_some(CursorKind::Text)
     }
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        let Some(drag) = self.drag.take() else {
-            return false;
-        };
-        if !drag.moved {
-            if let Some(&(index, _)) = self
-                .chip_rects
-                .iter()
-                .find(|(_, rect)| rect.contains(x, y))
-            {
+        self.field_pressed = false;
+        match self.end_press(x, y) {
+            PressEnd::Nothing => false,
+            PressEnd::Handled => true,
+            PressEnd::SelectPlace(index) => {
                 self.selected = index;
                 self.hour_scroll = 0.0;
                 self.save_places();
                 self.ask(ctx);
+                true
             }
-            return true;
+            PressEnd::Changed => {
+                self.save_places();
+                true
+            }
         }
-        if let Some(to) = self.drop_index_at(x, y)
-            && reorder::move_element(&mut self.places, drag.from, to)
-        {
-            self.selected =
-                reorder::selected_after_move(self.selected, drag.from, to, self.places.len());
-            self.save_places();
-        }
-        true
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -1989,9 +2025,7 @@ impl Panel for WeatherPanel {
 
 
     fn on_press_move(&mut self, x: f32, y: f32) {
-        if self.field_pressed {
-            self.field.drag(x, y);
-        }
+        self.move_field(x, y);
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -2172,5 +2206,73 @@ mod tests {
         panel.places = vec!["Lisbon".into()];
         panel.reports.insert("Lisbon".into(), report);
         crate::ui::painter::shot::tab(PanelId::Weather, |p, area, hits| panel.draw(p, area, hits));
+    }
+
+    fn chip_rect(x: f32) -> RectF {
+        RectF {
+            x,
+            y: 0.0,
+            w: 40.0,
+            h: 28.0,
+        }
+    }
+
+    fn centre(rect: RectF) -> (f32, f32) {
+        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    }
+
+    #[test]
+    fn a_place_drag_reorders_places_after_the_field_was_pressed() {
+        let mut panel = WeatherPanel::new();
+        panel.places = vec!["Oslo".into(), "York".into(), "Nice".into()];
+        panel.selected = 0;
+        panel.chip_rects = vec![
+            (0, chip_rect(0.0)),
+            (1, chip_rect(50.0)),
+            (2, chip_rect(100.0)),
+        ];
+        panel.chip_area = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 140.0,
+            h: 28.0,
+        };
+
+        // Releasing the input must clear the old field press.
+        panel.field_pressed = true;
+        assert_eq!(panel.end_press(0.0, 0.0), PressEnd::Nothing);
+        assert!(!panel.field_pressed);
+
+        panel.field_pressed = true;
+        let (x, y) = centre(panel.chip_rects[0].1);
+        assert!(panel.start_reorder(x, y));
+        assert!(!panel.field_pressed);
+
+        let (x, y) = centre(panel.chip_rects[2].1);
+        panel.on_press_move(x, y);
+        let drag = panel.drag.unwrap();
+        assert!(drag.moved);
+        assert_eq!(drag.to, Some(2));
+        assert_eq!(panel.end_press(x, y), PressEnd::Changed);
+        assert_eq!(
+            panel.places,
+            vec!["York".to_string(), "Nice".to_string(), "Oslo".to_string()]
+        );
+        assert_eq!(panel.selected, 2);
+    }
+
+    #[test]
+    fn moving_with_a_pressed_field_does_not_recurse_into_place_dragging() {
+        let mut panel = WeatherPanel::new();
+        let rect = chip_rect(0.0);
+        panel.chip_rects = vec![(0, rect)];
+        panel.chip_area = rect;
+        panel.drag = Some(ReorderDrag::new(0, 20.0, 14.0, rect));
+        let before = panel.drag;
+
+        panel.field_pressed = true;
+        panel.on_press_move(120.0, 14.0);
+
+        assert_eq!(panel.drag, before);
     }
 }

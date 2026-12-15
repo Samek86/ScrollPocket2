@@ -89,6 +89,16 @@ enum EditMode {
     RenameGroup,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PressEnd {
+    Nothing,
+    Handled,
+    SelectGroup(usize),
+    EditItem(usize),
+    Changed,
+}
+
+
 pub struct TodoPanel {
     store: TodoSetting,
     personal: TodoSetting,
@@ -124,7 +134,7 @@ pub struct TodoPanel {
 impl TodoPanel {
     fn move_field(&mut self, x: f32, y: f32) {
         if self.field_pressed {
-            self.move_field(x, y);
+            self.field.drag(x, y);
             return;
         }
         if self.group_drag.is_some() {
@@ -152,6 +162,80 @@ impl TodoPanel {
         self.field_pressed = true;
         true
     }
+    /// A press outside the input: starts a group or item drag, and drops any
+    /// field drag left over from an earlier press.
+    fn start_reorder(&mut self, x: f32, y: f32) -> bool {
+        self.field_pressed = false;
+        if let Some(&(index, rect)) = self
+            .group_rects
+            .iter()
+            .find(|(_, rect)| rect.contains(x, y))
+        {
+            self.group_drag = Some(ReorderDrag::new(index, x, y, rect));
+            return true;
+        }
+        if !self.item_area.contains(x, y)
+            || self
+                .row_icon_rects
+                .iter()
+                .any(|rect| rect.contains(x, y))
+        {
+            return false;
+        }
+        let Some(index) = self.item_row_at(x, y) else {
+            return false;
+        };
+        let Some((_, rect)) = self
+            .item_rects
+            .iter()
+            .find(|(at, _)| *at == index)
+            .copied()
+        else {
+            return false;
+        };
+        self.item_drag = Some(ReorderDrag::new(index, x, y, rect));
+        true
+    }
+
+    /// Finishes a press without needing the UI context. The caller saves a
+    /// `Changed` result and performs a click result.
+    fn end_press(&mut self, x: f32, y: f32) -> PressEnd {
+        self.field_pressed = false;
+        if let Some(drag) = self.group_drag.take() {
+            if !drag.moved {
+                return self
+                    .group_rects
+                    .iter()
+                    .find(|(_, rect)| rect.contains(x, y))
+                    .map_or(PressEnd::Handled, |&(index, _)| PressEnd::SelectGroup(index));
+            }
+            if let Some(to) = self.group_drop_index_at(x, y)
+                && self.store.reorder_groups(drag.from, to)
+            {
+                return PressEnd::Changed;
+            }
+            return PressEnd::Handled;
+        }
+        if let Some(drag) = self.item_drag.take() {
+            if !drag.moved {
+                return self
+                    .item_row_at(x, y)
+                    .map_or(PressEnd::Handled, PressEnd::EditItem);
+            }
+            let group = self.store.selected_group().to_owned();
+            let show_completed = self.store.show_completed();
+            if let Some(to) = self.item_drop_index_at(x, y)
+                && self
+                    .store
+                    .reorder_items(&group, show_completed, drag.from, to)
+            {
+                return PressEnd::Changed;
+            }
+            return PressEnd::Handled;
+        }
+        PressEnd::Nothing
+    }
+
 
     pub fn new() -> Self {
         TodoPanel {
@@ -969,77 +1053,29 @@ impl Panel for TodoPanel {
         if self.field_rect.contains(x, y) {
             return self.press_field(x, y, ctx);
         }
-        if let Some(&(index, rect)) = self
-            .group_rects
-            .iter()
-            .find(|(_, rect)| rect.contains(x, y))
-        {
-            self.group_drag = Some(ReorderDrag::new(index, x, y, rect));
-            return true;
-        }
-        if !self.item_area.contains(x, y)
-            || self
-                .row_icon_rects
-                .iter()
-                .any(|rect| rect.contains(x, y))
-        {
-            return false;
-        }
-        let Some(index) = self.item_row_at(x, y) else {
-            return false;
-        };
-        let Some((_, rect)) = self
-            .item_rects
-            .iter()
-            .find(|(at, _)| *at == index)
-            .copied()
-        else {
-            return false;
-        };
-        self.item_drag = Some(ReorderDrag::new(index, x, y, rect));
-        true
+        self.start_reorder(x, y)
     }
-
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if let Some(drag) = self.group_drag.take() {
-            if !drag.moved {
-                if let Some(&(index, _)) = self
-                    .group_rects
-                    .iter()
-                    .find(|(_, rect)| rect.contains(x, y))
-                {
-                    self.select_group_at(index);
-                }
-                return true;
+        self.field_pressed = false;
+        match self.end_press(x, y) {
+            PressEnd::Nothing => false,
+            PressEnd::Handled => true,
+            PressEnd::SelectGroup(index) => {
+                self.select_group_at(index);
+                true
             }
-            if let Some(to) = self.group_drop_index_at(x, y)
-                && self.store.reorder_groups(drag.from, to)
-            {
+            PressEnd::EditItem(index) => {
+                self.edit_item_at(index, ctx);
+                true
+            }
+            PressEnd::Changed => {
                 self.save();
+                true
             }
-            return true;
         }
-        if let Some(drag) = self.item_drag.take() {
-            if !drag.moved {
-                if let Some(index) = self.item_row_at(x, y) {
-                    self.edit_item_at(index, ctx);
-                }
-                return true;
-            }
-            let group = self.store.selected_group().to_owned();
-            let show_completed = self.store.show_completed();
-            if let Some(to) = self.item_drop_index_at(x, y)
-                && self
-                    .store
-                    .reorder_items(&group, show_completed, drag.from, to)
-            {
-                self.save();
-            }
-            return true;
-        }
-        false
     }
+
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
         let Action::Todo(action) = action else {
@@ -1176,9 +1212,7 @@ impl Panel for TodoPanel {
 
 
     fn on_press_move(&mut self, x: f32, y: f32) {
-        if self.field_pressed {
-            self.field.drag(x, y);
-        }
+        self.move_field(x, y);
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -1248,5 +1282,135 @@ mod tests {
         assert_eq!(long, title.x + available + ACTION_GAP);
         assert_eq!(long + ACTIONS_W, row.x + row.w - ROW_RIGHT_PAD);
         assert!(available < title.w, "the hovered row reserves room for the icons");
+    }
+
+    fn drag_rect(x: f32, y: f32) -> RectF {
+        RectF {
+            x,
+            y,
+            w: 40.0,
+            h: GROUP_H,
+        }
+    }
+
+    fn centre(rect: RectF) -> (f32, f32) {
+        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    }
+
+    fn group_ids(panel: &TodoPanel) -> Vec<String> {
+        panel
+            .store
+            .ordered_groups()
+            .iter()
+            .map(|group| group.id().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_group_drag_reorders_groups_after_the_field_was_pressed() {
+        let mut panel = TodoPanel::new();
+        let first = panel.store.selected_group().to_owned();
+        let second = panel.store.add_group("Work").unwrap();
+        let third = panel.store.add_group("Later").unwrap();
+        panel.group_rects = vec![
+            (0, drag_rect(0.0, 0.0)),
+            (1, drag_rect(50.0, 0.0)),
+            (2, drag_rect(100.0, 0.0)),
+        ];
+        panel.group_area = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 140.0,
+            h: GROUP_H,
+        };
+
+        // Releasing the input must clear the old field press.
+        panel.field_pressed = true;
+        assert_eq!(panel.end_press(0.0, 0.0), PressEnd::Nothing);
+        assert!(!panel.field_pressed);
+
+        panel.field_pressed = true;
+        let (x, y) = centre(panel.group_rects[0].1);
+        assert!(panel.start_reorder(x, y));
+        assert!(!panel.field_pressed);
+
+        let (x, y) = centre(panel.group_rects[2].1);
+        panel.on_press_move(x, y);
+        let drag = panel.group_drag.unwrap();
+        assert!(drag.moved);
+        assert_eq!(drag.to, Some(2));
+        assert_eq!(panel.end_press(x, y), PressEnd::Changed);
+        assert_eq!(group_ids(&panel), vec![second, third, first]);
+    }
+
+    #[test]
+    fn an_item_drag_reorders_items_after_the_field_was_pressed() {
+        let mut panel = TodoPanel::new();
+        let group = panel.store.selected_group().to_owned();
+        for title in ["first", "second", "third"] {
+            assert!(panel.store.add_item(title, &group).is_some());
+        }
+        let rows = [
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                w: 300.0,
+                h: row_h(),
+            },
+            RectF {
+                x: 0.0,
+                y: 40.0,
+                w: 300.0,
+                h: row_h(),
+            },
+            RectF {
+                x: 0.0,
+                y: 80.0,
+                w: 300.0,
+                h: row_h(),
+            },
+        ];
+        panel.item_rects = vec![(0, rows[0]), (1, rows[1]), (2, rows[2])];
+        panel.item_area = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 300.0,
+            h: 120.0,
+        };
+
+        panel.field_pressed = true;
+        let (x, y) = centre(rows[0]);
+        assert!(panel.start_reorder(x, y));
+        assert!(!panel.field_pressed);
+
+        let (x, y) = centre(rows[2]);
+        panel.on_press_move(x, y);
+        let drag = panel.item_drag.unwrap();
+        assert!(drag.moved);
+        assert_eq!(drag.to, Some(2));
+        assert_eq!(panel.end_press(x, y), PressEnd::Changed);
+
+        let titles: Vec<&str> = panel
+            .store
+            .shown_items(&group, true)
+            .iter()
+            .map(|item| item.title())
+            .collect();
+        assert_eq!(titles, vec!["second", "third", "first"]);
+    }
+
+    #[test]
+    fn moving_with_a_pressed_field_does_not_recurse_into_group_dragging() {
+        let mut panel = TodoPanel::new();
+        let rect = drag_rect(0.0, 0.0);
+        panel.group_rects = vec![(0, rect)];
+        panel.group_area = rect;
+        panel.group_drag = Some(ReorderDrag::new(0, 20.0, 13.0, rect));
+        let before = panel.group_drag;
+
+        panel.field_pressed = true;
+        panel.on_press_move(120.0, 13.0);
+
+        assert_eq!(panel.group_drag, before);
     }
 }
