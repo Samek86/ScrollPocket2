@@ -4,26 +4,81 @@
 use chrono::Local;
 
 use super::face::{self, FaceColors, FaceOptions};
-use super::{ClockSettings, desktop_is_open, settings_snapshot, toggle_desktop, update_settings};
+use super::{
+    ClockSettings, DesktopClockTheme, MIN_DESKTOP_OPACITY, desktop_is_open, set_desktop_opacity,
+    settings_snapshot, toggle_desktop, update_settings,
+};
 use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
-};
+use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 
 const TOOL_H: f32 = 28.0;
+const TOOL_GAP: f32 = 6.0;
 const DIGITAL_H: f32 = 66.0;
+const CONTROL_MIN_SLIDER: f32 = 60.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClockAction {
     ToggleDesktop,
     ToggleSecond,
     ToggleSmooth,
     ToggleNumbers,
     ToggleDate,
+    SetDesktopTheme(DesktopClockTheme),
+    /// The opacity slider's region; dragging it reports `OpacitySlide`.
+    OpacitySlider,
+    /// Dragged to a fraction of the allowed range; `true` when released.
+    OpacitySlide(f32, bool),
+}
+
+fn draw_button(
+    p: &mut Painter,
+    x: f32,
+    y: f32,
+    h: f32,
+    label: &str,
+    action: ClockAction,
+    on: bool,
+    hits: &mut Vec<HitRegion>,
+) -> f32 {
+    let theme = p.theme.clone();
+    let style = TextStyle {
+        size: 11.0,
+        weight: if on { 600 } else { 400 },
+        color: if on { theme.accent } else { theme.text },
+        align: Align::Center,
+        ..TextStyle::default()
+    };
+    let w = label_button_width_for(p, label, &style, 8.0, false);
+    let r = RectF { x, y, w, h };
+    p.round_rect(
+        r,
+        h / 2.0,
+        crate::config::Rgba(
+            theme.text.0,
+            theme.text.1,
+            theme.text.2,
+            if on { 0x26 } else { 0x12 },
+        ),
+    );
+    draw_label_button(p, r, label, &style);
+    hits.push(HitRegion {
+        rect: r,
+        action: Action::Clock(action),
+        drag: false,
+    });
+    w
+}
+
+fn slider_opacity(f: f32) -> f32 {
+    MIN_DESKTOP_OPACITY + f.clamp(0.0, 1.0) * (1.0 - MIN_DESKTOP_OPACITY)
+}
+
+fn opacity_fraction(opacity: f32) -> f32 {
+    ((opacity - MIN_DESKTOP_OPACITY) / (1.0 - MIN_DESKTOP_OPACITY)).clamp(0.0, 1.0)
 }
 
 pub struct ClockPanel;
@@ -33,34 +88,264 @@ impl ClockPanel {
         ClockPanel
     }
 
-    fn draw_toolbar(&self, p: &mut Painter, area: RectF, settings: &ClockSettings, hits: &mut Vec<HitRegion>) {
-        let theme = p.theme.clone();
+    fn draw_toolbar(
+        &self,
+        p: &mut Painter,
+        area: RectF,
+        settings: &ClockSettings,
+        hits: &mut Vec<HitRegion>,
+    ) {
         let mut x = area.x;
-        let mut button = |p: &mut Painter, label: &str, action: ClockAction, on: bool| {
-            let style = TextStyle {
-                size: 11.0,
-                weight: if on { 600 } else { 400 },
-                color: if on { theme.accent } else { theme.text },
-                align: Align::Center,
-                ..TextStyle::default()
-            };
-            let w = label_button_width_for(p, label, &style, 8.0, false);
-            let r = RectF { x, y: area.y, w, h: area.h };
-            p.round_rect(r, area.h / 2.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x26 } else { 0x12 }));
-            draw_label_button(p, r, label, &style);
-            hits.push(HitRegion { rect: r, action: Action::Clock(action), drag: false });
-            x += w + 5.0;
+        let buttons = [
+            (
+                i18n::text(if desktop_is_open() {
+                    key::CLOCK_DESKTOP_CLOSE
+                } else {
+                    key::CLOCK_DESKTOP_OPEN
+                }),
+                ClockAction::ToggleDesktop,
+                desktop_is_open(),
+            ),
+            (
+                i18n::text(key::CLOCK_SECOND),
+                ClockAction::ToggleSecond,
+                settings.second_hand,
+            ),
+            (
+                i18n::text(key::CLOCK_SMOOTH),
+                ClockAction::ToggleSmooth,
+                settings.smooth,
+            ),
+            (
+                i18n::text(key::CLOCK_NUMBERS),
+                ClockAction::ToggleNumbers,
+                settings.numbers,
+            ),
+            (
+                i18n::text(key::CLOCK_DATE),
+                ClockAction::ToggleDate,
+                settings.date,
+            ),
+        ];
+        for (label, action, on) in buttons {
+            x += draw_button(p, x, area.y, area.h, label, action, on, hits) + 5.0;
+        }
+    }
+
+    fn draw_theme_picker(
+        &self,
+        p: &mut Painter,
+        area: RectF,
+        settings: &ClockSettings,
+        hits: &mut Vec<HitRegion>,
+    ) -> f32 {
+        let theme = p.theme.clone();
+        let style = TextStyle {
+            size: 11.0,
+            color: theme.subtext,
+            ..TextStyle::default()
         };
-        button(
-            p,
-            i18n::text(if desktop_is_open() { key::CLOCK_DESKTOP_CLOSE } else { key::CLOCK_DESKTOP_OPEN }),
-            ClockAction::ToggleDesktop,
-            desktop_is_open(),
+        let label = i18n::text(key::CLOCK_DESKTOP_THEME);
+        let label_w = p.text_width(label, &style).ceil();
+        p.text(
+            label,
+            RectF {
+                x: area.x,
+                y: area.y,
+                w: label_w,
+                h: area.h,
+            },
+            &style,
         );
-        button(p, i18n::text(key::CLOCK_SECOND), ClockAction::ToggleSecond, settings.second_hand);
-        button(p, i18n::text(key::CLOCK_SMOOTH), ClockAction::ToggleSmooth, settings.smooth);
-        button(p, i18n::text(key::CLOCK_NUMBERS), ClockAction::ToggleNumbers, settings.numbers);
-        button(p, i18n::text(key::CLOCK_DATE), ClockAction::ToggleDate, settings.date);
+        let mut x = area.x + label_w + 8.0;
+        x += draw_button(
+            p,
+            x,
+            area.y,
+            area.h,
+            i18n::text(key::CLOCK_DARK),
+            ClockAction::SetDesktopTheme(DesktopClockTheme::Dark),
+            settings.desktop_theme == DesktopClockTheme::Dark,
+            hits,
+        ) + 4.0;
+        x += draw_button(
+            p,
+            x,
+            area.y,
+            area.h,
+            i18n::text(key::CLOCK_LIGHT),
+            ClockAction::SetDesktopTheme(DesktopClockTheme::Light),
+            settings.desktop_theme == DesktopClockTheme::Light,
+            hits,
+        );
+        x - area.x
+    }
+
+    fn draw_opacity(
+        &self,
+        p: &mut Painter,
+        area: RectF,
+        settings: &ClockSettings,
+        hits: &mut Vec<HitRegion>,
+    ) {
+        let theme = p.theme.clone();
+        let label_style = TextStyle {
+            size: 11.0,
+            color: theme.subtext,
+            ..TextStyle::default()
+        };
+        let label = i18n::text(key::CLOCK_OPACITY);
+        let label_w = p.text_width(label, &label_style).ceil();
+        p.text(
+            label,
+            RectF {
+                x: area.x,
+                y: area.y,
+                w: label_w,
+                h: area.h,
+            },
+            &label_style,
+        );
+
+        let pct_style = TextStyle {
+            size: 11.0,
+            color: theme.text,
+            align: Align::Right,
+            mono: true,
+            ..TextStyle::default()
+        };
+        let pct_w = p.text_width("100%", &pct_style).ceil().max(32.0);
+        let pct = format!("{}%", (settings.desktop_opacity * 100.0).round() as i32);
+        p.text(
+            &pct,
+            RectF {
+                x: area.x + area.w - pct_w,
+                y: area.y,
+                w: pct_w,
+                h: area.h,
+            },
+            &pct_style,
+        );
+
+        let x = area.x + label_w + 8.0;
+        let w = (area.x + area.w - pct_w - 8.0 - x).max(20.0);
+        let slider = RectF {
+            x,
+            y: area.y,
+            w,
+            h: area.h,
+        };
+        p.slider(
+            slider,
+            opacity_fraction(settings.desktop_opacity),
+            theme.accent,
+        );
+        // A taller grab area than the visible bar, like Quick Controls.
+        let grab = RectF {
+            y: slider.y - 4.0,
+            h: slider.h + 8.0,
+            ..slider
+        };
+        hits.push(HitRegion {
+            rect: grab,
+            action: Action::Clock(ClockAction::OpacitySlider),
+            drag: true,
+        });
+    }
+
+    /// Draws the desktop-only controls and returns the height they took.
+    fn draw_desktop_controls(
+        &self,
+        p: &mut Painter,
+        area: RectF,
+        settings: &ClockSettings,
+        hits: &mut Vec<HitRegion>,
+    ) -> f32 {
+        let theme = p.theme.clone();
+        let label_style = TextStyle {
+            size: 11.0,
+            color: theme.subtext,
+            ..TextStyle::default()
+        };
+        let theme_w = p
+            .text_width(i18n::text(key::CLOCK_DESKTOP_THEME), &label_style)
+            .ceil()
+            + 8.0
+            + label_button_width_for(
+                p,
+                i18n::text(key::CLOCK_DARK),
+                &TextStyle {
+                    size: 11.0,
+                    weight: if settings.desktop_theme == DesktopClockTheme::Dark {
+                        600
+                    } else {
+                        400
+                    },
+                    ..TextStyle::default()
+                },
+                8.0,
+                false,
+            )
+            + 4.0
+            + label_button_width_for(
+                p,
+                i18n::text(key::CLOCK_LIGHT),
+                &TextStyle {
+                    size: 11.0,
+                    weight: if settings.desktop_theme == DesktopClockTheme::Light {
+                        600
+                    } else {
+                        400
+                    },
+                    ..TextStyle::default()
+                },
+                8.0,
+                false,
+            );
+        let opacity_w = p
+            .text_width(i18n::text(key::CLOCK_OPACITY), &label_style)
+            .ceil()
+            + 8.0
+            + CONTROL_MIN_SLIDER
+            + 8.0
+            + p.text_width(
+                "100%",
+                &TextStyle {
+                    size: 11.0,
+                    mono: true,
+                    ..TextStyle::default()
+                },
+            )
+            .ceil()
+            .max(32.0);
+
+        if theme_w + 12.0 + opacity_w <= area.w {
+            let used = self.draw_theme_picker(p, area, settings, hits);
+            let x = area.x + used + 12.0;
+            self.draw_opacity(
+                p,
+                RectF {
+                    x,
+                    w: area.x + area.w - x,
+                    ..area
+                },
+                settings,
+                hits,
+            );
+            TOOL_H
+        } else {
+            self.draw_theme_picker(p, area, settings, hits);
+            self.draw_opacity(
+                p,
+                RectF {
+                    y: area.y + TOOL_H + TOOL_GAP,
+                    ..area
+                },
+                settings,
+                hits,
+            );
+            TOOL_H * 2.0 + TOOL_GAP
+        }
     }
 }
 
@@ -77,18 +362,31 @@ impl Panel for ClockPanel {
         let settings = settings_snapshot();
         let now = Local::now();
         self.draw_toolbar(p, RectF { h: TOOL_H, ..area }, &settings, hits);
+        let controls_y = area.y + TOOL_H + TOOL_GAP;
+        let controls_h = self.draw_desktop_controls(
+            p,
+            RectF {
+                y: controls_y,
+                h: TOOL_H,
+                ..area
+            },
+            &settings,
+            hits,
+        );
 
         let theme = p.theme.clone();
         let digital_h = DIGITAL_H.min(area.h * 0.28);
+        let face_top = controls_y + controls_h + TOOL_GAP;
         let face_side = (area.w - 24.0)
-            .min(area.h - TOOL_H - digital_h - 20.0)
+            .min(area.h - (face_top - area.y) - digital_h - 10.0)
             .clamp(44.0, 320.0);
         let face_rect = RectF {
             x: area.x + (area.w - face_side) / 2.0,
-            y: area.y + TOOL_H + 6.0,
+            y: face_top,
             w: face_side,
             h: face_side,
         };
+
         face::draw_face(
             p,
             face_rect,
@@ -113,13 +411,18 @@ impl Panel for ClockPanel {
     }
 
     fn on_action(&mut self, action: &Action, _ctx: &mut Ctx) -> bool {
-        let Action::Clock(action) = action else { return false };
+        let Action::Clock(action) = action else {
+            return false;
+        };
         match action {
             ClockAction::ToggleDesktop => toggle_desktop(),
             ClockAction::ToggleSecond => update_settings(|s| s.second_hand = !s.second_hand),
             ClockAction::ToggleSmooth => update_settings(|s| s.smooth = !s.smooth),
             ClockAction::ToggleNumbers => update_settings(|s| s.numbers = !s.numbers),
             ClockAction::ToggleDate => update_settings(|s| s.date = !s.date),
+            ClockAction::SetDesktopTheme(theme) => update_settings(|s| s.desktop_theme = *theme),
+            ClockAction::OpacitySlider => return false,
+            ClockAction::OpacitySlide(f, done) => set_desktop_opacity(slider_opacity(*f), *done),
         }
         true
     }
@@ -130,7 +433,11 @@ impl Panel for ClockPanel {
 
     fn tick_ms(&self) -> Option<u32> {
         let settings = settings_snapshot();
-        Some(if settings.smooth && settings.second_hand { 50 } else { 200 })
+        Some(if settings.smooth && settings.second_hand {
+            50
+        } else {
+            200
+        })
     }
 }
 

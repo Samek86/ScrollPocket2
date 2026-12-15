@@ -3,7 +3,7 @@
 use chrono::{DateTime, Datelike, Local, Timelike};
 use windows::Foundation::Numerics::Vector2;
 
-use super::{ClockAngles, digital_date, digital_time};
+use super::{ClockAngles, DesktopClockTheme, digital_date, digital_time};
 use crate::config::{Rgba, Theme};
 use crate::layout::RectF;
 use crate::ui::painter::{Align, Painter, TextStyle};
@@ -43,32 +43,78 @@ impl FaceColors {
         }
     }
 
-    pub fn desktop() -> FaceColors {
+    pub fn desktop(theme: DesktopClockTheme) -> FaceColors {
+        match theme {
+            DesktopClockTheme::Dark => FaceColors {
+                face: Rgba(24, 26, 30, 225),
+                ring: Rgba(255, 255, 255, 70),
+                ticks: Rgba(255, 255, 255, 190),
+                hour: Rgba(255, 255, 255, 255),
+                minute: Rgba(225, 225, 225, 255),
+                second: Rgba(64, 156, 255, 255),
+                text: Rgba(255, 255, 255, 255),
+                date_bg: Rgba(0, 0, 0, 90),
+            },
+            DesktopClockTheme::Light => FaceColors {
+                face: Rgba(0xEE, 0xEE, 0xEE, 235),
+                ring: Rgba(0x1C, 0x1C, 0x1E, 55),
+                ticks: Rgba(0x1C, 0x1C, 0x1E, 190),
+                hour: Rgba(0x1C, 0x1C, 0x1E, 255),
+                minute: Rgba(0x3A, 0x3A, 0x3C, 255),
+                second: crate::config::MAIN_COLOR_LIGHT,
+                text: Rgba(0x1C, 0x1C, 0x1E, 255),
+                date_bg: Rgba(0x1C, 0x1C, 0x1E, 24),
+            },
+        }
+    }
+
+    /// Applies the desktop opacity to the drawing itself, once.
+    pub fn with_opacity(self, opacity: f32) -> FaceColors {
+        let opacity = super::clamp_desktop_opacity(opacity);
+        let fade = |c: Rgba| Rgba(c.0, c.1, c.2, (f32::from(c.3) * opacity).round() as u8);
         FaceColors {
-            face: Rgba(24, 26, 30, 225),
-            ring: Rgba(255, 255, 255, 70),
-            ticks: Rgba(255, 255, 255, 190),
-            hour: Rgba(255, 255, 255, 255),
-            minute: Rgba(225, 225, 225, 255),
-            second: Rgba(64, 156, 255, 255),
-            text: Rgba(255, 255, 255, 255),
-            date_bg: Rgba(0, 0, 0, 90),
+            face: fade(self.face),
+            ring: fade(self.ring),
+            ticks: fade(self.ticks),
+            hour: fade(self.hour),
+            minute: fade(self.minute),
+            second: fade(self.second),
+            text: fade(self.text),
+            date_bg: fade(self.date_bg),
         }
     }
 }
 
 fn point(cx: f32, cy: f32, angle: f32, radius: f32) -> Vector2 {
     let a = angle.to_radians();
-    Vector2 { x: cx + a.sin() * radius, y: cy - a.cos() * radius }
+    Vector2 {
+        x: cx + a.sin() * radius,
+        y: cy - a.cos() * radius,
+    }
 }
 
-fn hand(p: &mut Painter, cx: f32, cy: f32, angle: f32, length: f32, tail: f32, width: f32, color: Rgba) {
+fn hand(
+    p: &mut Painter,
+    cx: f32,
+    cy: f32,
+    angle: f32,
+    length: f32,
+    tail: f32,
+    width: f32,
+    color: Rgba,
+) {
     let a = angle.to_radians();
     let (dx, dy) = (a.sin(), -a.cos());
     p.stroke(
         &[
-            Vector2 { x: cx - dx * tail, y: cy - dy * tail },
-            Vector2 { x: cx + dx * length, y: cy + dy * length },
+            Vector2 {
+                x: cx - dx * tail,
+                y: cy - dy * tail,
+            },
+            Vector2 {
+                x: cx + dx * length,
+                y: cy + dy * length,
+            },
         ],
         width,
         color,
@@ -108,7 +154,12 @@ pub fn draw_face(
             let box_w = size * 1.8;
             p.text(
                 &number.to_string(),
-                RectF { x: at.x - box_w / 2.0, y: at.y - size * 0.72, w: box_w, h: size * 1.45 },
+                RectF {
+                    x: at.x - box_w / 2.0,
+                    y: at.y - size * 0.72,
+                    w: box_w,
+                    h: size * 1.45,
+                },
                 &TextStyle {
                     size,
                     weight: if number % 3 == 0 { 600 } else { 400 },
@@ -124,7 +175,12 @@ pub fn draw_face(
         let label = format!("{}/{}", now.month(), now.day());
         let w = radius * 0.62;
         let h = (radius * 0.22).clamp(14.0, 23.0);
-        let r = RectF { x: cx - w / 2.0, y: cy + radius * 0.40, w, h };
+        let r = RectF {
+            x: cx - w / 2.0,
+            y: cy + radius * 0.40,
+            w,
+            h,
+        };
         p.round_rect(r, 3.0, colors.date_bg);
         p.text(
             &label,
@@ -139,12 +195,43 @@ pub fn draw_face(
         );
     }
 
-    let millis = if options.smooth { now.timestamp_subsec_millis() } else { 0 };
+    let millis = if options.smooth {
+        now.timestamp_subsec_millis()
+    } else {
+        0
+    };
     let angles = ClockAngles::at_precise(now.hour(), now.minute(), now.second(), millis);
-    hand(p, cx, cy, angles.hour, radius * 0.48, radius * 0.10, (radius * 0.055).clamp(2.5, 6.0), colors.hour);
-    hand(p, cx, cy, angles.minute, radius * 0.68, radius * 0.12, (radius * 0.035).clamp(1.8, 4.0), colors.minute);
+    hand(
+        p,
+        cx,
+        cy,
+        angles.hour,
+        radius * 0.48,
+        radius * 0.10,
+        (radius * 0.055).clamp(2.5, 6.0),
+        colors.hour,
+    );
+    hand(
+        p,
+        cx,
+        cy,
+        angles.minute,
+        radius * 0.68,
+        radius * 0.12,
+        (radius * 0.035).clamp(1.8, 4.0),
+        colors.minute,
+    );
     if options.second_hand {
-        hand(p, cx, cy, angles.second, radius * 0.78, radius * 0.18, 1.3, colors.second);
+        hand(
+            p,
+            cx,
+            cy,
+            angles.second,
+            radius * 0.78,
+            radius * 0.18,
+            1.3,
+            colors.second,
+        );
         p.circle(cx, cy, (radius * 0.035).clamp(2.0, 4.0), colors.second);
     } else {
         p.circle(cx, cy, (radius * 0.035).clamp(2.0, 4.0), colors.hour);
@@ -155,7 +242,10 @@ pub fn draw_face(
 pub fn draw_digital(p: &mut Painter, rect: RectF, now: &DateTime<Local>, color: Rgba, size: f32) {
     p.text(
         &digital_time(now),
-        RectF { h: size * 1.35, ..rect },
+        RectF {
+            h: size * 1.35,
+            ..rect
+        },
         &TextStyle {
             size,
             weight: 600,
@@ -167,7 +257,11 @@ pub fn draw_digital(p: &mut Painter, rect: RectF, now: &DateTime<Local>, color: 
     );
     p.text(
         &digital_date(now),
-        RectF { y: rect.y + size * 1.45, h: size * 0.95, ..rect },
+        RectF {
+            y: rect.y + size * 1.45,
+            h: size * 0.95,
+            ..rect
+        },
         &TextStyle {
             size: (size * 0.44).max(10.0),
             color,
@@ -175,4 +269,35 @@ pub fn draw_digital(p: &mut Painter, rect: RectF, now: &DateTime<Local>, color: 
             ..TextStyle::default()
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::MIN_DESKTOP_OPACITY;
+
+    #[test]
+    fn the_light_desktop_palette_is_readable() {
+        let colors = FaceColors::desktop(DesktopClockTheme::Light);
+        assert!(colors.face.0 >= 0xEE && colors.face.1 >= 0xEE && colors.face.2 >= 0xEE);
+        assert!(colors.text.0 <= 0x1C && colors.text.1 <= 0x1C && colors.text.2 <= 0x1C);
+        assert!(crate::config::contrast_ratio(colors.face, colors.text) >= 4.5);
+        assert!(crate::config::contrast_ratio(colors.face, colors.ticks) >= 4.5);
+        assert_eq!(colors.second, crate::config::MAIN_COLOR_LIGHT);
+    }
+
+    #[test]
+    fn opacity_multiplies_each_face_alpha_once() {
+        let base = FaceColors::desktop(DesktopClockTheme::Dark);
+        let faded = base.with_opacity(0.5);
+        assert_eq!(faded.face, Rgba(24, 26, 30, (225.0f32 * 0.5).round() as u8));
+        assert_eq!(faded.text, Rgba(255, 255, 255, 128));
+        assert_eq!(faded.second, Rgba(64, 156, 255, 128));
+        assert_eq!(faded.date_bg, Rgba(0, 0, 0, 45));
+        assert_eq!(base.with_opacity(1.0), base);
+        assert_eq!(
+            base.with_opacity(0.0),
+            base.with_opacity(MIN_DESKTOP_OPACITY)
+        );
+    }
 }
