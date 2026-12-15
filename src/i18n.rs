@@ -755,6 +755,8 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAVORITES_UNTITLED => ("(無題)", "(untitled)", "(제목 없음)"),
         key::FAV_TAB_SETTINGS => ("タブの設定", "Tab settings", "탭 설정"),
         key::FAV_NEW_ITEM => ("項目を追加", "Add item", "항목 추가"),
+        key::FAV_LINK_NEW => ("リンク追加", "Add link", "링크 추가"),
+        key::FAV_LINK_EDIT => ("リンク編集", "Edit link", "링크 편집"),
         key::FAV_EDIT_ITEM => ("項目を編集", "Edit item", "항목 편집"),
         key::FAV_EDIT_FOLDER => ("フォルダーを編集", "Edit folder", "폴더 편집"),
         key::FAV_NEW_FOLDER => ("新しいフォルダー", "New folder", "새 폴더"),
@@ -782,6 +784,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "자격 증명 삭제(초)",
         ),
         key::FAV_BROWSE => ("参照…", "Browse…", "찾아보기…"),
+        key::FAV_BROWSE_SHORT => ("参照", "Browse", "찾아보기"),
+        key::FAV_ICON_AUTO => ("自動", "Auto", "자동"),
+        key::FAV_ICON_SPECIFY => ("指定", "Specify", "지정"),
+        key::FAV_RDP_SCREEN => ("画面", "Screen", "화면"),
+        key::FAV_RDP_CUSTOM => ("任意指定", "Custom", "사용자 지정"),
+        key::FAV_RDP_CREDENTIAL => (
+            "資格情報削除",
+            "Delete credential",
+            "자격 증명 삭제",
+        ),
         key::FAV_SAVE => ("保存", "Save", "저장"),
         key::FAV_CANCEL => ("キャンセル", "Cancel", "취소"),
         key::FAV_DEFAULT_COLOR => ("既定", "Default", "기본"),
@@ -815,6 +827,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAV_MOVE_UP => ("上へ移動", "Move up", "위로 이동"),
         key::FAV_MOVE_DOWN => ("下へ移動", "Move down", "아래로 이동"),
         key::FAV_ADD => ("追加", "Add", "추가"),
+        key::FAV_CHANGE => ("変更", "Change", "변경"),
         key::FAV_EDIT => ("編集", "Edit", "편집"),
         key::FAV_DUPLICATE => ("複製", "Duplicate", "복제"),
         key::FAV_DELETE => ("削除", "Delete", "삭제"),
@@ -2025,6 +2038,8 @@ pub mod key {
     pub const FAVORITES_UNTITLED: &str = "favorites.untitled";
     pub const FAV_TAB_SETTINGS: &str = "favorites.tab_settings";
     pub const FAV_NEW_ITEM: &str = "favorites.new_item";
+    pub const FAV_LINK_NEW: &str = "favorites.link_new";
+    pub const FAV_LINK_EDIT: &str = "favorites.link_edit";
     pub const FAV_EDIT_ITEM: &str = "favorites.edit_item";
     pub const FAV_EDIT_FOLDER: &str = "favorites.edit_folder";
     pub const FAV_NEW_FOLDER: &str = "favorites.new_folder";
@@ -2047,7 +2062,13 @@ pub mod key {
     pub const FAV_RDP_HEIGHT: &str = "favorites.rdp_height";
     pub const FAV_RDP_MULTIMON: &str = "favorites.rdp_multimon";
     pub const FAV_RDP_WAIT: &str = "favorites.rdp_wait";
+    pub const FAV_ICON_AUTO: &str = "favorites.icon_auto";
+    pub const FAV_ICON_SPECIFY: &str = "favorites.icon_specify";
+    pub const FAV_RDP_SCREEN: &str = "favorites.rdp_screen";
+    pub const FAV_RDP_CUSTOM: &str = "favorites.rdp_custom";
+    pub const FAV_RDP_CREDENTIAL: &str = "favorites.rdp_credential";
     pub const FAV_BROWSE: &str = "favorites.browse";
+    pub const FAV_BROWSE_SHORT: &str = "favorites.browse_short";
     pub const FAV_SAVE: &str = "favorites.save";
     pub const FAV_CANCEL: &str = "favorites.cancel";
     pub const FAV_DEFAULT_COLOR: &str = "favorites.default_color";
@@ -2077,6 +2098,7 @@ pub mod key {
     pub const FAV_MOVE_UP: &str = "favorites.move_up";
     pub const FAV_MOVE_DOWN: &str = "favorites.move_down";
     pub const FAV_ADD: &str = "favorites.add";
+    pub const FAV_CHANGE: &str = "favorites.change";
     pub const FAV_EDIT: &str = "favorites.edit";
     pub const FAV_DUPLICATE: &str = "favorites.duplicate";
     pub const FAV_DELETE: &str = "favorites.delete";

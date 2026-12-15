@@ -119,6 +119,10 @@ pub struct Field {
     follow: bool,
     secret: bool,
     hint: bool,
+    /// Ink for the text, when a caller previews a colour.
+    ink: Option<Rgba>,
+    /// Start at the top of a tall box instead of centring one line.
+    top_aligned: bool,
     /// The caret as drawn last, in the panel's DIP coordinates.
     caret: Option<RectF>,
     last_click: Option<(i32, f32, f32)>,
@@ -142,6 +146,8 @@ impl Default for Field {
             follow: false,
             secret: false,
             hint: false,
+            ink: None,
+            top_aligned: false,
             caret: None,
             last_click: None,
             skip_backspace: false,
@@ -176,6 +182,15 @@ impl Field {
         self.max_chars = max_chars;
         self.edit.set_limit(max_chars);
         self
+    }
+    /// Sets (or clears) the colour the text is drawn in.
+    pub fn set_ink(&mut self, color: Option<Rgba>) {
+        self.ink = color;
+    }
+
+    /// Puts the line at the top of its box; used by the large editor fields.
+    pub fn set_top_aligned(&mut self, top: bool) {
+        self.top_aligned = top;
     }
 
     pub fn active(&self) -> bool {
@@ -343,7 +358,12 @@ impl Field {
             self.layout = None;
             self.scroll = 0.0;
             let st = TextStyle { size, color: theme.subtext, ..TextStyle::default() };
-            p.text(hint, fit_height(r, line_h), &st);
+            let hint_rect = if self.top_aligned {
+                RectF { h: line_h, ..r }
+            } else {
+                fit_height(r, line_h)
+            };
+            p.text(hint, hint_rect, &st);
             return;
         }
         self.hint = false;
@@ -354,14 +374,20 @@ impl Field {
         } else {
             self.text.as_str()
         };
-        let st = TextStyle { size, color: theme.text, ..TextStyle::default() };
+        let ink = self.ink.unwrap_or(theme.text);
+        let st = TextStyle { size, color: ink, ..TextStyle::default() };
         let Some(layout) = p.line(shown, &st) else {
             self.layout = None;
-            p.text(shown, fit_height(r, line_h), &st);
+            let text_rect = if self.top_aligned {
+                RectF { h: line_h, ..r }
+            } else {
+                fit_height(r, line_h)
+            };
+            p.text(shown, text_rect, &st);
             return;
         };
         let (wide, high) = layout_metrics(&layout);
-        self.top = (r.h - high) / 2.0;
+        self.top = if self.top_aligned { 0.0 } else { (r.h - high) / 2.0 };
         let caret = p.caret_rect(&layout, self.shown_pos(self.edit.caret()));
         if self.follow {
             if let Some(c) = &caret {
@@ -383,14 +409,18 @@ impl Field {
                 }
             }
         }
-        p.draw_lines(&layout, r.x - self.scroll, r.y + self.top, theme.text);
+        p.draw_lines(&layout, r.x - self.scroll, r.y + self.top, ink);
         if self.active() {
             let x = caret.map_or(r.x, |c| r.x - self.scroll + c.x).min(r.x + r.w - CARET_W);
             let caret_h = CARET_H.max(high * 0.8).max(scaled);
-            let y = r.y + (r.h - caret_h) / 2.0;
+            let y = if self.top_aligned {
+                r.y
+            } else {
+                r.y + (r.h - caret_h) / 2.0
+            };
             let rect = RectF { x, y, w: CARET_W, h: caret_h };
             self.caret = Some(rect);
-            p.round_rect(rect, CARET_W / 2.0, theme.text);
+            p.round_rect(rect, CARET_W / 2.0, ink);
         }
         p.pop_clip();
         self.layout = Some(layout);
