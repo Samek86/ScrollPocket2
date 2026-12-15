@@ -712,7 +712,7 @@ mod tests {
             numbers: true,
             date: false,
             desktop_theme: DesktopClockTheme::Light,
-            desktop_opacity: 0.7,
+            desktop_opacity: 0.71,
             ..ClockSettings::default()
         };
         let items = desktop_menu_items(&settings);
