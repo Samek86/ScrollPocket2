@@ -14,7 +14,9 @@ use std::sync::Once;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextLayout;
-use windows::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, ScreenToClient,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -24,7 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetCursorPos,
     GetWindowLongPtrW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
     HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDYES,
     KillTimer, LWA_ALPHA, LoadCursorW, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, MessageBoxW,
@@ -34,8 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
     WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+    WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -53,6 +56,7 @@ use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
+use crate::ui::cursor::CursorKind;
 use crate::ui::painter::{
     Align as PaintAlign, Painter, RichRun, TextCache, TextStyle, draw_on, layout_caret_rect,
     layout_hit_test, layout_metrics, layout_range_rects,
@@ -545,6 +549,20 @@ fn client_size(hwnd: HWND) -> (f32, f32) {
     )
 }
 
+/// The mouse in this window's client DIPs.
+fn cursor_dip(hwnd: HWND) -> (f32, f32) {
+    let mut at = POINT::default();
+    if unsafe { GetCursorPos(&mut at) }.is_err() {
+        return (-1.0, -1.0);
+    }
+    let mut client = at;
+    if !unsafe { ScreenToClient(hwnd, &mut client) }.as_bool() {
+        return (-1.0, -1.0);
+    }
+    let s = scale_of(hwnd);
+    (client.x as f32 / s, client.y as f32 / s)
+}
+
 fn key_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0 as i32) < 0 }
 }
@@ -843,6 +861,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         match msg {
             // The whole window is client area; the header is our title bar.
             WM_NCCALCSIZE if wp.0 != 0 => LRESULT(0),
+            WM_SETCURSOR => {
+                if (lp.0 & 0xFFFF) as u32 != HTCLIENT {
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                let (x, y) = cursor_dip(hwnd);
+                let (w, h) = client_size(hwnd);
+                let (editing, minimized) = shared_ref(hwnd)
+                    .map(|shared| (shared.editing, shared.minimized))
+                    .unwrap_or((false, false));
+                let kind = if header_button_at(w, x, y).is_some() {
+                    CursorKind::Hand
+                } else if editing && HeaderButtons::new(w).title_rect().contains(x, y) {
+                    CursorKind::Text
+                } else if !minimized && y >= HEADER_H && body_rect(w, h).contains(x, y) {
+                    CursorKind::Text
+                } else {
+                    CursorKind::Arrow
+                };
+                kind.apply();
+                LRESULT(1)
+            }
             WM_NCHITTEST => {
                 let (sx, sy) = (
                     (lp.0 & 0xFFFF) as i16 as i32,

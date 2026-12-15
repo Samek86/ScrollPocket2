@@ -23,7 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
     HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-    GetMessageW, GetWindowLongPtrW, IDC_ARROW, IsWindow, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
+    GetMessageW, GetWindowLongPtrW, IDC_HAND, IsWindow, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
     MSG, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE,
     WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
@@ -613,7 +613,7 @@ fn register_class() {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_HAND).unwrap_or_default(),
             lpszClassName: CLASS,
             ..Default::default()
         };

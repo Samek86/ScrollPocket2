@@ -18,9 +18,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_TOPMOST, IDC_SIZENS, IDC_SIZENWSE, KillTimer, LoadCursorW, PostMessageW,
-    RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetCursor,
-    SetTimer, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
+    GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SYSCHAR,
@@ -50,6 +50,7 @@ use crate::preview::{Preview, Signal};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
+use crate::ui::cursor::{self, CursorKind};
 use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{self, StripHover, draw_tabs};
@@ -1674,19 +1675,11 @@ impl App {
     }
 
     fn set_resize_cursor(&self) {
-        unsafe {
-            if let Ok(cursor) = LoadCursorW(None, IDC_SIZENWSE) {
-                SetCursor(Some(cursor));
-            }
-        }
+        CursorKind::ResizeNwSe.apply();
     }
 
     fn set_vertical_resize_cursor(&self) {
-        unsafe {
-            if let Ok(cursor) = LoadCursorW(None, IDC_SIZENS) {
-                SetCursor(Some(cursor));
-            }
-        }
+        CursorKind::ResizeNs.apply();
     }
 
     /// Starts a possible click/drag on a tab. The press only becomes a drag
@@ -2369,6 +2362,31 @@ impl App {
                     && self.panels[self.active].wants_vertical_resize_cursor()
                 {
                     self.set_vertical_resize_cursor();
+                    return Some(LRESULT(1));
+                }
+                if self.size == SizeClass::Expanded {
+                    let kind = match self.cursor_pos() {
+                        Some(at) => {
+                            let (x, y) =
+                                screen_to_island_dip(at, self.target_rect, self.monitor.scale);
+                            match hit_test(&self.hits, x, y) {
+                                Some(hit) => cursor::for_action(&hit.action),
+                                None => self.panels[self.active]
+                                    .cursor_at(x, y)
+                                    .unwrap_or(CursorKind::Arrow),
+                            }
+                        }
+                        None => CursorKind::Arrow,
+                    };
+                    kind.apply();
+                    return Some(LRESULT(1));
+                }
+                if self.closed_pill_interactive() {
+                    let kind = match self.cursor_pos() {
+                        Some(at) if self.target_rect.contains(at.0, at.1) => CursorKind::Hand,
+                        _ => CursorKind::Arrow,
+                    };
+                    kind.apply();
                     return Some(LRESULT(1));
                 }
                 None

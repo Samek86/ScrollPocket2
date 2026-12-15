@@ -91,8 +91,20 @@ fn state_of(f: &Feed) -> String {
     }
 }
 
-fn faint(a: u8) -> Rgba {
-    Rgba(0xFF, 0xFF, 0xFF, a)
+fn faint(text: Rgba, a: u8) -> Rgba {
+    Rgba(text.0, text.1, text.2, a)
+}
+
+/// The state colours are bright for a dark window; on the light one they
+/// need a darker shade to stay readable.
+fn on_light(c: Rgba) -> Rgba {
+    if c == GOOD {
+        Rgba(0x1F, 0x7A, 0x3D, 0xFF)
+    } else if c == TROUBLE {
+        Rgba(0x8A, 0x5A, 0x00, 0xFF)
+    } else {
+        c
+    }
 }
 
 /// Draws the part below the row's label; `chosen` is the provider shown.
@@ -102,16 +114,16 @@ pub fn draw(p: &mut Painter, r: RectF, chosen: usize, hits: &mut Vec<(RectF, Cal
     let y = r.y + FIRST;
     for (i, pr) in PROVIDERS.iter().enumerate() {
         let on = i == chosen;
-        let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: faint(if on { 0xFF } else { 0xA8 }), align: Align::Center, ..TextStyle::default() };
+        let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: faint(p.theme.text, if on { 0xFF } else { 0xA8 }), align: Align::Center, ..TextStyle::default() };
         let w = label_button_width_for(p, pr.name, &st, 13.0, false);
         let s = RectF { x, y, w, h: 28.0 };
-        p.round_rect(s, 14.0, faint(if on { 0x2A } else { 0x10 }));
+        p.round_rect(s, 14.0, faint(p.theme.text, if on { 0x2A } else { 0x10 }));
         draw_label_button(p, s, pr.name, &st);
         hits.push((s, CalHit::Provider(i)));
         x += s.w + 6.0;
     }
     let pr = &PROVIDERS[chosen.min(PROVIDERS.len() - 1)];
-    let step = TextStyle { size: 12.0, color: faint(0xD8), ..TextStyle::default() };
+    let step = TextStyle { size: 12.0, color: faint(p.theme.text, 0xD8), ..TextStyle::default() };
     for (k, s) in pr.steps.iter().enumerate() {
         p.text(&format!("{}.  {s}", k + 1), RectF { x: x0, y: y + 40.0 + k as f32 * LINE_H, w: r.w - 36.0, h: LINE_H }, &step);
     }
@@ -121,18 +133,19 @@ pub fn draw(p: &mut Painter, r: RectF, chosen: usize, hits: &mut Vec<(RectF, Cal
     let paste = button(p, open.x + open.w + 10.0, by, "Paste link");
     hits.push((paste, CalHit::Paste));
     let (said, colour) = words(&feeds::check());
-    let st = TextStyle { size: 12.0, weight: if colour.is_some() { 600 } else { 400 }, color: colour.unwrap_or(faint(0x88)), ..TextStyle::default() };
+    let colour = colour.map(|c| if p.theme.is_light() { on_light(c) } else { c });
+    let st = TextStyle { size: 12.0, weight: if colour.is_some() { 600 } else { 400 }, color: colour.unwrap_or(faint(p.theme.text, 0x88)), ..TextStyle::default() };
     p.text(&said, RectF { x: x0, y: by + 40.0, w: r.w - 36.0, h: LINE_H }, &st);
     let mut fy = r.y + ABOVE_LIST;
     for (i, f) in feeds::feeds().iter().enumerate() {
         let line = RectF { x: x0, y: fy, w: r.w - 36.0, h: FEED_H };
         p.circle(line.x + 5.0, line.y + FEED_H / 2.0, 4.0, f.colour);
-        let name = TextStyle { size: 12.5, weight: 600, color: faint(0xFF), ellipsis: true, ..TextStyle::default() };
+        let name = TextStyle { size: 12.5, weight: 600, color: faint(p.theme.text, 0xFF), ellipsis: true, ..TextStyle::default() };
         p.text(&f.name, RectF { x: line.x + 18.0, w: line.w * 0.5, ..line }, &name);
-        let soft = TextStyle { size: 12.0, color: faint(0x88), align: Align::Right, ..TextStyle::default() };
+        let soft = TextStyle { size: 12.0, color: faint(p.theme.text, 0x88), align: Align::Right, ..TextStyle::default() };
         p.text(&state_of(f), RectF { x: line.x + line.w * 0.5, w: line.w * 0.5 - 36.0, ..line }, &soft);
         let x = RectF { x: line.x + line.w - 28.0, w: 28.0, ..line };
-        p.icon('\u{E711}', x, 10.0, faint(0xA8));
+        p.icon('\u{E711}', x, 10.0, faint(p.theme.text, 0xA8));
         hits.push((x, CalHit::Remove(i)));
         fy += FEED_H;
     }
@@ -150,14 +163,14 @@ mod tests {
         crate::ui::painter::shot::take("settings-calendars", 640, height(2) as u32, |p| {
             let mut hits = Vec::new();
             let mut button = |p: &mut Painter, x: f32, y: f32, label: &str| {
-                let style = TextStyle { size: 12.0, weight: 600, color: faint(0xFF), align: Align::Center, ..TextStyle::default() };
+                let style = TextStyle { size: 12.0, weight: 600, color: faint(p.theme.text, 0xFF), align: Align::Center, ..TextStyle::default() };
                 let b = RectF {
                     x,
                     y,
                     w: label_button_width_for(p, label, &style, 13.0, false),
                     h: 30.0,
                 };
-                p.round_rect(b, 15.0, faint(0x1C));
+                p.round_rect(b, 15.0, faint(p.theme.text, 0x1C));
                 draw_label_button(p, b, label, &style);
                 b
             };

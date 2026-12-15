@@ -14,7 +14,7 @@ use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    MonitorFromWindow,
+    MonitorFromWindow, ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOVE,
     WM_NCLBUTTONDOWN,
     WM_NCCALCSIZE, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_RBUTTONUP,
-    WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
@@ -47,6 +47,7 @@ use crate::layout::{RectF, RectI};
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
+use crate::ui::cursor::CursorKind;
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("ScrollPocket2CapturePin");
@@ -206,6 +207,19 @@ fn client_size_at(hwnd: HWND, scale: f32) -> (f32, f32) {
     )
 }
 
+/// The mouse in the bar's client DIPs.
+fn bar_cursor_dip(hwnd: HWND, scale: f32) -> (f32, f32) {
+    let mut at = POINT::default();
+    if unsafe { GetCursorPos(&mut at) }.is_err() {
+        return (-1.0, -1.0);
+    }
+    let mut client = at;
+    if !unsafe { ScreenToClient(hwnd, &mut client) }.as_bool() {
+        return (-1.0, -1.0);
+    }
+    (client.x as f32 / scale, client.y as f32 / scale)
+}
+
 fn client_size(hwnd: HWND) -> (f32, f32) {
     client_size_at(hwnd, scale_of(hwnd))
 }
@@ -276,6 +290,19 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 track_mouse_leave(hwnd, false);
                 post_from_bar(hwnd, WindowMsg::Hover);
                 LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                let pin = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
+                let scale = if pin.0.is_null() { scale_of(hwnd) } else { scale_of(pin) };
+                let (x, y) = bar_cursor_dip(hwnd, scale);
+                let (w, _) = client_size_at(hwnd, scale);
+                let kind = if button_at(w, x, y).is_some() {
+                    CursorKind::Hand
+                } else {
+                    CursorKind::Arrow
+                };
+                kind.apply();
+                LRESULT(1)
             }
             WM_MOUSELEAVE => {
                 post_from_bar(hwnd, WindowMsg::Unhover);
