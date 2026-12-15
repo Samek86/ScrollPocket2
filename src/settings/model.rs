@@ -633,7 +633,11 @@ mod tests {
                     Control::Slider { table, key, step, get, .. } => (table, key, slider_toml(get(&c), step)),
                     _ => continue,
                 };
-                let text = set_value("", table, key, &value);
+                let mut text = set_value("", table, key, &value);
+                if key == "text_size" {
+                    // Saving a text size also writes its version (save_text_size).
+                    text = set_value(&text, "", "text_size_version", &crate::config::TEXT_SIZE_VERSION.to_string());
+                }
                 let parsed = crate::config::parse(&text);
                 assert!(parsed.is_ok(), "{table}.{key} = {value}: {:?}", parsed.err());
                 assert_eq!(parsed.unwrap(), c, "{table}.{key} default must round-trip");
