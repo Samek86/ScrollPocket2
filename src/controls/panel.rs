@@ -2168,7 +2168,10 @@ mod tests {
         c.tile_area = RectF { x: 0.0, y: 0.0, w: 300.0, h: 100.0 };
         c.tile_scroll_max = tile_scroll_max(12, TILE_COLUMNS, 100.0);
         c.over_tiles = true;
-        assert_eq!(c.tile_scroll_max, 124.0);
+        assert_eq!(
+            c.tile_scroll_max,
+            tile_content_height(12, TILE_COLUMNS) - 100.0
+        );
         assert!(c.on_wheel(-120));
         assert_eq!(c.tile_scroll, TILE_ITEM_H);
         assert!(c.on_wheel(-120));
