@@ -761,7 +761,10 @@ impl Editor {
         label(self, p, y, i18n::text(key::CALENDAR_TITLE));
         let title_r = row(y);
         self.value_box(p, title_r, self.focus == Focus::Title);
-        self.title.draw(p, title_r.inset(8.0), "", 12.5);
+        // Only the sides: the field centres its line in the row, and a
+        // shorter rect would clip large text.
+        let title_inner = RectF { x: title_r.x + 8.0, w: (title_r.w - 16.0).max(0.0), ..title_r };
+        self.title.draw(p, title_inner, "", 12.5);
         Self::hit(hits, title_r, EditorAction::FocusTitle);
         y += ROW;
 
