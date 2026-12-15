@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use super::editor::{EditValue, Editor, FieldId, Outcome, Subject};
+use super::editor::{EditValue, Editor, FieldId, Outcome, RdpScreen, Subject};
 use super::{
     DoubleClickKind, Favorite, Folder, Kind, News, Tab, TabOrigin, extract_url, load_tabs,
     matching_items, new_id, picker,
@@ -56,7 +56,7 @@ pub(crate) fn error_color(theme: &Theme) -> Rgba {
 
 /// A stored colour can be white or a pastel from the first generation.
 /// Keep its hue, but darken it until it can be read on a light island.
-fn readable_color(color: Rgba, theme: &Theme) -> Rgba {
+pub(super) fn readable_color(color: Rgba, theme: &Theme) -> Rgba {
     if !theme.is_light() {
         return color;
     }
@@ -112,7 +112,12 @@ pub enum FavAction {
     EditorBlock,
     EditorFocus(FieldId),
     EditorKind(Kind),
+    EditorToggleColor,
+    EditorIconAuto(bool),
+    EditorDoubleOpen,
     EditorDouble(DoubleClickKind),
+    EditorRdpScreenOpen,
+    EditorRdpScreen(RdpScreen),
     EditorToggleExcel,
     EditorToggleMultimon,
     EditorColor(Option<Rgba>),

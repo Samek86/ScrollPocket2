@@ -4,6 +4,7 @@
 //! modal drawn on the island, so it works at every island size. The data
 //! itself is changed only when the panel commits an `EditValue`.
 
+mod item;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 use super::{DoubleClickKind, Favorite, Kind, Rdp, normalize_url, url_name};
@@ -19,7 +20,20 @@ use crate::ui::painter::{
 const ROW_H: f32 = 27.0;
 const GAP: f32 = 6.0;
 const LABEL_W: f32 = 94.0;
-const BUTTON_H: f32 = 24.0;
+const ITEM_FIELD_ORDER: [FieldId; 12] = [
+    FieldId::Name,
+    FieldId::Color,
+    FieldId::Path,
+    FieldId::Server,
+    FieldId::User,
+    FieldId::Password,
+    FieldId::Wait,
+    FieldId::Width,
+    FieldId::Height,
+    FieldId::Icon,
+    FieldId::Args,
+    FieldId::Memo,
+];
 const PALETTE: [Rgba; 10] = [
     Rgba(0xFF, 0xFF, 0xFF, 0xFF),
     Rgba(0xFF, 0x8A, 0x80, 0xFF),
@@ -75,6 +89,38 @@ pub enum EditValue {
     Folder { name: String, color: Option<Rgba>, icon: String },
     Tab { name: String, password: String },
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RdpScreen {
+    Auto,
+    Hd1080,
+    Qhd1440,
+    Custom,
+    Multi,
+}
+
+impl RdpScreen {
+    pub(super) fn from_rdp(rdp: &Rdp) -> RdpScreen {
+        if rdp.multimon {
+            RdpScreen::Multi
+        } else if rdp.width <= 0 || rdp.height <= 0 {
+            RdpScreen::Auto
+        } else {
+            match (rdp.width, rdp.height) {
+                (1920, 1080) => RdpScreen::Hd1080,
+                (2560, 1440) => RdpScreen::Qhd1440,
+                _ => RdpScreen::Custom,
+            }
+        }
+    }
+
+    pub(super) fn size(self) -> Option<(i32, i32)> {
+        match self {
+            RdpScreen::Hd1080 => Some((1920, 1080)),
+            RdpScreen::Qhd1440 => Some((2560, 1440)),
+            _ => None,
+        }
+    }
+}
 
 struct Slot {
     id: FieldId,
@@ -93,7 +139,12 @@ pub struct Editor {
     kind: Kind,
     double: DoubleClickKind,
     is_excel: bool,
-    multimon: bool,
+    screen: RdpScreen,
+    icon_auto: bool,
+    icon_saved: String,
+    color_open: bool,
+    double_open: bool,
+    rdp_screen_open: bool,
     slots: Vec<Slot>,
     focus: usize,
     pub scroll: f32,
@@ -157,32 +208,56 @@ fn field_label(id: FieldId, kind: Kind) -> &'static str {
     }
 }
 
-/// The rows of an item editor, in the order they are drawn and focused.
-fn visible_fields(kind: Kind, multimon: bool) -> &'static [FieldId] {
-    use FieldId::*;
-    match kind {
-        Kind::Dir => &[Name, Path, Icon, Memo, Color],
-        Kind::File => &[Name, Path, Icon, Args, Memo, Color],
-        Kind::Command => &[Name, Path, Args, Icon, Memo, Color],
-        Kind::Url => &[Name, Path, Icon, Memo, Color],
-        Kind::RemoteDesktop if multimon => &[Name, Server, User, Password, Wait, Icon, Memo, Color],
-        Kind::RemoteDesktop => &[
-            Name, Server, User, Password, Width, Height, Wait, Icon, Memo, Color,
-        ],
-        Kind::Null => &[Name, Memo, Color],
+/// Whether a field is shown and editable in the first-generation item layout.
+fn item_field_focusable(
+    id: FieldId,
+    kind: Kind,
+    screen: RdpScreen,
+    icon_auto: bool,
+    color_open: bool,
+) -> bool {
+    match id {
+        FieldId::Name | FieldId::Memo => true,
+        FieldId::Color => color_open,
+        FieldId::Path => matches!(kind, Kind::Dir | Kind::File | Kind::Command | Kind::Url),
+        FieldId::Icon => kind != Kind::Null && !icon_auto,
+        FieldId::Args => matches!(kind, Kind::File | Kind::Command),
+        FieldId::Server | FieldId::User | FieldId::Password | FieldId::Wait => {
+            kind == Kind::RemoteDesktop
+        }
+        FieldId::Width | FieldId::Height => {
+            kind == Kind::RemoteDesktop && screen == RdpScreen::Custom
+        }
+        FieldId::TabName | FieldId::TabPassword => false,
     }
 }
 
-fn next_field(fields: &[FieldId], current: FieldId) -> Option<FieldId> {
-    if fields.is_empty() {
-        return None;
+/// The next text field in the order the rows are drawn.
+fn next_item_field(
+    current: FieldId,
+    kind: Kind,
+    screen: RdpScreen,
+    icon_auto: bool,
+    color_open: bool,
+) -> Option<FieldId> {
+    let focusable = |id: FieldId| item_field_focusable(id, kind, screen, icon_auto, color_open);
+    let mut first = None;
+    let mut after_current = false;
+    for id in ITEM_FIELD_ORDER {
+        if !focusable(id) {
+            continue;
+        }
+        if first.is_none() {
+            first = Some(id);
+        }
+        if after_current {
+            return Some(id);
+        }
+        if id == current {
+            after_current = true;
+        }
     }
-    let next = fields
-        .iter()
-        .position(|&id| id == current)
-        .map(|index| fields[(index + 1) % fields.len()])
-        .unwrap_or(fields[0]);
-    Some(next)
+    first
 }
 
 impl Editor {
@@ -221,12 +296,20 @@ impl Editor {
             ),
             slot(FieldId::Wait, &item.rdp.credential_delete_wait_seconds.to_string(), false),
         ];
+        let screen = RdpScreen::from_rdp(&item.rdp);
+        let icon_auto = item.icon_path.trim().is_empty();
+        let icon_saved = item.icon_path.clone();
         Editor {
             subject,
             kind: item.kind,
             double: item.double_click,
             is_excel: item.is_excel,
-            multimon: item.rdp.multimon,
+            screen,
+            icon_auto,
+            icon_saved,
+            color_open: false,
+            double_open: false,
+            rdp_screen_open: false,
             item,
             folder_name: String::new(),
             folder_color: None,
@@ -256,7 +339,12 @@ impl Editor {
             kind: Kind::Dir,
             double: DoubleClickKind::Open,
             is_excel: false,
-            multimon: false,
+            screen: RdpScreen::Auto,
+            icon_auto: true,
+            icon_saved: String::new(),
+            color_open: false,
+            double_open: false,
+            rdp_screen_open: false,
             slots: vec![
                 slot(FieldId::Name, i18n::text(key::FAV_NEW_FOLDER), false),
                 slot(FieldId::Color, &color_text(Some(Rgba(255, 255, 255, 255))), false),
@@ -298,7 +386,12 @@ impl Editor {
             kind: Kind::Dir,
             double: DoubleClickKind::Open,
             is_excel: false,
-            multimon: false,
+            screen: RdpScreen::Auto,
+            icon_auto: true,
+            icon_saved: String::new(),
+            color_open: false,
+            double_open: false,
+            rdp_screen_open: false,
             slots: vec![
                 slot(FieldId::TabName, name, false),
                 slot(FieldId::TabPassword, password, true),
@@ -337,7 +430,8 @@ impl Editor {
     }
 
     fn field_visible(&self, id: FieldId) -> bool {
-        !self.edits_item() || visible_fields(self.kind, self.multimon).contains(&id)
+        !self.edits_item()
+            || item_field_focusable(id, self.kind, self.screen, self.icon_auto, self.color_open)
     }
 
     fn ensure_focus_visible(&mut self, hwnd: HWND) {
@@ -349,10 +443,14 @@ impl Editor {
         {
             return;
         }
-        let Some(first) = visible_fields(self.kind, self.multimon).first() else {
+        let Some(first) = ITEM_FIELD_ORDER
+            .iter()
+            .copied()
+            .find(|&id| self.field_visible(id))
+        else {
             return;
         };
-        if let Some(index) = self.slots.iter().position(|slot| slot.id == *first) {
+        if let Some(index) = self.slots.iter().position(|slot| slot.id == first) {
             self.focus = index;
             self.focus_slot(hwnd);
         }
@@ -403,14 +501,26 @@ impl Editor {
         if self.kind == Kind::Dir || self.kind == Kind::File {
             let is_dir = std::path::Path::new(path).is_dir();
             self.kind = if is_dir { Kind::Dir } else { Kind::File };
-            self.is_excel = !is_dir
-                && std::path::Path::new(path)
-                    .extension()
-                    .is_some_and(|e| e.to_string_lossy().to_ascii_lowercase().starts_with("xls"));
+            self.set_excel_from_path();
+        }
+    }
+
+    /// Excel's double-click choices follow the path's extension, as they did
+    /// in the first generation. The small Excel switch can still override it.
+    fn set_excel_from_path(&mut self) {
+        let excel = self.kind == Kind::File
+            && std::path::Path::new(self.text(FieldId::Path))
+                .extension()
+                .is_some_and(|e| e.to_string_lossy().to_ascii_lowercase().starts_with("xls"));
+        self.is_excel = excel;
+        if !excel && matches!(self.double, DoubleClickKind::ReadOnlyOpen | DoubleClickKind::CopyOpen) {
+            self.double = DoubleClickKind::Open;
         }
     }
 
     pub fn set_icon(&mut self, path: &str) {
+        self.icon_auto = false;
+        self.icon_saved = path.to_string();
         self.set_text(FieldId::Icon, path.to_string());
     }
 
@@ -420,17 +530,72 @@ impl Editor {
             FavAction::EditorFocus(id) => self.focus_field(*id, hwnd),
             FavAction::EditorKind(kind) => {
                 self.kind = *kind;
+                self.double_open = false;
+                self.rdp_screen_open = false;
+                self.set_excel_from_path();
                 self.ensure_focus_visible(hwnd);
             }
-            FavAction::EditorDouble(double) => self.double = *double,
-            FavAction::EditorToggleExcel => self.is_excel = !self.is_excel,
+            FavAction::EditorDouble(double) => {
+                self.double = *double;
+                self.double_open = false;
+            }
+            FavAction::EditorToggleExcel => {
+                self.is_excel = !self.is_excel;
+                if !self.is_excel
+                    && matches!(
+                        self.double,
+                        DoubleClickKind::ReadOnlyOpen | DoubleClickKind::CopyOpen
+                    )
+                {
+                    self.double = DoubleClickKind::Open;
+                }
+            }
             FavAction::EditorToggleMultimon => {
-                self.multimon = !self.multimon;
+                let multimon = self.screen != RdpScreen::Multi;
+                self.screen = if multimon { RdpScreen::Multi } else { RdpScreen::Auto };
                 self.ensure_focus_visible(hwnd);
             }
             FavAction::EditorColor(color) => {
                 self.folder_color = *color;
                 self.set_text(FieldId::Color, color_text(*color));
+            }
+            FavAction::EditorToggleColor => {
+                self.color_open = !self.color_open;
+                self.ensure_focus_visible(hwnd);
+            }
+            FavAction::EditorIconAuto(auto) => {
+                if *auto {
+                    if !self.icon_auto {
+                        self.icon_saved = self.text(FieldId::Icon).to_string();
+                    }
+                    self.icon_auto = true;
+                    self.set_text(FieldId::Icon, String::new());
+                } else {
+                    if self.icon_auto {
+                        self.set_text(FieldId::Icon, self.icon_saved.clone());
+                    }
+                    self.icon_auto = false;
+                }
+                self.ensure_focus_visible(hwnd);
+            }
+            FavAction::EditorDoubleOpen => {
+                if self.kind == Kind::File {
+                    self.double_open = !self.double_open;
+                }
+            }
+            FavAction::EditorRdpScreenOpen => {
+                if self.kind == Kind::RemoteDesktop {
+                    self.rdp_screen_open = !self.rdp_screen_open;
+                }
+            }
+            FavAction::EditorRdpScreen(screen) => {
+                self.screen = *screen;
+                if let Some((w, h)) = screen.size() {
+                    self.set_text(FieldId::Width, w.to_string());
+                    self.set_text(FieldId::Height, h.to_string());
+                }
+                self.rdp_screen_open = false;
+                self.ensure_focus_visible(hwnd);
             }
             FavAction::EditorBrowsePath => return Outcome::PickPath,
             FavAction::EditorBrowseIcon => return Outcome::PickIcon,
@@ -442,6 +607,11 @@ impl Editor {
     }
 
     pub fn on_char(&mut self, c: char, hwnd: HWND) -> Outcome {
+        let path_before = self
+            .slots
+            .get(self.focus)
+            .is_some_and(|slot| slot.id == FieldId::Path)
+            .then(|| self.text(FieldId::Path).to_string());
         match c {
             '\u{1b}' => return Outcome::Cancel,
             '\r' | '\n' => return Outcome::Save,
@@ -451,13 +621,26 @@ impl Editor {
                 }
             }
         }
+        if path_before.is_some_and(|before| before != self.text(FieldId::Path)) {
+            self.set_excel_from_path();
+        }
         Outcome::None
     }
 
     pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        self.slots
+        let path_before = self
+            .slots
+            .get(self.focus)
+            .is_some_and(|slot| slot.id == FieldId::Path)
+            .then(|| self.text(FieldId::Path).to_string());
+        let changed = self
+            .slots
             .get_mut(self.focus)
-            .is_some_and(|slot| slot.field.on_key(key))
+            .is_some_and(|slot| slot.field.on_key(key));
+        if changed && path_before.is_some_and(|before| before != self.text(FieldId::Path)) {
+            self.set_excel_from_path();
+        }
+        changed
     }
 
     /// The field whose row was drawn at this point.
@@ -493,7 +676,9 @@ impl Editor {
             let Some(current) = self.slots.get(self.focus).map(|slot| slot.id) else {
                 return;
             };
-            let Some(next) = next_field(visible_fields(self.kind, self.multimon), current) else {
+            let Some(next) =
+                next_item_field(current, self.kind, self.screen, self.icon_auto, self.color_open)
+            else {
                 return;
             };
             let Some(index) = self.slots.iter().position(|slot| slot.id == next) else {
@@ -564,13 +749,17 @@ impl Editor {
         item.double_click = self.double;
         item.is_excel = self.is_excel;
         item.font_color = self.parse_color()?;
-        item.icon_path = self.text(FieldId::Icon).trim().to_string();
+        item.icon_path = if self.icon_auto {
+            String::new()
+        } else {
+            self.text(FieldId::Icon).trim().to_string()
+        };
         item.args = self.text(FieldId::Args).to_string();
         item.memo = self.text(FieldId::Memo).to_string();
         item.rdp.server = self.text(FieldId::Server).trim().to_string();
         item.rdp.user = self.text(FieldId::User).to_string();
         item.rdp.password = self.text(FieldId::Password).to_string();
-        item.rdp.multimon = self.multimon;
+        item.rdp.multimon = self.screen == RdpScreen::Multi;
 
         let mut name = self.text(FieldId::Name).trim().to_string();
         let mut path = self.text(FieldId::Path).trim().to_string();
@@ -599,28 +788,34 @@ impl Editor {
                     .filter(|n| *n >= 1)
                     .ok_or_else(|| i18n::text(key::FAV_ERROR_NUMBER).to_string())?;
                 item.rdp.credential_delete_wait_seconds = wait;
-                if self.multimon {
-                    item.rdp.width = 0;
-                    item.rdp.height = 0;
-                } else {
-                    let width = self.text(FieldId::Width).trim();
-                    let height = self.text(FieldId::Height).trim();
-                    if width.is_empty() && height.is_empty() {
+                item.rdp.multimon = self.screen == RdpScreen::Multi;
+                match self.screen {
+                    RdpScreen::Auto | RdpScreen::Multi => {
                         item.rdp.width = 0;
                         item.rdp.height = 0;
-                    } else {
-                        let w: i32 = width
-                            .parse()
-                            .ok()
-                            .filter(|n| *n > 0)
-                            .ok_or_else(|| i18n::text(key::FAV_ERROR_NUMBER).to_string())?;
-                        let h: i32 = height
-                            .parse()
-                            .ok()
-                            .filter(|n| *n > 0)
-                            .ok_or_else(|| i18n::text(key::FAV_ERROR_NUMBER).to_string())?;
+                    }
+                    RdpScreen::Hd1080 | RdpScreen::Qhd1440 => {
+                        let (w, h) = self.screen.size().unwrap_or((0, 0));
                         item.rdp.width = w;
                         item.rdp.height = h;
+                    }
+                    RdpScreen::Custom => {
+                        let width: i32 = self
+                            .text(FieldId::Width)
+                            .trim()
+                            .parse()
+                            .ok()
+                            .filter(|n| *n > 0)
+                            .ok_or_else(|| i18n::text(key::FAV_ERROR_NUMBER).to_string())?;
+                        let height: i32 = self
+                            .text(FieldId::Height)
+                            .trim()
+                            .parse()
+                            .ok()
+                            .filter(|n| *n > 0)
+                            .ok_or_else(|| i18n::text(key::FAV_ERROR_NUMBER).to_string())?;
+                        item.rdp.width = width;
+                        item.rdp.height = height;
                     }
                 }
                 path = item.rdp.server.clone();
@@ -655,6 +850,10 @@ impl Editor {
         self.area = area;
         self.field_rects.clear();
         self.controls.clear();
+        if self.edits_item() {
+            item::draw(self, p, area, hits);
+            return;
+        }
         let theme = p.theme.clone();
         // A click anywhere else must not reach the favourites behind.
         hits.push(HitRegion {
@@ -674,11 +873,10 @@ impl Editor {
         p.round_rect(r, 14.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF));
         p.round_rect(r, 14.0, crate::favorites::panel::faint(theme.text, 0x10));
         let title = match &self.subject {
-            Subject::NewItem { .. } => i18n::text(key::FAV_NEW_ITEM),
-            Subject::EditItem { .. } => i18n::text(key::FAV_EDIT_ITEM),
             Subject::NewFolder { .. } => i18n::text(key::FAV_NEW_FOLDER),
             Subject::RenameFolder { .. } => i18n::text(key::FAV_EDIT_FOLDER),
             Subject::Tab { .. } => i18n::text(key::FAV_TAB_SETTINGS),
+            _ => return,
         };
         p.text(
             title,
@@ -697,124 +895,6 @@ impl Editor {
 
         p.push_clip(body);
         match self.subject.clone() {
-            Subject::NewItem { .. } | Subject::EditItem { .. } => {
-                // Kind: three choices per row.
-                self.caption(p, body, &mut y, i18n::text(key::FAV_KIND));
-                for (n, kind) in Kind::ALL.iter().copied().enumerate() {
-                    let col = n % 3;
-                    let row = n / 3;
-                    let bw = (body.w - 2.0 * GAP) / 3.0;
-                    let rect = RectF {
-                        x: body.x + col as f32 * (bw + GAP),
-                        y: y + row as f32 * (BUTTON_H + 4.0),
-                        w: bw,
-                        h: BUTTON_H,
-                    };
-                    self.button(p, body, hits, rect, kind_label(kind), self.kind == kind, super::panel::FavAction::EditorKind(kind));
-                }
-                y += 2.0 * (BUTTON_H + 4.0) + GAP;
-
-                for &field in visible_fields(self.kind, self.multimon) {
-                    match field {
-                        FieldId::Name => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Name, label_w);
-                        }
-                        FieldId::Path => {
-                            let browse = matches!(self.kind, Kind::Dir | Kind::File)
-                                .then_some((i18n::text(key::FAV_BROWSE), super::panel::FavAction::EditorBrowsePath));
-                            self.field_row_with_button(
-                                p, body, hits, &mut y, FieldId::Path, label_w, browse,
-                            );
-                            if self.kind == Kind::File {
-                                self.toggle_row(
-                                    p,
-                                    body,
-                                    hits,
-                                    &mut y,
-                                    label_w,
-                                    i18n::text(key::FAV_IS_EXCEL),
-                                    self.is_excel,
-                                    super::panel::FavAction::EditorToggleExcel,
-                                );
-                                self.caption(p, body, &mut y, i18n::text(key::FAV_DOUBLE_CLICK));
-                                for (n, double) in DoubleClickKind::ALL.iter().copied().enumerate() {
-                                    let col = n % 2;
-                                    let row = n / 2;
-                                    let bw = (body.w - GAP) / 2.0;
-                                    let rect = RectF {
-                                        x: body.x + col as f32 * (bw + GAP),
-                                        y: y + row as f32 * (BUTTON_H + 4.0),
-                                        w: bw,
-                                        h: BUTTON_H,
-                                    };
-                                    self.button(
-                                        p,
-                                        body,
-                                        hits,
-                                        rect,
-                                        double_label(double),
-                                        self.double == double,
-                                        super::panel::FavAction::EditorDouble(double),
-                                    );
-                                }
-                                y += 2.0 * (BUTTON_H + 4.0) + GAP;
-                            }
-                        }
-                        FieldId::Icon => {
-                            self.field_row_with_button(
-                                p,
-                                body,
-                                hits,
-                                &mut y,
-                                FieldId::Icon,
-                                label_w,
-                                Some((
-                                    i18n::text(key::FAV_BROWSE),
-                                    super::panel::FavAction::EditorBrowseIcon,
-                                )),
-                            );
-                        }
-                        FieldId::Args => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Args, label_w);
-                        }
-                        FieldId::Memo => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Memo, label_w);
-                        }
-                        FieldId::Color => {
-                            self.color_row(p, body, hits, &mut y, label_w);
-                        }
-                        FieldId::Server => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Server, label_w);
-                        }
-                        FieldId::User => {
-                            self.field_row(p, body, hits, &mut y, FieldId::User, label_w);
-                        }
-                        FieldId::Password => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Password, label_w);
-                            self.toggle_row(
-                                p,
-                                body,
-                                hits,
-                                &mut y,
-                                label_w,
-                                i18n::text(key::FAV_RDP_MULTIMON),
-                                self.multimon,
-                                super::panel::FavAction::EditorToggleMultimon,
-                            );
-                        }
-                        FieldId::Width => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Width, label_w);
-                        }
-                        FieldId::Height => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Height, label_w);
-                        }
-                        FieldId::Wait => {
-                            self.field_row(p, body, hits, &mut y, FieldId::Wait, label_w);
-                        }
-                        FieldId::TabName | FieldId::TabPassword => {}
-                    }
-                }
-            }
             Subject::NewFolder { .. } | Subject::RenameFolder { .. } => {
                 self.field_row(p, body, hits, &mut y, FieldId::Name, label_w);
                 self.field_row(p, body, hits, &mut y, FieldId::Icon, label_w);
@@ -830,6 +910,7 @@ impl Editor {
                 );
                 y += 30.0;
             }
+            _ => {}
         }
         p.pop_clip();
         self.content_h = (y + self.scroll - body.y).max(0.0);
@@ -872,16 +953,6 @@ impl Editor {
         self.button(p, r, hits, cancel, cancel_label, false, super::panel::FavAction::EditorCancel);
     }
 
-    fn caption(&self, p: &mut Painter, body: RectF, y: &mut f32, text: &str) {
-        p.text(
-            text,
-            RectF { x: body.x, y: *y, w: body.w, h: 18.0 },
-            &TextStyle { size: 10.5, color: p.theme.subtext, ..TextStyle::default() },
-        );
-        *y += 20.0;
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn field_row(
         &mut self,
         p: &mut Painter,
@@ -890,20 +961,6 @@ impl Editor {
         y: &mut f32,
         id: FieldId,
         label_w: f32,
-    ) {
-        self.field_row_with_button(p, body, hits, y, id, label_w, None);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn field_row_with_button(
-        &mut self,
-        p: &mut Painter,
-        body: RectF,
-        hits: &mut Vec<HitRegion>,
-        y: &mut f32,
-        id: FieldId,
-        label_w: f32,
-        button: Option<(&str, super::panel::FavAction)>,
     ) {
         let row = RectF { x: body.x, y: *y, w: body.w, h: ROW_H };
         *y += ROW_H + 4.0;
@@ -916,19 +973,10 @@ impl Editor {
             RectF { x: row.x, y: row.y, w: label_w - 6.0, h: row.h },
             &TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() },
         );
-        let button_w = if let Some((label, _)) = button {
-            let style = TextStyle {
-                size: 10.5,
-                ..TextStyle::default()
-            };
-            label_button_width_for(p, label, &style, 8.0, false)
-        } else {
-            0.0
-        };
         let field_rect = RectF {
             x: row.x + label_w,
             y: row.y,
-            w: (row.w - label_w - button_w - if button.is_some() { GAP } else { 0.0 }).max(30.0),
+            w: (row.w - label_w).max(30.0),
             h: row.h,
         };
         p.round_rect(field_rect, 6.0, crate::favorites::panel::faint(theme.text, 0x16));
@@ -948,15 +996,6 @@ impl Editor {
                 action: Action::Fav(super::panel::FavAction::EditorFocus(id)),
                 drag: false,
             });
-        }
-        if let Some((label, action)) = button {
-            let rect = RectF {
-                x: row.x + row.w - button_w,
-                y: row.y,
-                w: button_w,
-                h: row.h,
-            };
-            self.button(p, body, hits, rect, label, false, action);
         }
     }
 
@@ -1002,32 +1041,6 @@ impl Editor {
         self.button(p, body, hits, rect, label, false, super::panel::FavAction::EditorColor(None));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn toggle_row(
-        &mut self,
-        p: &mut Painter,
-        body: RectF,
-        hits: &mut Vec<HitRegion>,
-        y: &mut f32,
-        label_w: f32,
-        label: &str,
-        on: bool,
-        action: super::panel::FavAction,
-    ) {
-        let row = RectF { x: body.x, y: *y, w: body.w, h: ROW_H };
-        *y += ROW_H + 4.0;
-        if row.y + row.h < body.y || row.y > body.y + body.h {
-            return;
-        }
-        let theme = p.theme.clone();
-        p.text(
-            label,
-            RectF { x: row.x, y: row.y, w: label_w + 80.0, h: row.h },
-            &TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() },
-        );
-        let rect = RectF { x: row.x + label_w, y: row.y, w: 64.0, h: row.h };
-        self.button(p, body, hits, rect, if on { "ON" } else { "OFF" }, on, action);
-    }
 
     #[allow(clippy::too_many_arguments)]
     fn button(
@@ -1089,48 +1102,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_kind_shows_only_its_fields() {
+    fn tab_order_follows_the_new_rows_and_skips_hidden_fields() {
         use FieldId::*;
         assert_eq!(
-            visible_fields(Kind::Dir, false),
-            &[Name, Path, Icon, Memo, Color]
+            next_item_field(Name, Kind::File, RdpScreen::Auto, true, false),
+            Some(Path)
         );
         assert_eq!(
-            visible_fields(Kind::File, false),
-            &[Name, Path, Icon, Args, Memo, Color]
+            next_item_field(Path, Kind::Url, RdpScreen::Auto, true, false),
+            Some(Memo)
         );
         assert_eq!(
-            visible_fields(Kind::Command, false),
-            &[Name, Path, Args, Icon, Memo, Color]
+            next_item_field(Name, Kind::RemoteDesktop, RdpScreen::Custom, true, true),
+            Some(Color)
         );
         assert_eq!(
-            visible_fields(Kind::Url, false),
-            &[Name, Path, Icon, Memo, Color]
+            next_item_field(Color, Kind::RemoteDesktop, RdpScreen::Custom, true, true),
+            Some(Server)
         );
-        assert_eq!(visible_fields(Kind::Null, false), &[Name, Memo, Color]);
+        assert_eq!(
+            next_item_field(Password, Kind::RemoteDesktop, RdpScreen::Custom, true, false),
+            Some(Wait)
+        );
+        assert_eq!(
+            next_item_field(Wait, Kind::RemoteDesktop, RdpScreen::Custom, true, false),
+            Some(Width)
+        );
+        assert_eq!(
+            next_item_field(Wait, Kind::RemoteDesktop, RdpScreen::Auto, true, false),
+            Some(Memo)
+        );
     }
 
     #[test]
-    fn remote_desktop_hides_the_size_for_all_monitors() {
+    fn only_custom_rdp_screens_take_width_and_height() {
         use FieldId::*;
-        assert_eq!(
-            visible_fields(Kind::RemoteDesktop, false),
-            &[Name, Server, User, Password, Width, Height, Wait, Icon, Memo, Color]
-        );
-        assert_eq!(
-            visible_fields(Kind::RemoteDesktop, true),
-            &[Name, Server, User, Password, Wait, Icon, Memo, Color]
-        );
-    }
-
-    #[test]
-    fn tab_order_skips_fields_the_kind_does_not_show() {
-        use FieldId::*;
-        let fields = visible_fields(Kind::Command, false);
-        assert_eq!(next_field(fields, Path), Some(Args));
-        assert_eq!(next_field(fields, Color), Some(Name));
-        assert_eq!(next_field(fields, Icon), Some(Memo));
-        assert_eq!(next_field(&[], Name), None);
+        assert!(item_field_focusable(
+            Width,
+            Kind::RemoteDesktop,
+            RdpScreen::Custom,
+            true,
+            false
+        ));
+        assert!(!item_field_focusable(
+            Width,
+            Kind::RemoteDesktop,
+            RdpScreen::Hd1080,
+            true,
+            false
+        ));
+        assert!(!item_field_focusable(
+            Height,
+            Kind::RemoteDesktop,
+            RdpScreen::Multi,
+            true,
+            false
+        ));
     }
 
     #[test]
