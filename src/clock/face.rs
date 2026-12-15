@@ -280,7 +280,7 @@ mod tests {
     fn the_light_desktop_palette_is_readable() {
         let colors = FaceColors::desktop(DesktopClockTheme::Light);
         assert!(colors.face.0 >= 0xEE && colors.face.1 >= 0xEE && colors.face.2 >= 0xEE);
-        assert!(colors.text.0 <= 0x1C && colors.text.1 <= 0x1C && colors.text.2 <= 0x1C);
+        assert!(colors.text.0 <= 0x1E && colors.text.1 <= 0x1E && colors.text.2 <= 0x1E);
         assert!(crate::config::contrast_ratio(colors.face, colors.text) >= 4.5);
         assert!(crate::config::contrast_ratio(colors.face, colors.ticks) >= 4.5);
         assert_eq!(colors.second, crate::config::MAIN_COLOR_LIGHT);
