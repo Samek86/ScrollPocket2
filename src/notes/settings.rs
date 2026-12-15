@@ -3,6 +3,7 @@
 //! Values this version does not use stay in `root` and are written back as
 //! they were read. The file itself is replaced whole, never edited in place.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,32 @@ fn string_list(map: &Mapping, name: &str) -> Vec<String> {
     }
 }
 
+fn expanded_group_map(map: &Mapping, name: &str) -> BTreeMap<String, Vec<String>> {
+    let Some(Value::Mapping(entries)) = field(map, name) else {
+        return BTreeMap::new();
+    };
+    let mut groups = BTreeMap::new();
+    for (work_folder, value) in entries {
+        let Value::String(work_folder) = work_folder else {
+            continue;
+        };
+        let Value::Sequence(paths) = value else {
+            continue;
+        };
+        let paths: Option<Vec<String>> = paths
+            .iter()
+            .map(|path| match path {
+                Value::String(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        if let Some(paths) = paths {
+            groups.insert(work_folder.clone(), paths);
+        }
+    }
+    groups
+}
+
 /// One memo of the time before memos were Markdown files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyMemo {
@@ -105,6 +132,8 @@ pub struct MemoSettings {
     pub work_folder_order_paths: Vec<String>,
     /// Group paths in the order the user arranged them in the tree.
     pub memo_group_order: Vec<String>,
+    /// Expanded group paths, keyed by the work folder's absolute path.
+    pub memo_expanded_groups_by_work_folder: BTreeMap<String, Vec<String>>,
     pub selected_work_folder_path: String,
     /// Whether `MemoTreeWidth` was a positive value in the file, for the
     /// first-generation migration's "tree width, else list width" rule.
@@ -131,6 +160,7 @@ impl Default for MemoSettings {
             shared_work_folder_paths: Vec::new(),
             work_folder_order_paths: Vec::new(),
             memo_group_order: Vec::new(),
+            memo_expanded_groups_by_work_folder: BTreeMap::new(),
             selected_work_folder_path: String::new(),
             has_memo_tree_width: false,
         }
@@ -227,6 +257,10 @@ impl MemoSettings {
             shared_work_folder_paths: string_list(&root, "SharedMemoWorkFolderPaths"),
             work_folder_order_paths: string_list(&root, "MemoWorkFolderOrderPaths"),
             memo_group_order: string_list(&root, "MemoGroupOrder"),
+            memo_expanded_groups_by_work_folder: expanded_group_map(
+                &root,
+                "MemoExpandedGroupsByWorkFolder",
+            ),
             selected_work_folder_path: string_setting(&root, "SelectedMemoTabPath"),
             has_memo_tree_width: number(field(&root, "MemoTreeWidth"))
                 .is_some_and(|width| width > 0.0),
@@ -311,6 +345,19 @@ impl MemoSettings {
                     .map(Value::String)
                     .collect(),
             ),
+        );
+        let mut expanded_groups = Mapping::new();
+        for (work_folder, paths) in &self.memo_expanded_groups_by_work_folder {
+            let mut paths = paths.clone();
+            paths.sort();
+            expanded_groups.insert(
+                key(work_folder),
+                Value::Sequence(paths.into_iter().map(Value::String).collect()),
+            );
+        }
+        root.insert(
+            key("MemoExpandedGroupsByWorkFolder"),
+            Value::Mapping(expanded_groups),
         );
         root.insert(
             key("SelectedMemoTabPath"),
@@ -746,5 +793,79 @@ CustomTop:
         assert!(setting.selected_path_matches("work/note.MD"));
         assert!(setting.selected_path_matches("./Work/Note.md"));
         assert!(!setting.selected_path_matches("Work/Other.md"));
+    }
+
+    #[test]
+    fn expanded_groups_round_trip_per_work_folder_and_keep_empty_lists() {
+        let setting = MemoSettings::parse(
+            "MemoExpandedGroupsByWorkFolder:\n  D:\\Work\\Two: []\n  D:\\Work\\One:\n    - B\n    - A\n",
+        )
+        .unwrap();
+        assert_eq!(
+            setting
+                .memo_expanded_groups_by_work_folder
+                .get(r"D:\Work\One"),
+            Some(&vec!["B".to_string(), "A".to_string()])
+        );
+        assert_eq!(
+            setting
+                .memo_expanded_groups_by_work_folder
+                .get(r"D:\Work\Two"),
+            Some(&Vec::new())
+        );
+
+        let written = setting.to_yaml().unwrap();
+        let one = written.find(r"D:\Work\One").unwrap();
+        let two = written.find(r"D:\Work\Two").unwrap();
+        assert!(one < two, "work folders are sorted");
+        let a = written.find("- A").unwrap();
+        let b = written.find("- B").unwrap();
+        assert!(a < b, "group paths are sorted");
+        assert!(written.contains("[]"), "an empty list is written");
+
+        let reparsed = MemoSettings::parse(&written).unwrap();
+        let mut expected = BTreeMap::new();
+        expected.insert(
+            r"D:\Work\One".to_string(),
+            vec!["A".to_string(), "B".to_string()],
+        );
+        expected.insert(r"D:\Work\Two".to_string(), Vec::new());
+        assert_eq!(reparsed.memo_expanded_groups_by_work_folder, expected);
+    }
+
+    #[test]
+    fn expanded_groups_of_work_folders_stay_separate() {
+        let mut setting = MemoSettings::default();
+        setting
+            .memo_expanded_groups_by_work_folder
+            .insert("D:\\One".into(), vec!["A".into()]);
+        setting
+            .memo_expanded_groups_by_work_folder
+            .insert("D:\\Two".into(), vec!["B".into()]);
+        let reparsed = MemoSettings::parse(&setting.to_yaml().unwrap()).unwrap();
+        assert_eq!(
+            reparsed.memo_expanded_groups_by_work_folder.get("D:\\One"),
+            Some(&vec!["A".to_string()])
+        );
+        assert_eq!(
+            reparsed.memo_expanded_groups_by_work_folder.get("D:\\Two"),
+            Some(&vec!["B".to_string()])
+        );
+    }
+
+    #[test]
+    fn expanded_groups_ignore_values_of_the_wrong_type() {
+        let setting = MemoSettings::parse("MemoExpandedGroupsByWorkFolder: 42\n").unwrap();
+        assert!(setting.memo_expanded_groups_by_work_folder.is_empty());
+
+        let setting = MemoSettings::parse(
+            "MemoExpandedGroupsByWorkFolder:\n  D:\\Work: nope\n  D:\\Mixed:\n    - A\n    - 3\n  D:\\Good:\n    - B\n",
+        )
+        .unwrap();
+        assert_eq!(setting.memo_expanded_groups_by_work_folder.len(), 1);
+        assert_eq!(
+            setting.memo_expanded_groups_by_work_folder.get(r"D:\Good"),
+            Some(&vec!["B".to_string()])
+        );
     }
 }
