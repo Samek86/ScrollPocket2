@@ -1298,6 +1298,24 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "On the island, 10 minutes before each one starts",
             "각 일정이 시작되기 10분 전에 아일랜드에 표시합니다",
         ),
+        key::HOLIDAYS_JAPAN => ("日本の祝日", "Japanese holidays", "일본 공휴일"),
+        key::DESC_HOLIDAYS_JAPAN => (
+            "起動時に内閣府のデータで更新し、日付を赤く表示します",
+            "Updated from the Cabinet Office at startup; holiday dates are red",
+            "시작할 때 내각부 자료로 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
+        ),
+        key::HOLIDAYS_KOREA => ("韓国の祝日", "Korean holidays", "한국 공휴일"),
+        key::DESC_HOLIDAYS_KOREA => (
+            "起動時に Nager.Date から更新し、日付を赤く表示します",
+            "Updated from Nager.Date at startup; holiday dates are red",
+            "시작할 때 Nager.Date에서 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
+        ),
+        key::HOLIDAYS_USA => ("アメリカの祝日", "US holidays", "미국 공휴일"),
+        key::DESC_HOLIDAYS_USA => (
+            "起動時に Nager.Date から更新し、日付を赤く表示します",
+            "Updated from Nager.Date at startup; holiday dates are red",
+            "시작할 때 Nager.Date에서 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
+        ),
         key::CALENDAR_ADD_EVENT => ("予定を追加", "Add event", "일정 추가"),
         key::CALENDAR_EDIT_EVENT => ("予定を編集", "Edit event", "일정 편집"),
         key::CALENDAR_TITLE => ("タイトル", "Title", "제목"),
@@ -2108,6 +2126,12 @@ pub mod key {
     pub const DESC_YOUR_CALENDARS: &str = "settings.your_calendars.desc";
     pub const NOTE_BEFORE_EVENTS: &str = "settings.note_before_events";
     pub const DESC_NOTE_BEFORE_EVENTS: &str = "settings.note_before_events.desc";
+    pub const HOLIDAYS_JAPAN: &str = "settings.holidays_japan";
+    pub const DESC_HOLIDAYS_JAPAN: &str = "settings.holidays_japan.desc";
+    pub const HOLIDAYS_KOREA: &str = "settings.holidays_korea";
+    pub const DESC_HOLIDAYS_KOREA: &str = "settings.holidays_korea.desc";
+    pub const HOLIDAYS_USA: &str = "settings.holidays_usa";
+    pub const DESC_HOLIDAYS_USA: &str = "settings.holidays_usa.desc";
 
     pub const CALENDAR_ADD_EVENT: &str = "calendar.add_event";
     pub const CALENDAR_EDIT_EVENT: &str = "calendar.edit_event";
@@ -2639,6 +2663,12 @@ mod tests {
             key::CALENDAR_TOMORROW,
             key::CALENDAR_NO_EVENTS,
             key::CALENDAR_HOLIDAY,
+            key::HOLIDAYS_JAPAN,
+            key::DESC_HOLIDAYS_JAPAN,
+            key::HOLIDAYS_KOREA,
+            key::DESC_HOLIDAYS_KOREA,
+            key::HOLIDAYS_USA,
+            key::DESC_HOLIDAYS_USA,
             key::CALENDAR_WEEK_START,
             key::CALENDAR_WEEK_STARTS_SUNDAY,
             key::CALENDAR_WEEK_STARTS_MONDAY,

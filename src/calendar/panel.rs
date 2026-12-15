@@ -15,10 +15,10 @@ use windows::core::{HSTRING, PCWSTR};
 use super::dates::{Day, Month};
 use super::editor::{Editor, EditorAction, EditorOutcome};
 use super::feeds;
-use super::holidays;
+use super::holidays::{self, HolidaySet};
 use super::ics::Event;
 use super::remind::{self, Reminder, Reminders, when_text};
-use super::store::{self, CalendarEvent, CalendarSetting, HolidayCache};
+use super::store::{self, CalendarEvent, CalendarHoliday, CalendarSetting};
 use super::text;
 use super::words::DAY_MIN;
 use crate::config::{Rgba, Theme, data_dir};
@@ -164,7 +164,7 @@ pub struct CalendarPanel {
     team_enabled: bool,
     team_root: Option<std::path::PathBuf>,
     open: bool,
-    holidays: HolidayCache,
+    holidays: HolidaySet,
     reminders: Reminders,
     editor: Option<Editor>,
     popups: Vec<PopupKind>,
@@ -200,7 +200,7 @@ impl CalendarPanel {
             team_enabled: false,
             team_root: None,
             open: false,
-            holidays: HolidayCache::default(),
+            holidays: HolidaySet::default(),
             reminders: Reminders::default(),
             editor: None,
             popups: Vec::new(),
@@ -218,17 +218,17 @@ impl CalendarPanel {
     }
 
     /// Loads the first generation's files. Reminders are waited for from the
-    /// start, whether the tab is opened or not.
+    /// start, whether the tab is opened or not. The app starts the enabled
+    /// countries' holiday refreshes before it builds the panels.
     pub fn new(tx: &EventSender) -> Self {
         feeds::start(tx.clone());
         let setting = CalendarSetting::load_from(CalendarSetting::file_path());
         let personal_setting = setting.clone();
-        let holidays = HolidayCache::load_from(HolidayCache::file_path());
-        holidays::start_if_due(&holidays, tx);
+        let holiday_caches = HolidaySet::load();
         let mut panel = CalendarPanel {
             setting,
             personal_setting,
-            holidays,
+            holidays: holiday_caches,
             reminders: Reminders::load(data_dir().join("reminders.json"), Some(tx.clone())),
             ..Self::bare()
         };
@@ -664,6 +664,7 @@ impl CalendarPanel {
             self.feed_range = Some(range);
         }
         let (cw, ch) = (r.w / 7.0, (r.h - NAMES_H) / 6.0);
+        let holiday_countries = holidays::enabled();
         let name = TextStyle {
             size: 10.5,
             weight: 600,
@@ -702,12 +703,9 @@ impl CalendarPanel {
             let hit = Self::cell_hit(cell);
             self.day_cells.push((*d, hit));
             let ours = Month::of(*d) == self.month;
-            let holiday = self
-                .holidays
-                .holidays_on(*d)
-                .first()
-                .map(|h| h.name.as_str())
-                .unwrap_or("");
+            let holiday_names = self.holidays.names_on(*d, holiday_countries);
+            let has_holiday = !holiday_names.is_empty();
+            let holiday = holiday_names.join(" / ");
             let local: Vec<&CalendarEvent> = self.setting.events_on(*d);
             let mut feed_count = 0;
             let mut feed_dots = [Rgba(0, 0, 0, 0); 3];
@@ -761,7 +759,7 @@ impl CalendarPanel {
             }
             let number_colour = if !ours {
                 number_outside_month(&theme)
-            } else if weekend == 6 || !holiday.is_empty() {
+            } else if weekend == 6 || has_holiday {
                 sunday(&theme)
             } else if weekend == 5 {
                 saturday(&theme)
@@ -811,10 +809,10 @@ impl CalendarPanel {
             p.text(&number, number_rect, &number_style);
             // A holiday is named in the cell when there is room; it is always
             // in the hover card and the day's own column.
-            let holiday_line = !holiday.is_empty() && cw >= 68.0 && ch >= 48.0;
+            let holiday_line = has_holiday && cw >= 68.0 && ch >= 48.0;
             if holiday_line {
                 p.text(
-                    holiday,
+                    &holiday,
                     RectF {
                         x: hit.x + 2.0,
                         y: hit.y + 23.0,
@@ -963,8 +961,8 @@ impl CalendarPanel {
         }
         let local = self.setting.events_on(day);
         let feed = feeds::on(day);
-        let holidays = self.holidays.holidays_on(day);
-        if local.is_empty() && feed.is_empty() && holidays.is_empty() {
+        let holiday_names = self.holidays.names_on(day, holidays::enabled());
+        if local.is_empty() && feed.is_empty() && holiday_names.is_empty() {
             return None;
         }
         let mut events: Vec<(Rgba, String)> = Vec::new();
@@ -992,9 +990,9 @@ impl CalendarPanel {
         let more = (hidden > 0).then(|| format!("+{hidden} {}", i18n::text(key::CALENDAR_MORE)));
         Some(CalendarTip {
             title: text::date_long(day),
-            holidays: holidays
+            holidays: holiday_names
                 .iter()
-                .map(|h| format!("{}: {}", i18n::text(key::CALENDAR_HOLIDAY), h.name))
+                .map(|name| format!("{}: {name}", i18n::text(key::CALENDAR_HOLIDAY)))
                 .collect(),
             events,
             more,
@@ -1030,14 +1028,16 @@ impl CalendarPanel {
     fn draw_day(&mut self, p: &mut Painter, r: RectF, today: Day, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let compact = r.h < 180.0;
-        let head_h = if compact { 48.0 } else { DETAIL_HEAD_H };
+        let day = self.picked;
+        let holiday_names = self.holidays.names_on(day, holidays::enabled());
+        let extra_holidays = holiday_names.len().saturating_sub(1) as f32 * 15.0;
+        let head_h = if compact { 48.0 } else { DETAIL_HEAD_H } + extra_holidays;
         let foot_h = if compact { 30.0 } else { DETAIL_FOOT_H };
         self.list_area = RectF {
             y: r.y + head_h,
             h: (r.h - head_h - foot_h).max(0.0),
             ..r
         };
-        let day = self.picked;
         let (number_w, number_h, number_size, text_x) = if compact {
             (44.0, 34.0, 30.0, 46.0)
         } else {
@@ -1088,13 +1088,12 @@ impl CalendarPanel {
                 ..TextStyle::default()
             },
         );
-        let holiday = self.holidays.holidays_on(day);
-        if let Some(h) = holiday.first() {
+        for (line, name) in holiday_names.iter().enumerate() {
             p.text(
-                &h.name,
+                name,
                 RectF {
                     x: r.x + text_x,
-                    y: r.y + if compact { 34.0 } else { 39.0 },
+                    y: r.y + if compact { 34.0 } else { 39.0 } + line as f32 * 15.0,
                     w: r.w - text_x,
                     h: 15.0,
                 },
@@ -1612,7 +1611,7 @@ impl Panel for CalendarPanel {
                 true
             }
             AppEvent::HolidaysUpdated => {
-                self.holidays = HolidayCache::load();
+                self.holidays = HolidaySet::load();
                 self.feed_range = None;
                 true
             }
@@ -1907,16 +1906,11 @@ mod tests {
     fn a_day_with_only_a_holiday_has_a_hover_tooltip() {
         let mut c = CalendarPanel::bare();
         let day = hover_day();
-        let mut cache = HolidayCache::default();
-        cache.replace(
-            vec![crate::calendar::store::CalendarHoliday::new(
-                day,
-                "Holiday".into(),
-            )],
+        c.holidays.cache_mut(holidays::HolidayCountry::Japan).replace(
+            vec![CalendarHoliday::new(day, "Holiday".into())],
             "test",
             chrono::Local::now().naive_local(),
         );
-        c.holidays = cache;
         c.hovered = Some(day);
         c.day_cells = vec![(day, RectF::default())];
         let tip = c.hover_tip().expect("a holiday's day has a tooltip");

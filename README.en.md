@@ -47,7 +47,7 @@ Markdown files in `MemoVault`, organized in nested groups. Editing and in-app pr
 
 ### 4. Calendar
 
-Month view with per-day events, Japanese holidays and reminders. Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only.
+Month view with per-day events, Japanese, Korean and US holidays, and reminders. Choose holiday countries under **Settings → Calendar** (Japan: Cabinet Office; Korea and the US: Nager.Date). Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only.
 
 <p align="center"><img src="docs/screenshots-v61/calendar.png" alt="Calendar" width="760"></p>
 
@@ -117,7 +117,7 @@ Put an empty `portable.txt` next to the exe for portable mode, keeping settings 
 
 Settings and history live in **`%APPDATA%\ScrollPocket2`**, cache in `%LOCALAPPDATA%\ScrollPocket2`. No account, ads or trackers; your memos and history are never sent to the developer.
 
-The app's own network traffic is only weather (Yahoo!天気 / Open-Meteo / JMA), train info (JR West, Hankyu), holidays (Cabinet Office), subscribed calendars you registered, and your team shared folder when team mode is on.
+The app's own network traffic is only weather (Yahoo!天気 / Open-Meteo / JMA), train info (JR West, Hankyu), holidays (Japan: Cabinet Office; Korea and the US: Nager.Date), subscribed calendars you registered, and your team shared folder when team mode is on.
 
 ## Building from source
 

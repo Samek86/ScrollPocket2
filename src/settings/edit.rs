@@ -1,6 +1,17 @@
 //! Changes single keys in config.toml text, keeping everything else (the
 //! user's comments, order and own themes) exactly as it was.
 
+use crate::i18n::Language;
+
+/// Which holiday countries a language choice switches on.
+pub fn holiday_countries_for_language(language: Language) -> (bool, bool, bool) {
+    match language {
+        Language::Ja => (true, false, false),
+        Language::Ko => (false, true, false),
+        Language::En => (false, false, true),
+    }
+}
+
 /// `text` with `key = value` set inside `[table]` ("" = top level).
 /// `value` is already TOML (`true`, `250`, `"glass"`, `["a"]`).
 pub fn set_value(text: &str, table: &str, key: &str, value: &str) -> String {
@@ -88,6 +99,11 @@ pub fn save_key(table: &str, key: &str, value: &str) -> Result<crate::config::Co
 
 /// Sets several keys of one table at once.
 pub fn save_keys(table: &str, keys: &[(&str, &str)]) -> Result<crate::config::Config, String> {
+    save_key_sets(&[(table, keys)])
+}
+
+/// Sets keys in several tables with one read, parse and write.
+pub fn save_key_sets(sets: &[(&str, &[(&str, &str)])]) -> Result<crate::config::Config, String> {
     let path = crate::config::config_path();
     let old = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -95,11 +111,38 @@ pub fn save_keys(table: &str, keys: &[(&str, &str)]) -> Result<crate::config::Co
         // Locked or damaged: writing now would lose every other setting.
         Err(e) => return Err(format!("can't read the settings: {e}")),
     };
-    let new = keys.iter().fold(old, |text, (key, value)| set_value(&text, table, key, value));
-    let cfg = crate::config::parse(&new).map_err(|e| format!("refused {table} {keys:?}: {e}"))?;
+    let new = apply_sets(old, sets);
+    let cfg = crate::config::parse(&new).map_err(|e| format!("refused {sets:?}: {e}"))?;
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, &new).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("save failed: {e}"))?;
     Ok(cfg)
+}
+
+fn apply_sets(mut text: String, sets: &[(&str, &[(&str, &str)])]) -> String {
+    for &(table, keys) in sets {
+        for &(key, value) in keys {
+            text = set_value(&text, table, key, value);
+        }
+    }
+    text
+}
+
+/// A language choice and the holiday countries it selects, in one write.
+pub fn save_language_and_holidays(language: Language) -> Result<crate::config::Config, String> {
+    let (japan, korea, usa) = holiday_countries_for_language(language);
+    let language_value = toml_string(language.code());
+    let (japan, korea, usa) = (japan.to_string(), korea.to_string(), usa.to_string());
+    save_key_sets(&[
+        ("", &[("language", language_value.as_str())]),
+        (
+            "calendar",
+            &[
+                ("holidays_japan", japan.as_str()),
+                ("holidays_korea", korea.as_str()),
+                ("holidays_usa", usa.as_str()),
+            ],
+        ),
+    ])
 }
 
 /// A TOML basic string.
@@ -170,5 +213,38 @@ mod tests {
     fn toml_strings_are_escaped() {
         assert_eq!(toml_string(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(toml_array(&["calendar".into(), "taskmgr".into()]), "[\"calendar\", \"taskmgr\"]");
+    }
+
+    #[test]
+    fn language_choice_selects_only_its_own_holiday_country() {
+        assert_eq!(holiday_countries_for_language(Language::Ja), (true, false, false));
+        assert_eq!(holiday_countries_for_language(Language::Ko), (false, true, false));
+        assert_eq!(holiday_countries_for_language(Language::En), (false, false, true));
+    }
+
+    #[test]
+    fn language_and_holiday_keys_are_written_in_one_pass() {
+        let text = "# mine\n[calendar]\nnotes = false\n";
+        let new = apply_sets(
+            text.to_string(),
+            &[
+                ("", &[("language", "\"ko\"")]),
+                (
+                    "calendar",
+                    &[
+                        ("holidays_japan", "false"),
+                        ("holidays_korea", "true"),
+                        ("holidays_usa", "false"),
+                    ],
+                ),
+            ],
+        );
+        assert!(new.contains("# mine"));
+        let cfg = crate::config::parse(&new).unwrap();
+        assert_eq!(cfg.language, Language::Ko);
+        assert!(!cfg.calendar.notes);
+        assert!(!cfg.calendar.holidays_japan);
+        assert!(cfg.calendar.holidays_korea);
+        assert!(!cfg.calendar.holidays_usa);
     }
 }
