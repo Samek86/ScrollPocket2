@@ -717,6 +717,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::SHELF_OPEN_FAILED => ("開けませんでした", "Couldn't open", "열지 못했습니다"),
         key::SHELF_PATHS_COPIED => ("パスをコピーしました", "Path copied", "경로를 복사했습니다"),
+        key::TAB_TASKMGR => ("タスクマネージャー", "Task Manager", "작업관리자"),
         key::TAB_CLIPBOARD => ("クリップボード", "Clipboard", "클립보드"),
         key::TAB_CONTROLS => ("クイック設定", "Quick Controls", "빠른 설정"),
         key::TAB_TODO => ("Todo", "Todo", "할 일"),
@@ -2775,6 +2776,13 @@ mod tests {
                 assert!(!text.is_empty(), "{language:?} {key}");
             }
         }
+    }
+
+    #[test]
+    fn taskmgr_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::TAB_TASKMGR), "タスクマネージャー");
+        assert_eq!(text_in(Language::En, key::TAB_TASKMGR), "Task Manager");
+        assert_eq!(text_in(Language::Ko, key::TAB_TASKMGR), "작업관리자");
     }
 
     #[test]
