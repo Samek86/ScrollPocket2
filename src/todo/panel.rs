@@ -13,7 +13,7 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, inline_icon_x, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, inline_icon_x,
 };
 use crate::ui::reorder::{self, ReorderDrag};
 
@@ -21,17 +21,51 @@ const GROUP_H: f32 = 26.0;
 const SCOPE_H: f32 = 26.0;
 const FIELD_H: f32 = 30.0;
 const ROW_H: f32 = 30.0;
+/// Extra row height for each 1.0 of text scale above normal.
+const ROW_H_SCALE_GAIN: f32 = 10.0;
+const TITLE_LINE_H: f32 = 16.0;
+const META_LINE_H: f32 = 13.0;
+const ROW_TEXT_TOP: f32 = 1.0;
 
-/// Row height following the app-wide text size.
-fn row_h() -> f32 {
-    crate::ui::painter::scaled_row(ROW_H)
+/// Row height with only part of the app-wide text size applied.
+fn row_h_for(scale: f32) -> f32 {
+    ROW_H + (scale - 1.0) * ROW_H_SCALE_GAIN
 }
+
+fn row_h() -> f32 {
+    row_h_for(crate::ui::painter::text_scale())
+}
+
+fn chip_width_for_text(text_width: f32, scale: f32) -> f32 {
+    crate::ui::painter::label_button_width_padded(text_width, CHIP_PAD_X, false)
+        .clamp(CHIP_MIN_W, (CHIP_MAX_W * scale).max(CHIP_MIN_W))
+}
+
+fn chip_width_for(p: &Painter, label: &str, style: &TextStyle) -> f32 {
+    chip_width_for_text(p.text_width(label, style), crate::ui::painter::text_scale())
+}
+
+/// The part of a chip its label may use; a truncated label keeps both pads.
+fn chip_label_rect(chip: RectF) -> RectF {
+    RectF {
+        x: chip.x + CHIP_PAD_X,
+        w: (chip.w - 2.0 * CHIP_PAD_X).max(0.0),
+        ..chip
+    }
+}
+
 const ROW_GAP: f32 = 3.0;
 const GAP: f32 = 6.0;
+/// Space between the group chips and the first row.
+const LIST_TOP_GAP: f32 = 10.0;
 const WHEEL_STEP: f32 = 63.0;
 const GROUP_ARROW: f32 = 18.0;
 const GROUP_BUTTON: f32 = 22.0;
 const SHOW_DONE_W: f32 = 54.0;
+/// Padding on each side of a group or scope chip.
+const CHIP_PAD_X: f32 = 12.0;
+const CHIP_MIN_W: f32 = 34.0;
+const CHIP_MAX_W: f32 = 92.0;
 /// Width of one inline row action icon.
 const ACTION_W: f32 = 24.0;
 /// Space between the title and the first action icon.
@@ -354,14 +388,14 @@ impl TodoPanel {
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            let w = label_button_width_for(p, label, &style, 10.0, false);
+            let w = chip_width_for(p, label, &style);
             let chip = RectF { x, y: r.y, w, h: r.h };
             p.round_rect(
                 chip,
                 chip.h / 2.0,
                 crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x28 } else { 0x10 }),
             );
-            draw_label_button(p, chip, label, &style);
+            draw_label_button(p, chip_label_rect(chip), label, &style);
             if enabled {
                 hits.push(HitRegion {
                     rect: chip,
@@ -482,7 +516,7 @@ impl TodoPanel {
         let label = TextStyle { size: 11.0, color: theme.text, align: Align::Center, ..TextStyle::default() };
         let widths: Vec<f32> = groups
             .iter()
-            .map(|g| label_button_width_for(p, g.title(), &label, 9.0, false).clamp(34.0, 92.0))
+            .map(|g| chip_width_for(p, g.title(), &label))
             .collect();
         let mut count = fit_count(&widths, self.group_first, room);
         if selected >= self.group_first + count {
@@ -536,7 +570,7 @@ impl TodoPanel {
             };
             draw_label_button(
                 p,
-                chip,
+                chip_label_rect(chip),
                 group.title(),
                 &TextStyle {
                     color,
@@ -572,7 +606,7 @@ impl TodoPanel {
                 reorder::draw_ghost_box(p, ghost, ghost.h / 2.0, &theme);
                 draw_label_button(
                     p,
-                    ghost,
+                    chip_label_rect(ghost),
                     group.title(),
                     &TextStyle {
                         color: crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
@@ -716,6 +750,11 @@ impl TodoPanel {
             let full = title_line(row);
             let available = if hovered { title_room_with_actions(row.w) } else { full.w };
             let title = RectF { w: available, ..full };
+            let measured = if done || hovered {
+                p.text_width(item.title(), &title_style)
+            } else {
+                0.0
+            };
             // The checkbox shares the title line's vertical centre; the
             // metadata is a second line below it.
             let box_rect = checkbox_rect(row);
@@ -730,10 +769,14 @@ impl TodoPanel {
             }
 
             p.text(item.title(), title, &title_style);
+            if done
+                && let Some(line) = strikethrough_rect(title, measured)
+            {
+                p.round_rect(line, 0.5, title_color);
+            }
 
             // The row edits on click, but never through the inline icons.
             let icons_x = if hovered {
-                let measured = p.text_width(item.title(), &title_style);
                 Some(inline_icon_x(title.x, measured, available, ACTION_GAP))
             } else {
                 None
@@ -763,9 +806,9 @@ impl TodoPanel {
                 }
                 let below = RectF {
                     x,
-                    y: row.y + 17.0,
+                    y: full.y + full.h,
                     w: ACTIONS_W,
-                    h: (row.h - 17.0).max(0.0),
+                    h: (row.y + row.h - full.y - full.h).max(0.0),
                 };
                 if let Some(visible) = clip_rect(below, r) {
                     hits.push(HitRegion {
@@ -801,7 +844,7 @@ impl TodoPanel {
             };
             p.text(
                 &parts.join(" · "),
-                RectF { x: row.x + 30.0, y: row.y + 16.0, w: title_room(row.w), h: 13.0 },
+                meta_line(row),
                 &TextStyle { size: 10.0, color: meta_color, ..TextStyle::default() },
             );
 
@@ -852,21 +895,20 @@ impl TodoPanel {
                     h: drag.size.1,
                 };
                 reorder::draw_ghost_box(p, ghost, 7.0, &theme);
-                p.text(
-                    item.title(),
-                    RectF {
-                        x: ghost.x + 30.0,
-                        y: ghost.y + 1.0,
-                        w: (ghost.w - 30.0 - ROW_RIGHT_PAD).max(0.0),
-                        h: 16.0,
-                    },
-                    &TextStyle {
-                        size: 12.0,
-                        weight: if item.status() { 400 } else { 500 },
-                        color: crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
-                        ..TextStyle::default()
-                    },
-                );
+                let title = title_line(ghost);
+                let base = if item.status() { theme.subtext } else { theme.text };
+                let style = TextStyle {
+                    size: 12.0,
+                    weight: if item.status() { 400 } else { 500 },
+                    color: crate::config::Rgba(base.0, base.1, base.2, 0xC0),
+                    ..TextStyle::default()
+                };
+                p.text(item.title(), title, &style);
+                if item.status()
+                    && let Some(line) = strikethrough_rect(title, p.text_width(item.title(), &style))
+                {
+                    p.round_rect(line, 0.5, style.color);
+                }
             }
         }
         p.pop_clip();
@@ -956,17 +998,65 @@ fn title_room_with_actions(row_w: f32) -> f32 {
     (title_room(row_w) - ACTIONS_W - ACTION_GAP).max(0.0)
 }
 
+fn title_line_for(row: RectF, scale: f32) -> RectF {
+    let extra = row_h_for(scale) - ROW_H;
+    RectF {
+        x: row.x + 30.0,
+        y: row.y + ROW_TEXT_TOP,
+        w: title_room(row.w),
+        h: TITLE_LINE_H + extra * (2.0 / 3.0),
+    }
+}
+
 fn title_line(row: RectF) -> RectF {
-    RectF { x: row.x + 30.0, y: row.y + 1.0, w: title_room(row.w), h: 16.0 }
+    title_line_for(row, crate::ui::painter::text_scale())
+}
+
+/// The metadata line starts where the title line ends and finishes at the
+/// bottom of the row, so growing text leaves no empty band underneath.
+fn meta_line_for(row: RectF, scale: f32) -> RectF {
+    let title = title_line_for(row, scale);
+    let extra = row_h_for(scale) - ROW_H;
+    RectF {
+        x: title.x,
+        y: title.y + title.h,
+        w: title.w,
+        h: META_LINE_H + extra * (1.0 / 3.0),
+    }
+}
+
+fn meta_line(row: RectF) -> RectF {
+    meta_line_for(row, crate::ui::painter::text_scale())
+}
+
+/// A one-DIP line through the vertical centre of `title`, no wider than the
+/// text that is actually visible.
+fn strikethrough_rect(title: RectF, measured: f32) -> Option<RectF> {
+    let w = measured.min(title.w).max(0.0);
+    (w > 0.0).then_some(RectF {
+        x: title.x,
+        y: title.y + (title.h - 1.0) / 2.0,
+        w,
+        h: 1.0,
+    })
 }
 
 /// Where an inline action icon is drawn: on the title line, not the meta line.
+fn action_face_for(row: RectF, x: f32, scale: f32) -> RectF {
+    let title = title_line_for(row, scale);
+    RectF { x, w: ACTION_W, ..title }
+}
+
 fn action_face(row: RectF, x: f32) -> RectF {
-    RectF { x, y: row.y + 1.0, w: ACTION_W, h: 16.0 }
+    action_face_for(row, x, crate::ui::painter::text_scale())
+}
+
+fn checkbox_rect_for(row: RectF, scale: f32) -> RectF {
+    RectF { x: row.x + 1.0, w: 26.0, ..title_line_for(row, scale) }
 }
 
 fn checkbox_rect(row: RectF) -> RectF {
-    RectF { x: row.x + 1.0, w: 26.0, ..title_line(row) }
+    checkbox_rect_for(row, crate::ui::painter::text_scale())
 }
 
 fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
@@ -1041,8 +1131,8 @@ impl Panel for TodoPanel {
         let groups = RectF { h: GROUP_H, ..area };
         let field = RectF { y: area.y + area.h - FIELD_H, h: FIELD_H, ..area };
         let list = RectF {
-            y: area.y + GROUP_H + GAP,
-            h: (area.h - GROUP_H - FIELD_H - 2.0 * GAP).max(0.0),
+            y: area.y + GROUP_H + LIST_TOP_GAP,
+            h: (area.h - GROUP_H - FIELD_H - LIST_TOP_GAP - GAP).max(0.0),
             ..area
         };
         self.draw_groups(p, groups, hits);
@@ -1262,14 +1352,62 @@ mod tests {
 
     #[test]
     fn checkbox_and_item_text_have_the_same_vertical_centre() {
-        for y in [0.0, 33.0, 100.5] {
-            let row = RectF { x: 10.0, y, w: 500.0, h: row_h() };
-            let title = title_line(row);
-            let checkbox = checkbox_rect(row);
-            assert_eq!(title.y, checkbox.y);
-            assert_eq!(title.h, checkbox.h);
-            assert_eq!(title.y + title.h / 2.0, checkbox.y + checkbox.h / 2.0);
+        for scale in [0.9, 1.0, 1.3] {
+            for y in [0.0, 33.0, 100.5] {
+                let row = RectF { x: 10.0, y, w: 500.0, h: row_h_for(scale) };
+                let title = title_line_for(row, scale);
+                let checkbox = checkbox_rect_for(row, scale);
+                let action = action_face_for(row, 200.0, scale);
+                assert_eq!(title.y, checkbox.y);
+                assert_eq!(title.h, checkbox.h);
+                assert_eq!(title.y + title.h / 2.0, checkbox.y + checkbox.h / 2.0);
+                assert_eq!(title.y, action.y);
+                assert_eq!(title.h, action.h);
+                assert_eq!(title.y + title.h / 2.0, action.y + action.h / 2.0);
+            }
         }
+    }
+
+    #[test]
+    fn larger_text_only_adds_a_little_row_height() {
+        for (scale, expected) in [(0.9, 29.0), (1.0, 30.0), (1.3, 33.0)] {
+            assert!((row_h_for(scale) - expected).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn title_and_meta_lines_fill_the_row_without_overlapping() {
+        for scale in [0.9, 1.0, 1.3] {
+            let row = RectF { x: 10.0, y: 20.0, w: 500.0, h: row_h_for(scale) };
+            let title = title_line_for(row, scale);
+            let meta = meta_line_for(row, scale);
+            assert!(title.h >= 12.0 * scale);
+            assert!(meta.h >= 10.0 * scale);
+            assert!((meta.y - (title.y + title.h)).abs() < 0.001);
+            assert!((meta.y + meta.h - (row.y + row.h)).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn chip_labels_keep_their_padding_when_the_width_is_capped() {
+        assert_eq!(chip_width_for_text(20.0, 1.0), 44.0);
+        let wide = chip_width_for_text(1_000.0, 1.3);
+        assert!((wide - 92.0 * 1.3).abs() < 0.001);
+        let chip = RectF { x: 5.0, y: 0.0, w: wide, h: GROUP_H };
+        let label = chip_label_rect(chip);
+        assert_eq!(label.x - chip.x, CHIP_PAD_X);
+        assert!((chip.x + chip.w - label.x - label.w - CHIP_PAD_X).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_completed_title_strike_stops_at_the_visible_text_width() {
+        let title = RectF { x: 30.0, y: 1.0, w: 80.0, h: 18.0 };
+        let line = strikethrough_rect(title, 500.0).unwrap();
+        assert_eq!(line.x, title.x);
+        assert_eq!(line.w, title.w);
+        assert_eq!(line.h, 1.0);
+        assert_eq!(line.y + line.h / 2.0, title.y + title.h / 2.0);
+        assert!(strikethrough_rect(title, 0.0).is_none());
     }
 
     #[test]
