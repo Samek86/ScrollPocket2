@@ -41,9 +41,13 @@ pub struct HitRegion {
 /// What a drag on a `drag` region reports at fraction `f` across it;
 /// `done` on release.
 pub fn drag_action(base: &Action, f: f32, done: bool) -> Action {
+    use crate::clock::panel::ClockAction;
     use crate::controls::panel::CtlAction;
     match base {
         Action::Ctl(CtlAction::Slider(s)) => Action::Ctl(CtlAction::Slide(*s, f, done)),
+        Action::Clock(ClockAction::OpacitySlider) => {
+            Action::Clock(ClockAction::OpacitySlide(f, done))
+        }
         _ => base.clone(),
     }
 }
@@ -185,6 +189,20 @@ mod tests {
         assert_eq!(
             drag_action(&vol, 0.7, true),
             Action::Ctl(CtlAction::Slide(Slider::Volume, 0.7, true))
+        );
+    }
+
+    #[test]
+    fn dragging_the_clock_opacity_slider_reports_a_clock_slide() {
+        use crate::clock::panel::ClockAction;
+        let slider = Action::Clock(ClockAction::OpacitySlider);
+        assert_eq!(
+            drag_action(&slider, 0.4, false),
+            Action::Clock(ClockAction::OpacitySlide(0.4, false))
+        );
+        assert_eq!(
+            drag_action(&slider, 0.7, true),
+            Action::Clock(ClockAction::OpacitySlide(0.7, true))
         );
     }
 }

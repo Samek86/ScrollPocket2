@@ -19,6 +19,34 @@ pub use panel::ClockPanel;
 use crate::config::Theme;
 use crate::render::device::RenderDevice;
 
+pub const MIN_DESKTOP_OPACITY: f32 = 0.2;
+
+/// The desktop clock's own theme, independent of the app theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopClockTheme {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// Keeps the desktop clock visible even at the lowest setting.
+pub fn clamp_desktop_opacity(opacity: f32) -> f32 {
+    if opacity.is_nan() {
+        1.0
+    } else {
+        opacity.clamp(MIN_DESKTOP_OPACITY, 1.0)
+    }
+}
+
+fn default_desktop_opacity() -> f32 {
+    1.0
+}
+
+fn deserialize_desktop_opacity<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    Ok(clamp_desktop_opacity(f32::deserialize(d)?))
+}
+
 pub const SETTINGS_FILE: &str = "clock.json";
 
 /// Degrees clockwise from 12 o'clock for the three hands.
@@ -38,7 +66,11 @@ impl ClockAngles {
 
     /// With milliseconds for a smooth second hand.
     pub fn at_precise(hour: u32, minute: u32, second: u32, millis: u32) -> ClockAngles {
-        let (h, m, s) = ((hour % 12) as f32, (minute % 60) as f32, (second % 60) as f32);
+        let (h, m, s) = (
+            (hour % 12) as f32,
+            (minute % 60) as f32,
+            (second % 60) as f32,
+        );
         let ms = (millis % 1000) as f32;
         ClockAngles {
             hour: h * 30.0 + m * 0.5 + s / 120.0 + ms / 120_000.0,
@@ -93,6 +125,12 @@ pub struct ClockSettings {
     pub smooth: bool,
     pub numbers: bool,
     pub date: bool,
+    pub desktop_theme: DesktopClockTheme,
+    #[serde(
+        default = "default_desktop_opacity",
+        deserialize_with = "deserialize_desktop_opacity"
+    )]
+    pub desktop_opacity: f32,
 }
 
 impl Default for ClockSettings {
@@ -106,6 +144,8 @@ impl Default for ClockSettings {
             smooth: true,
             numbers: true,
             date: true,
+            desktop_theme: DesktopClockTheme::Dark,
+            desktop_opacity: 1.0,
         }
     }
 }
@@ -116,7 +156,12 @@ impl ClockSettings {
     }
 
     pub fn load() -> ClockSettings {
-        crate::kept::load(&Self::file())
+        crate::kept::load::<ClockSettings>(&Self::file()).sanitized()
+    }
+
+    fn sanitized(mut self) -> ClockSettings {
+        self.desktop_opacity = clamp_desktop_opacity(self.desktop_opacity);
+        self
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -134,7 +179,13 @@ struct State {
 
 impl State {
     fn new() -> State {
-        State { settings: None, dev: None, theme: Theme::default(), island: None, desktop: None }
+        State {
+            settings: None,
+            dev: None,
+            theme: Theme::default(),
+            island: None,
+            desktop: None,
+        }
     }
 
     fn settings(&mut self) -> &ClockSettings {
@@ -188,8 +239,25 @@ pub fn update_settings(f: impl FnOnce(&mut ClockSettings)) {
         let mut state = cell.borrow_mut();
         let mut settings = state.settings().clone();
         f(&mut settings);
+        settings = settings.sanitized();
         *state.settings_mut() = settings.clone();
         let _ = settings.save();
+        if let Some(desktop) = state.desktop.as_mut() {
+            desktop.apply_settings(&settings);
+        }
+    });
+}
+
+/// Changes the desktop opacity at once; `save` is false while dragging.
+pub fn set_desktop_opacity(opacity: f32, save: bool) {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let mut settings = state.settings().clone();
+        settings.desktop_opacity = clamp_desktop_opacity(opacity);
+        *state.settings_mut() = settings.clone();
+        if save {
+            let _ = settings.save();
+        }
         if let Some(desktop) = state.desktop.as_mut() {
             desktop.apply_settings(&settings);
         }
@@ -209,7 +277,11 @@ pub fn toggle_desktop() {
             return;
         }
         let settings = state.settings().clone();
-        let (Some(dev), Some(island), theme) = (state.dev.clone(), state.island, state.theme.clone()) else { return };
+        let (Some(dev), Some(island), theme) =
+            (state.dev.clone(), state.island, state.theme.clone())
+        else {
+            return;
+        };
         match window::ClockWindow::open(&dev, &theme, island, &settings) {
             Some(window) => {
                 state.desktop = Some(window);
@@ -245,9 +317,15 @@ pub fn tick() {
 pub fn on_window_message(raw: usize, hwnd: isize) {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        let Some(msg) = window::WindowMsg::from_raw(raw) else { return };
+        let Some(msg) = window::WindowMsg::from_raw(raw) else {
+            return;
+        };
         let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut _);
-        if state.desktop.as_ref().is_none_or(|desktop| desktop.hwnd() != hwnd) {
+        if state
+            .desktop
+            .as_ref()
+            .is_none_or(|desktop| desktop.hwnd() != hwnd)
+        {
             return;
         }
         match msg {
@@ -289,9 +367,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_clock_json_keeps_the_dark_desktop_look() {
+        let old = r#"{
+            "desktop_open": true,
+            "x": 12,
+            "y": 34,
+            "has_position": true,
+            "second_hand": false,
+            "smooth": false,
+            "numbers": false,
+            "date": false
+        }"#;
+        let settings: ClockSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(settings.desktop_theme, DesktopClockTheme::Dark);
+        assert_eq!(settings.desktop_opacity, 1.0);
+        assert!(settings.desktop_open);
+        assert!(!settings.second_hand);
+    }
+
+    #[test]
+    fn desktop_opacity_is_clamped_when_settings_are_read_or_changed() {
+        assert_eq!(clamp_desktop_opacity(0.0), MIN_DESKTOP_OPACITY);
+        assert_eq!(clamp_desktop_opacity(0.7), 0.7);
+        assert_eq!(clamp_desktop_opacity(1.5), 1.0);
+        assert_eq!(clamp_desktop_opacity(f32::NAN), 1.0);
+
+        let direct: ClockSettings = serde_json::from_str(r#"{"desktop_opacity": 0.05}"#).unwrap();
+        assert_eq!(direct.desktop_opacity, MIN_DESKTOP_OPACITY);
+        let direct: ClockSettings = serde_json::from_str(r#"{"desktop_opacity": 9.0}"#).unwrap();
+        assert_eq!(direct.desktop_opacity, 1.0);
+
+        let low = ClockSettings {
+            desktop_opacity: 0.1,
+            ..ClockSettings::default()
+        }
+        .sanitized();
+        assert_eq!(low.desktop_opacity, MIN_DESKTOP_OPACITY);
+        let high = ClockSettings {
+            desktop_opacity: 4.0,
+            ..ClockSettings::default()
+        }
+        .sanitized();
+        assert_eq!(high.desktop_opacity, 1.0);
+    }
+
+    #[test]
+    fn the_desktop_theme_is_stored_as_lowercase_json() {
+        assert_eq!(
+            serde_json::to_string(&DesktopClockTheme::Dark).unwrap(),
+            r#""dark""#
+        );
+        assert_eq!(
+            serde_json::to_string(&DesktopClockTheme::Light).unwrap(),
+            r#""light""#
+        );
+    }
+
+    #[test]
     fn hands_are_twelve_degrees_per_hour_and_sixty_per_minute() {
         let a = hand_angles(0, 0, 0);
-        assert_eq!(a, ClockAngles { hour: 0.0, minute: 0.0, second: 0.0 });
+        assert_eq!(
+            a,
+            ClockAngles {
+                hour: 0.0,
+                minute: 0.0,
+                second: 0.0
+            }
+        );
         let a = hand_angles(3, 0, 0);
         assert_eq!(a.hour, 90.0);
         assert_eq!(a.minute, 0.0);

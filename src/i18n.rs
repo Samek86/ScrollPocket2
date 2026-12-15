@@ -199,7 +199,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::STICKY_MENU_CUT => ("切り取り", "Cut", "잘라내기"),
         key::STICKY_MENU_COPY => ("コピー", "Copy", "복사"),
         key::STICKY_MENU_PASTE => ("貼り付け", "Paste", "붙여넣기"),
-        key::STICKY_MENU_PASTE_PLAIN => ("書式なしで貼り付け", "Paste as plain text", "서식 없이 붙여넣기"),
+        key::STICKY_MENU_PASTE_PLAIN => (
+            "書式なしで貼り付け",
+            "Paste as plain text",
+            "서식 없이 붙여넣기",
+        ),
         key::STICKY_MENU_DELETE_SELECTION => ("削除", "Delete", "삭제"),
         key::STICKY_MENU_SELECT_ALL => ("すべて選択", "Select all", "모두 선택"),
         key::STICKY_MENU_CLEAR_FORMAT => ("書式をクリア", "Clear formatting", "서식 지우기"),
@@ -728,6 +732,10 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CLOCK_SMOOTH => ("滑らか", "Smooth", "부드럽게"),
         key::CLOCK_NUMBERS => ("数字", "Numbers", "숫자"),
         key::CLOCK_DATE => ("日付", "Date", "날짜"),
+        key::CLOCK_DESKTOP_THEME => ("デスクトップのテーマ", "Desktop theme", "바탕 화면 테마"),
+        key::CLOCK_DARK => ("ダーク", "Dark", "다크"),
+        key::CLOCK_LIGHT => ("ライト", "Light", "라이트"),
+        key::CLOCK_OPACITY => ("透明度", "Opacity", "투명도"),
         key::TAB_FAVORITES => ("お気に入り", "Favorites", "즐겨찾기"),
 
         key::FAVORITES_SEARCH => ("お気に入りを検索…", "Search favorites…", "즐겨찾기 검색…"),
@@ -1826,6 +1834,10 @@ pub mod key {
     pub const CLOCK_SMOOTH: &str = "clock.smooth";
     pub const CLOCK_NUMBERS: &str = "clock.numbers";
     pub const CLOCK_DATE: &str = "clock.date";
+    pub const CLOCK_DESKTOP_THEME: &str = "clock.desktop_theme";
+    pub const CLOCK_DARK: &str = "clock.dark";
+    pub const CLOCK_LIGHT: &str = "clock.light";
+    pub const CLOCK_OPACITY: &str = "clock.opacity";
     pub const TAB_FAVORITES: &str = "panel.favorites";
 
     pub const FAVORITES_SEARCH: &str = "favorites.search";
@@ -2779,6 +2791,10 @@ mod tests {
                 key::CLOCK_SMOOTH,
                 key::CLOCK_NUMBERS,
                 key::CLOCK_DATE,
+                key::CLOCK_DESKTOP_THEME,
+                key::CLOCK_DARK,
+                key::CLOCK_LIGHT,
+                key::CLOCK_OPACITY,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

@@ -12,16 +12,16 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW,
     GetWindowRect, HTCAPTION, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, PostMessageW,
-    RegisterClassExW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE, WM_CLOSE,
-    WM_DPICHANGED, WM_EXITSIZEMOVE, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCRBUTTONUP,
-    WM_RBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE,
+    WM_DPICHANGED, WM_EXITSIZEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCRBUTTONUP, WM_RBUTTONUP,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
-use super::face::{self, FaceColors, FaceOptions};
 use super::ClockSettings;
+use super::face::{self, FaceColors, FaceOptions};
 use crate::config::{Backdrop, Theme};
 use crate::events::WM_APP_CLOCK;
 use crate::layout::RectF;
@@ -55,7 +55,9 @@ impl WindowMsg {
 fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -72,7 +74,12 @@ fn post(hwnd: HWND, msg: WindowMsg) {
     let island = HWND(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut _);
     if !island.0.is_null() {
         unsafe {
-            let _ = PostMessageW(Some(island), WM_APP_CLOCK, WPARAM(msg as usize), LPARAM(hwnd.0 as isize));
+            let _ = PostMessageW(
+                Some(island),
+                WM_APP_CLOCK,
+                WPARAM(msg as usize),
+                LPARAM(hwnd.0 as isize),
+            );
         }
     }
 }
@@ -127,7 +134,12 @@ pub struct ClockWindow {
 }
 
 impl ClockWindow {
-    pub fn open(dev: &RenderDevice, theme: &Theme, island: HWND, settings: &ClockSettings) -> Option<ClockWindow> {
+    pub fn open(
+        dev: &RenderDevice,
+        theme: &Theme,
+        island: HWND,
+        settings: &ClockSettings,
+    ) -> Option<ClockWindow> {
         register_class();
         let monitor = crate::monitors::cursor_monitor()
             .or_else(|| crate::monitors::enumerate().into_iter().find(|m| m.primary));
@@ -178,6 +190,7 @@ impl ClockWindow {
                 (&on as *const BOOL).cast(),
                 size_of::<BOOL>() as u32,
             );
+            // Opacity is applied to the face colours, not here as well.
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
         }
         let mut window = ClockWindow {
@@ -221,7 +234,15 @@ impl ClockWindow {
         let side = (SIDE * self.scale).round() as i32;
         let (x, y) = self.position();
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, side, side, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                side,
+                side,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
         }
         self.apply_visual();
     }
@@ -259,10 +280,29 @@ impl ClockWindow {
             second_hand: self.settings.second_hand,
             smooth: self.settings.smooth,
         };
-        let colors = FaceColors::desktop();
-        let _ = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
-            face::draw_face(p, RectF { x: 0.0, y: 0.0, w: SIDE, h: SIDE }, &now, options, &colors);
-        });
+        let colors = FaceColors::desktop(self.settings.desktop_theme)
+            .with_opacity(self.settings.desktop_opacity);
+        let _ = draw_on(
+            self.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.text,
+            &theme,
+            self.scale,
+            |p| {
+                face::draw_face(
+                    p,
+                    RectF {
+                        x: 0.0,
+                        y: 0.0,
+                        w: SIDE,
+                        h: SIDE,
+                    },
+                    &now,
+                    options,
+                    &colors,
+                );
+            },
+        );
     }
 }
 
@@ -274,4 +314,3 @@ impl Drop for ClockWindow {
         }
     }
 }
-
