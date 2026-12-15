@@ -43,12 +43,14 @@ impl<'de> Deserialize<'de> for Rgba {
     }
 }
 
-pub const TEXT_SIZE_VERSION: u32 = 2;
+pub const TEXT_SIZE_VERSION: u32 = 3;
+
+/// `text_size` のコードが今と同じ意味になったバージョン。
+const TEXT_SIZE_CODE_VERSION: i64 = 2;
 
 /// アプリ全体の文字サイズ。設定画面の「文字サイズ」で選ぶ。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TextSize {
-    ExtraSmall,
     Small,
     #[default]
     Normal,
@@ -58,7 +60,6 @@ pub enum TextSize {
 impl TextSize {
     pub const fn scale(self) -> f32 {
         match self {
-            TextSize::ExtraSmall => 0.9,
             TextSize::Small => 1.0,
             TextSize::Normal => 1.15,
             TextSize::Large => 1.3,
@@ -67,7 +68,6 @@ impl TextSize {
 
     pub const fn code(self) -> &'static str {
         match self {
-            TextSize::ExtraSmall => "extra_small",
             TextSize::Small => "small",
             TextSize::Normal => "normal",
             TextSize::Large => "large",
@@ -76,18 +76,16 @@ impl TextSize {
 
     pub fn from_code(code: &str) -> TextSize {
         match code {
-            "extra_small" => TextSize::ExtraSmall,
             "small" => TextSize::Small,
             "large" => TextSize::Large,
             _ => TextSize::Normal,
         }
     }
 
-    /// The codes before `TEXT_SIZE_VERSION` meant other sizes.
+    /// バージョン2より前のコードは別の大きさを意味していた。
     fn from_legacy_code(code: &str) -> TextSize {
         match code {
-            "small" => TextSize::ExtraSmall,
-            "normal" => TextSize::Small,
+            "small" | "normal" => TextSize::Small,
             "large" => TextSize::Normal,
             "extra_large" => TextSize::Large,
             _ => TextSize::Normal,
@@ -97,7 +95,9 @@ impl TextSize {
     fn from_saved(code: Option<&str>, version: i64) -> TextSize {
         match code {
             None => TextSize::Normal,
-            Some(code) if version >= i64::from(TEXT_SIZE_VERSION) => TextSize::from_code(code),
+            // バージョン2の extra_small は今の small。
+            Some("extra_small") if version >= TEXT_SIZE_CODE_VERSION => TextSize::Small,
+            Some(code) if version >= TEXT_SIZE_CODE_VERSION => TextSize::from_code(code),
             Some(code) => TextSize::from_legacy_code(code),
         }
     }
@@ -1409,7 +1409,7 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     #[test]
     fn old_text_size_codes_keep_their_real_scale() {
         for (code, expected, scale) in [
-            ("small", TextSize::ExtraSmall, 0.9),
+            ("small", TextSize::Small, 1.0),
             ("normal", TextSize::Small, 1.0),
             ("large", TextSize::Normal, 1.15),
             ("extra_large", TextSize::Large, 1.3),
@@ -1425,9 +1425,9 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     }
 
     #[test]
-    fn version_two_reads_the_new_text_size_codes() {
+    fn version_two_extra_small_becomes_small_and_other_codes_stay() {
         for (code, expected, scale) in [
-            ("extra_small", TextSize::ExtraSmall, 0.9),
+            ("extra_small", TextSize::Small, 1.0),
             ("small", TextSize::Small, 1.0),
             ("normal", TextSize::Normal, 1.15),
             ("large", TextSize::Large, 1.3),
@@ -1444,9 +1444,26 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     }
 
     #[test]
+    fn text_size_migration_uses_the_closest_remaining_size() {
+        // バージョン2の extra_small は small へ。
+        let c = parse("text_size = \"extra_small\"\ntext_size_version = 2").unwrap();
+        assert_eq!(c.text_size, TextSize::Small);
+        assert_eq!(c.text_size.scale(), 1.0);
+
+        // バージョン1の small（0.9）も small（1.0）へ。
+        let c = parse("text_size = \"small\"\ntext_size_version = 1").unwrap();
+        assert_eq!(c.text_size, TextSize::Small);
+        assert_eq!(c.text_size.scale(), 1.0);
+
+        // バージョン2の normal は normal のまま。
+        let c = parse("text_size = \"normal\"\ntext_size_version = 2").unwrap();
+        assert_eq!(c.text_size, TextSize::Normal);
+        assert_eq!(c.text_size.scale(), 1.15);
+    }
+
+    #[test]
     fn text_size_codes_and_scales_match() {
         for (size, code, scale) in [
-            (TextSize::ExtraSmall, "extra_small", 0.9),
             (TextSize::Small, "small", 1.0),
             (TextSize::Normal, "normal", 1.15),
             (TextSize::Large, "large", 1.3),
