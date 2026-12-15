@@ -1,10 +1,11 @@
 //! Captured pictures pinned to the desktop.
 //!
-//! Each pin is a small always-on-top window with a slim bar: drag it, resize
-//! it, copy it, change its opacity, or close it again. "Compare" lays all
-//! active pins out in a grid so two or more captures can be judged side by
-//! side. Geometry and state go back to the first generation's
-//! `CaptureSetting.yaml`.
+//! Each pin is a small always-on-top window. A slim bar floats above it (or
+//! below it at the top edge of the screen) while the pointer is over the pin:
+//! drag the picture, resize it, copy it, change its opacity, or close it
+//! again. "Compare" lays all active pins out in a grid so two or more captures
+//! can be judged side by side. Geometry and state go back to the first
+//! generation's `CaptureSetting.yaml`.
 
 use std::collections::HashMap;
 use std::sync::Once;
@@ -17,18 +18,23 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, GWLP_USERDATA,
-    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW,
-    MB_ICONQUESTION, MB_YESNO, MF_STRING, MINMAXINFO, PostMessageW, RegisterClassExW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCHITTEST, WM_NCCALCSIZE, WM_NCRBUTTONUP,
-    WM_RBUTTONUP, WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
+    GWLP_USERDATA, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
+    MB_ICONQUESTION, MB_YESNO, MF_STRING, MINMAXINFO, PostMessageW, RegisterClassExW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOVE,
+    WM_NCLBUTTONDOWN,
+    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_RBUTTONUP,
+    WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
 
@@ -44,13 +50,18 @@ use crate::render::island::IslandVisual;
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("ScrollPocket2CapturePin");
+const BAR_CLASS: PCWSTR = w!("ScrollPocket2CaptureBar");
 const BAR_H: f32 = 30.0;
-const BAR_Y: f32 = 6.0;
+const BAR_RADIUS: f32 = 7.0;
+/// Narrow pins still get every button and the size text.
+const BAR_MIN_W: f32 = 248.0;
 const BUTTON: f32 = 24.0;
 const PAD: f32 = 8.0;
 const EDGE: f32 = 6.0;
 const MIN_W: f32 = 96.0;
 const MIN_H: f32 = 72.0;
+/// From Win32_UI_Controls; defined here to avoid pulling in that feature.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +75,8 @@ pub enum WindowMsg {
     Compare = 7,
     Menu = 8,
     Pen = 9,
+    Hover = 10,
+    Unhover = 11,
 }
 
 impl WindowMsg {
@@ -78,6 +91,8 @@ impl WindowMsg {
             7 => Some(WindowMsg::Compare),
             8 => Some(WindowMsg::Menu),
             9 => Some(WindowMsg::Pen),
+            10 => Some(WindowMsg::Hover),
+            11 => Some(WindowMsg::Unhover),
             _ => None,
         }
     }
@@ -90,7 +105,9 @@ impl WindowMsg {
 fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        let Ok(instance) = GetModuleHandleW(None) else { return };
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -103,12 +120,43 @@ fn register_class() {
     });
 }
 
+fn register_bar_class() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
+        let wc = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(bar_wndproc),
+            hInstance: instance.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: BAR_CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+    });
+}
+
 fn post(hwnd: HWND, msg: WindowMsg) {
     let island = HWND(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut _);
     if !island.0.is_null() {
         unsafe {
-            let _ = PostMessageW(Some(island), WM_APP_CAPTURE, WPARAM(msg as usize), LPARAM(hwnd.0 as isize));
+            let _ = PostMessageW(
+                Some(island),
+                WM_APP_CAPTURE,
+                WPARAM(msg as usize),
+                LPARAM(hwnd.0 as isize),
+            );
         }
+    }
+}
+
+/// The bar belongs to the pin in its user data; the pin names the island.
+fn post_from_bar(hwnd: HWND, msg: WindowMsg) {
+    let pin = HWND(unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut _);
+    if !pin.0.is_null() {
+        post(pin, msg);
     }
 }
 
@@ -128,36 +176,178 @@ fn buttons(w: f32) -> Vec<(WindowMsg, RectF)> {
         WindowMsg::Compare,
         WindowMsg::Pen,
     ] {
-        out.push((msg, RectF { x, y: BAR_Y + (BAR_H - BUTTON) / 2.0, w: BUTTON, h: BUTTON }));
+        out.push((
+            msg,
+            RectF {
+                x,
+                y: (BAR_H - BUTTON) / 2.0,
+                w: BUTTON,
+                h: BUTTON,
+            },
+        ));
         x -= BUTTON + 2.0;
     }
     out
 }
 
 fn button_at(w: f32, x: f32, y: f32) -> Option<WindowMsg> {
-    buttons(w).into_iter().find(|(_, r)| r.contains(x, y)).map(|(msg, _)| msg)
+    buttons(w)
+        .into_iter()
+        .find(|(_, r)| r.contains(x, y))
+        .map(|(msg, _)| msg)
+}
+
+fn client_size_at(hwnd: HWND, scale: f32) -> (f32, f32) {
+    let mut rc = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut rc).ok() };
+    (
+        (rc.right - rc.left) as f32 / scale,
+        (rc.bottom - rc.top) as f32 / scale,
+    )
 }
 
 fn client_size(hwnd: HWND) -> (f32, f32) {
-    let mut rc = RECT::default();
-    unsafe { GetClientRect(hwnd, &mut rc).ok() };
-    let s = scale_of(hwnd);
-    ((rc.right - rc.left) as f32 / s, (rc.bottom - rc.top) as f32 / s)
+    client_size_at(hwnd, scale_of(hwnd))
 }
 
+fn track_mouse_leave(hwnd: HWND, nonclient: bool) {
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: if nonclient {
+            TME_LEAVE | TME_NONCLIENT
+        } else {
+            TME_LEAVE
+        },
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    let _ = unsafe { TrackMouseEvent(&mut tme) };
+}
+
+/// Places the 30-DIP bar flush against the pin, above it when the work area
+/// leaves room and below it otherwise. All rectangles are physical pixels.
+fn bar_rect(pin: RectI, work: RectI, scale: f32) -> RectI {
+    let height = (BAR_H * scale).round() as i32;
+    let width = pin.width().max((BAR_MIN_W * scale).round() as i32);
+    let top = if pin.top - work.top >= height {
+        pin.top - height
+    } else {
+        pin.bottom
+    };
+    RectI {
+        left: pin.left,
+        top,
+        right: pin.left + width,
+        bottom: top + height,
+    }
+}
+
+fn work_area_for(hwnd: HWND) -> RectI {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let r = info.rcWork;
+            return RectI {
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+            };
+        }
+    }
+    RectI {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    }
+}
+
+unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+            WM_MOUSEMOVE => {
+                track_mouse_leave(hwnd, false);
+                post_from_bar(hwnd, WindowMsg::Hover);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                post_from_bar(hwnd, WindowMsg::Unhover);
+                LRESULT(0)
+            }
+            WM_RBUTTONUP => {
+                post_from_bar(hwnd, WindowMsg::Menu);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                // The bar's background drags the pin, like a title bar.
+                let pin = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
+                let scale = if pin.0.is_null() {
+                    scale_of(hwnd)
+                } else {
+                    scale_of(pin)
+                };
+                let x = ((lp.0 & 0xFFFF) as i16) as f32 / scale;
+                let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / scale;
+                let (w, _) = client_size_at(hwnd, scale);
+                if !pin.0.is_null() && button_at(w, x, y).is_none() {
+                    let mut cursor = POINT::default();
+                    let _ = GetCursorPos(&mut cursor);
+                    let at = ((cursor.y as isize) << 16) | (cursor.x as isize & 0xFFFF);
+                    let _ = PostMessageW(
+                        Some(pin),
+                        WM_NCLBUTTONDOWN,
+                        WPARAM(HTCAPTION as usize),
+                        LPARAM(at),
+                    );
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                let pin = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
+                let scale = if pin.0.is_null() {
+                    scale_of(hwnd)
+                } else {
+                    scale_of(pin)
+                };
+                let x = ((lp.0 & 0xFFFF) as i16) as f32 / scale;
+                let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / scale;
+                let (w, _) = client_size_at(hwnd, scale);
+                if let Some(msg) = button_at(w, x, y) {
+                    post_from_bar(hwnd, msg);
+                    return LRESULT(0);
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             WM_NCCALCSIZE if wp.0 != 0 => LRESULT(0),
             WM_NCHITTEST => {
-                let (sx, sy) = ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32);
+                let (sx, sy) = (
+                    (lp.0 & 0xFFFF) as i16 as i32,
+                    ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+                );
                 let mut rc = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rc);
                 let mut origin = POINT::default();
                 let _ = ClientToScreen(hwnd, &mut origin);
                 let s = scale_of(hwnd);
                 let (x, y) = ((sx - origin.x) as f32 / s, (sy - origin.y) as f32 / s);
-                let (w, h) = ((rc.right - rc.left) as f32 / s, (rc.bottom - rc.top) as f32 / s);
+                let (w, h) = (
+                    (rc.right - rc.left) as f32 / s,
+                    (rc.bottom - rc.top) as f32 / s,
+                );
                 let (left, right) = (x < EDGE, x >= w - EDGE);
                 let (top, bottom) = (y < EDGE, y >= h - EDGE);
                 let hit = match (left, right, top, bottom) {
@@ -169,8 +359,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     (_, true, _, _) => HTRIGHT,
                     (_, _, true, _) => HTTOP,
                     (_, _, _, true) => HTBOTTOM,
-                    _ if y < BAR_Y + BAR_H && button_at(w, x, y).is_some() => HTCLIENT,
-                    _ if ink::is_on(hwnd) && y >= BAR_Y + BAR_H => HTCLIENT,
+                    _ if ink::is_on(hwnd) => HTCLIENT,
                     _ => HTCAPTION,
                 };
                 LRESULT(hit as isize)
@@ -184,11 +373,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 LRESULT(0)
             }
+            WM_NCMOUSEMOVE => {
+                track_mouse_leave(hwnd, true);
+                post(hwnd, WindowMsg::Hover);
+                LRESULT(0)
+            }
+            WM_NCMOUSELEAVE => {
+                post(hwnd, WindowMsg::Unhover);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                post(hwnd, WindowMsg::Unhover);
+                LRESULT(0)
+            }
             WM_LBUTTONDOWN => {
                 let s = scale_of(hwnd);
                 let x = ((lp.0 & 0xFFFF) as i16) as f32 / s;
                 let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s;
-                if ink::is_on(hwnd) && y >= BAR_Y + BAR_H {
+                if ink::is_on(hwnd) {
                     if let Some(at) = ink::point_at(hwnd, x, y) {
                         ink::start(hwnd, at);
                         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
@@ -199,6 +401,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_MOUSEMOVE => {
+                track_mouse_leave(hwnd, false);
+                post(hwnd, WindowMsg::Hover);
                 if ink::drawing(hwnd) {
                     let s = scale_of(hwnd);
                     let x = ((lp.0 & 0xFFFF) as i16) as f32 / s;
@@ -218,21 +422,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     post(hwnd, WindowMsg::Redraw);
                     return LRESULT(0);
                 }
-                let s = scale_of(hwnd);
-                let x = ((lp.0 & 0xFFFF) as i16) as f32 / s;
-                let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / s;
-                let (w, _) = client_size(hwnd);
-                if let Some(msg) = button_at(w, x, y) {
-                    post(hwnd, msg);
-                    return LRESULT(0);
-                }
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_RBUTTONUP | WM_NCRBUTTONUP => {
                 post(hwnd, WindowMsg::Menu);
                 LRESULT(0)
             }
-            WM_SIZE => {
+            WM_MOVE | WM_SIZE => {
                 post(hwnd, WindowMsg::Redraw);
                 LRESULT(0)
             }
@@ -277,7 +473,13 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(dev: RenderDevice, theme: Theme, island: HWND, tx: EventSender) -> Desktop {
-        Desktop { dev, theme, island, tx, windows: HashMap::new() }
+        Desktop {
+            dev,
+            theme,
+            island,
+            tx,
+            windows: HashMap::new(),
+        }
     }
 
     pub fn set_theme(&mut self, theme: &Theme) {
@@ -345,11 +547,24 @@ impl Desktop {
             self.open(store, id);
         }
         for window in self.windows.values() {
-            let top = if window.item.is_topmost() { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let top = if window.item.is_topmost() {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            };
             unsafe {
                 let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE);
-                let _ = SetWindowPos(window.hwnd, Some(top), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                let _ = SetWindowPos(
+                    window.hwnd,
+                    Some(top),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
             }
+            window.raise_bar();
         }
     }
 
@@ -381,7 +596,10 @@ impl Desktop {
                 let Some(item) = store.item_mut(id) else {
                     continue;
                 };
-                let (pw, ph) = (item.pixel_width().max(1) as f32, item.pixel_height().max(1) as f32);
+                let (pw, ph) = (
+                    item.pixel_width().max(1) as f32,
+                    item.pixel_height().max(1) as f32,
+                );
                 let fit = (max_w / pw).min(max_h / ph).min(1.0);
                 let (w, h) = ((pw * fit).max(MIN_W), (ph * fit).max(MIN_H));
                 let x = origin_x + col as f32 * cell_w + (cell_w - w) / 2.0;
@@ -404,13 +622,29 @@ impl Desktop {
                 ..Default::default()
             };
             if GetMonitorInfoW(monitor, &mut info).as_bool() {
-                let scale = crate::monitors::info_for(monitor).map(|m| m.scale).unwrap_or(1.0).max(0.5);
+                let scale = crate::monitors::info_for(monitor)
+                    .map(|m| m.scale)
+                    .unwrap_or(1.0)
+                    .max(0.5);
                 let r = info.rcWork;
-                return (RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, scale);
+                return (
+                    RectI {
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                    },
+                    scale,
+                );
             }
         }
         (
-            RectI { left: 0, top: 0, right: 1920, bottom: 1040 },
+            RectI {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            },
             1.0,
         )
     }
@@ -468,6 +702,16 @@ impl Desktop {
                 self.compare(store);
             }
             WindowMsg::Pen => self.toggle_pen(store, &id),
+            WindowMsg::Hover => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.show_bar();
+                }
+            }
+            WindowMsg::Unhover => {
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.unhover_bar();
+                }
+            }
             WindowMsg::Menu => {}
         }
     }
@@ -564,7 +808,10 @@ impl Desktop {
         }
         let scale = scale_of(hwnd) as f64;
         let (left, top) = (rect.left as f64 / scale, rect.top as f64 / scale);
-        let (w, h) = ((rect.right - rect.left) as f64 / scale, (rect.bottom - rect.top) as f64 / scale);
+        let (w, h) = (
+            (rect.right - rect.left) as f64 / scale,
+            (rect.bottom - rect.top) as f64 / scale,
+        );
         if let Some(item) = store.item_mut(id) {
             item.set_geometry(left, top, w, h);
             item.touch();
@@ -623,7 +870,14 @@ impl Desktop {
         }
     }
 
-    fn run_menu(&mut self, store: &mut CaptureStore, id: &str, command: usize, topmost: bool, ask: bool) {
+    fn run_menu(
+        &mut self,
+        store: &mut CaptureStore,
+        id: &str,
+        command: usize,
+        topmost: bool,
+        ask: bool,
+    ) {
         match command {
             1 => {
                 if let Some(item) = store.item(id) {
@@ -693,8 +947,7 @@ pub(crate) fn show_menu_for(id: String) {
         let item = store.item(&id)?;
         Some((desktop.island, item.is_topmost(), store.ask_before_delete()))
     })
-    .flatten()
-    else {
+    .flatten() else {
         return;
     };
     let mut cursor = POINT::default();
@@ -745,7 +998,8 @@ pub(crate) fn show_menu_for(id: String) {
 
 fn confirm_delete(owner: HWND) -> bool {
     let text = windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::CAPTURE_DELETE));
-    let caption = windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::CAPTURE_UNTITLED));
+    let caption =
+        windows::core::HSTRING::from(crate::i18n::text(crate::i18n::key::CAPTURE_UNTITLED));
     unsafe {
         windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
             Some(owner),
@@ -753,6 +1007,196 @@ fn confirm_delete(owner: HWND) -> bool {
             &caption,
             MB_YESNO | MB_ICONQUESTION,
         ) == windows::Win32::UI::WindowsAndMessaging::IDYES
+    }
+}
+
+struct BarWindow {
+    hwnd: HWND,
+    visual: IslandVisual,
+    dev: RenderDevice,
+    text: TextCache,
+    theme: Theme,
+    scale: f32,
+    size: (f32, f32),
+    shown: bool,
+}
+
+impl BarWindow {
+    fn new(dev: &RenderDevice, pin: HWND, scale: f32, width: f32) -> windows::core::Result<Self> {
+        register_bar_class();
+        let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED;
+        let hwnd = unsafe {
+            CreateWindowExW(
+                ex,
+                BAR_CLASS,
+                w!("ScrollPocket2 capture bar"),
+                WS_POPUP,
+                0,
+                0,
+                (width * scale).round() as i32,
+                (BAR_H * scale).round() as i32,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?
+        };
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, pin.0 as isize);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        }
+        let mut visual = match IslandVisual::new(dev, hwnd) {
+            Ok(visual) => visual,
+            Err(e) => {
+                unsafe { DestroyWindow(hwnd).ok() };
+                return Err(e);
+            }
+        };
+        let clear = Theme {
+            backdrop: Backdrop::Solid,
+            tint: Rgba(0, 0, 0, 0),
+            ..Theme::default()
+        };
+        if let Err(e) = visual.set_theme(&clear) {
+            unsafe { DestroyWindow(hwnd).ok() };
+            return Err(e);
+        }
+        let mut bar = BarWindow {
+            hwnd,
+            visual,
+            dev: dev.clone(),
+            text: TextCache::default(),
+            theme: bar_theme(),
+            scale: 0.0,
+            size: (0.0, 0.0),
+            shown: false,
+        };
+        bar.configure(scale, width)?;
+        Ok(bar)
+    }
+
+    fn configure(&mut self, scale: f32, width: f32) -> windows::core::Result<()> {
+        let size = (width.max(1.0), BAR_H);
+        if self.scale == scale && self.size == size {
+            return Ok(());
+        }
+        self.scale = scale;
+        self.size = size;
+        let (w, h) = ((size.0 * scale).round(), (size.1 * scale).round());
+        self.visual.set_shape(
+            Vector2 { x: w, y: h },
+            Vector2 { x: 0.0, y: 0.0 },
+            BAR_RADIUS * scale,
+            None,
+            0.0,
+            false,
+        )?;
+        self.visual.resize_content(&self.dev, w, h)?;
+        Ok(())
+    }
+
+    fn sync(&mut self, scale: f32, width: f32, opacity: f64) -> windows::core::Result<()> {
+        self.configure(scale, width)?;
+        self.apply_opacity(opacity);
+        Ok(())
+    }
+
+    fn apply_opacity(&self, opacity: f64) {
+        let alpha = (opacity.clamp(0.25, 1.0) * 255.0).round() as u8;
+        unsafe {
+            let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
+
+    fn place(&self, pin: RectI, work: RectI, scale: f32) {
+        let r = bar_rect(pin, work, scale);
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
+
+    fn raise(&self) {
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn show(&mut self) {
+        if self.shown {
+            self.raise();
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        self.shown = true;
+    }
+
+    fn hide(&mut self) {
+        if !self.shown {
+            return;
+        }
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        self.shown = false;
+    }
+
+    fn draw(&self, item: &CaptureItem, inking: bool) -> windows::core::Result<()> {
+        if self.scale <= 0.0 || self.size.0 <= 0.0 {
+            return Ok(());
+        }
+        let (w, h) = self.size;
+        draw_on(
+            self.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.text,
+            &self.theme,
+            self.scale,
+            |p| draw_bar(p, w, h, item, inking),
+        )
+    }
+}
+
+impl Drop for BarWindow {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+fn bar_theme() -> Theme {
+    Theme {
+        backdrop: Backdrop::Solid,
+        tint: Rgba(0, 0, 0, 0),
+        text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
+        subtext: Rgba(0xFF, 0xFF, 0xFF, 0x99),
+        accent: MAIN_COLOR,
     }
 }
 
@@ -766,10 +1210,16 @@ struct PinWindow {
     bitmap: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
     scale: f32,
     size: (f32, f32),
+    bar: BarWindow,
 }
 
 impl PinWindow {
-    fn new(dev: &RenderDevice, theme: &Theme, island: HWND, item: &CaptureItem) -> windows::core::Result<Self> {
+    fn new(
+        dev: &RenderDevice,
+        theme: &Theme,
+        island: HWND,
+        item: &CaptureItem,
+    ) -> windows::core::Result<Self> {
         register_class();
         let scale = monitor_scale_for(item);
         let size = (
@@ -777,7 +1227,11 @@ impl PinWindow {
             (item.window_height() as f32).max(MIN_H),
         );
         let base = WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED;
-        let ex = if item.is_topmost() { base | WS_EX_TOPMOST } else { base };
+        let ex = if item.is_topmost() {
+            base | WS_EX_TOPMOST
+        } else {
+            base
+        };
         let hwnd = unsafe {
             CreateWindowExW(
                 ex,
@@ -801,6 +1255,13 @@ impl PinWindow {
                 return Err(e);
             }
         };
+        let bar = match BarWindow::new(dev, hwnd, scale, size.0) {
+            Ok(bar) => bar,
+            Err(e) => {
+                unsafe { DestroyWindow(hwnd).ok() };
+                return Err(e);
+            }
+        };
         let bitmap = load_bitmap(dev, item);
         let mut window = PinWindow {
             hwnd,
@@ -812,6 +1273,7 @@ impl PinWindow {
             bitmap,
             scale,
             size,
+            bar,
         };
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, island.0 as isize);
@@ -832,7 +1294,10 @@ impl PinWindow {
             accent: self.theme.accent,
         };
         self.visual.set_theme(&theme)?;
-        let (w, h) = ((self.size.0 * self.scale).round(), (self.size.1 * self.scale).round());
+        let (w, h) = (
+            (self.size.0 * self.scale).round(),
+            (self.size.1 * self.scale).round(),
+        );
         self.visual.set_shape(
             Vector2 { x: w, y: h },
             Vector2 { x: 0.0, y: 0.0 },
@@ -844,7 +1309,6 @@ impl PinWindow {
         self.visual.resize_content(&self.dev, w, h)?;
         self.apply_topmost();
         self.apply_opacity();
-        self.draw()?;
         if place {
             unsafe {
                 SetWindowPos(
@@ -858,13 +1322,30 @@ impl PinWindow {
                 )?;
             }
         }
+        self.sync_bar()?;
+        self.draw()?;
         Ok(())
     }
 
     fn apply_topmost(&self) {
-        let after = if self.item.is_topmost() { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let after = if self.item.is_topmost() {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        if self.bar.shown {
+            self.bar.raise();
         }
     }
 
@@ -911,7 +1392,12 @@ impl PinWindow {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
-        self.scale = scale_of(self.hwnd);
+        let scale = scale_of(self.hwnd);
+        if scale == self.scale && (w, h) == self.size {
+            let _ = self.sync_bar();
+            return;
+        }
+        self.scale = scale;
         self.size = (w, h);
         let _ = self.apply(false);
     }
@@ -924,6 +1410,81 @@ impl PinWindow {
         bitmap_rect(self.size.0, self.size.1, size.width, size.height)
     }
 
+    fn screen_rect(&self) -> Option<RectI> {
+        let mut rc = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut rc).ok()? };
+        Some(RectI {
+            left: rc.left,
+            top: rc.top,
+            right: rc.right,
+            bottom: rc.bottom,
+        })
+    }
+
+    fn sync_bar(&mut self) -> windows::core::Result<()> {
+        self.bar
+            .sync(self.scale, self.size.0.max(BAR_MIN_W), self.item.opacity())?;
+        if let Some(pin) = self.screen_rect() {
+            self.bar.place(pin, work_area_for(self.hwnd), self.scale);
+        }
+        if self.bar.shown {
+            self.bar.raise();
+        }
+        Ok(())
+    }
+
+    fn show_bar(&mut self) {
+        if self.bar.shown {
+            return;
+        }
+        if self.sync_bar().is_err() {
+            return;
+        }
+        if self.bar.draw(&self.item, ink::is_on(self.hwnd)).is_err() {
+            return;
+        }
+        self.bar.show();
+    }
+
+    fn unhover_bar(&mut self) {
+        if self.cursor_over_pin_or_bar() {
+            return;
+        }
+        self.bar.hide();
+    }
+
+    fn cursor_over_pin_or_bar(&self) -> bool {
+        let mut cursor = POINT::default();
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+            return false;
+        }
+        if self
+            .screen_rect()
+            .is_some_and(|r| r.contains(cursor.x, cursor.y))
+        {
+            return true;
+        }
+        if self.bar.shown {
+            let mut rc = RECT::default();
+            if unsafe { GetWindowRect(self.bar.hwnd, &mut rc) }.is_ok() {
+                let bar = RectI {
+                    left: rc.left,
+                    top: rc.top,
+                    right: rc.right,
+                    bottom: rc.bottom,
+                };
+                return bar.contains(cursor.x, cursor.y);
+            }
+        }
+        false
+    }
+
+    fn raise_bar(&self) {
+        if self.bar.shown {
+            self.bar.raise();
+        }
+    }
+
     fn draw(&self) -> windows::core::Result<()> {
         let theme = Theme {
             backdrop: Backdrop::Solid,
@@ -934,7 +1495,6 @@ impl PinWindow {
         };
         let (w, h) = self.size;
         let bitmap = self.bitmap.clone();
-        let item = self.item.clone();
         let view = self.image_rect();
         let inking = ink::is_on(self.hwnd);
         let strokes = ink::strokes(self.hwnd);
@@ -942,13 +1502,23 @@ impl PinWindow {
             let size = unsafe { bitmap.GetPixelSize() };
             ink::set_view(self.hwnd, view, (size.width, size.height));
         }
-        draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.scale, |p| {
-            draw_pin(p, w, h, bitmap.as_ref(), &item, inking);
-            draw_ink(p, view, &strokes);
-        })
+        draw_on(
+            self.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.text,
+            &theme,
+            self.scale,
+            |p| {
+                draw_pin(p, w, h, bitmap.as_ref());
+                draw_ink(p, view, &strokes);
+            },
+        )?;
+        if self.bar.shown {
+            self.bar.draw(&self.item, inking)?;
+        }
+        Ok(())
     }
 }
-
 fn bitmap_rect(w: f32, h: f32, pixels_w: u32, pixels_h: u32) -> RectF {
     let (bw, bh) = (pixels_w.max(1) as f32, pixels_h.max(1) as f32);
     let scale = (w / bw).min(h / bh);
@@ -979,21 +1549,32 @@ fn draw_ink(p: &mut Painter, view: RectF, strokes: &[ink::Stroke]) {
     }
 }
 
-fn load_bitmap(dev: &RenderDevice, item: &CaptureItem) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
+fn load_bitmap(
+    dev: &RenderDevice,
+    item: &CaptureItem,
+) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
     let path = super::item_image(item);
     let bytes = std::fs::read(path).ok()?;
-    crate::render::image::decode_art(dev, &bytes, 4096).ok().map(|art| art.bitmap)
+    crate::render::image::decode_art(dev, &bytes, 4096)
+        .ok()
+        .map(|art| art.bitmap)
 }
-
 fn draw_pin(
     p: &mut Painter,
     w: f32,
     h: f32,
     bitmap: Option<&windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
-    item: &CaptureItem,
-    inking: bool,
 ) {
-    p.round_rect(RectF { x: 0.0, y: 0.0, w, h }, 6.0, Rgba(0, 0, 0, 0xFF));
+    p.round_rect(
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        6.0,
+        Rgba(0, 0, 0, 0xFF),
+    );
     if let Some(bitmap) = bitmap {
         let size = unsafe { bitmap.GetPixelSize() };
         let rect = bitmap_rect(w, h, size.width, size.height);
@@ -1001,21 +1582,47 @@ fn draw_pin(
     } else {
         p.text(
             crate::i18n::text(crate::i18n::key::CAPTURE_FAILED),
-            RectF { x: 8.0, y: BAR_Y + BAR_H + 8.0, w: w - 16.0, h: 20.0 },
-            &TextStyle { size: 11.0, color: Rgba(0xFF, 0xFF, 0xFF, 0x99), ..TextStyle::default() },
+            RectF {
+                x: 8.0,
+                y: 8.0,
+                w: w - 16.0,
+                h: 20.0,
+            },
+            &TextStyle {
+                size: 11.0,
+                color: Rgba(0xFF, 0xFF, 0xFF, 0x99),
+                ..TextStyle::default()
+            },
         );
     }
+}
+
+fn draw_bar(p: &mut Painter, w: f32, h: f32, item: &CaptureItem, inking: bool) {
     p.round_rect(
-        RectF { x: PAD, y: BAR_Y, w: (w - 2.0 * PAD).max(0.0), h: BAR_H },
-        7.0,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h,
+        },
+        BAR_RADIUS,
         Rgba(0, 0, 0, 0xB0),
     );
     let (pw, ph) = (item.pixel_width(), item.pixel_height());
     if pw > 0 && ph > 0 {
         p.text(
             &format!("{pw} × {ph}"),
-            RectF { x: PAD + 8.0, y: BAR_Y, w: (w - 2.0 * PAD - 170.0).max(0.0), h: BAR_H },
-            &TextStyle { size: 10.5, color: Rgba(0xFF, 0xFF, 0xFF, 0xCC), ..TextStyle::default() },
+            RectF {
+                x: PAD + 8.0,
+                y: 0.0,
+                w: (w - 2.0 * PAD - 170.0).max(0.0),
+                h: BAR_H,
+            },
+            &TextStyle {
+                size: 10.5,
+                color: Rgba(0xFF, 0xFF, 0xFF, 0xCC),
+                ..TextStyle::default()
+            },
         );
     }
     for (msg, rect) in buttons(w) {
@@ -1033,9 +1640,11 @@ fn draw_pin(
         p.icon(glyph, rect, 12.0, color);
     }
 }
-
 fn monitor_scale_for(item: &CaptureItem) -> f32 {
-    let at = POINT { x: item.window_left().round() as i32, y: item.window_top().round() as i32 };
+    let at = POINT {
+        x: item.window_left().round() as i32,
+        y: item.window_top().round() as i32,
+    };
     let monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
     crate::monitors::info_for(monitor)
         .or_else(crate::monitors::cursor_monitor)
@@ -1062,7 +1671,9 @@ mod tests {
     fn buttons_stay_inside_the_bar_from_the_right() {
         let buttons = buttons(400.0);
         assert_eq!(buttons.len(), 6);
-        assert!(buttons.iter().all(|(_, r)| r.x >= 0.0 && r.x + r.w <= 400.0));
+        assert!(buttons.iter().all(|(_, r)| {
+            r.x >= 0.0 && r.x + r.w <= 400.0 && r.y >= 0.0 && r.y + r.h <= BAR_H
+        }));
         assert!(buttons.windows(2).all(|pair| pair[0].1.x > pair[1].1.x));
     }
 
@@ -1072,5 +1683,91 @@ mod tests {
         let (msg, rect) = buttons[0];
         assert_eq!(button_at(400.0, rect.x + 2.0, rect.y + 2.0), Some(msg));
         assert_eq!(button_at(400.0, 0.0, 0.0), None);
+    }
+
+    #[test]
+    fn the_bar_sits_flush_above_the_pin_when_there_is_room() {
+        let pin = RectI {
+            left: 100,
+            top: 200,
+            right: 500,
+            bottom: 400,
+        };
+        let work = RectI {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(
+            bar_rect(pin, work, 1.0),
+            RectI {
+                left: 100,
+                top: 170,
+                right: 500,
+                bottom: 200
+            }
+        );
+    }
+
+    #[test]
+    fn the_bar_falls_below_the_pin_when_the_work_area_has_no_room_above() {
+        let pin = RectI {
+            left: 100,
+            top: 10,
+            right: 500,
+            bottom: 110,
+        };
+        let work = RectI {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(
+            bar_rect(pin, work, 1.0),
+            RectI {
+                left: 100,
+                top: 110,
+                right: 500,
+                bottom: 140
+            }
+        );
+    }
+
+    #[test]
+    fn a_narrow_pin_still_gets_a_bar_wide_enough_for_its_buttons() {
+        let pin = RectI {
+            left: 100,
+            top: 200,
+            right: 196,
+            bottom: 300,
+        };
+        let work = RectI {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(bar_rect(pin, work, 1.0).width(), BAR_MIN_W as i32);
+    }
+
+    #[test]
+    fn the_bar_is_thirty_dips_tall_at_any_scale() {
+        let pin = RectI {
+            left: 0,
+            top: 500,
+            right: 400,
+            bottom: 700,
+        };
+        let work = RectI {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let bar = bar_rect(pin, work, 1.5);
+        assert_eq!(bar.height(), 45);
+        assert_eq!(bar.bottom, pin.top);
     }
 }
