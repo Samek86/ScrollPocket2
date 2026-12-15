@@ -142,26 +142,30 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const FADE_OUT_MS: i64 = 160;
 const FADE_IN_MS: i64 = 160;
 const FADE_IN_DELAY_MS: i64 = 90;
-/// A wheel open/close ignores further top-edge wheel events for this long.
-/// The 160 ms content fade (after a 90 ms delay when opening) and the spring
-/// with its 45 ms period settle inside 400 ms. It covers the inertial tail of
-/// a flick without making a deliberate second wheel feel held up.
-const WHEEL_COOLDOWN_MS: u64 = 400;
+/// A top-edge wheel open/close starts a quiet period. Every wheel event that
+/// arrives while it lasts is ignored and starts the quiet period again, so a
+/// long burst cannot open or close the island a second time.
+const WHEEL_QUIET_MS: u64 = 400;
 
-/// A fixed window after the island actually opened or closed. `allows` never
-/// moves the deadline, so ignored wheel events cannot extend it.
+/// The top-edge wheel gesture latch. It opens after `WHEEL_QUIET_MS` without a
+/// wheel event; events ignored while latched push that moment back.
 #[derive(Clone, Copy, Debug, Default)]
-struct WheelCooldown {
+struct WheelLatch {
     until_ms: Option<u64>,
 }
 
-impl WheelCooldown {
-    fn allows(&self, now_ms: u64) -> bool {
-        self.until_ms.is_none_or(|until| now_ms >= until)
+impl WheelLatch {
+    /// Allows this wheel event, or ignores it and extends the quiet period.
+    fn allows(&mut self, now_ms: u64) -> bool {
+        if self.until_ms.is_some_and(|until| now_ms < until) {
+            self.until_ms = Some(now_ms + WHEEL_QUIET_MS);
+            return false;
+        }
+        true
     }
 
     fn start(&mut self, now_ms: u64) {
-        self.until_ms = Some(now_ms + WHEEL_COOLDOWN_MS);
+        self.until_ms = Some(now_ms + WHEEL_QUIET_MS);
     }
 }
 
@@ -241,9 +245,10 @@ pub struct App {
     /// 上端ホイールで開閉する低レベルマウスフック。
     wheel_hook: Option<MouseHook>,
     /// Set by every actual open/close and read only by the top-edge wheel
-    /// handler. Other paths stay immediate; a wheel just after one is ignored
-    /// so inertia cannot undo what the user just did.
-    wheel_cooldown: WheelCooldown,
+    /// handler. Wheel events that arrive during the quiet period are ignored
+    /// and extend it, so the tail of a long burst cannot undo what the user
+    /// just did.
+    wheel_latch: WheelLatch,
     preview: Option<Preview>,
     /// The tab/calendar hover tooltip, in its own click-through window.
     tooltip: Option<TooltipWindow>,
@@ -485,7 +490,7 @@ impl App {
             caps_registered: false,
             hotkeys: Hotkeys::default(),
             wheel_hook,
-            wheel_cooldown: WheelCooldown::default(),
+            wheel_latch: WheelLatch::default(),
             preview: None,
             tooltip: None,
             tray,
@@ -716,7 +721,6 @@ impl App {
                 } else {
                     self.visual.set_pace(1.0);
                     let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
-                    self.visual.set_collapse_motion();
                     if let Err(e) = self.place(self.rest_size(), true) {
                         log::debug(&format!("popup close failed: {e}"));
                     }
@@ -1346,7 +1350,7 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.resize_drag.is_some() {
             return;
         }
-        if !self.wheel_cooldown.allows(Self::now_ms()) {
+        if !self.wheel_latch.allows(Self::now_ms()) {
             return;
         }
         log::debug(&format!("top edge wheel: dir={dir:?} size={:?}", self.size));
@@ -1389,7 +1393,7 @@ impl App {
             log::debug(&format!("expand failed: {e}"));
             return;
         }
-        self.wheel_cooldown.start(Self::now_ms());
+        self.wheel_latch.start(Self::now_ms());
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
         let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
@@ -1426,12 +1430,11 @@ impl App {
         self.visual.set_pace(1.0);
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         self.with_active(|p, ctx| p.on_close(ctx));
-        self.visual.set_collapse_motion();
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("collapse failed: {e}"));
             return;
         }
-        self.wheel_cooldown.start(Self::now_ms());
+        self.wheel_latch.start(Self::now_ms());
     }
 
     /// Runs `f` on the active panel with a context.
@@ -2907,29 +2910,49 @@ mod tests {
     }
 
     #[test]
-    fn a_wheel_toggle_is_ignored_inside_the_cooldown_window() {
-        let mut cooldown = WheelCooldown::default();
+    fn a_wheel_toggle_is_ignored_during_the_quiet_period() {
+        let mut wheel = WheelLatch::default();
         let start = 10_000;
-        assert!(cooldown.allows(start));
+        assert!(wheel.allows(start));
 
-        cooldown.start(start);
+        wheel.start(start);
 
-        assert!(!cooldown.allows(start));
-        assert!(!cooldown.allows(start + WHEEL_COOLDOWN_MS - 1));
-        assert!(cooldown.allows(start + WHEEL_COOLDOWN_MS));
+        let mut at_start = wheel;
+        assert!(!at_start.allows(start));
+        let mut just_before = wheel;
+        assert!(!just_before.allows(start + WHEEL_QUIET_MS - 1));
+        assert!(wheel.allows(start + WHEEL_QUIET_MS));
     }
 
     #[test]
-    fn ignored_wheel_events_do_not_extend_the_cooldown() {
-        let mut cooldown = WheelCooldown::default();
+    fn ignored_wheel_events_extend_the_quiet_period() {
+        let mut wheel = WheelLatch::default();
         let start = 10_000;
-        cooldown.start(start);
+        wheel.start(start);
 
         for now in [start + 100, start + 200, start + 300] {
-            assert!(!cooldown.allows(now));
+            assert!(!wheel.allows(now));
+            assert_eq!(wheel.until_ms, Some(now + WHEEL_QUIET_MS));
         }
 
-        assert!(cooldown.allows(start + WHEEL_COOLDOWN_MS));
+        assert!(wheel.allows(start + 300 + WHEEL_QUIET_MS));
+    }
+
+    #[test]
+    fn a_long_wheel_burst_waits_for_a_quiet_period() {
+        let mut wheel = WheelLatch::default();
+        let start = 10_000;
+        wheel.start(start);
+
+        let mut last = start;
+        for n in 1..=30 {
+            last = start + n * 100;
+            assert!(!wheel.allows(last), "wheel event at {} ms", n * 100);
+        }
+
+        let mut just_before = wheel;
+        assert!(!just_before.allows(last + WHEEL_QUIET_MS - 1));
+        assert!(wheel.allows(last + WHEEL_QUIET_MS));
     }
 
     #[test]
