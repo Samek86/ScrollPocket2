@@ -1,5 +1,5 @@
-//! The sticky notes' own menus: a small custom-drawn popup instead of
-//! `TrackPopupMenu`, so it can look like the first generation's WPF menus.
+//! The app's own menus: a small custom-drawn popup instead of the Windows
+//! menu, so it can look like the first generation's WPF menus.
 //!
 //! The menu runs a modal message loop while no store is borrowed. It is
 //! given a snapshot of what it shows, and returns the chosen action id.
@@ -22,39 +22,42 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos,
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-    GetMessageW, GetWindowLongPtrW, IDC_HAND, IsWindow, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
-    MSG, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_CLOSE,
-    WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
+    GetMessageW, GetWindowLongPtrW, HWND_TOPMOST, IDC_HAND, IsWindow, LWA_ALPHA, LoadCursorW,
+    MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CLOSE, WM_DPICHANGED,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
 use super::palette;
-use crate::config::{Backdrop, MAIN_COLOR_DEEP, Rgba, Theme};
+use crate::config::{Backdrop, Rgba, Theme};
 use crate::i18n::{self, key};
 use crate::layout::{RectF, RectI};
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
+use crate::settings::palette::Palette;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("ScrollPocket2StickyMenu");
 
-// The original's ContextMenuStyle.xaml.
+// The original's ContextMenuStyle.xaml, with the app's rounder shape.
 const BORDER: f32 = 1.0;
-const RADIUS: f32 = 4.0;
-const PAD_Y: f32 = 3.0;
+const RADIUS: f32 = 10.0;
+const PAD_Y: f32 = 5.0;
 const PAD_X: f32 = 14.0;
-const ITEM_H: f32 = 23.0;
+const ITEM_H: f32 = 28.0;
 const SEPARATOR_H: f32 = 7.0;
 const ICON_COL: f32 = 32.0;
 const ARROW_COL: f32 = 14.0;
 const GESTURE_PAD: f32 = 16.0;
-const FONT_SIZE: f32 = 12.0;
+const FONT_SIZE: f32 = 12.5;
 const GESTURE_SIZE: f32 = 11.0;
+const HOVER_INSET: f32 = 4.0;
+const HOVER_RADIUS: f32 = 6.0;
 const SHADOW: f32 = 12.0;
 const SHADOW_LAYERS: usize = 7;
 
@@ -179,6 +182,25 @@ pub enum MenuItem {
     },
     FormatPanel(FormatPanel),
 }
+impl ActionItem {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> ActionItem {
+        ActionItem {
+            id: id.into(),
+            label: label.into(),
+            gesture: String::new(),
+            icon: None,
+            swatch: None,
+            checked: false,
+            enabled: true,
+        }
+    }
+}
+
+impl MenuItem {
+    pub fn action(id: impl Into<String>, label: impl Into<String>) -> MenuItem {
+        MenuItem::Action(ActionItem::new(id, label))
+    }
+}
 
 /// Something the open menu must tell its caller at once. Only font size
 /// keeps the menu open; every other action is returned when it closes.
@@ -239,7 +261,7 @@ pub fn note_color_index(id: &str) -> Option<usize> {
     id.strip_prefix(NOTE_COLOR_PREFIX)?.parse().ok()
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MenuColors {
     bg: Rgba,
     border: Rgba,
@@ -254,35 +276,20 @@ struct MenuColors {
 
 impl MenuColors {
     fn for_theme(theme: &Theme) -> MenuColors {
-        // The light theme is the one with dark text; every built-in dark
-        // theme has white text, so this also covers custom themes.
-        let t = theme.text;
-        let luminance = 0.299 * t.0 as f32 + 0.587 * t.1 as f32 + 0.114 * t.2 as f32;
-        let main = MAIN_COLOR_DEEP;
-        if luminance < 128.0 {
+        // The Settings palette already knows the opaque surface colour and
+        // keeps subtext readable on it, so menus share those rules.
+        let palette = Palette::from_theme(theme);
+        let shadow_alpha = if palette.light { 0x28 } else { 0x40 };
             MenuColors {
-                bg: Rgba(0xF3, 0xF0, 0xE9, 0xFF),
-                border: Rgba(0xD8, 0xD0, 0xC3, 0xFF),
-                text: Rgba(0x33, 0x33, 0x33, 0xFF),
-                help: Rgba(0x6E, 0x67, 0x5F, 0xFF),
-                disabled: Rgba(0x8A, 0x81, 0x77, 0xFF),
-                hover: main,
-                hover_text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
-                main,
-                shadow: Rgba(0x00, 0x00, 0x00, 0x28),
-            }
-        } else {
-            MenuColors {
-                bg: Rgba(0x2D, 0x2D, 0x30, 0xFF),
-                border: Rgba(0x3E, 0x3E, 0x42, 0xFF),
-                text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
-                help: Rgba(0xBD, 0xBD, 0xBD, 0xFF),
-                disabled: Rgba(0x88, 0x88, 0x88, 0xFF),
-                hover: main,
-                hover_text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
-                main,
-                shadow: Rgba(0x00, 0x00, 0x00, 0x40),
-            }
+            bg: palette.bg,
+            border: palette.faint(0x33),
+            text: theme.text,
+            help: palette.subtext,
+            disabled: palette.subtext,
+            hover: palette.accent,
+            hover_text: theme.on_accent(),
+            main: palette.accent,
+            shadow: Rgba(0x00, 0x00, 0x00, shadow_alpha),
         }
     }
 }
@@ -500,6 +507,15 @@ fn build_layout(items: &[MenuItem], label_w: f32, gesture_w: f32) -> Layout {
     }
 }
 
+/// The hover pill leaves a little of the menu background at both sides.
+fn hover_background(row: RectF) -> RectF {
+    RectF {
+        x: row.x + HOVER_INSET,
+        w: (row.w - HOVER_INSET * 2.0).max(0.0),
+        ..row
+    }
+}
+
 /// Places the menu's top-left at the cursor, flipping to the other side of
 /// it near the work area's right/bottom edge, then keeps it on screen.
 pub fn place_root(cursor: POINT, size: (i32, i32), work: RectI) -> (i32, i32) {
@@ -590,6 +606,7 @@ struct Session {
     colors: MenuColors,
     owner: HWND,
     restore_owner: bool,
+    anchor: POINT,
     scale: f32,
     work: RectI,
     levels: Vec<Level>,
@@ -659,10 +676,9 @@ impl Session {
         dev: &RenderDevice,
         theme: &Theme,
         owner: HWND,
+        anchor: POINT,
         items: Vec<MenuItem>,
     ) -> Option<Session> {
-        let mut cursor = POINT::default();
-        unsafe { GetCursorPos(&mut cursor) }.ok()?;
         let colors = MenuColors::for_theme(theme);
         let paint_theme = Theme {
             backdrop: Backdrop::Solid,
@@ -678,8 +694,9 @@ impl Session {
             colors,
             owner,
             restore_owner: true,
-            scale: scale_at(cursor),
-            work: work_area_at(cursor),
+            anchor,
+            scale: scale_at(anchor),
+            work: work_area_at(anchor),
             levels: Vec::new(),
             open_path: Vec::new(),
             active: 0,
@@ -697,7 +714,7 @@ impl Session {
         let items = mem::take(&mut self.root_items);
         let layout = self.layout_for(&items);
         let size = self.menu_size(&layout);
-        let (x, y) = place_root(self.cursor(), size, self.work);
+        let (x, y) = place_root(self.anchor, size, self.work);
         let Some(level) = self.create_level(items, layout, x, y) else {
             return false;
         };
@@ -722,12 +739,6 @@ impl Session {
             SetCapture(hwnd);
         }
         true
-    }
-
-    fn cursor(&self) -> POINT {
-        let mut cursor = POINT::default();
-        unsafe { GetCursorPos(&mut cursor) }.ok();
-        cursor
     }
 
     fn menu_size(&self, layout: &Layout) -> (i32, i32) {
@@ -1444,7 +1455,7 @@ fn draw_menu(
                     colors.text
                 };
                 if hovered {
-                    p.round_rect(row.rect, 0.0, colors.hover);
+                    p.round_rect(hover_background(row.rect), HOVER_RADIUS, colors.hover);
                 }
                 draw_item_icon(
                     p,
@@ -1480,7 +1491,7 @@ fn draw_menu(
                     colors.text
                 };
                 if hovered {
-                    p.round_rect(row.rect, 0.0, colors.hover);
+                    p.round_rect(hover_background(row.rect), HOVER_RADIUS, colors.hover);
                 }
                 draw_item_icon(p, row.rect, *icon, None, false, fg, colors);
                 draw_item_text(p, row.rect, label, "", fg, layout, true);
@@ -1866,10 +1877,41 @@ pub fn show(
     theme: &Theme,
     owner: HWND,
     items: Vec<MenuItem>,
+    live: impl FnMut(LiveAction),
+) -> Option<String> {
+    show_inner(dev, theme, owner, None, items, live)
+}
+
+/// [`show`] at a point other than the current cursor position.
+pub fn show_at(
+    dev: &RenderDevice,
+    theme: &Theme,
+    owner: HWND,
+    at: POINT,
+    items: Vec<MenuItem>,
+    live: impl FnMut(LiveAction),
+) -> Option<String> {
+    show_inner(dev, theme, owner, Some(at), items, live)
+}
+
+fn show_inner(
+    dev: &RenderDevice,
+    theme: &Theme,
+    owner: HWND,
+    at: Option<POINT>,
+    items: Vec<MenuItem>,
     mut live: impl FnMut(LiveAction),
 ) -> Option<String> {
+    let at = match at {
+        Some(at) => at,
+        None => {
+            let mut cursor = POINT::default();
+            unsafe { GetCursorPos(&mut cursor) }.ok()?;
+            cursor
+        }
+    };
     let _guard = OpenGuard::new()?;
-    let mut session = Box::new(Session::new(dev, theme, owner, items)?);
+    let mut session = Box::new(Session::new(dev, theme, owner, at, items)?);
     if !session.attach() {
         session.close();
         return None;
@@ -1989,6 +2031,71 @@ mod tests {
                 ],
             },
         ]
+    }
+
+    #[test]
+    fn menu_colors_follow_the_theme_palette() {
+        use crate::config::Config;
+
+        let cfg = Config::default();
+        let glass = MenuColors::for_theme(&cfg.themes["glass"]);
+        assert_eq!(glass.bg, Rgba(0x0E, 0x0E, 0x0F, 0xFF));
+
+        let light = MenuColors::for_theme(&cfg.themes["light"]);
+        assert_eq!(light.bg, Rgba(0xEE, 0xEE, 0xEE, 0xFF));
+        assert_eq!(light.hover, Rgba(0x0F, 0x71, 0xC4, 0xFF));
+        assert_eq!(light.main, Rgba(0x0F, 0x71, 0xC4, 0xFF));
+
+        let ocean = MenuColors::for_theme(&cfg.themes["ocean"]);
+        assert_eq!(ocean.hover, cfg.themes["ocean"].accent);
+    }
+
+    #[test]
+    fn every_builtin_menu_has_readable_text_and_hover_ink() {
+        use crate::config::{Config, contrast_ratio};
+        use crate::settings::palette::MIN_CONTRAST;
+
+        let cfg = Config::default();
+        for name in cfg.theme_names() {
+            let theme = &cfg.themes[name];
+            let colors = MenuColors::for_theme(theme);
+            let palette = Palette::from_theme(theme);
+            assert_eq!(colors.bg, palette.bg, "{name}");
+            assert_eq!(colors.text, theme.text, "{name}");
+            assert_eq!(colors.help, palette.subtext, "{name}");
+            assert_eq!(colors.disabled, palette.subtext, "{name}");
+            assert_eq!(colors.hover, palette.accent, "{name}");
+            assert_eq!(colors.hover_text, theme.on_accent(), "{name}");
+            assert_eq!(colors.main, palette.accent, "{name}");
+            assert!(
+                contrast_ratio(colors.text, colors.bg) >= MIN_CONTRAST,
+                "{name}: text {:?} on {:?}",
+                colors.text,
+                colors.bg
+            );
+            assert!(
+                contrast_ratio(colors.hover_text, colors.hover) >= MIN_CONTRAST,
+                "{name}: hover text {:?} on {:?}",
+                colors.hover_text,
+                colors.hover
+            );
+        }
+    }
+
+    #[test]
+    fn hover_background_is_a_rounded_pill_inside_the_row() {
+        let row = RectF {
+            x: 10.0,
+            y: 20.0,
+            w: 200.0,
+            h: ITEM_H,
+        };
+        let pill = hover_background(row);
+        assert_eq!(pill.x, 14.0);
+        assert_eq!(pill.w, 192.0);
+        assert_eq!(pill.y, row.y);
+        assert_eq!(pill.h, row.h);
+        assert_eq!(HOVER_RADIUS, 6.0);
     }
 
     #[test]

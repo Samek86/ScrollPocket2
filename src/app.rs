@@ -1934,7 +1934,13 @@ impl App {
             AppEvent::TopEdgeWheel(dir) => self.on_top_edge_wheel(dir),
             AppEvent::PathDragged { x, y } => {
                 if !crate::capture::captured_recently(1500) {
-                    let _ = crate::capture::path::from_selection(self.hwnd(), x, y);
+                    let _ = crate::capture::path::from_selection(
+                        &self.dev,
+                        self.cfg.current.active_theme(),
+                        self.hwnd(),
+                        x,
+                        y,
+                    );
                 }
             }
             AppEvent::Run(cmd) => self.run_tray(cmd),
@@ -2324,7 +2330,10 @@ impl App {
 
     /// The tray icon's menu, at the cursor.
     fn show_app_menu(&mut self) {
-        if let Some(cmd) = self.tray.show_menu(self.paused) {
+        if let Some(cmd) =
+            self.tray
+                .show_menu(&self.dev, self.cfg.current.active_theme(), self.paused)
+        {
             self.run_tray(cmd);
         }
     }

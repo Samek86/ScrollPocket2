@@ -1499,7 +1499,7 @@ impl Panel for ClipPanel {
             .iter()
             .map(|(id, label)| (*id, label.as_str()))
             .collect();
-        match crate::shelf::context_menu(ctx.hwnd, &refs) {
+        match crate::shelf::context_menu(ctx.dev, ctx.cfg.active_theme(), ctx.hwnd, &refs) {
             Some(1) => self.paste_entry(id, ctx),
             Some(2) => self.paste_plain(id, ctx),
             Some(3) => self.open_edit(id, ctx.hwnd),

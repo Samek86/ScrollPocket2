@@ -13,17 +13,13 @@ use std::io;
 
 use chrono::{Datelike, Local, Timelike};
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_CHECKED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-};
-use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
 
 pub use panel::ClockPanel;
 
 use crate::config::Theme;
 use crate::render::device::RenderDevice;
+use crate::sticky::menu::{self, ActionItem, MenuItem};
 
 pub const MIN_DESKTOP_OPACITY: f32 = 0.2;
 
@@ -246,126 +242,86 @@ fn close_desktop(state: &mut State) {
     let _ = state.settings().save();
 }
 
-fn popup_menu() -> Option<HMENU> {
-    unsafe { CreatePopupMenu() }.ok()
+fn menu_item(id: usize, label: &str, checked: bool) -> MenuItem {
+    MenuItem::Action(ActionItem {
+        checked,
+        ..ActionItem::new(id.to_string(), label)
+    })
 }
 
-fn append_menu_item(menu: HMENU, id: usize, label: &str, checked: bool) {
-    let text = HSTRING::from(label);
-    let flags = if checked {
-        MF_STRING | MF_CHECKED
-    } else {
-        MF_STRING
-    };
-    unsafe {
-        let _ = AppendMenuW(menu, flags, id, PCWSTR(text.as_ptr()));
-    }
-}
-
-fn append_submenu(menu: HMENU, submenu: HMENU, label: &str) {
-    let text = HSTRING::from(label);
-    unsafe {
-        let _ = AppendMenuW(
-            menu,
-            MF_POPUP | MF_STRING,
-            submenu.0 as usize,
-            PCWSTR(text.as_ptr()),
-        );
-    }
-}
-
-/// The clock's right-click menu. `TrackPopupMenu` runs its own message loop,
-/// so this is called with `STATE` not borrowed.
-fn show_desktop_menu(island: HWND, settings: &ClockSettings) -> Option<MenuAction> {
-    let mut cursor = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut cursor);
-    }
-    let menu = popup_menu()?;
-    let Some(theme_menu) = popup_menu() else {
-        unsafe {
-            let _ = DestroyMenu(menu);
-        }
-        return None;
-    };
-    let Some(opacity_menu) = popup_menu() else {
-        unsafe {
-            let _ = DestroyMenu(menu);
-            let _ = DestroyMenu(theme_menu);
-        }
-        return None;
-    };
-    for (id, key, checked) in [
-        (MENU_SECOND_HAND, crate::i18n::key::CLOCK_SECOND, settings.second_hand),
-        (MENU_SMOOTH, crate::i18n::key::CLOCK_SMOOTH, settings.smooth),
-        (MENU_NUMBERS, crate::i18n::key::CLOCK_NUMBERS, settings.numbers),
-        (MENU_DATE, crate::i18n::key::CLOCK_DATE, settings.date),
-    ] {
-        append_menu_item(menu, id, crate::i18n::text(key), checked);
-    }
-    unsafe {
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    }
-    for (id, key, theme) in [
-        (
-            MENU_THEME_DARK,
-            crate::i18n::key::CLOCK_DARK,
-            DesktopClockTheme::Dark,
-        ),
-        (
-            MENU_THEME_LIGHT,
-            crate::i18n::key::CLOCK_LIGHT,
-            DesktopClockTheme::Light,
-        ),
-    ] {
-        append_menu_item(
-            theme_menu,
-            id,
-            crate::i18n::text(key),
-            settings.desktop_theme == theme,
-        );
-    }
-    append_submenu(
-        menu,
-        theme_menu,
-        crate::i18n::text(crate::i18n::key::CLOCK_DESKTOP_THEME),
-    );
+fn desktop_menu_items(settings: &ClockSettings) -> Vec<MenuItem> {
     let nearest = nearest_opacity_step(settings.desktop_opacity);
-    for (index, &(id, label, _)) in OPACITY_STEPS.iter().enumerate() {
-        append_menu_item(opacity_menu, id, label, index == nearest);
-    }
-    append_submenu(
-        menu,
-        opacity_menu,
-        crate::i18n::text(crate::i18n::key::CLOCK_OPACITY),
-    );
-    unsafe {
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    }
-    append_menu_item(
-        menu,
-        MENU_CLOSE,
-        crate::i18n::text(crate::i18n::key::CLOCK_DESKTOP_CLOSE),
-        false,
-    );
-    unsafe {
-        let _ = SetForegroundWindow(island);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            cursor.x,
-            cursor.y,
-            None,
-            island,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        if command.as_bool() {
-            menu_action(command.0 as usize)
-        } else {
-            None
-        }
-    }
+    vec![
+        menu_item(
+            MENU_SECOND_HAND,
+            crate::i18n::text(crate::i18n::key::CLOCK_SECOND),
+            settings.second_hand,
+        ),
+        menu_item(
+            MENU_SMOOTH,
+            crate::i18n::text(crate::i18n::key::CLOCK_SMOOTH),
+            settings.smooth,
+        ),
+        menu_item(
+            MENU_NUMBERS,
+            crate::i18n::text(crate::i18n::key::CLOCK_NUMBERS),
+            settings.numbers,
+        ),
+        menu_item(
+            MENU_DATE,
+            crate::i18n::text(crate::i18n::key::CLOCK_DATE),
+            settings.date,
+        ),
+        MenuItem::Separator,
+        MenuItem::Submenu {
+            id: "clock.desktop_theme".into(),
+            label: crate::i18n::text(crate::i18n::key::CLOCK_DESKTOP_THEME).into(),
+            icon: None,
+            enabled: true,
+            items: vec![
+                menu_item(
+                    MENU_THEME_DARK,
+                    crate::i18n::text(crate::i18n::key::CLOCK_DARK),
+                    settings.desktop_theme == DesktopClockTheme::Dark,
+                ),
+                menu_item(
+                    MENU_THEME_LIGHT,
+                    crate::i18n::text(crate::i18n::key::CLOCK_LIGHT),
+                    settings.desktop_theme == DesktopClockTheme::Light,
+                ),
+            ],
+        },
+        MenuItem::Submenu {
+            id: "clock.opacity".into(),
+            label: crate::i18n::text(crate::i18n::key::CLOCK_OPACITY).into(),
+            icon: None,
+            enabled: true,
+            items: OPACITY_STEPS
+                .iter()
+                .enumerate()
+                .map(|(index, &(id, label, _))| menu_item(id, label, index == nearest))
+                .collect(),
+        },
+        MenuItem::Separator,
+        menu_item(
+            MENU_CLOSE,
+            crate::i18n::text(crate::i18n::key::CLOCK_DESKTOP_CLOSE),
+            false,
+        ),
+    ]
+}
+
+/// The clock's right-click menu. The caller snapshots `State`, because the
+/// custom menu runs its own message loop.
+fn show_desktop_menu(
+    dev: Option<&RenderDevice>,
+    theme: &Theme,
+    island: HWND,
+    settings: &ClockSettings,
+) -> Option<MenuAction> {
+    let dev = dev?;
+    let chosen = menu::show(dev, theme, island, desktop_menu_items(settings), |_| {})?;
+    menu_action(chosen.parse().ok()?)
 }
 
 fn apply_menu_action(action: MenuAction) {
@@ -538,9 +494,9 @@ pub fn on_window_message(raw: usize, hwnd: isize) {
     };
     let hwnd = HWND(hwnd as *mut _);
     if msg == window::WindowMsg::Menu {
-        // Copy what the menu needs and let the borrow go: `TrackPopupMenu`
-        // runs its own message loop.
-        let Some((island, settings)) = STATE.with(|cell| {
+        // Snapshot what the menu needs and end the borrow before the custom
+        // menu runs its own message loop.
+        let Some((dev, theme, island, settings)) = STATE.with(|cell| {
             let mut state = cell.borrow_mut();
             if state
                 .desktop
@@ -549,11 +505,16 @@ pub fn on_window_message(raw: usize, hwnd: isize) {
             {
                 return None;
             }
-            Some((state.island?, state.settings().clone()))
+            Some((
+                state.dev.clone(),
+                state.theme.clone(),
+                state.island?,
+                state.settings().clone(),
+            ))
         }) else {
             return;
         };
-        if let Some(action) = show_desktop_menu(island, &settings) {
+        if let Some(action) = show_desktop_menu(dev.as_ref(), &theme, island, &settings) {
             apply_menu_action(action);
         }
         return;
@@ -742,5 +703,51 @@ mod tests {
         assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.71)].2, 0.8);
         assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.51)].2, 0.6);
         assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.0)].2, 0.4);
+    }
+    #[test]
+    fn the_custom_menu_keeps_toggles_submenus_and_close() {
+        let settings = ClockSettings {
+            second_hand: true,
+            smooth: false,
+            numbers: true,
+            date: false,
+            desktop_theme: DesktopClockTheme::Light,
+            desktop_opacity: 0.7,
+            ..ClockSettings::default()
+        };
+        let items = desktop_menu_items(&settings);
+        assert_eq!(items.len(), 9);
+        assert!(matches!(&items[0], MenuItem::Action(a) if a.id == "1" && a.checked));
+        assert!(matches!(&items[1], MenuItem::Action(a) if a.id == "2" && !a.checked));
+        assert!(matches!(&items[4], MenuItem::Separator));
+        let MenuItem::Submenu { items: theme, .. } = &items[5] else {
+            panic!("theme submenu")
+        };
+        assert!(theme.iter().any(|item| matches!(
+            item,
+            MenuItem::Action(a) if a.id == MENU_THEME_LIGHT.to_string() && a.checked
+        )));
+        let MenuItem::Submenu { items: opacity, .. } = &items[6] else {
+            panic!("opacity submenu")
+        };
+        assert!(opacity.iter().any(|item| matches!(
+            item,
+            MenuItem::Action(a) if a.id == MENU_OPACITY_80.to_string() && a.checked
+        )));
+        assert!(matches!(&items[7], MenuItem::Separator));
+        assert!(matches!(&items[8], MenuItem::Action(a) if a.id == MENU_CLOSE.to_string()));
+    }
+
+    #[test]
+    fn a_menu_without_the_render_device_is_not_shown() {
+        assert_eq!(
+            show_desktop_menu(
+                None,
+                &Theme::default(),
+                HWND::default(),
+                &ClockSettings::default()
+            ),
+            None
+        );
     }
 }

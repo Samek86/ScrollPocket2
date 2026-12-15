@@ -1717,7 +1717,7 @@ impl Panel for CalendarPanel {
             .iter()
             .map(|(id, label)| (*id, label.as_str()))
             .collect();
-        match shelf::context_menu(ctx.hwnd, &refs) {
+        match shelf::context_menu(ctx.dev, ctx.cfg.active_theme(), ctx.hwnd, &refs) {
             Some(ADD) => {
                 self.open_new_event(day, ctx);
                 true

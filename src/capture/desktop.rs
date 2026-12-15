@@ -22,18 +22,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GWLP_USERDATA, GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HTBOTTOM,
-    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
-    MB_ICONQUESTION, MB_YESNO, MF_STRING, MINMAXINFO, PostMessageW, RegisterClassExW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE,
-    WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOVE,
-    WM_NCLBUTTONDOWN,
-    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetWindowLongPtrW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
+    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW,
+    LWA_ALPHA, LoadCursorW, MA_NOACTIVATE, MB_ICONQUESTION, MB_YESNO, MINMAXINFO, PostMessageW,
+    RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_CLOSE, WM_DPICHANGED, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOVE, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SIZE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
@@ -47,6 +45,7 @@ use crate::layout::{RectF, RectI};
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
+use crate::sticky::menu::{self, MenuItem};
 use crate::ui::cursor::CursorKind;
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 
@@ -293,7 +292,11 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_SETCURSOR => {
                 let pin = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
-                let scale = if pin.0.is_null() { scale_of(hwnd) } else { scale_of(pin) };
+                let scale = if pin.0.is_null() {
+                    scale_of(hwnd)
+                } else {
+                    scale_of(pin)
+                };
                 let (x, y) = bar_cursor_dip(hwnd, scale);
                 let (w, _) = client_size_at(hwnd, scale);
                 let kind = if button_at(w, x, y).is_some() {
@@ -488,6 +491,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
+}
+
+fn capture_menu_items() -> Vec<MenuItem> {
+    [
+        (1usize, crate::i18n::key::CAPTURE_COPY),
+        (2, crate::i18n::key::CAPTURE_OPEN_FOLDER),
+        (3, crate::i18n::key::CAPTURE_ORIGINAL_SIZE),
+        (4, crate::i18n::key::CAPTURE_TOPMOST),
+        (5, crate::i18n::key::CAPTURE_COMPARE),
+        (6, crate::i18n::key::CAPTURE_ARCHIVE),
+        (7, crate::i18n::key::CAPTURE_DELETE),
+        (8, crate::i18n::key::CAPTURE_OPACITY),
+        (9, crate::i18n::key::CAPTURE_INK),
+    ]
+    .into_iter()
+    .map(|(id, key)| MenuItem::action(id.to_string(), crate::i18n::text(key)))
+    .collect()
+}
+
+fn show_capture_menu(dev: &RenderDevice, theme: &Theme, island: HWND) -> Option<usize> {
+    let chosen = menu::show(dev, theme, island, capture_menu_items(), |_| {})?;
+    chosen.parse().ok()
 }
 
 pub struct Desktop {
@@ -856,44 +881,8 @@ impl Desktop {
         };
         let topmost = item.is_topmost();
         let ask = store.ask_before_delete();
-        let mut cursor = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut cursor);
-        }
-        let menu = unsafe { CreatePopupMenu() };
-        let Ok(menu) = menu else {
-            return;
-        };
-        let entries = [
-            (1usize, crate::i18n::key::CAPTURE_COPY),
-            (2, crate::i18n::key::CAPTURE_OPEN_FOLDER),
-            (3, crate::i18n::key::CAPTURE_ORIGINAL_SIZE),
-            (4, crate::i18n::key::CAPTURE_TOPMOST),
-            (5, crate::i18n::key::CAPTURE_COMPARE),
-            (6, crate::i18n::key::CAPTURE_ARCHIVE),
-            (7, crate::i18n::key::CAPTURE_DELETE),
-            (8, crate::i18n::key::CAPTURE_OPACITY),
-            (9, crate::i18n::key::CAPTURE_INK),
-        ];
-        unsafe {
-            for (id, key) in entries {
-                let text = windows::core::HSTRING::from(crate::i18n::text(key));
-                let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(text.as_ptr()));
-            }
-            let _ = SetForegroundWindow(self.island);
-            let command = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                cursor.x,
-                cursor.y,
-                None,
-                self.island,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            if command.as_bool() {
-                self.run_menu(store, id, command.0 as usize, topmost, ask);
-            }
+        if let Some(command) = show_capture_menu(&self.dev, &self.theme, self.island) {
+            self.run_menu(store, id, command, topmost, ask);
         }
     }
 
@@ -968,59 +957,32 @@ impl Desktop {
     }
 }
 /// The pin's right-click menu. It is built and shown without the capture
-/// state borrowed: `TrackPopupMenu` runs its own message loop.
+/// state borrowed: the custom menu runs its own message loop.
 pub(crate) fn show_menu_for(id: String) {
-    let Some((island, topmost, ask)) = super::with_desktop(|store, desktop| {
+    // Snapshot what the menu needs and end the borrow before the custom
+    // menu runs its own message loop.
+    let Some((dev, theme, island, topmost, ask)) = super::with_desktop(|store, desktop| {
         let item = store.item(&id)?;
-        Some((desktop.island, item.is_topmost(), store.ask_before_delete()))
+        Some((
+            desktop.dev.clone(),
+            desktop.theme.clone(),
+            desktop.island,
+            item.is_topmost(),
+            store.ask_before_delete(),
+        ))
     })
     .flatten() else {
         return;
     };
-    let mut cursor = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut cursor);
-    }
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+    let Some(command) = show_capture_menu(&dev, &theme, island) else {
         return;
     };
-    let entries = [
-        (1usize, crate::i18n::key::CAPTURE_COPY),
-        (2, crate::i18n::key::CAPTURE_OPEN_FOLDER),
-        (3, crate::i18n::key::CAPTURE_ORIGINAL_SIZE),
-        (4, crate::i18n::key::CAPTURE_TOPMOST),
-        (5, crate::i18n::key::CAPTURE_COMPARE),
-        (6, crate::i18n::key::CAPTURE_ARCHIVE),
-        (7, crate::i18n::key::CAPTURE_DELETE),
-        (8, crate::i18n::key::CAPTURE_OPACITY),
-        (9, crate::i18n::key::CAPTURE_INK),
-    ];
-    unsafe {
-        for (id, key) in entries {
-            let text = windows::core::HSTRING::from(crate::i18n::text(key));
-            let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(text.as_ptr()));
-        }
-        let _ = SetForegroundWindow(island);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            cursor.x,
-            cursor.y,
-            None,
-            island,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        if command.as_bool() {
-            let command = command.0 as usize;
-            if command == 7 && ask && !confirm_delete(island) {
-                return;
-            }
-            super::with_desktop(|store, desktop| {
-                desktop.run_menu(store, &id, command, topmost, false);
-            });
-        }
+    if command == 7 && ask && !confirm_delete(island) {
+        return;
     }
+    super::with_desktop(|store, desktop| {
+        desktop.run_menu(store, &id, command, topmost, false);
+    });
 }
 
 fn confirm_delete(owner: HWND) -> bool {

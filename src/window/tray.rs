@@ -1,16 +1,18 @@
 //! Notification-area (tray) icon and its right-click menu.
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW, MF_SEPARATOR, MF_STRING, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
-use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::UI::WindowsAndMessaging::LoadIconW;
+use windows::core::PCWSTR;
 
+use crate::config::Theme;
 use crate::events::WM_APP_TRAY;
 use crate::i18n::{self, Language, key};
+use crate::render::device::RenderDevice;
+use crate::sticky::menu::{self, MenuItem};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrayCommand {
@@ -38,7 +40,14 @@ pub fn menu_items_for(language: Language, paused: bool) -> Vec<(u32, &'static st
     let mut items = Vec::new();
     items.extend([
         (ID_SETTINGS, label(key::TRAY_SETTINGS)),
-        (ID_PAUSE, label(if paused { key::TRAY_SHOW_NOTCH } else { key::TRAY_PAUSE_NOTCH })),
+        (
+            ID_PAUSE,
+            label(if paused {
+                key::TRAY_SHOW_NOTCH
+            } else {
+                key::TRAY_PAUSE_NOTCH
+            }),
+        ),
     ]);
     items.extend([
         (SEPARATOR, ""),
@@ -46,6 +55,30 @@ pub fn menu_items_for(language: Language, paused: bool) -> Vec<(u32, &'static st
         (ID_QUIT, label(key::TRAY_QUIT)),
     ]);
     items
+}
+
+/// The same entries for the custom menu: id 0 becomes a real separator.
+fn custom_menu_items(language: Language, paused: bool) -> Vec<MenuItem> {
+    menu_items_for(language, paused)
+        .into_iter()
+        .map(|(id, label)| {
+            if id == SEPARATOR {
+                MenuItem::Separator
+            } else {
+                MenuItem::action(id.to_string(), label)
+            }
+        })
+        .collect()
+}
+
+fn command(id: u32) -> Option<TrayCommand> {
+    match id {
+        ID_SETTINGS => Some(TrayCommand::OpenSettings),
+        ID_PAUSE => Some(TrayCommand::TogglePause),
+        ID_RESTART => Some(TrayCommand::Restart),
+        ID_QUIT => Some(TrayCommand::Quit),
+        _ => None,
+    }
 }
 
 pub struct Tray {
@@ -76,43 +109,24 @@ impl Tray {
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
-        NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.hwnd, uID: 1, ..Default::default() }
+        NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: 1,
+            ..Default::default()
+        }
     }
 
     /// Shows the menu at the cursor and returns the chosen command.
-    pub fn show_menu(&self, paused: bool) -> Option<TrayCommand> {
-        unsafe {
-            let menu = CreatePopupMenu().ok()?;
-            for (id, label) in menu_items(paused) {
-                if id == SEPARATOR {
-                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                } else {
-                    let _ = AppendMenuW(menu, MF_STRING, id as usize, &HSTRING::from(label));
-                }
-            }
-
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            // Required so the menu closes when clicking elsewhere (documented quirk).
-            let _ = SetForegroundWindow(self.hwnd);
-            let cmd = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-                pt.x,
-                pt.y,
-                None,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            match cmd.0 as u32 {
-                ID_SETTINGS => Some(TrayCommand::OpenSettings),
-                ID_PAUSE => Some(TrayCommand::TogglePause),
-                ID_RESTART => Some(TrayCommand::Restart),
-                ID_QUIT => Some(TrayCommand::Quit),
-                _ => None,
-            }
-        }
+    pub fn show_menu(
+        &self,
+        dev: &RenderDevice,
+        theme: &Theme,
+        paused: bool,
+    ) -> Option<TrayCommand> {
+        let items = custom_menu_items(i18n::language(), paused);
+        let chosen = menu::show(dev, theme, self.hwnd, items, |_| {})?;
+        command(chosen.parse().ok()?)
     }
 }
 
@@ -136,7 +150,29 @@ mod tests {
 
     #[test]
     fn the_menu_is_translated() {
-        assert!(menu_items_for(Language::Ja, false).iter().any(|(_, s)| *s == "設定"));
-        assert!(menu_items_for(Language::Ko, true).iter().any(|(_, s)| *s == "노치 표시"));
+        assert!(
+            menu_items_for(Language::Ja, false)
+                .iter()
+                .any(|(_, s)| *s == "設定")
+        );
+        assert!(
+            menu_items_for(Language::Ko, true)
+                .iter()
+                .any(|(_, s)| *s == "노치 표시")
+        );
+    }
+
+    #[test]
+    fn custom_menu_maps_zero_to_a_separator() {
+        let items = custom_menu_items(Language::En, true);
+        assert!(items.iter().any(|item| matches!(item, MenuItem::Separator)));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            MenuItem::Action(action) if action.id == "1" && action.label == "Settings"
+        )));
+        assert_eq!(command(0), None);
+        assert_eq!(command(ID_SETTINGS), Some(TrayCommand::OpenSettings));
+        assert_eq!(command(ID_QUIT), Some(TrayCommand::Quit));
+        assert_eq!(command(99), None);
     }
 }
