@@ -20,20 +20,19 @@ use crate::ui::reorder::{self, ReorderDrag};
 const GROUP_H: f32 = 26.0;
 const SCOPE_H: f32 = 26.0;
 const FIELD_H: f32 = 30.0;
-const ROW_H: f32 = 30.0;
-/// Extra row height for each 1.0 of text scale above normal.
-const ROW_H_SCALE_GAIN: f32 = 10.0;
-const TITLE_LINE_H: f32 = 16.0;
-const META_LINE_H: f32 = 13.0;
-const ROW_TEXT_TOP: f32 = 1.0;
+const ROW_H: f32 = 28.0;
+const TITLE_TEXT_SIZE: f32 = 12.0;
+const META_TEXT_SIZE: f32 = 10.5;
+/// Breathing room between the title or its actions and the metadata.
+const META_GAP: f32 = 8.0;
 
-/// Row height with only part of the app-wide text size applied.
+/// Row height at one app-wide text size, matching the clipboard list.
 fn row_h_for(scale: f32) -> f32 {
-    ROW_H + (scale - 1.0) * ROW_H_SCALE_GAIN
+    ROW_H * scale
 }
 
 fn row_h() -> f32 {
-    row_h_for(crate::ui::painter::text_scale())
+    crate::ui::painter::scaled_row(ROW_H)
 }
 
 fn chip_width_for_text(text_width: f32, scale: f32) -> f32 {
@@ -54,7 +53,7 @@ fn chip_label_rect(chip: RectF) -> RectF {
     }
 }
 
-const ROW_GAP: f32 = 3.0;
+const ROW_GAP: f32 = 2.0;
 const GAP: f32 = 6.0;
 /// Space between the group chips and the first row.
 const LIST_TOP_GAP: f32 = 10.0;
@@ -107,11 +106,15 @@ const CHIP_PAD_X: f32 = 12.0;
 const CHIP_MIN_W: f32 = 34.0;
 const CHIP_MAX_W: f32 = 92.0;
 /// Width of one inline row action icon.
-const ACTION_W: f32 = 24.0;
+const ACTION_W: f32 = 22.0;
+/// Distance from the edit icon to the delete icon.
+const ACTION_STEP: f32 = 24.0;
 /// Space between the title and the first action icon.
-const ACTION_GAP: f32 = 4.0;
+const ACTION_GAP: f32 = 6.0;
 /// Both action icons, side by side.
-const ACTIONS_W: f32 = 2.0 * ACTION_W;
+const ACTIONS_W: f32 = ACTION_STEP + ACTION_W;
+/// Glyph size inside an inline action button.
+const ACTION_ICON: f32 = 12.0;
 /// Breathing room at the right edge of a row.
 const ROW_RIGHT_PAD: f32 = 2.0;
 const DELETE_AGAIN: Duration = Duration::from_secs(3);
@@ -794,21 +797,51 @@ impl TodoPanel {
             }
             let hovered = self.hovered.as_deref() == Some(item.id());
             let title_style = TextStyle {
-                size: 12.0,
+                size: TITLE_TEXT_SIZE,
                 weight: if done { 400 } else { 500 },
                 color: title_color,
                 ..TextStyle::default()
             };
+            // Metadata shares the title's line, against the right edge.
+            let mut parts = Vec::new();
+            match item.priority() {
+                Priority::High => parts.push(i18n::text(key::TODO_PRIORITY_HIGH).to_string()),
+                Priority::Low => parts.push(i18n::text(key::TODO_PRIORITY_LOW).to_string()),
+                Priority::Normal => {}
+            }
+            if let Some(due) = item.due() {
+                let mut text = format!("{} {}", i18n::text(key::TODO_DUE), due_text(due, item.has_due_time(), now));
+                if overdue {
+                    text.push_str(" · ");
+                    text.push_str(i18n::text(key::TODO_OVERDUE));
+                }
+                parts.push(text);
+            }
+            let meta_text = parts.join(" · ");
+            let meta_color = if overdue {
+                overdue_tint
+            } else {
+                match item.priority() {
+                    Priority::High => high_tint,
+                    Priority::Low => theme.subtext,
+                    Priority::Normal => theme.subtext,
+                }
+            };
+            let meta_style = TextStyle { size: META_TEXT_SIZE, color: meta_color, ..TextStyle::default() };
+            let meta_measured = if meta_text.is_empty() {
+                0.0
+            } else {
+                p.text_width(&meta_text, &meta_style)
+            };
             let full = title_line(row);
-            let available = if hovered { title_room_with_actions(row.w) } else { full.w };
+            let available = title_room_with_meta_for(row.w, meta_measured, hovered);
             let title = RectF { w: available, ..full };
             let measured = if done || hovered {
                 p.text_width(item.title(), &title_style)
             } else {
                 0.0
             };
-            // The checkbox shares the title line's vertical centre; the
-            // metadata is a second line below it.
+            // The checkbox shares the row's vertical centre.
             let box_rect = checkbox_rect(row);
             p.icon(if done { GLYPH_CHECKED } else { GLYPH_BOX }, box_rect, 13.0, if done { theme.accent } else { theme.subtext });
             if let Some(visible) = clip_rect(box_rect, r) {
@@ -856,57 +889,19 @@ impl TodoPanel {
                         drag: false,
                     });
                 }
-                let below = RectF {
-                    x,
-                    y: full.y + full.h,
-                    w: ACTIONS_W,
-                    h: (row.y + row.h - full.y - full.h).max(0.0),
-                };
-                if let Some(visible) = clip_rect(below, r) {
-                    hits.push(HitRegion {
-                        rect: visible,
-                        action: Action::Todo(TodoAction::Edit(item.id().to_string())),
-                        drag: false,
-                    });
-                }
             }
 
-            let mut parts = Vec::new();
-            match item.priority() {
-                Priority::High => parts.push(i18n::text(key::TODO_PRIORITY_HIGH).to_string()),
-                Priority::Low => parts.push(i18n::text(key::TODO_PRIORITY_LOW).to_string()),
-                Priority::Normal => {}
+            if !meta_text.is_empty() {
+                p.text(&meta_text, meta_line(row, meta_measured, hovered), &meta_style);
             }
-            if let Some(due) = item.due() {
-                let mut text = format!("{} {}", i18n::text(key::TODO_DUE), due_text(due, item.has_due_time(), now));
-                if overdue {
-                    text.push_str(" · ");
-                    text.push_str(i18n::text(key::TODO_OVERDUE));
-                }
-                parts.push(text);
-            }
-            let meta_color = if overdue {
-                overdue_tint
-            } else {
-                match item.priority() {
-                    Priority::High => high_tint,
-                    Priority::Low => theme.subtext,
-                    Priority::Normal => theme.subtext,
-                }
-            };
-            p.text(
-                &parts.join(" · "),
-                meta_line(row),
-                &TextStyle { size: 10.0, color: meta_color, ..TextStyle::default() },
-            );
 
             if let Some(x) = icons_x {
                 let edit = action_face(row, x);
-                let delete = action_face(row, x + ACTION_W);
-                p.round_rect(edit, 5.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
-                p.round_rect(delete, 5.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
-                p.icon(GLYPH_EDIT, edit, 10.0, theme.subtext);
-                p.icon(GLYPH_DELETE, delete, 10.0, theme.subtext);
+                let delete = action_face(row, x + ACTION_STEP);
+                p.round_rect(edit, 6.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
+                p.round_rect(delete, 6.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
+                p.icon(GLYPH_EDIT, edit, ACTION_ICON, theme.subtext);
+                p.icon(GLYPH_DELETE, delete, ACTION_ICON, theme.subtext);
                 if let Some(visible) = clip_rect(edit, r) {
                     self.row_icon_rects.push(visible);
                     hits.push(HitRegion {
@@ -950,7 +945,7 @@ impl TodoPanel {
                 let title = title_line(ghost);
                 let base = if item.status() { theme.subtext } else { theme.text };
                 let style = TextStyle {
-                    size: 12.0,
+                    size: TITLE_TEXT_SIZE,
                     weight: if item.status() { 400 } else { 500 },
                     color: crate::config::Rgba(base.0, base.1, base.2, 0xC0),
                     ..TextStyle::default()
@@ -1045,18 +1040,56 @@ fn title_room(row_w: f32) -> f32 {
     (row_w - 30.0 - ROW_RIGHT_PAD).max(0.0)
 }
 
+/// The metadata width that fits beside the title. On a hovered row the
+/// actions are reserved first, so a long metadata line is truncated rather
+/// than allowed to run under the action buttons.
+fn meta_width_for(row_w: f32, measured: f32, hovered: bool) -> f32 {
+    let room = title_room(row_w);
+    let measured = measured.max(0.0).min(room);
+    if !hovered || measured == 0.0 {
+        return measured;
+    }
+    let action_room = META_GAP + ACTION_GAP + ACTIONS_W;
+    measured.min((room - action_room).max(0.0))
+}
+
+/// The title's width after the measured metadata and, on a hovered row, the
+/// two action buttons have taken their place on the right.
+fn title_room_with_meta_for(row_w: f32, meta_measured: f32, hovered: bool) -> f32 {
+    let meta = meta_width_for(row_w, meta_measured, hovered);
+    let meta_room = if meta > 0.0 { meta + META_GAP } else { 0.0 };
+    let room = (title_room(row_w) - meta_room).max(0.0);
+    if hovered {
+        (room - ACTION_GAP - ACTIONS_W).max(0.0)
+    } else {
+        room
+    }
+}
+
 /// The title's width on the hovered row, leaving room for both icons.
-fn title_room_with_actions(row_w: f32) -> f32 {
-    (title_room(row_w) - ACTIONS_W - ACTION_GAP).max(0.0)
+fn title_room_with_actions_for(row_w: f32, meta_measured: f32) -> f32 {
+    title_room_with_meta_for(row_w, meta_measured, true)
 }
 
 fn title_line_for(row: RectF, scale: f32) -> RectF {
-    let extra = row_h_for(scale) - ROW_H;
     RectF {
         x: row.x + 30.0,
-        y: row.y + ROW_TEXT_TOP,
+        y: row.y,
         w: title_room(row.w),
-        h: TITLE_LINE_H + extra * (2.0 / 3.0),
+        h: row_h_for(scale),
+    }
+}
+
+/// The title line narrowed for the metadata and, while hovered, the icons.
+fn title_line_fitted_for(
+    row: RectF,
+    scale: f32,
+    meta_measured: f32,
+    hovered: bool,
+) -> RectF {
+    RectF {
+        w: title_room_with_meta_for(row.w, meta_measured, hovered),
+        ..title_line_for(row, scale)
     }
 }
 
@@ -1064,21 +1097,21 @@ fn title_line(row: RectF) -> RectF {
     title_line_for(row, crate::ui::painter::text_scale())
 }
 
-/// The metadata line starts where the title line ends and finishes at the
-/// bottom of the row, so growing text leaves no empty band underneath.
-fn meta_line_for(row: RectF, scale: f32) -> RectF {
+/// Metadata shares the title's line and sits against the right edge, like
+/// the clipboard's time column.
+fn meta_line_for(row: RectF, scale: f32, meta_measured: f32, hovered: bool) -> RectF {
     let title = title_line_for(row, scale);
-    let extra = row_h_for(scale) - ROW_H;
+    let w = meta_width_for(row.w, meta_measured, hovered);
     RectF {
-        x: title.x,
-        y: title.y + title.h,
-        w: title.w,
-        h: META_LINE_H + extra * (1.0 / 3.0),
+        x: title.x + title_room(row.w) - w,
+        y: title.y,
+        w,
+        h: title.h,
     }
 }
 
-fn meta_line(row: RectF) -> RectF {
-    meta_line_for(row, crate::ui::painter::text_scale())
+fn meta_line(row: RectF, meta_measured: f32, hovered: bool) -> RectF {
+    meta_line_for(row, crate::ui::painter::text_scale(), meta_measured, hovered)
 }
 
 /// A one-DIP line through the vertical centre of `title`, no wider than the
@@ -1093,10 +1126,16 @@ fn strikethrough_rect(title: RectF, measured: f32) -> Option<RectF> {
     })
 }
 
-/// Where an inline action icon is drawn: on the title line, not the meta line.
+/// An inline action button, vertically centred like the clipboard's.
 fn action_face_for(row: RectF, x: f32, scale: f32) -> RectF {
-    let title = title_line_for(row, scale);
-    RectF { x, w: ACTION_W, ..title }
+    let line = title_line_for(row, scale);
+    let h = (line.h - 6.0).max(0.0);
+    RectF {
+        x,
+        y: line.y + (line.h - h) / 2.0,
+        w: ACTION_W,
+        h,
+    }
 }
 
 fn action_face(row: RectF, x: f32) -> RectF {
@@ -1414,30 +1453,41 @@ mod tests {
                 assert_eq!(title.y, checkbox.y);
                 assert_eq!(title.h, checkbox.h);
                 assert_eq!(title.y + title.h / 2.0, checkbox.y + checkbox.h / 2.0);
-                assert_eq!(title.y, action.y);
-                assert_eq!(title.h, action.h);
+                assert_eq!(action.h, title.h - 6.0);
                 assert_eq!(title.y + title.h / 2.0, action.y + action.h / 2.0);
             }
         }
     }
 
     #[test]
-    fn larger_text_only_adds_a_little_row_height() {
-        for (scale, expected) in [(0.9, 29.0), (1.0, 30.0), (1.3, 33.0)] {
-            assert!((row_h_for(scale) - expected).abs() < 0.001);
+    fn row_density_matches_the_clipboard_list() {
+        // Clipboard: 28 DIP rows following the text size, 2 DIP apart,
+        // 12 DIP text with 10.5 DIP metadata.
+        assert_eq!(ROW_H, 28.0);
+        assert_eq!(ROW_GAP, 2.0);
+        assert_eq!(TITLE_TEXT_SIZE, 12.0);
+        assert_eq!(META_TEXT_SIZE, 10.5);
+        for scale in [0.9, 1.0, 1.3] {
+            assert!((row_h_for(scale) - 28.0 * scale).abs() < 0.001);
         }
     }
 
     #[test]
-    fn title_and_meta_lines_fill_the_row_without_overlapping() {
+    fn title_and_meta_share_one_line_without_overlapping() {
         for scale in [0.9, 1.0, 1.3] {
             let row = RectF { x: 10.0, y: 20.0, w: 500.0, h: row_h_for(scale) };
-            let title = title_line_for(row, scale);
-            let meta = meta_line_for(row, scale);
-            assert!(title.h >= 12.0 * scale);
-            assert!(meta.h >= 10.0 * scale);
-            assert!((meta.y - (title.y + title.h)).abs() < 0.001);
-            assert!((meta.y + meta.h - (row.y + row.h)).abs() < 0.001);
+            let meta = meta_line_for(row, scale, 80.0, false);
+            let title = title_line_fitted_for(row, scale, 80.0, false);
+            assert_eq!(title.y, row.y);
+            assert_eq!(title.h, row.h);
+            assert_eq!(meta.y, title.y);
+            assert_eq!(meta.h, title.h);
+            assert_eq!(meta.x + meta.w, row.x + row.w - ROW_RIGHT_PAD);
+            assert!(title.x + title.w + META_GAP <= meta.x + 0.001);
+            // Hovered: the actions fit between the title and the metadata.
+            let hovered_title = title_line_fitted_for(row, scale, 80.0, true);
+            let actions_end = hovered_title.x + hovered_title.w + ACTION_GAP + ACTIONS_W;
+            assert!(actions_end + META_GAP <= meta.x + 0.001);
         }
     }
 
@@ -1504,7 +1554,7 @@ mod tests {
     fn inline_actions_follow_a_short_title_and_cap_at_the_row_edge() {
         let row = RectF { x: 10.0, y: 0.0, w: 400.0, h: row_h() };
         let title = title_line(row);
-        let available = title_room_with_actions(row.w);
+        let available = title_room_with_actions_for(row.w, 0.0);
         let short = inline_icon_x(title.x, 70.0, available, ACTION_GAP);
         assert_eq!(short, title.x + 70.0 + ACTION_GAP);
         let long = inline_icon_x(title.x, 5_000.0, available, ACTION_GAP);
