@@ -216,10 +216,10 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         options: localized_options(
                             language,
                             &[
+                                ("extra_small", key::TEXT_SIZE_EXTRA_SMALL),
                                 ("small", key::TEXT_SIZE_SMALL),
                                 ("normal", key::TEXT_SIZE_NORMAL),
                                 ("large", key::TEXT_SIZE_LARGE),
-                                ("extra_large", key::TEXT_SIZE_EXTRA_LARGE),
                             ],
                         ),
                         get: |c| c.text_size.code(),
@@ -693,8 +693,8 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(get(&c), "normal");
-        c.text_size = crate::config::TextSize::ExtraLarge;
-        assert_eq!(get(&c), "extra_large");
+        c.text_size = crate::config::TextSize::ExtraSmall;
+        assert_eq!(get(&c), "extra_small");
     }
 
     #[test]

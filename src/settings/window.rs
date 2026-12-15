@@ -1004,6 +1004,7 @@ impl Win {
             }
             Hit::Toggle(t, k, on) => self.write(t, k, &on.to_string()),
             Hit::Choice(t, k, v) if t.is_empty() && k == "language" => self.change_language(v),
+            Hit::Choice(t, k, v) if t.is_empty() && k == "text_size" => self.change_text_size(v),
             Hit::Choice(t, k, v) => self.write(t, k, &toml_string(v)),
             Hit::Panel(name, on) => {
                 let list = toggle_panel(&self.cfg.tabs, name, on);
@@ -1219,6 +1220,14 @@ impl Win {
             return;
         }
         match super::edit::save_language_and_holidays(language) {
+            Ok(c) => self.apply_saved(c),
+            Err(e) => log::debug(&format!("settings: {e}")),
+        }
+    }
+
+    /// Text-size codes changed meaning in version 2, so save the version too.
+    fn change_text_size(&mut self, code: &str) {
+        match super::edit::save_text_size(code) {
             Ok(c) => self.apply_saved(c),
             Err(e) => log::debug(&format!("settings: {e}")),
         }
