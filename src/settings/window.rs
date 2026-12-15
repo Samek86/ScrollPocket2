@@ -923,6 +923,7 @@ impl Win {
                 self.scroll = 0.0;
             }
             Hit::Toggle(t, k, on) => self.write(t, k, &on.to_string()),
+            Hit::Choice(t, k, v) if t.is_empty() && k == "language" => self.change_language(v),
             Hit::Choice(t, k, v) => self.write(t, k, &toml_string(v)),
             Hit::Panel(name, on) => {
                 let list = toggle_panel(&self.cfg.tabs, name, on);
@@ -1072,13 +1073,23 @@ impl Win {
         self.write_all(table, &[(key, value)]);
     }
 
+    /// A language change also selects that language's holiday country, once.
+    /// Picking the language that is already active changes nothing.
+    fn change_language(&mut self, code: &str) {
+        let language = i18n::Language::from_code(code);
+        if language == self.cfg.language {
+            return;
+        }
+        match super::edit::save_language_and_holidays(language) {
+            Ok(c) => self.apply_saved(c),
+            Err(e) => log::debug(&format!("settings: {e}")),
+        }
+    }
+
     fn write_all(&mut self, table: &str, keys: &[(&str, &str)]) {
         match super::edit::save_keys(table, keys) {
             Ok(c) => {
-                self.cfg = c;
-                i18n::set_language(self.cfg.language);
-                self.pages = pages_for(&self.cfg);
-                self.apply_titlebar();
+                self.apply_saved(c);
                 if table == "team" {
                     self.team_root.text = self.cfg.team.root_path.clone();
                     self.refresh_team_status(true);
@@ -1086,6 +1097,13 @@ impl Win {
             }
             Err(e) => log::debug(&format!("settings: {e}")),
         }
+    }
+
+    fn apply_saved(&mut self, cfg: Config) {
+        self.cfg = cfg;
+        i18n::set_language(self.cfg.language);
+        self.pages = pages_for(&self.cfg);
+        self.apply_titlebar();
     }
 }
 

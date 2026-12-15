@@ -422,6 +422,7 @@ impl App {
         let tray = Tray::add(hwnd);
         let shell_restart = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
+        crate::calendar::holidays::start_at_launch(&cfg.calendar, &tx);
         let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx, cfg.clipboard.max_items);
         config::watch::spawn(config::data_dir(), tx.clone());
         let wheel_hook = MouseHook::start("top-wheel", tx.clone())
@@ -2014,6 +2015,9 @@ impl App {
         crate::clock::set_theme(&desktop_theme);
         crate::capture::set_theme(&desktop_theme);
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
+        if crate::calendar::holidays::apply_config(&self.cfg.current.calendar, &self.tx) {
+            self.route_to_panels(&AppEvent::HolidaysUpdated);
+        }
         let cfg = &self.cfg.current;
         let new_order = panel_ids(cfg);
         let old_order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();

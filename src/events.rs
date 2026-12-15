@@ -69,7 +69,7 @@ pub enum AppEvent {
     ReminderDue,
     /// The followed calendars were fetched again.
     CalendarsChanged,
-    /// The Japanese holiday cache was refreshed.
+    /// An enabled country's holiday cache was refreshed.
     HolidaysUpdated,
     /// A calendar event starts soon (local minutes).
     EventSoon { what: String, at: i64 },

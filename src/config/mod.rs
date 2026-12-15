@@ -479,11 +479,17 @@ impl Default for PopupsCfg {
 pub struct CalendarCfg {
     /// A note on the island shortly before a followed calendar's events.
     pub notes: bool,
+    /// Japanese holidays, from the Cabinet Office.
+    pub holidays_japan: bool,
+    /// Korean holidays, from Nager.Date.
+    pub holidays_korea: bool,
+    /// United States federal holidays, from Nager.Date.
+    pub holidays_usa: bool,
 }
 
 impl Default for CalendarCfg {
     fn default() -> Self {
-        Self { notes: true }
+        Self { notes: true, holidays_japan: true, holidays_korea: false, holidays_usa: false }
     }
 }
 
@@ -946,6 +952,20 @@ mod tests {
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
+    }
+
+    #[test]
+    fn holiday_countries_default_to_japan_and_can_be_set_separately() {
+        let c = parse("").unwrap();
+        assert!(c.calendar.holidays_japan);
+        assert!(!c.calendar.holidays_korea);
+        assert!(!c.calendar.holidays_usa);
+
+        let c = parse("[calendar]\nholidays_japan = false\nholidays_korea = true\nholidays_usa = true\n").unwrap();
+        assert!(!c.calendar.holidays_japan);
+        assert!(c.calendar.holidays_korea);
+        assert!(c.calendar.holidays_usa);
+        assert!(parse("[calendar]\nholidays_mars = true\n").is_err());
     }
 
     #[test]

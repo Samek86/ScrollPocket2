@@ -439,6 +439,21 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             rows: vec![
                 row(t(key::YOUR_CALENDARS), t(key::DESC_YOUR_CALENDARS), Control::Calendars),
                 row(
+                    t(key::HOLIDAYS_JAPAN),
+                    t(key::DESC_HOLIDAYS_JAPAN),
+                    toggle("calendar", "holidays_japan", |c| c.calendar.holidays_japan),
+                ),
+                row(
+                    t(key::HOLIDAYS_KOREA),
+                    t(key::DESC_HOLIDAYS_KOREA),
+                    toggle("calendar", "holidays_korea", |c| c.calendar.holidays_korea),
+                ),
+                row(
+                    t(key::HOLIDAYS_USA),
+                    t(key::DESC_HOLIDAYS_USA),
+                    toggle("calendar", "holidays_usa", |c| c.calendar.holidays_usa),
+                ),
+                row(
                     t(key::NOTE_BEFORE_EVENTS),
                     t(key::DESC_NOTE_BEFORE_EVENTS),
                     toggle("calendar", "notes", |c| c.calendar.notes),

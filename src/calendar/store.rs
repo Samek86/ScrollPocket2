@@ -1,7 +1,9 @@
 //! The first ScrollPocket generation's calendar files.
 //!
-//! `CalendarSetting.yaml` and `CalendarHolidayCache.yaml` live in `Config`.
-//! Both are read as `serde_yaml::Value`: keys this version does not know stay
+//! `CalendarSetting.yaml` and the holiday caches live in `Config`. The
+//! Japanese cache keeps `CalendarHolidayCache.yaml`; Korea and the United
+//! States have `CalendarHolidayCacheKR.yaml` and `CalendarHolidayCacheUS.yaml`.
+//! Files are read as `serde_yaml::Value`: keys this version does not know stay
 //! in the file when it saves, including unknown fields inside an event.
 
 use std::io;
@@ -16,6 +18,8 @@ use crate::{kept, log};
 
 pub const FILE_NAME: &str = "CalendarSetting.yaml";
 pub const HOLIDAY_FILE_NAME: &str = "CalendarHolidayCache.yaml";
+pub const HOLIDAY_FILE_NAME_KR: &str = "CalendarHolidayCacheKR.yaml";
+pub const HOLIDAY_FILE_NAME_US: &str = "CalendarHolidayCacheUS.yaml";
 pub const DEFAULT_CATEGORY: &str = "個人";
 const DEFAULT_TITLE: &str = "";
 
