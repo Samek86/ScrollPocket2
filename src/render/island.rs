@@ -35,6 +35,10 @@ use crate::render::shoulder::{Edge, Shoulders, body_clip};
 /// Spring feel: slightly under-damped, quick.
 const SPRING_DAMPING: f32 = 0.82;
 const SPRING_PERIOD_100NS: i64 = 450_000; // 45 ms
+/// 閉じるときだけ使う pace と減衰比。開くときより緩やかにしつつ、
+/// 臨界減衰にしてオーバーシュートの尾を残さない。
+const COLLAPSE_PACE: f32 = 2.0;
+const COLLAPSE_DAMPING: f32 = 1.0;
 
 pub struct IslandVisual {
     _target: DesktopWindowTarget,
@@ -70,6 +74,8 @@ pub struct IslandVisual {
     shape_size: Vector2,
     /// How long its animations take next to the usual ones.
     pace: f32,
+    /// 減衰比。閉じるときだけ COLLAPSE_DAMPING にする。
+    damping: f32,
 }
 
 fn color(c: Rgba) -> Color {
@@ -114,18 +120,28 @@ fn period(pace: f32) -> TimeSpan {
     TimeSpan { duration: (SPRING_PERIOD_100NS as f32 * pace) as i64 }
 }
 
-fn spring2(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector2) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
+fn spring2(
+    c: &windows::UI::Composition::Compositor,
+    pace: f32,
+    damping: f32,
+    v: Vector2,
+) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
     let a = c.CreateSpringVector2Animation()?;
     a.SetFinalValue(&IReference::from(v))?;
-    a.SetDampingRatio(SPRING_DAMPING)?;
+    a.SetDampingRatio(damping)?;
     a.SetPeriod(period(pace))?;
     Ok(a)
 }
 
-fn spring3(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector3) -> Result<windows::UI::Composition::SpringVector3NaturalMotionAnimation> {
+fn spring3(
+    c: &windows::UI::Composition::Compositor,
+    pace: f32,
+    damping: f32,
+    v: Vector3,
+) -> Result<windows::UI::Composition::SpringVector3NaturalMotionAnimation> {
     let a = c.CreateSpringVector3Animation()?;
     a.SetFinalValue(&IReference::from(v))?;
-    a.SetDampingRatio(SPRING_DAMPING)?;
+    a.SetDampingRatio(damping)?;
     a.SetPeriod(period(pace))?;
     Ok(a)
 }
@@ -229,6 +245,7 @@ impl IslandVisual {
             content_after: None,
             shape_size: Vector2 { x: 0.0, y: 0.0 },
             pace: 1.0,
+            damping: SPRING_DAMPING,
         })
     }
 
@@ -250,6 +267,13 @@ impl IslandVisual {
 
     pub fn set_pace(&mut self, pace: f32) {
         self.pace = pace.clamp(0.25, 4.0);
+        self.damping = SPRING_DAMPING;
+    }
+
+    /// 閉じるときの動きにする。開く速度は変えない。
+    pub fn set_collapse_motion(&mut self) {
+        self.pace = COLLAPSE_PACE;
+        self.damping = COLLAPSE_DAMPING;
     }
 
     pub fn set_theme(&mut self, t: &Theme) -> Result<()> {
@@ -322,11 +346,11 @@ impl IslandVisual {
         }
 
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        self.island.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, size)?)?;
-        self.island.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, off3)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, geo_size)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2(c, self.pace, geo_off)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2(c, self.pace, r)?)?;
+        self.island.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, self.damping, size)?)?;
+        self.island.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, self.damping, off3)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, self.damping, geo_size)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2(c, self.pace, self.damping, geo_off)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2(c, self.pace, self.damping, r)?)?;
         batch.End()?;
 
         let hwnd = self.hwnd;
@@ -356,8 +380,8 @@ impl IslandVisual {
         let off = Vector3 { x: r.x, y: r.y, z: 0.0 };
         let size = Vector2 { x: r.w, y: r.h };
         if self.hl_on {
-            self.hl.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, off)?)?;
-            self.hl.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, size)?)?;
+            self.hl.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, self.damping, off)?)?;
+            self.hl.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, self.damping, size)?)?;
         } else {
             self.hl.SetOffset(off)?;
             self.hl.SetSize(size)?;
@@ -376,7 +400,7 @@ impl IslandVisual {
         let c = &self.dev_compositor;
         let to = Vector3 { x: by.x, y: by.y, z: 0.0 };
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        self.root.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, to)?)?;
+        self.root.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, self.damping, to)?)?;
         self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, opacity, SLIDE_FADE_MS)?)?;
         batch.End()?;
         if notify {
@@ -401,10 +425,10 @@ impl IslandVisual {
         if open {
             self.root.SetOpacity(0.0)?;
             self.root.SetScale(small)?;
-            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?)?;
+            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, self.damping, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?)?;
             self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 1.0, POP_IN_MS)?)
         } else {
-            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, small)?)?;
+            self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, self.damping, small)?)?;
             self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 0.0, POP_OUT_MS)?)
         }
     }
@@ -597,6 +621,34 @@ mod tests {
     }
 
     const RED: Rgba = Rgba(255, 0, 0, 255);
+
+    /// バネのステップ応答（0 から 1 へ、初速 0）の `ms` 時点での進行。
+    /// `period_ms` は固有周期、`damping` は減衰比で 1 が臨界減衰。
+    fn spring_step(period_ms: f32, damping: f32, ms: f32) -> f32 {
+        let w0 = std::f32::consts::TAU / (period_ms / 1000.0);
+        let t = ms / 1000.0;
+        if (damping - 1.0).abs() < 1e-6 {
+            // 臨界減衰: 行き過ぎずに一番速く収束する。
+            1.0 - (-w0 * t).exp() * (1.0 + w0 * t)
+        } else {
+            // 不足減衰: 減衰振動しながら収束する。
+            let wd = w0 * (1.0 - damping * damping).sqrt();
+            let decay = (-damping * w0 * t).exp();
+            1.0 - decay * ((wd * t).cos() + (damping * w0 / wd) * (wd * t).sin())
+        }
+    }
+
+    #[test]
+    fn collapse_motion_is_gradual_and_settles_without_a_tail() {
+        let usual_ms = SPRING_PERIOD_100NS as f32 / 10_000.0;
+        let closing_ms = usual_ms * COLLAPSE_PACE;
+        let first = spring_step(closing_ms, COLLAPSE_DAMPING, 16.7);
+        let settled = spring_step(closing_ms, COLLAPSE_DAMPING, 150.0);
+        let usual = spring_step(usual_ms, SPRING_DAMPING, 16.7);
+        assert!(first < 0.40, "閉じる最初が急すぎる: {first:.3}");
+        assert!(settled > 0.95, "閉じる尾が残る: {settled:.3}");
+        assert!(usual > 0.70, "通常の速さが変わった: {usual:.3}");
+    }
 
     #[test]
     #[ignore = "shows a window and reads its pixels"]
