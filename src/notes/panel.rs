@@ -137,8 +137,7 @@ struct TreeDrag {
     y: f32,
     grab_y: f32,
     grab_x: f32,
-    /// Set while the pointer is over a sibling's edge: reorder instead of
-    /// moving the group into another group.
+    /// 兄弟グループ行の上では、ドロップで並べ替える。
     reorder: Option<GroupDrop>,
 }
 
@@ -781,8 +780,8 @@ impl NotesPanel {
             .collect()
     }
 
-    /// A drop on the top or bottom edge of a sibling group means "insert
-    /// here"; the middle keeps the older move-into-group meaning.
+    /// 兄弟グループ行では上半分を「前へ」、下半分を「後ろへ」の
+    /// 並べ替えとして扱う。行の中央に落としても並べ替えになる。
     fn group_reorder_at(&self, x: f32, y: f32, drag: &TreeDrag) -> Option<GroupDrop> {
         if !drag.is_folder || !self.tree_rect.contains(x, y) {
             return None;
@@ -816,18 +815,16 @@ impl NotesPanel {
             .iter()
             .position(|node| &node.relative_path == path)?;
         let at = (y - rect.y) / rect.h;
-        let (to, boundary) = if at <= 0.35 {
+        let (to, boundary) = if at < 0.5 {
             (
                 if target > from { target - 1 } else { target },
                 target,
             )
-        } else if at >= 0.65 {
+        } else {
             (
                 if target > from { target } else { target + 1 },
                 target + 1,
             )
-        } else {
-            return None;
         };
         if to >= siblings.len() {
             return None;
@@ -838,14 +835,17 @@ impl NotesPanel {
                 .find(|(_, row)| matches!(row, Row::Group { path: p, .. } if p == path))
                 .map(|(rect, _)| *rect)
         };
-        let line_y = if let Some(node) = siblings.get(boundary) {
-            row_for(&node.relative_path).map(|rect| rect.y)
+        // 上半分は対象行の上端、下半分は次の兄弟行の上端に線を出す。
+        // 次の兄弟が画面外なら、対象行の下端に出す。
+        let line_y = if boundary == target {
+            rect.y
+        } else if let Some(next) = siblings.get(boundary)
+            && let Some(next_rect) = row_for(&next.relative_path)
+        {
+            next_rect.y
         } else {
-            siblings
-                .last()
-                .and_then(|node| row_for(&node.relative_path))
-                .map(|rect| rect.y + rect.h)
-        }?;
+            rect.y + rect.h
+        };
         Some(GroupDrop {
             from,
             to,
@@ -3133,7 +3133,13 @@ impl Panel for NotesPanel {
             return false;
         };
         if drag.dragging {
-            if let Some(drop) = drag.reorder.clone() {
+            // 最後の move から指が動いていることがあるので、離した位置で判定し直す。
+            let drop = if drag.is_folder {
+                self.group_reorder_at(x, y, &drag)
+            } else {
+                None
+            };
+            if let Some(drop) = drop {
                 self.reorder_group(drop);
                 return true;
             }
@@ -3244,6 +3250,124 @@ mod tests {
         }];
         p.expand_ancestors("A/B/note.md");
         assert!(p.expanded.contains("A") && p.expanded.contains("A/B"));
+    }
+
+    fn group_node(path: &str) -> MemoNode {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        MemoNode {
+            title: name.into(),
+            name: name.into(),
+            relative_path: path.into(),
+            kind: super::super::vault::NodeKind::Group,
+            is_folder: true,
+            children: vec![],
+            count: 0,
+        }
+    }
+
+    fn group_row(path: &str, y: f32) -> (RectF, Row) {
+        (
+            RectF {
+                x: 0.0,
+                y,
+                w: 180.0,
+                h: ROW_H,
+            },
+            Row::Group {
+                path: path.into(),
+                title: path.into(),
+                depth: 0,
+                count: 0,
+                expanded: false,
+            },
+        )
+    }
+
+    fn folder_drag(path: &str, y: f32) -> TreeDrag {
+        TreeDrag {
+            path: path.into(),
+            is_folder: true,
+            start: (10.0, y),
+            dragging: true,
+            over: None,
+            x: 10.0,
+            y,
+            grab_y: 0.0,
+            grab_x: 10.0,
+            reorder: None,
+        }
+    }
+
+    #[test]
+    fn a_group_dropped_on_the_middle_of_a_sibling_reorders() {
+        let mut p = NotesPanel::default();
+        p.nodes = vec![group_node("A"), group_node("B"), group_node("C")];
+        p.tree_rect = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 200.0,
+            h: 200.0,
+        };
+        p.drawn_rows = vec![
+            group_row("A", 0.0),
+            group_row("B", ROW_H + ROW_GAP),
+            group_row("C", 2.0 * (ROW_H + ROW_GAP)),
+        ];
+        let y = ROW_H + ROW_GAP + ROW_H / 2.0;
+        let drag = folder_drag("A", y);
+        let drop = p
+            .group_reorder_at(10.0, y, &drag)
+            .expect("the middle of a sibling must reorder");
+        assert_eq!((drop.from, drop.to), (0, 1));
+        assert_eq!(drop.line_y, 2.0 * (ROW_H + ROW_GAP));
+        assert!(move_group_nodes(
+            &mut p.nodes,
+            &drop.parent,
+            drop.from,
+            drop.to
+        ));
+        let order: Vec<&str> = p
+            .nodes
+            .iter()
+            .map(|node| node.relative_path.as_str())
+            .collect();
+        assert_eq!(order, ["B", "A", "C"]);
+    }
+
+    #[test]
+    fn a_group_dropped_on_the_upper_half_of_a_sibling_goes_before_it() {
+        let mut p = NotesPanel::default();
+        p.nodes = vec![group_node("A"), group_node("B"), group_node("C")];
+        p.tree_rect = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 200.0,
+            h: 200.0,
+        };
+        p.drawn_rows = vec![
+            group_row("A", 0.0),
+            group_row("B", ROW_H + ROW_GAP),
+            group_row("C", 2.0 * (ROW_H + ROW_GAP)),
+        ];
+        let y = ROW_H / 4.0;
+        let drag = folder_drag("C", y);
+        let drop = p
+            .group_reorder_at(10.0, y, &drag)
+            .expect("the upper half of a sibling must reorder");
+        assert_eq!((drop.from, drop.to), (2, 0));
+        assert_eq!(drop.line_y, 0.0);
+        assert!(move_group_nodes(
+            &mut p.nodes,
+            &drop.parent,
+            drop.from,
+            drop.to
+        ));
+        let order: Vec<&str> = p
+            .nodes
+            .iter()
+            .map(|node| node.relative_path.as_str())
+            .collect();
+        assert_eq!(order, ["C", "A", "B"]);
     }
 
     #[test]
