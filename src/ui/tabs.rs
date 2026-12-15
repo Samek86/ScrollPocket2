@@ -254,7 +254,10 @@ pub fn hover_tooltip(p: &Painter, bar: &TabBar, max_w: f32) -> Option<MeasuredTo
     if label.is_empty() {
         return None;
     }
-    Some(tooltip::Tooltip::Label(label.to_string()).measure(p, max_w))
+    let mut tip = tooltip::Tooltip::Label(label.to_string()).measure(p, max_w);
+    // The strip's tooltips belong to their button, not to the pointer.
+    tip.anchor = bar.hover_rect;
+    Some(tip)
 }
 
 /// Where `tabs` tabs go when they fit: the first one's left edge, and how far

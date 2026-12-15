@@ -53,7 +53,7 @@ use crate::tools::{self, News};
 use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{self, StripHover, draw_tabs};
-use crate::ui::tooltip::MeasuredTooltip;
+use crate::ui::tooltip::{ANCHOR_GAP, MeasuredTooltip, place_anchored, place_at_cursor};
 use crate::window::hotkeys::{Hotkey, Hotkeys, Job};
 use crate::window::mousehook::{MouseHook, WheelDir};
 use crate::window::tooltip::TooltipWindow;
@@ -1115,14 +1115,24 @@ impl App {
                 .inspect_err(|e| log::debug(&format!("tooltip window failed: {e}")))
                 .ok();
         }
+        let scale = self.monitor.scale;
+        // Island DIPs to screen pixels, the inverse of screen_to_island_dip.
+        // Anchored tooltips stay under their tab; the rest follow the cursor.
+        let at = match tip.anchor {
+            Some(anchor) => {
+                let screen = (
+                    self.target_rect.left as f32 + anchor.x * scale,
+                    self.target_rect.top as f32 + anchor.y * scale,
+                    anchor.w * scale,
+                    anchor.h * scale,
+                );
+                let w = (tip.w * scale).round().max(1.0) as i32;
+                place_anchored(screen, w, ANCHOR_GAP * scale)
+            }
+            None => place_at_cursor((cursor.x, cursor.y), scale),
+        };
         let shown = match self.tooltip.as_mut() {
-            Some(tooltip) => tooltip.show(
-                &self.dev,
-                &theme,
-                self.monitor.scale,
-                (cursor.x, cursor.y),
-                &tip,
-            ),
+            Some(tooltip) => tooltip.show(&self.dev, &theme, scale, at, &tip),
             None => return,
         };
         if let Err(e) = shown {

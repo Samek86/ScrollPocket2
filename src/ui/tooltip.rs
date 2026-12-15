@@ -1,7 +1,8 @@
 //! Hover tooltips.
 //!
 //! The text and size are worked out here; the tooltip's own window
-//! (`window::tooltip`) draws them above the pocket, at the cursor. Tooltips
+//! (`window::tooltip`) draws them above the pocket. Tab-strip tooltips stay
+//! centred under their button; panel tooltips sit at the cursor. Tooltips
 //! never take a click and never move to stay inside the pocket.
 
 use crate::config::Rgba;
@@ -10,8 +11,10 @@ use crate::ui::painter::{Align, Painter, TextStyle};
 
 /// Space between the text and the left/right edge.
 pub const PAD_X: f32 = 10.0;
-/// The top-left of a tooltip from the cursor (DIP).
+/// The top-left of a cursor-following tooltip from the cursor (DIP).
 pub const CURSOR_OFFSET: (f32, f32) = (14.0, 18.0);
+/// Space between a tab-strip button and its anchored tooltip (DIP).
+pub const ANCHOR_GAP: f32 = 4.0;
 const HEIGHT: f32 = 26.0;
 const RADIUS: f32 = 8.0;
 const TEXT_SIZE: f32 = 11.0;
@@ -150,6 +153,7 @@ impl Tooltip {
             content: self.clone(),
             w,
             h,
+            anchor: None,
         }
     }
 }
@@ -160,6 +164,9 @@ pub struct MeasuredTooltip {
     pub content: Tooltip,
     pub w: f32,
     pub h: f32,
+    /// The tab-strip button it belongs to, in island DIPs. Anchored tooltips
+    /// stay centred under that button instead of following the cursor.
+    pub anchor: Option<RectF>,
 }
 
 impl MeasuredTooltip {
@@ -292,6 +299,26 @@ pub fn place_at(cursor: (i32, i32), offset: (i32, i32)) -> (i32, i32) {
     (cursor.0 + offset.0, cursor.1 + offset.1)
 }
 
+/// The top-left of a cursor-following tooltip at `scale`. Never clamped.
+pub fn place_at_cursor(cursor: (i32, i32), scale: f32) -> (i32, i32) {
+    place_at(
+        cursor,
+        (
+            (CURSOR_OFFSET.0 * scale).round() as i32,
+            (CURSOR_OFFSET.1 * scale).round() as i32,
+        ),
+    )
+}
+
+/// The top-left of a tooltip `w` pixels wide, centred below `anchor` (a
+/// screen rectangle `(x, y, w, h)` in pixels) with `gap` pixels between.
+/// Never clamped: the tooltip may leave the pocket or the screen.
+pub fn place_anchored(anchor: (f32, f32, f32, f32), w: i32, gap: f32) -> (i32, i32) {
+    let x = anchor.0 + (anchor.2 - w as f32) / 2.0;
+    let y = anchor.1 + anchor.3 + gap;
+    (x.round() as i32, y.round() as i32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +361,25 @@ mod tests {
         assert_eq!(place_at((100, 200), (14, 18)), (114, 218));
         assert_eq!(place_at((1910, 1070), (14, 18)), (1924, 1088));
         assert_eq!(place_at((-20, 5), (14, 18)), (-6, 23));
+        assert_eq!(place_at_cursor((100, 200), 1.0), (114, 218));
+        assert_eq!(place_at_cursor((100, 200), 2.0), (128, 236));
+    }
+
+    #[test]
+    fn an_anchored_tooltip_is_centred_under_its_button_and_below_it() {
+        assert_eq!(
+            place_anchored((200.0, 40.0, 100.0, 30.0), 80, 4.0),
+            (210, 74)
+        );
+        // An odd pixel left over rounds to the nearest one.
+        assert_eq!(place_anchored((0.0, 0.0, 31.0, 20.0), 10, 4.0), (11, 24));
+    }
+
+    #[test]
+    fn an_anchored_tooltip_is_never_clamped_to_the_screen() {
+        assert_eq!(
+            place_anchored((-50.0, 1000.0, 20.0, 30.0), 100, 4.0),
+            (-90, 1034)
+        );
     }
 }

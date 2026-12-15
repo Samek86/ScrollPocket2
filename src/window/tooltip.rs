@@ -2,8 +2,9 @@
 //!
 //! A tooltip is not drawn in the pocket: it is a small topmost popup that
 //! never activates and lets every click through. Its content is drawn with
-//! Direct2D on a composition surface, like the sticky menu's, and it is put
-//! below and to the right of the cursor without being kept on screen.
+//! Direct2D on a composition surface, like the sticky menu's. Tab-strip
+//! tooltips are put under their button, panel tooltips below and to the
+//! right of the cursor, and neither is kept on screen.
 
 use std::sync::Once;
 
@@ -23,7 +24,7 @@ use crate::config::{Backdrop, Rgba, Theme};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::ui::painter::{TextCache, draw_on};
-use crate::ui::tooltip::{CURSOR_OFFSET, MeasuredTooltip, place_at};
+use crate::ui::tooltip::{MeasuredTooltip, place_at_cursor};
 
 const CLASS: PCWSTR = w!("ScrollPocket2Tooltip");
 const RADIUS: f32 = 8.0;
@@ -65,18 +66,16 @@ pub struct TooltipWindow {
     theme: Option<Theme>,
     scale: f32,
     shown: bool,
+    /// The shown tooltip belongs to a tab-strip button and stays under it.
+    anchored: bool,
 }
 
-/// The window rectangle for `tip` at `cursor` (screen pixels).
-fn placement(tip: &MeasuredTooltip, scale: f32, cursor: (i32, i32)) -> (i32, i32, i32, i32) {
-    let w = (tip.w * scale).round().max(1.0) as i32;
-    let h = (tip.h * scale).round().max(1.0) as i32;
-    let offset = (
-        (CURSOR_OFFSET.0 * scale).round() as i32,
-        (CURSOR_OFFSET.1 * scale).round() as i32,
-    );
-    let (x, y) = place_at(cursor, offset);
-    (x, y, w, h)
+/// Width and height of `tip` in physical pixels.
+fn size(tip: &MeasuredTooltip, scale: f32) -> (i32, i32) {
+    (
+        (tip.w * scale).round().max(1.0) as i32,
+        (tip.h * scale).round().max(1.0) as i32,
+    )
 }
 
 impl TooltipWindow {
@@ -136,20 +135,21 @@ impl TooltipWindow {
             theme: None,
             scale: 1.0,
             shown: false,
+            anchored: false,
         })
     }
 
-    /// Shows `tip` with its top-left below and right of `cursor` (screen
-    /// pixels). Redraws only when the content, theme or scale changed.
+    /// Shows `tip` with its top-left at `at` (screen pixels). Redraws only
+    /// when the content, theme or scale changed.
     pub fn show(
         &mut self,
         dev: &RenderDevice,
         theme: &Theme,
         scale: f32,
-        cursor: (i32, i32),
+        at: (i32, i32),
         tip: &MeasuredTooltip,
     ) -> Result<()> {
-        let (x, y, w, h) = placement(tip, scale, cursor);
+        let (w, h) = size(tip, scale);
         let changed = !self.shown
             || self.shown_tip.as_ref() != Some(tip)
             || self.theme.as_ref() != Some(theme)
@@ -183,13 +183,14 @@ impl TooltipWindow {
             SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
-                x,
-                y,
+                at.0,
+                at.1,
                 w,
                 h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             )?;
         }
+        self.anchored = tip.anchor.is_some();
         self.shown = true;
         Ok(())
     }
@@ -199,15 +200,17 @@ impl TooltipWindow {
     }
 
     /// Moves the already drawn tooltip under `cursor` (screen pixels).
-    /// Does not redraw: mouse moves within one tab only need this.
+    /// Does not redraw: mouse moves within one tab only need this. A tooltip
+    /// anchored under a tab-strip button stays where it is.
     pub fn move_to(&mut self, cursor: (i32, i32)) {
-        if !self.shown {
+        if !self.shown || self.anchored {
             return;
         }
         let Some(tip) = self.shown_tip.as_ref() else {
             return;
         };
-        let (x, y, w, h) = placement(tip, self.scale, cursor);
+        let (w, h) = size(tip, self.scale);
+        let (x, y) = place_at_cursor(cursor, self.scale);
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
