@@ -292,6 +292,13 @@ pub const TILE_ITEM_H: f32 = 50.0;
 /// Slider updates go out at most this often while dragging (~30 Hz).
 const SEND_EVERY_MS: u64 = 33;
 const GAP: f32 = 8.0;
+// 10 top + 28 heading + 6 gap + 16 slider + 6 gap + 24 device chip + 10 bottom.
+const VOLUME_CARD_H: f32 = 100.0;
+// 10 top + 28 heading + 6 gap + 16 slider + 10 bottom.
+const BRIGHTNESS_CARD_H: f32 = 70.0;
+// The compact layouts still fit above these heights.
+const VOLUME_CARD_MIN_H: f32 = 66.0;
+const BRIGHTNESS_CARD_MIN_H: f32 = 44.0;
 const CARD_RADIUS: f32 = 14.0;
 const TILE_RADIUS: f32 = 10.0;
 const LABEL_H: f32 = 20.0;
@@ -321,6 +328,26 @@ const GLYPH_CHARGING_FULL: char = '\u{EA93}';
 /// where the bright one would be faint.
 const CHARGING: Rgba = Rgba(0x34, 0xC7, 0x59, 0xFF);
 const CHARGING_ON_LIGHT: Rgba = Rgba(0x24, 0x8A, 0x3D, 0xFF);
+
+/// The volume and brightness card heights for the room left above the footer.
+/// Cards keep their content height when there is room, and share a shortage
+/// in proportion to that height, down to their compact layouts when possible.
+fn card_heights(available: f32) -> (f32, f32) {
+    let room = (available - GAP).max(0.0);
+    let desired = VOLUME_CARD_H + BRIGHTNESS_CARD_H;
+    if room >= desired {
+        return (VOLUME_CARD_H, BRIGHTNESS_CARD_H);
+    }
+    let scale = room / desired;
+    let volume = VOLUME_CARD_H * scale;
+    let brightness = BRIGHTNESS_CARD_H * scale;
+    if available < VOLUME_CARD_MIN_H + BRIGHTNESS_CARD_MIN_H + GAP {
+        return (volume, brightness);
+    }
+    // Volume reaches its compact minimum first; brightness takes the rest.
+    let volume = volume.max(VOLUME_CARD_MIN_H);
+    (volume, room - volume)
+}
 
 /// Whether a slider value goes out now: always on release, otherwise at
 /// most every `SEND_EVERY_MS`.
@@ -1777,9 +1804,14 @@ impl Panel for ControlsPanel {
         if self.outputs_open {
             self.draw_outputs(p, left, &st, hits);
         } else {
-            let vol_h = (left.h * 0.6).floor();
-            self.draw_volume(p, RectF { h: vol_h, ..left }, &st, hits);
-            self.draw_brightness(p, RectF { y: left.y + vol_h + GAP, h: left.h - vol_h - GAP, ..left }, &st, hits);
+            let (volume_h, brightness_h) = card_heights(left.h);
+            self.draw_volume(p, RectF { h: volume_h, ..left }, &st, hits);
+            self.draw_brightness(
+                p,
+                RectF { y: left.y + volume_h + GAP, h: brightness_h, ..left },
+                &st,
+                hits,
+            );
         }
         self.draw_footer(p, RectF { y: area.y + area.h - FOOT_H, h: FOOT_H, ..RectF { w: left_w, ..area } }, &st, hits);
         self.draw_tiles(p, right, &st, hits);
@@ -2012,6 +2044,44 @@ impl Panel for ControlsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cards_keep_their_content_height_when_the_column_has_room_to_spare() {
+        assert_eq!(card_heights(400.0), (VOLUME_CARD_H, BRIGHTNESS_CARD_H));
+    }
+
+    #[test]
+    fn cards_keep_their_content_height_when_they_exactly_fit() {
+        let available = VOLUME_CARD_H + BRIGHTNESS_CARD_H + GAP;
+        assert_eq!(card_heights(available), (VOLUME_CARD_H, BRIGHTNESS_CARD_H));
+    }
+
+    #[test]
+    fn a_tight_column_shrinks_both_cards_in_proportion_and_keeps_the_gap() {
+        let available = 127.5 + GAP;
+        let (volume, brightness) = card_heights(available);
+        assert_eq!((volume, brightness), (75.0, 52.5));
+        assert_eq!(volume + brightness + GAP, available);
+    }
+
+    #[test]
+    fn cards_stay_at_or_above_their_compact_minimums_when_they_can_fit() {
+        let available = 119.0;
+        let (volume, brightness) = card_heights(available);
+        assert_eq!(volume, VOLUME_CARD_MIN_H);
+        assert!(brightness >= BRIGHTNESS_CARD_MIN_H);
+        assert_eq!(volume + brightness + GAP, available);
+    }
+
+    #[test]
+    fn a_very_small_column_splits_proportionally_without_negative_heights() {
+        let available = 85.0 + GAP;
+        let (volume, brightness) = card_heights(available);
+        assert!(volume >= 0.0);
+        assert!(brightness >= 0.0);
+        assert_eq!((volume, brightness), (50.0, 35.0));
+        assert_eq!(volume + brightness + GAP, available);
+    }
 
     #[test]
     fn a_bluetooth_list_windows_never_gives_offers_its_troubleshooter() {
