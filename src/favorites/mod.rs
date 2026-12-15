@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 use crate::config::Rgba;
+use crate::i18n::{self, key};
 use crate::log;
 
 pub mod editor;
@@ -82,6 +83,18 @@ impl Kind {
     }
 
     pub const ALL: [Kind; 6] = [Kind::Dir, Kind::File, Kind::Command, Kind::Url, Kind::RemoteDesktop, Kind::Null];
+}
+
+/// The kind's name in the current language.
+pub(crate) fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Dir => i18n::text(key::FAV_KIND_DIR),
+        Kind::File => i18n::text(key::FAV_KIND_FILE),
+        Kind::Command => i18n::text(key::FAV_KIND_COMMAND),
+        Kind::Url => i18n::text(key::FAV_KIND_URL),
+        Kind::RemoteDesktop => i18n::text(key::FAV_KIND_RDP),
+        Kind::Null => i18n::text(key::FAV_KIND_NULL),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

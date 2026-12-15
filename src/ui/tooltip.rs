@@ -124,11 +124,75 @@ impl CalendarTip {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineKind {
+    Title,
+    Text,
+}
+
+impl LineKind {
+    fn style(self) -> TextStyle {
+        match self {
+            LineKind::Title => TextStyle {
+                size: 11.5,
+                weight: 600,
+                ..TextStyle::default()
+            },
+            LineKind::Text => TextStyle {
+                size: 10.5,
+                ..TextStyle::default()
+            },
+        }
+    }
+}
+
+/// A plain hover card: a title and lines of detail.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinesTip {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+impl LinesTip {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_empty() && self.lines.is_empty()
+    }
+
+    /// The width of the longest line plus its padding, capped by `max_w`.
+    fn width_with(
+        &self,
+        mut measure: impl FnMut(&str, LineKind) -> f32,
+        max_w: f32,
+    ) -> f32 {
+        let mut w: f32 = 0.0;
+        if !self.title.is_empty() {
+            w = w.max(PAD_X + measure(&self.title, LineKind::Title) + PAD_X);
+        }
+        for line in &self.lines {
+            w = w.max(PAD_X + measure(line, LineKind::Text) + PAD_X);
+        }
+        w.min(max_w.max(0.0))
+    }
+
+    pub fn height(&self) -> f32 {
+        let title = if self.title.is_empty() { 0.0 } else { 18.0 };
+        7.0 + title + self.lines.len() as f32 * 16.0 + 7.0
+    }
+
+    fn measure(&self, p: &Painter, max_w: f32) -> (f32, f32) {
+        (
+            self.width_with(|s, kind| p.text_width(s, &kind.style()), max_w),
+            self.height(),
+        )
+    }
+}
+
 /// What a hover tooltip says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tooltip {
     Label(String),
     Calendar(CalendarTip),
+    Lines(LinesTip),
 }
 
 impl Tooltip {
@@ -136,6 +200,7 @@ impl Tooltip {
         match self {
             Tooltip::Label(label) => label.is_empty(),
             Tooltip::Calendar(tip) => tip.is_empty(),
+            Tooltip::Lines(tip) => tip.is_empty(),
         }
     }
 
@@ -148,6 +213,7 @@ impl Tooltip {
                 HEIGHT,
             ),
             Tooltip::Calendar(tip) => tip.measure(p, max_w),
+            Tooltip::Lines(tip) => tip.measure(p, max_w),
         };
         MeasuredTooltip {
             content: self.clone(),
@@ -174,6 +240,7 @@ impl MeasuredTooltip {
         match &self.content {
             Tooltip::Label(label) => self.draw_label(p, label),
             Tooltip::Calendar(tip) => self.draw_calendar(p, tip),
+            Tooltip::Lines(tip) => self.draw_lines(p, tip),
         }
     }
 
@@ -198,6 +265,60 @@ impl MeasuredTooltip {
             Rgba(accent.0, accent.1, accent.2, 0xCC),
         );
         p.text(label, r, &label_style());
+    }
+
+    fn draw_lines(&self, p: &mut Painter, tip: &LinesTip) {
+        let theme = p.theme.clone();
+        let r = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: self.w,
+            h: self.h,
+        };
+        p.round_rect(
+            r,
+            RADIUS,
+            Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4),
+        );
+        p.round_rect(
+            RectF { h: 1.0, ..r },
+            0.5,
+            Rgba(theme.text.0, theme.text.1, theme.text.2, 0x28),
+        );
+        let text_w = (r.w - 2.0 * PAD_X).max(0.0);
+        let mut ty = r.y + 7.0;
+        if !tip.title.is_empty() {
+            let mut style = LineKind::Title.style();
+            style.color = theme.text;
+            style.ellipsis = true;
+            p.text(
+                &tip.title,
+                RectF {
+                    x: r.x + PAD_X,
+                    y: ty,
+                    w: text_w,
+                    h: 17.0,
+                },
+                &style,
+            );
+            ty += 18.0;
+        }
+        let mut style = LineKind::Text.style();
+        style.color = theme.text;
+        style.ellipsis = true;
+        for line in &tip.lines {
+            p.text(
+                line,
+                RectF {
+                    x: r.x + PAD_X,
+                    y: ty,
+                    w: text_w,
+                    h: 15.0,
+                },
+                &style,
+            );
+            ty += 16.0;
+        }
     }
 
     fn draw_calendar(&self, p: &mut Painter, tip: &CalendarTip) {
@@ -381,5 +502,18 @@ mod tests {
             place_anchored((-50.0, 1000.0, 20.0, 30.0), 100, 4.0),
             (-90, 1034)
         );
+    }
+
+    #[test]
+    fn a_lines_tooltip_is_as_wide_as_its_longest_line_and_capped() {
+        let tip = LinesTip {
+            title: "title".into(),
+            lines: vec!["a longer line".into(), "x".into()],
+        };
+        let w = tip.width_with(|s, _| s.chars().count() as f32, 1000.0);
+        assert_eq!(w, PAD_X + "a longer line".len() as f32 + PAD_X);
+        assert_eq!(tip.width_with(|s, _| s.chars().count() as f32, 20.0), 20.0);
+        assert_eq!(tip.height(), 7.0 + 18.0 + 2.0 * 16.0 + 7.0);
+        assert!(Tooltip::Lines(LinesTip::default()).is_empty());
     }
 }
