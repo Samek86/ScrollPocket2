@@ -760,6 +760,8 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAV_EDIT_FOLDER => ("フォルダーを編集", "Edit folder", "폴더 편집"),
         key::FAV_NEW_FOLDER => ("新しいフォルダー", "New folder", "새 폴더"),
         key::FAV_FOLDERS => ("フォルダー", "Folders", "폴더"),
+        key::FAV_FOLDER => ("フォルダー", "Folder", "폴더"),
+        key::FAV_MISSING => ("存在しません", "Does not exist", "존재하지 않음"),
         key::FAV_ITEMS => ("項目", "Items", "항목"),
         key::FAV_SEARCH_RESULTS => ("検索結果", "Search results", "검색 결과"),
         key::FAV_KIND => ("区分", "Kind", "종류"),
@@ -2042,6 +2044,8 @@ pub mod key {
     pub const FAV_EDIT_FOLDER: &str = "favorites.edit_folder";
     pub const FAV_NEW_FOLDER: &str = "favorites.new_folder";
     pub const FAV_FOLDERS: &str = "favorites.folders";
+    pub const FAV_FOLDER: &str = "favorites.folder";
+    pub const FAV_MISSING: &str = "favorites.missing";
     pub const FAV_ITEMS: &str = "favorites.items";
     pub const FAV_SEARCH_RESULTS: &str = "favorites.search_results";
     pub const FAV_KIND: &str = "favorites.kind";

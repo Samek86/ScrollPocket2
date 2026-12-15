@@ -7,7 +7,7 @@
 mod item;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
-use super::{DoubleClickKind, Favorite, Kind, Rdp, normalize_url, url_name};
+use super::{DoubleClickKind, Favorite, Kind, Rdp, kind_label, normalize_url, url_name};
 use crate::config::Rgba;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -165,17 +165,6 @@ fn color_text(color: Option<Rgba>) -> String {
     match color {
         None => String::new(),
         Some(Rgba(r, g, b, a)) => format!("#{r:02X}{g:02X}{b:02X}{a:02X}"),
-    }
-}
-
-fn kind_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Dir => i18n::text(key::FAV_KIND_DIR),
-        Kind::File => i18n::text(key::FAV_KIND_FILE),
-        Kind::Command => i18n::text(key::FAV_KIND_COMMAND),
-        Kind::Url => i18n::text(key::FAV_KIND_URL),
-        Kind::RemoteDesktop => i18n::text(key::FAV_KIND_RDP),
-        Kind::Null => i18n::text(key::FAV_KIND_NULL),
     }
 }
 

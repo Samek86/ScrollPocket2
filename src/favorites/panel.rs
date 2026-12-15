@@ -15,8 +15,8 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 use super::editor::{EditValue, Editor, FieldId, Outcome, RdpScreen, Subject};
 use super::{
-    DoubleClickKind, Favorite, Folder, Kind, News, Tab, TabOrigin, extract_url, load_tabs,
-    matching_items, new_id, picker,
+    DoubleClickKind, Favorite, Folder, Kind, News, Tab, TabOrigin, extract_url, kind_label,
+    load_tabs, matching_items, new_id, picker,
 };
 use crate::config::{Config, Rgba, Theme, contrast_ratio};
 use crate::events::AppEvent;
@@ -27,6 +27,7 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::tooltip::{LinesTip, MeasuredTooltip, Tooltip};
 
 const TAB_H: f32 = 26.0;
 const TAB_GAP: f32 = 4.0;
@@ -37,11 +38,37 @@ const ROW_H: f32 = 24.0;
 fn row_h() -> f32 {
     crate::ui::painter::scaled_row(ROW_H)
 }
-const ITEM_H: f32 = 36.0;
+const ITEM_H: f32 = 28.0;
+const ITEM_GAP: f32 = 2.0;
 
 fn item_h() -> f32 {
     crate::ui::painter::scaled_row(ITEM_H)
 }
+
+/// The distance between the tops of two neighbouring item rows.
+fn item_pitch(row_h: f32) -> f32 {
+    row_h + ITEM_GAP
+}
+
+/// The height of `count` rows and the gaps between them.
+fn items_height(count: usize, row_h: f32) -> f32 {
+    if count == 0 {
+        0.0
+    } else {
+        count as f32 * row_h + (count - 1) as f32 * ITEM_GAP
+    }
+}
+
+/// The actual rectangle of item row `n`, without the gap below it.
+fn item_row_rect(rows: RectF, n: usize, scroll: f32, row_h: f32) -> RectF {
+    RectF {
+        x: rows.x,
+        y: rows.y + n as f32 * item_pitch(row_h) - scroll,
+        w: rows.w,
+        h: row_h,
+    }
+}
+
 const GAP: f32 = 6.0;
 const INDENT: f32 = 14.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
@@ -223,6 +250,8 @@ pub struct FavoritesPanel {
     over_tree: bool,
     over_list: bool,
     over_tabs: bool,
+    /// The item under the pointer, for its hover tooltip.
+    hover_item: Option<usize>,
     /// Folder id -> expanded, over the value in the file for this session.
     expanded: HashMap<String, bool>,
     last_click: Option<(usize, Instant)>,
@@ -267,6 +296,7 @@ impl FavoritesPanel {
             over_tree: false,
             over_list: false,
             over_tabs: false,
+            hover_item: None,
             expanded: HashMap::new(),
             last_click: None,
             editor: None,
@@ -308,6 +338,7 @@ impl FavoritesPanel {
         self.selected_folder = self.tabs.get(self.selected).and_then(Tab::first_folder_id);
         self.tree_scroll = 0.0;
         self.list_scroll = 0.0;
+        self.hover_item = None;
         self.tab_scroll = 0.0;
     }
 
@@ -477,6 +508,7 @@ impl FavoritesPanel {
         let mut editor = editor;
         editor.focus_first(hwnd);
         self.editor = Some(editor);
+        self.hover_item = None;
     }
 
     fn close_editor(&mut self) {
@@ -1672,6 +1704,7 @@ impl FavoritesPanel {
         };
         self.list_rect = rows_rect;
         let Some(tab) = self.tab() else {
+            self.hover_item = None;
             return;
         };
         let indices: Vec<usize> = if !query.is_empty() {
@@ -1686,7 +1719,11 @@ impl FavoritesPanel {
             Vec::new()
         };
         let items = tab.items.clone();
+        if self.hover_item.is_some_and(|index| !indices.contains(&index)) {
+            self.hover_item = None;
+        }
         if indices.is_empty() {
+            self.hover_item = None;
             let message = if query.is_empty() {
                 key::FAVORITES_NO_ITEMS
             } else {
@@ -1708,23 +1745,18 @@ impl FavoritesPanel {
             );
             return;
         }
-        let all = indices.len() as f32 * item_h();
+        let row_h = item_h();
+        let all = items_height(indices.len(), row_h);
         self.list_scroll = self.list_scroll.clamp(0.0, (all - rows_rect.h).max(0.0));
         p.push_clip(rows_rect);
         for (n, index) in indices.iter().copied().enumerate() {
             let Some(item) = items.get(index) else {
                 continue;
             };
-            let y = rows_rect.y + n as f32 * item_h() - self.list_scroll;
-            if y + item_h() < rows_rect.y || y > rows_rect.y + rows_rect.h {
+            let row = item_row_rect(rows_rect, n, self.list_scroll, row_h);
+            if row.y + row.h < rows_rect.y || row.y > rows_rect.y + rows_rect.h {
                 continue;
             }
-            let row = RectF {
-                x: rows_rect.x,
-                y,
-                w: rows_rect.w,
-                h: item_h(),
-            };
             let selected = self.selected_item == Some(index);
             let drop = self.drop_hover == Some(DropTarget::Item(index));
             if selected || drop {
@@ -1740,8 +1772,8 @@ impl FavoritesPanel {
                 kind_glyph(item.kind),
                 RectF {
                     x: row.x + 6.0,
+                    y: row.y + (row.h - 18.0) / 2.0,
                     w: 18.0,
-                    y: row.y + 2.0,
                     h: 18.0,
                 },
                 12.0,
@@ -1757,37 +1789,13 @@ impl FavoritesPanel {
                 name,
                 RectF {
                     x: text_x,
-                    y: row.y + 1.0,
-                    w: row.w - text_x - 6.0,
-                    h: 19.0,
+                    y: row.y,
+                    w: (row.x + row.w - text_x - 6.0).max(0.0),
+                    h: row.h,
                 },
                 &TextStyle {
-                    size: 13.0,
+                    size: 12.0,
                     color,
-                    ..TextStyle::default()
-                },
-            );
-            let mut detail = if !query.is_empty() && !item.folder_name.is_empty() {
-                format!("{} · {}", item.folder_name, item.full_path)
-            } else if !item.memo.is_empty() {
-                item.memo.replace(['\r', '\n'], " ")
-            } else {
-                item.full_path.clone()
-            };
-            if detail.is_empty() {
-                detail = item.folder.clone();
-            }
-            p.text(
-                &detail,
-                RectF {
-                    x: text_x,
-                    y: row.y + 19.0,
-                    w: row.w - text_x - 6.0,
-                    h: 15.0,
-                },
-                &TextStyle {
-                    size: 10.5,
-                    color: theme.subtext,
                     ..TextStyle::default()
                 },
             );
@@ -1820,6 +1828,56 @@ fn kind_glyph(kind: Kind) -> char {
         Kind::Url => GLYPH_URL,
         Kind::RemoteDesktop => GLYPH_RDP,
     }
+}
+
+fn tooltip_path_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Url => i18n::text(key::FAV_KIND_URL),
+        Kind::RemoteDesktop => i18n::text(key::FAV_RDP_SERVER),
+        _ => i18n::text(key::FAV_PATH),
+    }
+}
+
+/// The hover card for one item: only what it has, in a fixed order.
+fn item_tooltip(item: &Favorite) -> LinesTip {
+    let title = if item.name.is_empty() {
+        i18n::text(key::FAVORITES_UNTITLED).to_string()
+    } else {
+        item.name.clone()
+    };
+    let mut lines = vec![format!(
+        "{}: {}",
+        i18n::text(key::FAV_KIND),
+        kind_label(item.kind)
+    )];
+    if !item.full_path.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            tooltip_path_label(item.kind),
+            item.full_path
+        ));
+    }
+    if !item.folder_name.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            i18n::text(key::FAV_FOLDER),
+            item.folder_name
+        ));
+    }
+    if !item.args.is_empty() {
+        lines.push(format!("{}: {}", i18n::text(key::FAV_ARGS), item.args));
+    }
+    if !item.memo.is_empty() {
+        lines.push(format!(
+            "{}: {}",
+            i18n::text(key::FAV_MEMO),
+            item.memo.replace(['\r', '\n'], " ")
+        ));
+    }
+    if item.is_missing() {
+        lines.push(i18n::text(key::FAV_MISSING).to_string());
+    }
+    LinesTip { title, lines }
 }
 
 fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
@@ -1941,6 +1999,7 @@ impl Panel for FavoritesPanel {
         self.drag = None;
         self.drop_hover = None;
         self.tab_drag = None;
+        self.hover_item = None;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -2463,19 +2522,39 @@ impl Panel for FavoritesPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         if self.tab_drag.is_some() {
-            return false;
+            return self.hover_item.take().is_some();
         }
         self.over_tree = self.tree_area.contains(x, y);
         self.over_list = self.list_area.contains(x, y);
         self.over_tabs = self.tabs_rect.contains(x, y);
-        false
+        let now = if self.editor.is_some() || self.drag.is_some() {
+            None
+        } else {
+            self.item_rows
+                .iter()
+                .find(|row| row.rect.contains(x, y))
+                .map(|row| row.index)
+        };
+        if now == self.hover_item {
+            return false;
+        }
+        self.hover_item = now;
+        true
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.editor.is_some() || self.drag.is_some() || self.tab_drag.is_some() {
+            return None;
+        }
+        let item = self.tab()?.items.get(self.hover_item?)?;
+        Some(Tooltip::Lines(item_tooltip(item)).measure(p, max_w))
     }
 
     fn on_leave(&mut self) -> bool {
         self.over_tree = false;
         self.over_list = false;
         self.over_tabs = false;
-        false
+        self.hover_item.take().is_some()
     }
 
     fn caret_rect(&self) -> Option<RectF> {
@@ -2505,7 +2584,8 @@ impl Panel for FavoritesPanel {
         } else if self.over_tree {
             self.tree_scroll -= delta as f32 / 120.0 * (3.0 * row_h());
         } else if self.over_list {
-            self.list_scroll -= delta as f32 / 120.0 * (3.0 * item_h());
+            self.list_scroll -= delta as f32 / 120.0 * (3.0 * item_pitch(item_h()));
+            self.hover_item = None;
         } else {
             return false;
         }
@@ -2683,5 +2763,93 @@ DataDic:
         assert_eq!(tab_boundary_x(&widths, 100.0, 1), 146.0);
         assert_eq!(tab_boundary_x(&widths, 100.0, 2), 250.0);
         assert_eq!(tab_boundary_x(&widths, 100.0, 3), 314.0);
+    }
+
+    #[test]
+    fn item_rows_are_28_high_with_a_2_dip_gap() {
+        assert_eq!(item_pitch(28.0), 30.0);
+        assert_eq!(items_height(0, 28.0), 0.0);
+        assert_eq!(items_height(1, 28.0), 28.0);
+        assert_eq!(items_height(3, 28.0), 88.0);
+        let rows = RectF {
+            x: 10.0,
+            y: 50.0,
+            w: 200.0,
+            h: 200.0,
+        };
+        assert_eq!(
+            item_row_rect(rows, 0, 0.0, 28.0),
+            RectF {
+                x: 10.0,
+                y: 50.0,
+                w: 200.0,
+                h: 28.0,
+            }
+        );
+        assert_eq!(item_row_rect(rows, 1, 0.0, 28.0).y, 80.0);
+        assert_eq!(item_row_rect(rows, 1, 12.0, 28.0).y, 68.0);
+    }
+
+    fn tip_item(kind: Kind) -> Favorite {
+        let mut item = Favorite::new_in("folder", kind);
+        item.name = "Report".into();
+        item
+    }
+
+    #[test]
+    fn a_tooltip_lists_only_what_the_item_has() {
+        let mut item = tip_item(Kind::File);
+        item.full_path = "C:\\Work\\report.xlsx".into();
+        item.folder_name = "Work".into();
+        item.args = "/read-only".into();
+        item.memo = "first line\nsecond line".into();
+        let tip = item_tooltip(&item);
+        assert_eq!(tip.title, "Report");
+        assert_eq!(
+            tip.lines,
+            vec![
+                format!(
+                    "{}: {}",
+                    i18n::text(key::FAV_KIND),
+                    i18n::text(key::FAV_KIND_FILE)
+                ),
+                format!("{}: C:\\Work\\report.xlsx", i18n::text(key::FAV_PATH)),
+                format!("{}: Work", i18n::text(key::FAV_FOLDER)),
+                format!("{}: /read-only", i18n::text(key::FAV_ARGS)),
+                format!("{}: first line second line", i18n::text(key::FAV_MEMO)),
+            ]
+        );
+
+        let bare = item_tooltip(&tip_item(Kind::Dir));
+        assert_eq!(
+            bare.lines,
+            vec![
+                format!(
+                    "{}: {}",
+                    i18n::text(key::FAV_KIND),
+                    i18n::text(key::FAV_KIND_DIR)
+                ),
+                i18n::text(key::FAV_MISSING).to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tooltip_labels_urls_and_remote_desktops_in_their_own_terms() {
+        let mut url = tip_item(Kind::Url);
+        url.full_path = "https://example.com/".into();
+        let tip = item_tooltip(&url);
+        assert_eq!(
+            tip.lines[1],
+            format!("{}: https://example.com/", i18n::text(key::FAV_KIND_URL))
+        );
+
+        let mut rdp = tip_item(Kind::RemoteDesktop);
+        rdp.full_path = "server.example.com".into();
+        let tip = item_tooltip(&rdp);
+        assert_eq!(
+            tip.lines[1],
+            format!("{}: server.example.com", i18n::text(key::FAV_RDP_SERVER))
+        );
     }
 }
