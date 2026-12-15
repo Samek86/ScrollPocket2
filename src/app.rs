@@ -266,6 +266,17 @@ fn needs_redraw(
     changed && (size != SizeClass::Slim || before != after)
 }
 
+/// Whether Settings must read the configuration again and redraw. The scale
+/// is process-wide, so this also notices edits made outside Settings.
+fn settings_reread_needed(
+    previous_language: crate::i18n::Language,
+    language: crate::i18n::Language,
+    previous_text_scale: f32,
+    text_scale: f32,
+) -> bool {
+    previous_language != language || previous_text_scale != text_scale
+}
+
 fn shape_of(
     island: &crate::config::IslandCfg,
     size: SizeClass,
@@ -2004,10 +2015,12 @@ impl App {
             self.tab_bar.drag = None;
         }
         let previous_language = crate::i18n::language();
+        let previous_text_scale = crate::ui::painter::text_scale();
         let language = self.cfg.current.language;
+        let text_scale = self.cfg.current.text_size.scale();
         crate::i18n::set_language(language);
-        crate::ui::painter::set_text_scale(self.cfg.current.text_size.scale());
-        if previous_language != language {
+        crate::ui::painter::set_text_scale(text_scale);
+        if settings_reread_needed(previous_language, language, previous_text_scale, text_scale) {
             // 設定画面が開いていれば、外部からの書き換えもすぐ表示へ反映する。
             crate::settings::window::reread();
         }
@@ -2874,7 +2887,17 @@ fn held_open(until: Option<u64>, now: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Rgba;
+    use crate::config::{Language, Rgba, TextSize};
+
+    #[test]
+    fn settings_rereads_when_language_or_text_size_changes() {
+        let normal = TextSize::Normal.scale();
+        let large = TextSize::Large.scale();
+        assert!(!settings_reread_needed(Language::Ja, Language::Ja, normal, normal));
+        assert!(settings_reread_needed(Language::Ja, Language::En, normal, normal));
+        assert!(settings_reread_needed(Language::Ja, Language::Ja, normal, large));
+        assert!(settings_reread_needed(Language::Ja, Language::En, normal, large));
+    }
 
     #[test]
     fn a_file_drop_keeps_the_island_open_for_the_pointer() {
