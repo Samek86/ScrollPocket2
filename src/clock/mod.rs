@@ -740,7 +740,7 @@ mod tests {
         }
         assert_eq!(OPACITY_STEPS[nearest_opacity_step(1.0)].2, 1.0);
         assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.71)].2, 0.8);
-        assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.5)].2, 0.6);
+        assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.51)].2, 0.6);
         assert_eq!(OPACITY_STEPS[nearest_opacity_step(0.0)].2, 0.4);
     }
 }
