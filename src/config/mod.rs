@@ -439,8 +439,10 @@ fn builtin_themes() -> [(&'static str, Theme); 9] {
         (
             "light",
             Theme {
-                backdrop: Backdrop::Glass,
-                tint: Rgba(0xEE, 0xEE, 0xEE, 0xF2),
+                // Opaque: the background is exactly #EEEEEE, not blended
+                // with the blurred desktop behind it.
+                backdrop: Backdrop::Solid,
+                tint: Rgba(0xEE, 0xEE, 0xEE, 0xFF),
                 text: INK,
                 subtext: INK_DIM,
                 accent: MAIN_COLOR_LIGHT,
@@ -907,7 +909,8 @@ mod tests {
     fn the_light_theme_is_bright_with_readable_ink_and_a_blue_accent() {
         let c = parse("").unwrap();
         let theme = &c.themes["light"];
-        assert_eq!(theme.tint, Rgba(0xEE, 0xEE, 0xEE, 0xF2));
+        assert_eq!(theme.tint, Rgba(0xEE, 0xEE, 0xEE, 0xFF));
+        assert_eq!(theme.backdrop, Backdrop::Solid);
         assert_eq!(theme.text, Rgba(0x1C, 0x1C, 0x1E, 0xFF));
         assert_eq!(theme.subtext, Rgba(0x1C, 0x1C, 0x1E, 0xB3));
         assert_eq!(theme.accent, Rgba(0x0F, 0x71, 0xC4, 0xFF));
