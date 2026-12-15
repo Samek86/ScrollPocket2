@@ -29,7 +29,8 @@ use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, effective_text_scale, label_button_width_for,
+    text_scale,
 };
 use crate::ui::tooltip::{CalendarTip, MeasuredTooltip, Tooltip};
 use crate::{log, shelf};
@@ -42,6 +43,13 @@ const GAP: f32 = 12.0;
 const HEAD_H: f32 = 28.0;
 const SCOPE_H: f32 = 26.0;
 const NAMES_H: f32 = 20.0;
+/// Today's number plate: wider than tall, with room for the scaled number
+/// and rounded corners.
+const TODAY_MARK_MIN_W: f32 = 30.0;
+const TODAY_MARK_MIN_H: f32 = 24.0;
+const TODAY_MARK_PAD_X: f32 = 6.0;
+const TODAY_MARK_PAD_Y: f32 = 4.0;
+const TODAY_MARK_RADIUS: f32 = 7.0;
 const BUTTON: f32 = 26.0;
 /// Space between the header's arrows and the Today pill.
 const HEAD_GAP: f32 = 2.0;
@@ -96,6 +104,31 @@ const REMINDER_CHECK_EVERY: Duration = Duration::from_millis(900);
 const DETAIL_ROW_H: f32 = 38.0;
 const DETAIL_HEAD_H: f32 = 57.0;
 const DETAIL_FOOT_H: f32 = 58.0;
+
+/// The size of today's mark for a number measured at the current text scale.
+/// It grows with the number, keeps one- and two-digit days the same size,
+/// and shrinks to fit the cell.
+fn today_mark_size(
+    number_w: f32,
+    number_size: f32,
+    scale: f32,
+    cell_w: f32,
+    cell_h: f32,
+) -> (f32, f32) {
+    let scale = if scale.is_finite() {
+        scale.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    let scaled_size = number_size * effective_text_scale(number_size, scale);
+    let w = (number_w.max(0.0) + 2.0 * TODAY_MARK_PAD_X)
+        .max(TODAY_MARK_MIN_W * scale)
+        .min(cell_w.max(0.0));
+    let h = (scaled_size + 2.0 * TODAY_MARK_PAD_Y)
+        .max(TODAY_MARK_MIN_H)
+        .min(cell_h.max(0.0));
+    (w, h)
+}
 
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_REMOVE: char = '\u{E711}';
@@ -700,7 +733,7 @@ impl CalendarPanel {
             let is_picked = *d == self.picked;
             let is_hovered = self.hovered == Some(*d);
             if is_picked {
-                // Today keeps its circle; the outline says it is picked too.
+                // Today keeps its rounded mark; the outline says it is picked too.
                 if !is_today {
                     p.round_rect(
                         hit,
@@ -726,7 +759,7 @@ impl CalendarPanel {
                     Rgba(theme.text.0, theme.text.1, theme.text.2, 0x0F),
                 );
             }
-            let mut number_colour = if !ours {
+            let number_colour = if !ours {
                 number_outside_month(&theme)
             } else if weekend == 6 || !holiday.is_empty() {
                 sunday(&theme)
@@ -735,17 +768,37 @@ impl CalendarPanel {
             } else {
                 theme.text
             };
+            let number = d.day.to_string();
+            let number_size = if ch < 30.0 {
+                10.0
+            } else if cw >= 62.0 && ch >= 48.0 {
+                16.0
+            } else {
+                14.0
+            };
+            let mut number_style = TextStyle {
+                size: number_size,
+                weight: if is_today || is_picked { 700 } else { 500 },
+                color: number_colour,
+                align: Align::Center,
+                ..TextStyle::default()
+            };
             let number_rect = if is_today {
-                let side: f32 = if cw < 42.0 { 22.0 } else { 25.0 };
-                let side = side.min((ch - 2.0_f32).max(8.0_f32));
+                let (w, h) = today_mark_size(
+                    p.text_width(&number, &number_style),
+                    number_size,
+                    text_scale(),
+                    hit.w,
+                    hit.h,
+                );
                 let mark = RectF {
-                    x: hit.x + (hit.w - side) / 2.0,
-                    y: hit.y + 2.0,
-                    w: side,
-                    h: side,
+                    x: hit.x + (hit.w - w) / 2.0,
+                    y: hit.y + (hit.h - h).min(2.0).max(0.0),
+                    w,
+                    h,
                 };
-                p.round_rect(mark, side / 2.0, theme.accent);
-                number_colour = on_accent(theme.accent);
+                p.round_rect(mark, TODAY_MARK_RADIUS.min(w.min(h) / 2.0), theme.accent);
+                number_style.color = on_accent(theme.accent);
                 mark
             } else {
                 RectF {
@@ -755,24 +808,7 @@ impl CalendarPanel {
                     h: 21.0f32.min((ch - 2.0).max(10.0)),
                 }
             };
-            let number_size = if ch < 30.0 {
-                10.0
-            } else if cw >= 62.0 && ch >= 48.0 {
-                16.0
-            } else {
-                14.0
-            };
-            p.text(
-                &d.day.to_string(),
-                number_rect,
-                &TextStyle {
-                    size: number_size,
-                    weight: if is_today || is_picked { 700 } else { 500 },
-                    color: number_colour,
-                    align: Align::Center,
-                    ..TextStyle::default()
-                },
-            );
+            p.text(&number, number_rect, &number_style);
             // A holiday is named in the cell when there is room; it is always
             // in the hover card and the day's own column.
             let holiday_line = !holiday.is_empty() && cw >= 68.0 && ch >= 48.0;
@@ -1805,6 +1841,37 @@ impl Panel for CalendarPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn todays_mark_is_wide_and_rounded_at_the_normal_text_size() {
+        let (w, h) = today_mark_size(18.0, 16.0, 1.0, 80.0, 60.0);
+        assert!(w > h);
+        assert!(w > 25.0);
+        assert!(w >= TODAY_MARK_MIN_W);
+        assert!(h >= TODAY_MARK_MIN_H);
+    }
+
+    #[test]
+    fn todays_mark_grows_with_large_numbers() {
+        let measured = 44.0;
+        let (w, h) = today_mark_size(measured, 16.0, 1.3, 200.0, 200.0);
+        assert!(w >= measured + 2.0 * TODAY_MARK_PAD_X);
+        assert!(h > TODAY_MARK_MIN_H);
+    }
+
+    #[test]
+    fn todays_mark_shrinks_to_stay_inside_a_small_cell() {
+        let (w, h) = today_mark_size(40.0, 16.0, 1.3, 22.0, 18.0);
+        assert!(w <= 22.0);
+        assert!(h <= 18.0);
+    }
+
+    #[test]
+    fn one_and_two_digit_days_have_the_same_todays_mark() {
+        let one = today_mark_size(12.0, 16.0, 1.3, 200.0, 200.0);
+        let two = today_mark_size(24.0, 16.0, 1.3, 200.0, 200.0);
+        assert_eq!(one, two);
+    }
 
     fn hover_day() -> Day {
         Day {
