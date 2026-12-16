@@ -280,8 +280,11 @@ fn pixels_of(src: &IWICBitmapSource) -> Result<(u32, u32, Vec<u8>)> {
     }
 }
 
-/// The exe's shell icon (32 px, so it stays sharp on high-DPI screens).
-pub fn exe_icon(dev: &RenderDevice, path: &str) -> Result<ID2D1Bitmap1> {
+/// The exe's shell icon (32 px, so it stays sharp on high-DPI screens) as
+/// premultiplied BGRA pixels: (width, height, pixels). Shell calls can
+/// stall on a network or missing path, so this belongs off the UI thread;
+/// the caller uploads the pixels.
+pub fn exe_icon_pixels(path: &str) -> Result<(u32, u32, Vec<u8>)> {
     unsafe {
         let mut info = SHFILEINFOW::default();
         let wide = windows::core::HSTRING::from(path);
@@ -295,15 +298,15 @@ pub fn exe_icon(dev: &RenderDevice, path: &str) -> Result<ID2D1Bitmap1> {
         if ok == 0 || info.hIcon.is_invalid() {
             return Err(windows::core::Error::from_thread());
         }
-        let result = icon_bitmap(dev, info.hIcon, u32::MAX);
+        let result = hicon_pixels(info.hIcon, u32::MAX);
         let _ = DestroyIcon(info.hIcon);
         result
     }
 }
 
-/// An icon as a bitmap at its own pixel size, or shrunk (smoothly) to
-/// `max_px` when it is larger. The icon stays the caller's.
-pub fn icon_bitmap(dev: &RenderDevice, icon: HICON, max_px: u32) -> Result<ID2D1Bitmap1> {
+/// An icon as premultiplied BGRA pixels at its own size, or shrunk
+/// (smoothly) to `max_px` when it is larger. The icon stays the caller's.
+fn hicon_pixels(icon: HICON, max_px: u32) -> Result<(u32, u32, Vec<u8>)> {
     unsafe {
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let src = wic.CreateBitmapFromHICON(icon)?;
@@ -314,14 +317,14 @@ pub fn icon_bitmap(dev: &RenderDevice, icon: HICON, max_px: u32) -> Result<ID2D1
         if w.max(h) <= max_px {
             let mut px = vec![0u8; (w * h * 4) as usize];
             conv.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
-            return upload_pbgra(dev, w, h, &px);
+            return Ok((w, h, px));
         }
         let (sw, sh) = ((w * max_px / w.max(h)).max(1), (h * max_px / w.max(h)).max(1));
         let scaler = wic.CreateBitmapScaler()?;
         scaler.Initialize(&conv, sw, sh, WICBitmapInterpolationModeHighQualityCubic)?;
         let mut px = vec![0u8; (sw * sh * 4) as usize];
         scaler.CopyPixels(std::ptr::null(), sw * 4, &mut px)?;
-        upload_pbgra(dev, sw, sh, &px)
+        Ok((sw, sh, px))
     }
 }
 

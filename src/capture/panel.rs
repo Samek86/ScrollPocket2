@@ -1,20 +1,22 @@
 //! The Capture tab: capture buttons, filter and the history of pictures.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
 
 use super::grab::{self, Mode};
 use super::{CaptureStatus, with_store};
 use crate::config::Rgba;
-use crate::events::AppEvent;
+use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
-use crate::render::device::RenderDevice;
+use crate::render::image::{decode_pixels, upload_pbgra};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
@@ -66,7 +68,10 @@ struct Row {
     status: CaptureStatus,
     pixel_w: u32,
     pixel_h: u32,
-    thumb: Option<ID2D1Bitmap1>,
+    /// Where its picture can be read from, thumbnail first. The bitmap
+    /// itself lives in the panel's cache, loaded only while visible.
+    thumb_path: PathBuf,
+    image_path: PathBuf,
 }
 
 pub struct CapturePanel {
@@ -75,7 +80,15 @@ pub struct CapturePanel {
     only_clipboard: bool,
     path_quick_menu: bool,
     rows: Vec<Row>,
+    /// Decoded thumbnails of cards that have been on screen; `None` is a
+    /// file that could not be read. Cleared when the tab closes, so a long
+    /// history costs no bitmaps while the tab is shut.
     thumbs: HashMap<String, Option<ID2D1Bitmap1>>,
+    /// Cards a worker is already decoding, so redraws don't ask again.
+    pending: HashSet<String>,
+    /// Bumped on close/refresh; worker answers from before are dropped.
+    generation: u64,
+    tx: Option<EventSender>,
     total_active: usize,
     total_archived: usize,
     status: String,
@@ -94,6 +107,9 @@ impl CapturePanel {
             path_quick_menu: false,
             rows: Vec::new(),
             thumbs: HashMap::new(),
+            pending: HashSet::new(),
+            generation: 0,
+            tx: None,
             total_active: 0,
             total_archived: 0,
             status: String::new(),
@@ -104,7 +120,7 @@ impl CapturePanel {
         }
     }
 
-    fn reload(&mut self, dev: &RenderDevice) {
+    fn reload(&mut self) {
         let (items, only_clipboard, path_quick_menu) = with_store(|store| {
             let items: Vec<super::CaptureItem> = store.items().into_iter().cloned().collect();
             (items, store.only_clipboard(), store.path_quick_menu())
@@ -114,16 +130,13 @@ impl CapturePanel {
         self.total_active = items.iter().filter(|item| item.status() == CaptureStatus::Active).count();
         self.total_archived = items.len() - self.total_active;
         self.thumbs.retain(|id, _| items.iter().any(|item| item.id() == id));
+        self.pending.retain(|id| items.iter().any(|item| item.id() == id));
         let mut rows = Vec::new();
         for item in items {
             if !self.matches(item.status()) {
                 continue;
             }
             let id = item.id().to_string();
-            if !self.thumbs.contains_key(&id) {
-                let thumb = thumbnail(dev, &item);
-                self.thumbs.insert(id.clone(), thumb);
-            }
             let name = item.file_name();
             let name = if name.is_empty() {
                 i18n::text(key::CAPTURE_UNTITLED).to_string()
@@ -142,11 +155,57 @@ impl CapturePanel {
                 status: item.status(),
                 pixel_w: pw,
                 pixel_h: ph,
-                thumb: self.thumbs.get(&id).cloned().flatten(),
+                thumb_path: super::item_thumbnail(&item),
+                image_path: super::item_image(&item),
             });
         }
         self.rows = rows;
         self.loaded = true;
+    }
+
+    /// A visible card's bitmap, queueing its decode when it has none yet.
+    fn thumb_bitmap<'a>(&'a self, row: &Row, requests: &mut Vec<(String, PathBuf, PathBuf)>) -> Option<&'a ID2D1Bitmap1> {
+        match self.thumbs.get(&row.id) {
+            Some(bitmap) => bitmap.as_ref(),
+            None => {
+                if !self.pending.contains(&row.id) {
+                    requests.push((row.id.clone(), row.thumb_path.clone(), row.image_path.clone()));
+                }
+                None
+            }
+        }
+    }
+
+    /// Decodes the thumbnails of cards that just came on screen, off the UI
+    /// thread: a history of hundreds must not decode (or keep) them all.
+    /// One worker per batch; answers arrive as `CaptureThumb` events.
+    fn request_thumbs(&mut self, requests: Vec<(String, PathBuf, PathBuf)>) {
+        let Some(tx) = self.tx.clone() else { return };
+        let requests: Vec<_> = requests.into_iter().filter(|(id, _, _)| !self.thumbs.contains_key(id) && !self.pending.contains(id)).collect();
+        if requests.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = requests.iter().map(|(id, _, _)| id.clone()).collect();
+        let generation = self.generation;
+        let spawned = std::thread::Builder::new().name("capture-thumbs".into()).spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            for (id, thumb, image) in requests {
+                // The stored thumbnail first; the original only when there
+                // is none. `None` is sent too, so a missing file is not
+                // retried on every redraw.
+                let pixels = [thumb, image]
+                    .into_iter()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .find_map(|path| std::fs::read(path).ok().and_then(|bytes| decode_pixels(&bytes, 256).ok()));
+                tx.send(AppEvent::CaptureThumb { generation, id, pixels });
+            }
+        });
+        match spawned {
+            Ok(_) => self.pending.extend(ids),
+            Err(e) => crate::log::debug(&format!("capture thumbnail thread failed: {e}")),
+        }
     }
 
     fn matches(&self, status: CaptureStatus) -> bool {
@@ -195,7 +254,7 @@ impl CapturePanel {
         } else {
             self.status = i18n::text(key::CAPTURE_FAILED).to_string();
         }
-        self.reload(ctx.dev);
+        self.reload();
     }
 
     fn fullscreen(&mut self, ctx: &mut Ctx) {
@@ -226,7 +285,7 @@ impl CapturePanel {
         } else {
             self.status = i18n::text(key::CAPTURE_FAILED).to_string();
         }
-        self.reload(ctx.dev);
+        self.reload();
     }
 
     fn open_image(&mut self, ctx: &mut Ctx) {
@@ -242,7 +301,7 @@ impl CapturePanel {
         } else {
             i18n::text(key::CAPTURE_FAILED).to_string()
         };
-        self.reload(ctx.dev);
+        self.reload();
     }
 
     fn clipboard_image(&mut self, ctx: &mut Ctx) {
@@ -255,7 +314,7 @@ impl CapturePanel {
         } else {
             i18n::text(key::CAPTURE_FAILED).to_string()
         };
-        self.reload(ctx.dev);
+        self.reload();
     }
 
     fn delete(&mut self, id: &str) {
@@ -271,6 +330,7 @@ impl CapturePanel {
         self.delete_armed = None;
         if super::delete_item(id) {
             self.thumbs.remove(id);
+            self.pending.remove(id);
             self.status = i18n::text(key::CAPTURE_DELETE).to_string();
         }
     }
@@ -438,6 +498,7 @@ impl CapturePanel {
         self.scroll = self
             .scroll
             .clamp(0.0, (total - area.h).max(0.0));
+        let mut requests = Vec::new();
         p.push_clip(area);
         for (index, row) in self.rows.iter().enumerate() {
             let y = area.y + index as f32 * (row_h + gap) - self.scroll;
@@ -458,7 +519,7 @@ impl CapturePanel {
                 h: 36.0,
             };
             p.round_rect(thumb, 5.0, Rgba(0, 0, 0, 0x66));
-            if let Some(bitmap) = &row.thumb {
+            if let Some(bitmap) = self.thumb_bitmap(row, &mut requests) {
                 p.scaled_image(bitmap, fit_rect(thumb, row.pixel_w, row.pixel_h));
             }
             let labels = [
@@ -529,6 +590,7 @@ impl CapturePanel {
             }
         }
         p.pop_clip();
+        self.request_thumbs(requests);
     }
 
     fn draw_list(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -555,6 +617,7 @@ impl CapturePanel {
         let rows = self.rows.len().div_ceil(cols);
         let all_h = rows as f32 * (CARD_H + CARD_GAP) - CARD_GAP;
         self.scroll = self.scroll.clamp(0.0, (all_h - area.h).max(0.0));
+        let mut requests = Vec::new();
         p.push_clip(area);
         for (index, row) in self.rows.iter().enumerate() {
             let col = index % cols;
@@ -571,7 +634,7 @@ impl CapturePanel {
             p.round_rect(card, 10.0, faint(theme.text, 0x10));
             let thumb = RectF { x: card.x + 8.0, y: card.y + 8.0, w: card.w - 16.0, h: 92.0 };
             p.round_rect(thumb, 6.0, Rgba(0, 0, 0, 0x66));
-            if let Some(bitmap) = &row.thumb {
+            if let Some(bitmap) = self.thumb_bitmap(row, &mut requests) {
                 p.scaled_image(bitmap, fit_rect(thumb, row.pixel_w, row.pixel_h));
             }
             p.text(
@@ -628,27 +691,8 @@ impl CapturePanel {
             }
         }
         p.pop_clip();
+        self.request_thumbs(requests);
     }
-}
-
-fn thumbnail(dev: &RenderDevice, item: &super::CaptureItem) -> Option<ID2D1Bitmap1> {
-    let mut paths = Vec::new();
-    let thumb = super::item_thumbnail(item);
-    if !thumb.as_os_str().is_empty() {
-        paths.push(thumb);
-    }
-    let image = super::item_image(item);
-    if !image.as_os_str().is_empty() {
-        paths.push(image);
-    }
-    for path in paths {
-        if let Ok(bytes) = std::fs::read(path) {
-            if let Ok(art) = crate::render::image::decode_art(dev, &bytes, 256) {
-                return Some(art.bitmap);
-            }
-        }
-    }
-    None
 }
 
 fn fit_rect(outer: RectF, width: u32, height: u32) -> RectF {
@@ -740,13 +784,19 @@ impl Panel for CapturePanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.tx = Some(ctx.tx.clone());
         if !self.loaded {
-            self.reload(ctx.dev);
+            self.reload();
         }
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.delete_armed = None;
+        // Bitmaps are re-decoded for the visible cards on the next open;
+        // keeping them would hold the whole history in GPU memory.
+        self.thumbs.clear();
+        self.pending.clear();
+        self.generation = self.generation.wrapping_add(1);
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -826,13 +876,15 @@ impl Panel for CapturePanel {
             }
             CaptureAction::Refresh => {
                 self.thumbs.clear();
-                self.reload(ctx.dev);
+                self.pending.clear();
+                self.generation = self.generation.wrapping_add(1);
+                self.reload();
             }
             CaptureAction::OpenFolder => super::open_capture_folder(),
             CaptureAction::SetFilter(filter) => {
                 self.filter = *filter;
                 self.scroll = 0.0;
-                self.reload(ctx.dev);
+                self.reload();
             }
             CaptureAction::ToggleOnlyClipboard => {
                 self.only_clipboard = !self.only_clipboard;
@@ -855,7 +907,7 @@ impl Panel for CapturePanel {
             }
             CaptureAction::Archive(id) => {
                 super::archive(id);
-                self.reload(ctx.dev);
+                self.reload();
             }
             CaptureAction::Copy(id) => {
                 self.status = if super::copy_item(ctx.hwnd, id) {
@@ -866,18 +918,33 @@ impl Panel for CapturePanel {
             }
             CaptureAction::Delete(id) => {
                 self.delete(id);
-                self.reload(ctx.dev);
+                self.reload();
             }
         }
         true
     }
 
     fn on_event(&mut self, event: &AppEvent, ctx: &mut Ctx) -> bool {
-        if matches!(event, AppEvent::CaptureChanged) {
-            self.reload(ctx.dev);
-            return true;
+        match event {
+            AppEvent::CaptureChanged => {
+                self.tx = Some(ctx.tx.clone());
+                self.reload();
+                true
+            }
+            AppEvent::CaptureThumb { generation, id, pixels } => {
+                if *generation != self.generation {
+                    return false;
+                }
+                self.pending.remove(id);
+                if !self.rows.iter().any(|row| row.id == *id) {
+                    return false;
+                }
+                let bitmap = pixels.as_ref().and_then(|(w, h, px)| upload_pbgra(ctx.dev, *w, *h, px).ok());
+                self.thumbs.insert(id.clone(), bitmap);
+                true
+            }
+            _ => false,
         }
-        false
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {

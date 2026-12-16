@@ -4,12 +4,14 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -26,13 +28,13 @@ use super::store::{
 };
 use super::watch::{self, Captured, Payload};
 use crate::config::Rgba;
-use crate::events::AppEvent;
+use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::device::RenderDevice;
-use crate::render::image::decode_art;
+use crate::render::image::{decode_art, decode_pixels, upload_pbgra};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
@@ -222,9 +224,33 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
+/// A copy the capture worker has finished with: the item to store, plus
+/// what the worker already learned about its picture.
+#[derive(Debug)]
+pub struct ClipDone {
+    pub item: ClipItem,
+    pub image_info: Option<ImageInfo>,
+    /// Thumbnail pixels (premultiplied BGRA) for the UI to upload.
+    pub thumb: Option<(u32, u32, Vec<u8>)>,
+}
+
+/// One copy on its way to the capture worker. The id and time are decided
+/// on the UI thread when the copy is seen, so the queue keeps copy order
+/// even while a large image is still encoding.
+struct Job {
+    id: u64,
+    private: bool,
+    at_ms: i64,
+    captured: Captured,
+}
+
 pub struct ClipPanel {
     store: ClipStore,
     next_id: u64,
+    /// The serial capture worker, spawned on the first copy. Every kind
+    /// goes through it, so a text copy cannot jump ahead of an image that
+    /// is still encoding. Dropping the panel ends the thread.
+    jobs: Option<Sender<Job>>,
     tab: Option<ClipKind>,
     search: Field,
     search_rect: RectF,
@@ -271,6 +297,7 @@ impl ClipPanel {
         ClipPanel {
             store,
             next_id,
+            jobs: None,
             tab: None,
             search: Field::default(),
             search_rect: RectF::default(),
@@ -346,45 +373,138 @@ impl ClipPanel {
         }
     }
 
-    fn item(&self, id: u64, kind: ClipKind) -> ClipItem {
-        ClipItem { id, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms: now_unix_ms(), private: false }
+    fn item_for(id: u64, kind: ClipKind, at_ms: i64, private: bool) -> ClipItem {
+        ClipItem { id, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms, private }
     }
 
-    fn capture(&mut self, c: Captured, private: bool, dev: &RenderDevice) {
+    /// Hands a copy to the capture worker. Only the bytes were detached on
+    /// this thread (in `watch::read`); PNG encoding, the file write and the
+    /// thumbnail decode happen there, so a large screenshot no longer
+    /// freezes the island. The finished item comes back as
+    /// `ClipboardCaptured` and is stored then, in copy order.
+    fn capture(&mut self, c: Captured, private: bool, ctx: &Ctx) {
+        // Rejected text consumes no id, as before.
+        if matches!(&c, Captured::Text(t) if !accept_text(t)) {
+            return;
+        }
         let id = self.next_id;
-        let item = match c {
-            Captured::Files(files) => ClipItem { files, ..self.item(id, ClipKind::Files) },
-            Captured::Text(t) if accept_text(&t) => ClipItem { kind: classify_text(&t), text: Some(t), ..self.item(id, ClipKind::Text) },
-            Captured::Text(_) => return,
+        self.next_id += 1;
+        let job = Job { id, private, at_ms: now_unix_ms(), captured: c };
+        if !self.ensure_worker(ctx.tx.clone()) {
+            self.capture_inline(job, ctx.dev);
+            return;
+        }
+        let Some(worker) = self.jobs.take() else {
+            self.capture_inline(job, ctx.dev);
+            return;
+        };
+        match worker.send(job) {
+            Ok(()) => self.jobs = Some(worker),
+            Err(e) => {
+                // The worker is gone; never lose the copy over it.
+                log::debug("clipboard capture worker stopped; capturing inline");
+                self.capture_inline(e.0, ctx.dev);
+            }
+        }
+    }
+
+    fn ensure_worker(&mut self, tx: EventSender) -> bool {
+        if self.jobs.is_some() {
+            return true;
+        }
+        let (jobs, rx) = channel::<Job>();
+        let spawned = std::thread::Builder::new().name("clipboard-capture".into()).spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            while let Ok(job) = rx.recv() {
+                let done = Self::process_job(job);
+                tx.send(AppEvent::ClipboardCaptured(done.map(Box::new)));
+            }
+        });
+        match spawned {
+            Ok(_) => {
+                self.jobs = Some(jobs);
+                true
+            }
+            Err(e) => {
+                log::debug(&format!("clipboard capture thread failed: {e}"));
+                false
+            }
+        }
+    }
+
+    /// The worker's half of a capture: encode and store the picture, or
+    /// just build the item. `None` is a copy that is dropped (an image
+    /// over the size cap, or one that could not be encoded or written);
+    /// its id is skipped, which only leaves a gap in the file names.
+    fn process_job(job: Job) -> Option<ClipDone> {
+        let Job { id, private, at_ms, captured } = job;
+        match captured {
+            Captured::Files(files) => Some(ClipDone {
+                item: ClipItem { files, ..Self::item_for(id, ClipKind::Files, at_ms, private) },
+                image_info: None,
+                thumb: None,
+            }),
+            Captured::Text(t) if accept_text(&t) => Some(ClipDone {
+                item: ClipItem { kind: classify_text(&t), text: Some(t), ..Self::item_for(id, ClipKind::Text, at_ms, private) },
+                image_info: None,
+                thumb: None,
+            }),
+            Captured::Text(_) => None,
             Captured::Image(bytes) => {
                 let png = match imaging::to_png(&bytes) {
                     Ok(p) if p.len() <= MAX_IMAGE_BYTES => p,
-                    Ok(_) => return,
+                    Ok(_) => return None,
                     Err(e) => {
                         log::debug(&format!("clipboard image skipped: {e}"));
-                        return;
+                        return None;
                     }
                 };
                 let name = format!("{id}.png");
                 if let Err(e) = std::fs::write(dir().join("images").join(&name), &png) {
                     log::debug(&format!("clipboard image save failed: {e}"));
-                    return;
+                    return None;
                 }
-                self.image_info.insert(
-                    id,
-                    imaging::png_size(&png).map(|(width, height)| ImageInfo { width, height, bytes: png.len() as u64 }),
-                );
-                ClipItem { image_file: Some(name), ..self.item(id, ClipKind::Image) }
+                let image_info = imaging::png_size(&png).map(|(width, height)| ImageInfo { width, height, bytes: png.len() as u64 });
+                let thumb = decode_pixels(&png, THUMB_PX).ok();
+                Some(ClipDone {
+                    item: ClipItem { image_file: Some(name), ..Self::item_for(id, ClipKind::Image, at_ms, private) },
+                    image_info,
+                    thumb,
+                })
             }
-        };
-        self.next_id += 1;
-        let dropped = self.store.add(ClipItem { private, ..item });
+        }
+    }
+
+    fn capture_inline(&mut self, job: Job, dev: &RenderDevice) {
+        if let Some(done) = Self::process_job(job) {
+            self.apply_capture(&done, dev);
+        }
+    }
+
+    /// Stores a finished capture: the same tail the old synchronous
+    /// capture ran — dedup and the caps (pinned items exempt) in
+    /// `store.add`, the picture-folder cap, then the thumbnail upload.
+    fn apply_capture(&mut self, done: &ClipDone, dev: &RenderDevice) -> bool {
+        let id = done.item.id;
+        if let Some(info) = done.image_info {
+            self.image_info.insert(id, Some(info));
+        }
+        let dropped = self.store.add(done.item.clone());
         self.delete_files(dropped);
         self.prune_image_dir();
-        self.load_thumb(id, dev);
+        // The folder cap may have just pruned this very item back out.
+        if self.store.items.iter().any(|i| i.id == id) && let Some((w, h, px)) = &done.thumb {
+            match upload_pbgra(dev, *w, *h, px) {
+                Ok(bitmap) => self.insert_thumb(id, bitmap),
+                Err(e) => log::debug(&format!("clipboard thumbnail upload failed: {e}")),
+            }
+        }
         self.scroll = 0.0;
         self.dirty = true;
         self.save(false);
+        true
     }
 
     fn load_thumb(&mut self, id: u64, dev: &RenderDevice) {
@@ -402,12 +522,16 @@ impl ClipPanel {
             .and_then(|b| decode_art(dev, &b, THUMB_PX).ok())
             .map(|a| a.bitmap);
         if let Some(b) = bmp {
-            if self.thumbs.len() >= MAX_THUMBS {
-                let keep: Vec<u64> = self.store.search("", None).into_iter().take(MAX_THUMBS / 2).map(|i| i.id).collect();
-                self.thumbs.retain(|k, _| keep.contains(k));
-            }
-            self.thumbs.insert(id, b);
+            self.insert_thumb(id, b);
         }
+    }
+
+    fn insert_thumb(&mut self, id: u64, bitmap: ID2D1Bitmap1) {
+        if self.thumbs.len() >= MAX_THUMBS {
+            let keep: Vec<u64> = self.store.search("", None).into_iter().take(MAX_THUMBS / 2).map(|i| i.id).collect();
+            self.thumbs.retain(|k, _| keep.contains(k));
+        }
+        self.thumbs.insert(id, bitmap);
     }
 
     /// Picture dimensions and file length, read once from its PNG header.
@@ -1265,7 +1389,7 @@ impl Panel for ClipPanel {
                 }
                 match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private) {
                     Some((c, private)) => {
-                        self.capture(c, private, ctx.dev);
+                        self.capture(c, private, ctx);
                         true
                     }
                     None => {
@@ -1274,6 +1398,10 @@ impl Panel for ClipPanel {
                     }
                 }
             }
+            AppEvent::ClipboardCaptured(done) => match done {
+                Some(done) => self.apply_capture(done, ctx.dev),
+                None => false,
+            },
             _ => false,
         }
     }
