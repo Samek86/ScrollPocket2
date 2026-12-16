@@ -23,7 +23,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_ESCAPE,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_BACK,
+    VK_DELETE, VK_ESCAPE,
 };
 use windows::Win32::UI::Shell::{
     Common::COMDLG_FILTERSPEC, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
@@ -66,8 +67,11 @@ use crate::ui::painter::{
 use crate::team::{self, Connection};
 use crate::ui::field::{Field, joined_char};
 use crate::ui::cursor::CursorKind;
+use crate::ui::tooltip::{MeasuredTooltip, Tooltip, place_at_cursor};
+use crate::window::tooltip::TooltipWindow;
 
 const CLASS: PCWSTR = w!("ScrollPocket2Settings");
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const START_W: f32 = 940.0;
 const START_H: f32 = 660.0;
 const MIN_W: f32 = 780.0;
@@ -170,6 +174,18 @@ struct Win {
     capturing: Option<Job>,
     /// What the last assignment did, shown above the rows.
     shortcut_notice: Option<String>,
+    /// Truncated row descriptions from the last draw: hovering one shows
+    /// the full text in a tooltip. Short descriptions are not recorded.
+    desc_tips: Vec<(RectF, String)>,
+    tooltip: Option<TooltipWindow>,
+    /// The description the tooltip is currently showing, if any.
+    hover_desc: Option<String>,
+    /// Pointer position in client DIPs and screen pixels.
+    cursor: Option<(f32, f32)>,
+    cursor_screen: (i32, i32),
+    /// Set by scrolling / page changes so a tooltip does not reappear
+    /// under a stationary pointer; the next mouse move clears it.
+    tooltip_suppressed: bool,
     scale: f32,
     size: (f32, f32),
 }
@@ -466,6 +482,12 @@ impl Win {
             team_rx,
             capturing: None,
             shortcut_notice: None,
+            desc_tips: Vec::new(),
+            tooltip: None,
+            hover_desc: None,
+            cursor: None,
+            cursor_screen: (0, 0),
+            tooltip_suppressed: false,
             scale,
             size: (0.0, 0.0),
         };
@@ -488,6 +510,8 @@ impl Win {
             }
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
+                self.tooltip_suppressed = true;
+                self.hide_desc_tooltip();
                 self.capturing = None;
                 self.team_half_char = None;
                 self.cfg = read_config();
@@ -555,6 +579,11 @@ impl Win {
                 self.redraw();
             }
             WM_MOUSEMOVE if self.drag.is_some() => self.on_drag(self.dip(lparam).0),
+            WM_MOUSEMOVE => self.on_hover(lparam),
+            WM_MOUSELEAVE => {
+                self.cursor = None;
+                self.hide_desc_tooltip();
+            }
             WM_LBUTTONUP if self.team_drag => {
                 self.team_drag = false;
                 unsafe {
@@ -566,6 +595,8 @@ impl Win {
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
                 self.scroll -= delta / 120.0 * WHEEL_STEP;
+                self.tooltip_suppressed = true;
+                self.hide_desc_tooltip();
                 self.redraw();
             }
             WM_TIMER if wparam.0 == TIMER_CHECK => {
@@ -586,9 +617,12 @@ impl Win {
                 }
                 self.redraw();
             }
-            WM_CLOSE => unsafe {
-                let _ = DestroyWindow(self.hwnd);
-            },
+            WM_CLOSE => {
+                self.hide_desc_tooltip();
+                unsafe {
+                    let _ = DestroyWindow(self.hwnd);
+                }
+            }
             _ => return None,
         }
         Some(LRESULT(0))
@@ -623,6 +657,50 @@ impl Win {
         };
         kind.apply();
         Some(LRESULT(1))
+    }
+
+    /// Tracks the pointer for description tooltips. Only a truncated
+    /// description (recorded while drawing) gets one; moving within it
+    /// just moves the tooltip, leaving it hides it.
+    fn on_hover(&mut self, lparam: LPARAM) {
+        self.tooltip_suppressed = false;
+        let (x, y) = self.dip(lparam);
+        self.cursor = Some((x, y));
+        let mut at = POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_ok() {
+            self.cursor_screen = (at.x, at.y);
+        }
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: self.hwnd,
+            dwHoverTime: 0,
+        };
+        unsafe {
+            let _ = TrackMouseEvent(&mut track);
+        }
+        let hovered = self
+            .desc_tips
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(x, y))
+            .map(|(_, text)| text.clone());
+        match hovered {
+            Some(text) if self.hover_desc.as_deref() == Some(text.as_str()) => {
+                if let Some(tooltip) = self.tooltip.as_mut() {
+                    tooltip.move_to(self.cursor_screen);
+                }
+            }
+            Some(_) => self.redraw(),
+            None => self.hide_desc_tooltip(),
+        }
+    }
+
+    fn hide_desc_tooltip(&mut self) {
+        self.hover_desc = None;
+        if let Some(tooltip) = self.tooltip.as_mut() {
+            tooltip.hide();
+        }
     }
 
     fn dip(&self, lparam: LPARAM) -> (f32, f32) {
@@ -688,11 +766,19 @@ impl Win {
         };
         let (w, h) = self.size;
         let hits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let desc_tips = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let measured_tip: std::rc::Rc<std::cell::RefCell<Option<MeasuredTooltip>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
         let surface = self.surface.clone();
         let dwrite = self.dev.dwrite.clone();
         self.clamp_scroll();
         let text = std::mem::take(&mut self.text);
         let scale = self.scale;
+        let cursor = if self.tooltip_suppressed || self.drag.is_some() || self.team_drag {
+            None
+        } else {
+            self.cursor
+        };
         let res = draw_on(&surface, &dwrite, &text, &theme, scale, |p| {
             background(p, w, h);
             self.draw_sidebar(p, h, &mut hits.borrow_mut());
@@ -700,13 +786,58 @@ impl Win {
                 p,
                 RectF { x: SIDEBAR_W, y: 0.0, w: w - SIDEBAR_W, h },
                 &mut hits.borrow_mut(),
+                &mut desc_tips.borrow_mut(),
             );
+            if let Some((x, y)) = cursor {
+                let hovered = desc_tips
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .find(|(r, _)| r.contains(x, y))
+                    .map(|(_, text)| text.clone());
+                if let Some(text) = hovered {
+                    let max_w = (w - 32.0).clamp(160.0, 420.0);
+                    *measured_tip.borrow_mut() =
+                        Some(Tooltip::Wrapped(text).measure(p, max_w));
+                }
+            }
         });
         self.text = text;
         if let Err(e) = res {
             log::debug(&format!("settings draw failed: {e}"));
         }
         self.hits = hits.take();
+        self.desc_tips = desc_tips.take();
+        self.sync_desc_tooltip(&theme, measured_tip.take());
+    }
+
+    /// Shows the measured description tooltip at the cursor, or hides it.
+    fn sync_desc_tooltip(&mut self, theme: &Theme, tip: Option<MeasuredTooltip>) {
+        let Some(tip) = tip else {
+            self.hide_desc_tooltip();
+            return;
+        };
+        if self.tooltip.is_none() {
+            self.tooltip = TooltipWindow::new(&self.dev)
+                .inspect_err(|e| log::debug(&format!("settings tooltip window failed: {e}")))
+                .ok();
+        }
+        let at = place_at_cursor(self.cursor_screen, self.scale);
+        let shown = match self.tooltip.as_mut() {
+            Some(tooltip) => tooltip.show(&self.dev, theme, self.scale, at, &tip),
+            None => return,
+        };
+        match shown {
+            Ok(()) => {
+                if let Tooltip::Wrapped(text) = &tip.content {
+                    self.hover_desc = Some(text.clone());
+                }
+            }
+            Err(e) => {
+                log::debug(&format!("settings tooltip failed: {e}"));
+                self.hide_desc_tooltip();
+            }
+        }
     }
 
     fn draw_sidebar(&self, p: &mut Painter, h: f32, hits: &mut Vec<(RectF, Hit)>) {
@@ -762,7 +893,13 @@ impl Win {
         self.scroll = self.scroll.clamp(0.0, (total - view_h + 20.0).max(0.0));
     }
 
-    fn draw_page(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<(RectF, Hit)>) {
+    fn draw_page(
+        &mut self,
+        p: &mut Painter,
+        area: RectF,
+        hits: &mut Vec<(RectF, Hit)>,
+        desc_tips: &mut Vec<(RectF, String)>,
+    ) {
         let page = self.pages[self.page].clone();
         let title = TextStyle { size: 26.0, weight: 700, color: p.theme.text, ..TextStyle::default() };
         p.text(page.title, RectF { x: area.x + PAD, y: 22.0, w: area.w - 2.0 * PAD, h: 36.0 }, &title);
@@ -791,12 +928,13 @@ impl Win {
         for (i, row) in page.rows.iter().enumerate() {
             let r = RectF { x, y, w, h: self.row_height(row) };
             if r.y + r.h > view.y && r.y < view.y + view.h {
-                self.draw_row(p, r, i, row, hits);
+                self.draw_row(p, r, i, row, hits, desc_tips);
             }
             y += r.h + ROW_GAP;
         }
         p.pop_clip();
         hits.retain(|(r, h)| matches!(h, Hit::Nav(_)) || (r.y + r.h > view.y && r.y < view.y + view.h));
+        desc_tips.retain(|(r, _)| r.y + r.h > view.y && r.y < view.y + view.h);
     }
 
     /// The island as it will look: closed and open, in the current theme.
@@ -821,15 +959,76 @@ impl Win {
         p.progress(RectF { y: open.y + open.h - 22.0, h: 4.0, ..content }, 0.4, theme.accent);
     }
 
-    fn draw_row(&mut self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
+    /// Where the row's right-hand control starts, so the label and
+    /// description can stop before it instead of running underneath.
+    /// Controls drawn below the description return the row's right inset.
+    fn control_left(&self, p: &Painter, r: RectF, row: &Row) -> f32 {
+        let right = r.x + r.w - 18.0;
+        match &row.control {
+            Control::Toggle { .. } => right - 42.0,
+            Control::Panel(_) => {
+                let up_w = button_width(p, i18n::text_in(self.cfg.language, key::UP));
+                let down_w = button_width(p, i18n::text_in(self.cfg.language, key::DOWN));
+                right - 42.0 - 8.0 - down_w - 8.0 - up_w
+            }
+            Control::Choice { options, .. } => {
+                right - options.iter().map(|(_, l)| seg_w(p, l)).sum::<f32>() - 9.0
+            }
+            // The value text sits left of the track.
+            Control::Slider { .. } => right - 230.0 - 92.0,
+            Control::ResetPosition => {
+                right - button_width(p, i18n::text_in(self.cfg.language, key::RESET_POSITION_BUTTON))
+            }
+            Control::AppVersion => right - 160.0,
+            Control::TeamRoot | Control::TeamStatus => r.x + r.w * 0.56,
+            Control::Shortcut(job) => {
+                let language = self.cfg.language;
+                let current = self.cfg.shortcut(*job);
+                let key_label = if self.capturing == Some(*job) {
+                    i18n::text_in(language, key::SHORTCUT_PRESS_KEYS).to_string()
+                } else if current.is_on() {
+                    current.to_string()
+                } else {
+                    i18n::text_in(language, key::SHORTCUT_OFF).to_string()
+                };
+                let key_w = button_width(p, &key_label).max(118.0);
+                let reset_w = button_width(p, i18n::text_in(language, key::SHORTCUT_RESET));
+                right - key_w - 8.0 - reset_w
+            }
+            Control::Themes
+            | Control::DataFolder
+            | Control::ImportBackup
+            | Control::Calendars => right,
+        }
+    }
+
+    fn draw_row(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        i: usize,
+        row: &Row,
+        hits: &mut Vec<(RectF, Hit)>,
+        desc_tips: &mut Vec<(RectF, String)>,
+    ) {
         p.round_rect(r, 12.0, faint(p.theme.text, 0x0C));
         let label = TextStyle { size: 13.5, weight: 600, color: p.theme.text, ..TextStyle::default() };
         let has_desc = !row.desc.is_empty();
+        let text_w = desc_width(r, self.control_left(p, r, row));
         let ly = if has_desc { r.y + 12.0 } else { r.y + (TOP_ROW_H - 20.0) / 2.0 };
-        p.text(row.label, RectF { x: r.x + 18.0, y: ly, w: r.w * 0.55, h: 20.0 }, &label);
+        p.text(row.label, RectF { x: r.x + 18.0, y: ly, w: text_w, h: 20.0 }, &label);
         if has_desc {
-            let d = TextStyle { size: 11.5, color: secondary(p, 0x96), ..TextStyle::default() };
-            p.text(row.desc, RectF { x: r.x + 18.0, y: r.y + 33.0, w: r.w * 0.55, h: 18.0 }, &d);
+            let d = TextStyle {
+                size: 11.5,
+                color: secondary(p, 0x96),
+                ellipsis: true,
+                ..TextStyle::default()
+            };
+            let desc_rect = RectF { x: r.x + 18.0, y: r.y + 33.0, w: text_w, h: 18.0 };
+            p.text(row.desc, desc_rect, &d);
+            if desc_is_truncated(p.text_width(row.desc, &d), text_w) {
+                desc_tips.push((desc_rect, row.desc.to_string()));
+            }
         }
         let cy = r.y + if has_desc { 32.0 } else { TOP_ROW_H / 2.0 };
         let right = r.x + r.w - 18.0;
@@ -1137,6 +1336,8 @@ impl Win {
                 self.page = i;
                 self.scroll = 0.0;
                 self.shortcut_notice = None;
+                self.tooltip_suppressed = true;
+                self.hide_desc_tooltip();
             }
             Hit::Toggle(t, k, on) => self.write(t, k, &on.to_string()),
             Hit::Choice(t, k, v) if t.is_empty() && k == "language" => self.change_language(v),
@@ -1161,6 +1362,7 @@ impl Win {
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
             Hit::ImportBackup(pick) => self.start_import(pick),
             Hit::Slider(i, track) => {
+                self.hide_desc_tooltip();
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -1400,6 +1602,24 @@ const TOP_ROW_H: f32 = 52.0;
 /// card edge and the ellipsis stays inside it.
 const PREVIEW_INSET: f32 = 16.0;
 
+/// Gap kept between a row's description and its right-hand control.
+const DESC_CONTROL_GAP: f32 = 12.0;
+
+/// Width available to a row's label/description: from the row's left inset
+/// to just before the control, never past the row's right inset and never
+/// negative in a narrow window.
+fn desc_width(row: RectF, control_left: f32) -> f32 {
+    let left = row.x + 18.0;
+    let right_limit = row.x + row.w - 18.0;
+    (control_left.min(right_limit) - DESC_CONTROL_GAP - left).clamp(0.0, (row.w - 36.0).max(0.0))
+}
+
+/// Whether a description measured at `measured` DIPs is ellipsised in
+/// `available` DIPs (and so needs a hover tooltip with the full text).
+fn desc_is_truncated(measured: f32, available: f32) -> bool {
+    measured > available + 0.5
+}
+
 fn preview_content_rect(open: RectF) -> RectF {
     RectF {
         x: open.x + PREVIEW_INSET,
@@ -1593,6 +1813,27 @@ mod tests {
 
     fn work(left: i32, top: i32, right: i32, bottom: i32) -> RectI {
         RectI { left, top, right, bottom }
+    }
+
+    #[test]
+    fn description_stops_before_the_control() {
+        let row = RectF { x: 100.0, y: 0.0, w: 652.0, h: 64.0 };
+        // A slider's value starts 322 DIPs from the row's right inset.
+        let control_left = row.x + row.w - 18.0 - 322.0;
+        let w = desc_width(row, control_left);
+        assert_eq!(row.x + 18.0 + w + DESC_CONTROL_GAP, control_left);
+        // A control below the description leaves almost the whole row.
+        assert_eq!(desc_width(row, row.x + row.w - 18.0), row.w - 48.0);
+        // A narrow row never yields a negative width.
+        let narrow = RectF { w: 120.0, ..row };
+        assert_eq!(desc_width(narrow, narrow.x + 40.0), 0.0);
+    }
+
+    #[test]
+    fn only_truncated_descriptions_get_a_tooltip() {
+        assert!(!desc_is_truncated(100.0, 200.0));
+        assert!(!desc_is_truncated(200.4, 200.0));
+        assert!(desc_is_truncated(260.0, 200.0));
     }
 
     #[test]
