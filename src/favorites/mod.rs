@@ -10,9 +10,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -359,6 +360,27 @@ pub enum TabOrigin {
     Team { root: PathBuf, shared: Option<PathBuf> },
 }
 
+/// The exact shared-file state a team tab was loaded from. Keeping the bytes
+/// (rather than only a timestamp) lets a save tell a real external change
+/// from a file-server clock or timestamp-granularity quirk.
+#[derive(Clone, PartialEq, Eq)]
+pub enum SharedBaseline {
+    Missing,
+    Present(Vec<u8>),
+    Unknown,
+}
+
+impl fmt::Debug for SharedBaseline {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SharedBaseline::Missing => f.write_str("Missing"),
+            // The YAML can contain credentials; never print its bytes.
+            SharedBaseline::Present(bytes) => write!(f, "Present({} bytes)", bytes.len()),
+            SharedBaseline::Unknown => f.write_str("Unknown"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Tab {
     pub id: String,
@@ -378,6 +400,9 @@ pub struct Tab {
     /// make its old YAML look like an unknown field worth keeping.
     pub known_folders: HashSet<String>,
     pub known_items: HashSet<String>,
+    /// For a team tab, the shared copy as it was when this tab was loaded
+    /// (or last saved). A save refuses to replace a different shared copy.
+    pub shared_baseline: SharedBaseline,
 }
 
 impl Tab {
@@ -395,6 +420,7 @@ impl Tab {
             raw: None,
             known_folders: HashSet::new(),
             known_items: HashSet::new(),
+            shared_baseline: SharedBaseline::Unknown,
         }
     }
     pub fn is_team(&self) -> bool {
@@ -589,18 +615,42 @@ impl Tab {
     }
 
     /// Writes this tab if it came from a file (or has been given one). A
-    /// local team cache is written first, then its file-server copy.
+    /// local team cache is written first, then its file-server copy, but only
+    /// after checking that the shared copy is still the one this tab was
+    /// loaded from. A changed shared copy is never overwritten by an older
+    /// local cache.
     pub fn save(&mut self) -> io::Result<Option<PathBuf>> {
         let path = self.source.clone().unwrap_or_else(|| {
-            crate::config::data_dir().join("FavoriteData").join(&self.file_name)
+            crate::config::data_dir()
+                .join("FavoriteData")
+                .join(&self.file_name)
         });
         self.source = Some(path.clone());
-        let backup = save_tab_to(&path, self)?;
-        if let TabOrigin::Team { shared: Some(shared), .. } = &self.origin {
-            if *shared != path {
-                save_tab_to(shared, self)?;
-            }
+        let shared = match &self.origin {
+            TabOrigin::Team {
+                shared: Some(shared),
+                ..
+            } => Some(shared.clone()),
+            _ => None,
+        };
+        let Some(shared) = shared else {
+            return save_tab_to(&path, self);
+        };
+        let yaml = tab_to_yaml(self).map_err(io::Error::other)?;
+        if shared == path {
+            let backup = save_shared_tab_bytes(&shared, yaml.as_bytes(), &self.shared_baseline)?;
+            self.shared_baseline = SharedBaseline::Present(yaml.into_bytes());
+            return Ok(backup);
         }
+        // Hold the shared lock across the re-check and both writes, so two
+        // ScrollPocket2 clients cannot both pass the check and then race.
+        let _lock = SharedFileLock::acquire(&shared)?;
+        let already_shared = check_shared_current(&shared, &self.shared_baseline, yaml.as_bytes())?;
+        let backup = save_tab_bytes_to(&path, yaml.as_bytes())?;
+        if !already_shared {
+            save_tab_bytes_to(&shared, yaml.as_bytes())?;
+        }
+        self.shared_baseline = SharedBaseline::Present(yaml.into_bytes());
         Ok(backup)
     }
 }
@@ -738,23 +788,110 @@ pub fn load_tabs_from(dir: &Path) -> Vec<Tab> {
         .collect()
 }
 fn read_tab_file(path: &Path) -> Option<Tab> {
-    let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    match fs::read_to_string(path) {
-        Ok(text) => match parse_tab(&text, &file_name) {
-            Ok(mut tab) => {
-                tab.source = Some(path.to_path_buf());
-                Some(tab)
-            }
-            Err(e) => {
-                log::debug(&format!("favourites: cannot read {file_name}: {e}"));
-                None
-            }
-        },
+    read_tab_file_with_bytes(path).map(|(tab, _)| tab)
+}
+
+fn read_tab_file_with_bytes(path: &Path) -> Option<(Tab, Vec<u8>)> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
         Err(e) => {
-            log::debug(&format!("favourites: cannot read {file_name}: {e}"));
+            log::debug(&format!("favourites: cannot read {}: {e}", path.display()));
+            return None;
+        }
+    };
+    match parse_tab_bytes(&bytes, path) {
+        Ok(tab) => Some((tab, bytes)),
+        Err(e) => {
+            log::debug(&format!("favourites: cannot read {}: {e}", path.display()));
             None
         }
     }
+}
+
+fn parse_tab_bytes(bytes: &[u8], source: &Path) -> Result<Tab, String> {
+    let file_name = source
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let mut tab = parse_tab(text, &file_name)?;
+    tab.source = Some(source.to_path_buf());
+    Ok(tab)
+}
+
+fn file_state(path: &Path) -> io::Result<SharedBaseline> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(SharedBaseline::Present(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(SharedBaseline::Missing),
+        Err(e) => Err(e),
+    }
+}
+
+fn modified_at(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|meta| meta.modified()).ok()
+}
+
+/// Loads one local team cache, refreshing it from the shared copy when the
+/// shared copy is newer. A newer local cache is an offline edit and wins;
+/// either way the shared bytes seen here become the save baseline.
+fn load_local_team_tab(local: &Path, shared: Option<&Path>) -> Option<Tab> {
+    let local_bytes = fs::read(local).ok();
+    let local_tab = local_bytes
+        .as_deref()
+        .and_then(|bytes| parse_tab_bytes(bytes, local).ok());
+    let Some(shared) = shared else {
+        return local_tab;
+    };
+    let shared_state = match file_state(shared) {
+        Ok(state) => state,
+        Err(e) => {
+            log::debug(&format!(
+                "favourites: cannot read shared {}: {e}",
+                shared.display()
+            ));
+            return local_tab.map(|mut tab| {
+                tab.shared_baseline = SharedBaseline::Unknown;
+                tab
+            });
+        }
+    };
+    let SharedBaseline::Present(shared_bytes) = shared_state else {
+        return local_tab.map(|mut tab| {
+            tab.shared_baseline = SharedBaseline::Missing;
+            tab
+        });
+    };
+    let shared_tab = parse_tab_bytes(&shared_bytes, local).ok();
+    let shared_newer = match (modified_at(local), modified_at(shared)) {
+        (Some(local_at), Some(shared_at)) => shared_at > local_at,
+        _ => false,
+    };
+    let same = local_bytes.as_deref() == Some(shared_bytes.as_slice());
+    if let Some(mut tab) = shared_tab {
+        if local_tab.is_none() || (shared_newer && !same) {
+            if let Err(e) = atomic_write(local, &shared_bytes) {
+                log::debug(&format!(
+                    "favourites: cannot refresh team cache {}: {e}",
+                    local.display()
+                ));
+            }
+            tab.shared_baseline = SharedBaseline::Present(shared_bytes);
+            return Some(tab);
+        }
+    } else if shared_newer && !same {
+        // The newer shared copy cannot be understood yet (for example it is
+        // still being written by the first generation). Show the cache, but
+        // do not let a save replace that newer shared copy.
+        return local_tab.map(|mut tab| {
+            tab.shared_baseline = SharedBaseline::Unknown;
+            tab
+        });
+    }
+    local_tab.map(|mut tab| {
+        tab.shared_baseline = SharedBaseline::Present(shared_bytes);
+        tab
+    })
 }
 
 /// Personal tabs, plus team tabs only while team mode is on.
@@ -770,9 +907,9 @@ pub fn load_tabs_for(cfg: &crate::config::Config) -> Vec<Tab> {
 }
 
 /// Team tabs from the old local `team_*.yaml` caches and, when a root is
-/// configured, the shared `Packs/Favorite/FavoriteData` folder. A local
-/// cache wins over its shared copy, so an offline edit is not overwritten by
-/// an older server file.
+/// configured, the shared `Packs/Favorite/FavoriteData` folder. Whichever
+/// copy is newer wins: a newer shared copy refreshes the local cache, and a
+/// newer local cache is kept as an offline edit.
 pub fn load_team_tabs_from(root: Option<&Path>, data_root: &Path) -> Vec<Tab> {
     let mut tabs = Vec::new();
     let mut local_keys = HashSet::new();
@@ -795,7 +932,7 @@ pub fn load_team_tabs_from(root: Option<&Path>, data_root: &Path) -> Vec<Tab> {
         if let Some(key) = local_cache_tab_key(&path) {
             local_keys.insert(key);
         }
-        if let Some(mut tab) = read_tab_file(&path) {
+        if let Some(mut tab) = load_local_team_tab(&path, shared.as_deref()) {
             tab.origin = TabOrigin::Team {
                 root: root.map(Path::to_path_buf).unwrap_or_default(),
                 shared,
@@ -815,11 +952,12 @@ pub fn load_team_tabs_from(root: Option<&Path>, data_root: &Path) -> Vec<Tab> {
         if local_keys.contains(&key) {
             continue;
         }
-        if let Some(mut tab) = read_tab_file(&path) {
+        if let Some((mut tab, bytes)) = read_tab_file_with_bytes(&path) {
             tab.origin = TabOrigin::Team {
                 root: root.to_path_buf(),
                 shared: Some(path.clone()),
             };
+            tab.shared_baseline = SharedBaseline::Present(bytes);
             tabs.push(tab);
         }
     }
@@ -1242,6 +1380,7 @@ impl RawTab {
             raw,
             known_folders: HashSet::new(),
             known_items: HashSet::new(),
+            shared_baseline: SharedBaseline::Unknown,
         };
 
         let mut by_folder: HashMap<String, Vec<usize>> = HashMap::new();
@@ -1496,12 +1635,135 @@ pub fn tab_to_yaml(tab: &Tab) -> Result<String, String> {
 /// `Backups`. Returns the backup's path when there was one.
 pub fn save_tab_to(path: &Path, tab: &Tab) -> io::Result<Option<PathBuf>> {
     let yaml = tab_to_yaml(tab).map_err(io::Error::other)?;
-    let backup = if path.exists() { Some(backup_tab_file(path)?) } else { None };
+    save_tab_bytes_to(path, yaml.as_bytes())
+}
+
+fn save_tab_bytes_to(path: &Path, bytes: &[u8]) -> io::Result<Option<PathBuf>> {
+    let backup = if path.exists() {
+        Some(backup_tab_file(path)?)
+    } else {
+        None
+    };
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    atomic_write(path, yaml.as_bytes())?;
+    atomic_write(path, bytes)?;
     Ok(backup)
+}
+
+/// Writes a shared team tab only if it is still the copy that was loaded.
+fn save_shared_tab_bytes(
+    path: &Path,
+    bytes: &[u8],
+    baseline: &SharedBaseline,
+) -> io::Result<Option<PathBuf>> {
+    let _lock = SharedFileLock::acquire(path)?;
+    if check_shared_current(path, baseline, bytes)? {
+        return Ok(None);
+    }
+    save_tab_bytes_to(path, bytes)
+}
+
+/// `Ok(true)` when the shared file already holds `new_bytes`. Any other
+/// difference from the loaded baseline is a conflict and nothing is written.
+fn check_shared_current(
+    path: &Path,
+    baseline: &SharedBaseline,
+    new_bytes: &[u8],
+) -> io::Result<bool> {
+    if matches!(baseline, SharedBaseline::Unknown) {
+        return Err(io::Error::other(
+            "the shared favourite could not be read, so it will not be overwritten",
+        ));
+    }
+    let current = file_state(path)?;
+    if current == SharedBaseline::Present(new_bytes.to_vec()) {
+        return Ok(true);
+    }
+    if &current != baseline {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the shared favourite changed on the file server; reopen the tab before saving",
+        ));
+    }
+    Ok(false)
+}
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn unique_suffix() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{}-{}-{}",
+        std::process::id(),
+        nanos,
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// A short-lived lock beside a shared favourite file. It only serialises
+/// ScrollPocket2 saves; the baseline check above also catches writers that
+/// do not take the lock, as long as they finished before the check.
+struct SharedFileLock {
+    path: PathBuf,
+    token: String,
+}
+
+impl SharedFileLock {
+    fn acquire(target: &Path) -> io::Result<SharedFileLock> {
+        let dir = target.parent().unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(dir)?;
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let path = dir.join(format!(".{name}.scrollpocket2.lock"));
+        let token = unique_suffix();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    if let Err(e) = file.write_all(token.as_bytes()) {
+                        drop(file);
+                        let _ = fs::remove_file(&path);
+                        return Err(e);
+                    }
+                    return Ok(SharedFileLock { path, token });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    let stale = modified_at(&path).is_some_and(|at| {
+                        SystemTime::now()
+                            .duration_since(at)
+                            .is_ok_and(|age| age >= Duration::from_secs(30))
+                    });
+                    if stale {
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::WouldBlock,
+                            "the shared favourite is being saved by someone else",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for SharedFileLock {
+    fn drop(&mut self) {
+        if fs::read_to_string(&self.path).is_ok_and(|text| text == self.token) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }
 
 /// The `Backups` copy of a favourite file.
@@ -1509,7 +1771,7 @@ pub fn backup_tab_file(path: &Path) -> io::Result<PathBuf> {
     let dir = path.parent().unwrap_or_else(|| Path::new(".")).join("Backups");
     fs::create_dir_all(&dir)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let backup = dir.join(format!("{name}.{}.bak", stamp()));
+    let backup = dir.join(format!("{name}.{}.{}.bak", stamp(), unique_suffix()));
     fs::copy(path, &backup)?;
     Ok(backup)
 }
@@ -1518,21 +1780,45 @@ fn stamp() -> String {
     chrono::Local::now().format("%Y%m%d_%H%M%S_%3f").to_string()
 }
 
-/// Whole file or nothing: the temporary file is on the same volume, then
-/// moved over the destination.
+/// Whole file or nothing: a uniquely named temporary file is written on the
+/// same volume, then moved over the destination.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    if let Err(e) = fs::write(&tmp, bytes) {
+    let mut tmp = PathBuf::new();
+    let mut file = None;
+    for _ in 0..16 {
+        tmp = dir.join(format!(".{name}.{}.tmp", unique_suffix()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(opened) => {
+                file = Some(opened);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    let Some(mut file) = file else {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not create a unique temporary file",
+        ));
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
     #[cfg(windows)]
     {
         use windows::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
         };
         use windows::core::HSTRING;
         let from = HSTRING::from(tmp.as_os_str());
@@ -1597,6 +1883,18 @@ pub fn create_team_tab_in(
     let path = dir.join(&tab.file_name);
     tab.source = Some(path.clone());
     save_tab_to(&path, &tab)?;
+    tab.shared_baseline = match &tab.origin {
+        TabOrigin::Team {
+            shared: Some(shared),
+            ..
+        } if *shared != path => file_state(shared).unwrap_or(SharedBaseline::Unknown),
+        TabOrigin::Team {
+            shared: Some(_), ..
+        } => fs::read(&path)
+            .map(SharedBaseline::Present)
+            .unwrap_or(SharedBaseline::Unknown),
+        _ => SharedBaseline::Unknown,
+    };
     Ok(tab)
 }
 
@@ -2055,7 +2353,7 @@ UnknownTail: keep-tail
         let text = fs::read_to_string(&shared_team).unwrap();
         assert!(text.contains("Team changed"));
 
-        // The first generation's local cache wins and syncs to its GUID file.
+        // An identical local cache syncs to its GUID file.
         let guid = "0123456789abcdef0123456789abcdef";
         let local = crate::team::local_favorite_cache_dir(&data)
             .join(format!("team_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_{guid}.yaml"));
@@ -2069,6 +2367,118 @@ UnknownTail: keep-tail
         tab.save().unwrap();
         assert!(fs::read_to_string(&local).unwrap().contains("Synced"));
         assert!(fs::read_to_string(&shared).unwrap().contains("Synced"));
+        let _ = fs::remove_dir_all(&root);
+    }
+    fn set_modified(path: &Path, at: SystemTime) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(at).unwrap();
+    }
+
+    fn team_cache_paths(name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "scrollpocket2-team-favourites-{name}-{}",
+            std::process::id()
+        ));
+        let data = root.join("data");
+        let _ = fs::remove_dir_all(&root);
+        let shared_dir = crate::team::favorite_dir(&root);
+        fs::create_dir_all(&shared_dir).unwrap();
+        fs::create_dir_all(crate::team::local_favorite_cache_dir(&data)).unwrap();
+        let guid = "0123456789abcdef0123456789abcdef";
+        let local = crate::team::local_favorite_cache_dir(&data)
+            .join(format!("team_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_{guid}.yaml"));
+        let shared = shared_dir.join(format!("{guid}.yaml"));
+        (root, data, local, shared)
+    }
+
+    #[test]
+    fn a_newer_shared_team_tab_refreshes_the_local_cache() {
+        let (root, data, local, shared) = team_cache_paths("shared-newer");
+        let shared_text = SYNTHETIC.replace("TabName: 基本", "TabName: Shared newer");
+        fs::write(&local, SYNTHETIC).unwrap();
+        fs::write(&shared, &shared_text).unwrap();
+        let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        set_modified(&local, base);
+        set_modified(&shared, base + Duration::from_secs(60));
+
+        let tabs = load_team_tabs_from(Some(&root), &data);
+        let tab = tabs
+            .iter()
+            .find(|tab| tab.source.as_ref() == Some(&local))
+            .unwrap();
+        assert_eq!(tab.name, "Shared newer");
+        assert_eq!(fs::read_to_string(&local).unwrap(), shared_text);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_newer_local_team_cache_is_kept_and_can_sync() {
+        let (root, data, local, shared) = team_cache_paths("local-newer");
+        let local_text = SYNTHETIC.replace("TabName: 基本", "TabName: Offline edit");
+        fs::write(&local, &local_text).unwrap();
+        fs::write(&shared, SYNTHETIC).unwrap();
+        let base = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        set_modified(&shared, base);
+        set_modified(&local, base + Duration::from_secs(60));
+
+        let mut tabs = load_team_tabs_from(Some(&root), &data);
+        let tab = tabs
+            .iter_mut()
+            .find(|tab| tab.source.as_ref() == Some(&local))
+            .unwrap();
+        assert_eq!(tab.name, "Offline edit");
+        tab.save().unwrap();
+        assert!(
+            fs::read_to_string(&shared)
+                .unwrap()
+                .contains("Offline edit")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_changed_shared_team_tab_is_not_overwritten_by_the_cache() {
+        let (root, data, local, shared) = team_cache_paths("conflict");
+        fs::write(&local, SYNTHETIC).unwrap();
+        fs::write(&shared, SYNTHETIC).unwrap();
+        let mut tabs = load_team_tabs_from(Some(&root), &data);
+        let tab = tabs
+            .iter_mut()
+            .find(|tab| tab.source.as_ref() == Some(&local))
+            .unwrap();
+
+        let external = SYNTHETIC.replace("TabName: 基本", "TabName: External");
+        fs::write(&shared, &external).unwrap();
+        tab.name = "Stale local edit".into();
+        assert!(tab.save().is_err());
+        assert_eq!(fs::read_to_string(&shared).unwrap(), external);
+        assert_eq!(fs::read_to_string(&local).unwrap(), SYNTHETIC);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_changed_direct_shared_team_tab_is_not_overwritten() {
+        let root = std::env::temp_dir().join(format!(
+            "scrollpocket2-team-favourites-direct-conflict-{}",
+            std::process::id()
+        ));
+        let data = root.join("data");
+        let _ = fs::remove_dir_all(&root);
+        let shared_dir = crate::team::favorite_dir(&root);
+        fs::create_dir_all(&shared_dir).unwrap();
+        let shared = shared_dir.join("team_sales.yaml");
+        fs::write(&shared, SYNTHETIC).unwrap();
+        let mut tabs = load_team_tabs_from(Some(&root), &data);
+        let tab = tabs
+            .iter_mut()
+            .find(|tab| tab.source.as_ref() == Some(&shared))
+            .unwrap();
+
+        let external = SYNTHETIC.replace("TabName: 基本", "TabName: External");
+        fs::write(&shared, &external).unwrap();
+        tab.name = "Stale edit".into();
+        assert!(tab.save().is_err());
+        assert_eq!(fs::read_to_string(&shared).unwrap(), external);
         let _ = fs::remove_dir_all(&root);
     }
 }
