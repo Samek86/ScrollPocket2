@@ -747,19 +747,29 @@ fn remove_any(path: &Path) -> io::Result<()> {
 }
 
 /// 同じボリュームなら rename、だめならコピーして消す。
+/// ウイルス対策ソフトなどが一瞬だけ掴んでいることがあるので、
+/// rename は短く数回だけ試し直す。
 fn move_path(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::rename(from, to) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let meta = fs::symlink_metadata(from)?;
-            if meta.is_dir() {
-                copy_tree_except(from, to, None)?;
-                fs::remove_dir_all(from)
-            } else {
-                fs::copy(from, to)?;
-                fs::remove_file(from)
+    let mut last = None;
+    for attempt in 0..5 {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
             }
         }
+    }
+    let _ = last;
+    let meta = fs::symlink_metadata(from)?;
+    if meta.is_dir() {
+        copy_tree_except(from, to, None)?;
+        fs::remove_dir_all(from)
+    } else {
+        fs::copy(from, to)?;
+        fs::remove_file(from)
     }
 }
 
