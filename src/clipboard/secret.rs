@@ -42,6 +42,16 @@ pub fn seal(text: &str) -> Option<String> {
     Some(format!("{PREFIX}{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
+/// Whether `text` has the shape `seal` produces. This does not prove the
+/// current user can decrypt it.
+pub fn is_sealed(text: &str) -> bool {
+    text.strip_prefix(PREFIX).is_some_and(|hex| {
+        !hex.is_empty()
+            && hex.len() % 2 == 0
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
 /// Decrypts what `seal` made; `None` for anything else or another user's data.
 pub fn unseal(sealed: &str) -> Option<String> {
     let hex = sealed.strip_prefix(PREFIX)?;
