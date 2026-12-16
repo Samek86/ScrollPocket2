@@ -12,14 +12,16 @@ use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1SvgDocument;
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ScreenToClient,
+};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_BACK, VK_DELETE, VK_ESCAPE,
 };
@@ -32,8 +34,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW,
     DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetCursorPos, GetSystemMetrics,
     GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadCursorW,
-    LoadIconW, LoadImageW, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
-    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
+    LoadIconW, LoadImageW, IsZoomed, MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE,
+    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, GetWindowRect, SetForegroundWindow,
+    SetWindowLongPtrW,
     SetWindowPos, ShowWindow, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO,
     WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETCURSOR, WM_SIZE, WM_SYSKEYDOWN,
@@ -53,7 +56,7 @@ use crate::window::hotkeys::{self, Hotkey, Job};
 use crate::config::{self, Config, Rgba, Theme, DEFAULT_ISLAND_POSITION};
 use crate::i18n::{self, key};
 use crate::import::{ImportReport, SourceKind};
-use crate::layout::RectF;
+use crate::layout::{RectF, RectI};
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::ui::painter::{
@@ -170,20 +173,111 @@ enum ImportOutcome {
 }
 
 /// Opens the Settings window, or brings it forward if it is already open.
+/// This is the tray / hotkey / second-instance path; it does not move an
+/// already-open window.
 pub fn open(dev: &RenderDevice) {
+    open_inner(dev, None);
+}
+
+/// Opens Settings from the pocket's own settings button: the window is
+/// centred on the monitor the pocket window is on (never the cursor or
+/// the primary monitor), and an already-open window moves there too.
+pub fn open_on_pocket_monitor(dev: &RenderDevice, pocket: HWND) {
+    open_inner(dev, monitor_work_area(pocket));
+}
+
+fn open_inner(dev: &RenderDevice, place: Option<(RectI, f32)>) {
     let open = OPEN.with(|o| o.get());
     if open != 0 {
         let h = HWND(open as *mut _);
         unsafe {
-            if IsIconic(h).as_bool() {
+            if IsIconic(h).as_bool() || (place.is_some() && IsZoomed(h).as_bool()) {
                 let _ = ShowWindow(h, SW_RESTORE);
             }
+            if let Some((work, scale)) = place {
+                centre_existing(h, work, scale);
+            }
             raise(h);
+            // Crossing to a monitor with another DPI makes Windows suggest
+            // its own rectangle (WM_DPICHANGED); centre once more so the
+            // final position is the pocket monitor's centre.
+            if let Some((work, scale)) = place {
+                centre_existing(h, work, scale);
+            }
         }
         return;
     }
-    if let Err(e) = create(dev) {
+    if let Err(e) = create(dev, place) {
         log::debug(&format!("settings window failed: {e}"));
+    }
+}
+
+/// The work area and DPI scale of the monitor `hwnd` is on.
+fn monitor_work_area(hwnd: HWND) -> Option<(RectI, f32)> {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let (mut dpi_x, mut dpi_y) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        let work = info.rcWork;
+        Some((
+            RectI {
+                left: work.left,
+                top: work.top,
+                right: work.right,
+                bottom: work.bottom,
+            },
+            dpi_x.max(1) as f32 / 96.0,
+        ))
+    }
+}
+
+/// A `width_dip`×`height_dip` window centred in `work` at `scale`, clamped
+/// so it never leaves the work area. Negative monitor coordinates are
+/// ordinary values here.
+fn centred_window_rect(work: RectI, width_dip: f32, height_dip: f32, scale: f32) -> RectI {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let work_w = work.width().max(0);
+    let work_h = work.height().max(0);
+    let w = ((width_dip.max(0.0) * scale).round() as i32).clamp(0, work_w);
+    let h = ((height_dip.max(0.0) * scale).round() as i32).clamp(0, work_h);
+    let left = work.left + (work_w - w) / 2;
+    let top = work.top + (work_h - h) / 2;
+    RectI {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+/// Moves an already-open Settings window to the centre of `work`, keeping
+/// its size in DIPs across a DPI change.
+fn centre_existing(hwnd: HWND, work: RectI, scale: f32) {
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return;
+        }
+        let old_scale = (GetDpiForWindow(hwnd).max(1) as f32 / 96.0).max(0.01);
+        let width_dip = (rect.right - rect.left) as f32 / old_scale;
+        let height_dip = (rect.bottom - rect.top) as f32 / old_scale;
+        let placed = centred_window_rect(work, width_dip, height_dip, scale);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            placed.left,
+            placed.top,
+            placed.width(),
+            placed.height(),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -204,7 +298,7 @@ pub fn reread() {
     }
 }
 
-fn create(dev: &RenderDevice) -> Result<()> {
+fn create(dev: &RenderDevice, place: Option<(RectI, f32)>) -> Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
         let wc = WNDCLASSEXW {
@@ -236,8 +330,28 @@ fn create(dev: &RenderDevice) -> Result<()> {
             Some(instance.into()),
             None,
         )?;
-        let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
-        let _ = SetWindowPos(hwnd, None, 0, 0, (START_W * scale) as i32, (START_H * scale) as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+        // From the pocket button, centre on the pocket's monitor before
+        // the window is shown, so it never flashes on another monitor.
+        let scale = match place {
+            Some((work, scale)) => {
+                let placed = centred_window_rect(work, START_W, START_H, scale);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    placed.left,
+                    placed.top,
+                    placed.width(),
+                    placed.height(),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                scale
+            }
+            None => {
+                let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+                let _ = SetWindowPos(hwnd, None, 0, 0, (START_W * scale) as i32, (START_H * scale) as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+                scale
+            }
+        };
         let win = Win::new(hwnd, dev.clone(), scale)?;
         win.apply_titlebar();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(win)) as isize);
@@ -1435,5 +1549,52 @@ fn read_config() -> Config {
 fn shell_open(path: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work(left: i32, top: i32, right: i32, bottom: i32) -> RectI {
+        RectI { left, top, right, bottom }
+    }
+
+    #[test]
+    fn settings_centres_on_the_primary_work_area() {
+        // 1920x1040 work area (taskbar excluded), 940x660 at 100%.
+        let placed = centred_window_rect(work(0, 0, 1920, 1040), START_W, START_H, 1.0);
+        assert_eq!(placed, work(490, 190, 1430, 850));
+    }
+
+    #[test]
+    fn settings_centres_on_a_negative_coordinate_monitor() {
+        // A 2560x1400 work area entirely left of the primary monitor.
+        let placed = centred_window_rect(work(-2560, 0, 0, 1400), START_W, START_H, 1.0);
+        assert_eq!(placed, work(-1750, 370, -810, 1030));
+        assert!(placed.right <= 0);
+    }
+
+    #[test]
+    fn settings_size_follows_the_target_monitor_dpi() {
+        // Same DIP size on a 150% monitor: 1410x990 physical pixels.
+        let placed = centred_window_rect(work(1920, 0, 4480, 1400), START_W, START_H, 1.5);
+        assert_eq!((placed.width(), placed.height()), (1410, 990));
+        assert_eq!(placed, work(2495, 205, 3905, 1195));
+        // A 125% monitor above the primary (negative top).
+        let placed = centred_window_rect(work(0, -1440, 2560, -40), START_W, START_H, 1.25);
+        assert_eq!((placed.width(), placed.height()), (1175, 825));
+        assert!(placed.top >= -1440 && placed.bottom <= -40);
+    }
+
+    #[test]
+    fn settings_never_leaves_a_small_work_area() {
+        // Work area smaller than the window at this DPI: clamp the size to
+        // the work area instead of spilling onto the next monitor.
+        let placed = centred_window_rect(work(-1280, 0, 0, 680), START_W, START_H, 1.5);
+        assert_eq!(placed, work(-1280, 0, 0, 680));
+        // A narrow but tall work area clamps only the width.
+        let placed = centred_window_rect(work(0, 0, 800, 1400), START_W, START_H, 1.0);
+        assert_eq!(placed, work(0, 370, 800, 1030));
     }
 }

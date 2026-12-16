@@ -823,7 +823,7 @@ impl Default for Config {
             text_size: TextSize::Normal,
             text_size_version: TEXT_SIZE_VERSION,
             first_gen_import_declined: false,
-            theme: "glass".into(),
+            theme: "graphite".into(),
             themes: BTreeMap::new(),
             panels: PANELS.map(String::from).to_vec(),
             panels_version: 0,
@@ -877,13 +877,14 @@ impl Config {
         self.shortcuts.get(job.config_key()).unwrap_or_else(|| job.default_hotkey())
     }
 
-    /// The selected theme, or `glass` when the name is unknown.
+    /// The selected theme, or the default `graphite` when the name is
+    /// unknown. A theme named in the config is always kept as written.
     pub fn active_theme(&self) -> &Theme {
         self.themes
             .get(&self.theme)
-            .or_else(|| self.themes.get("glass"))
-            // `add_builtin_themes` always inserts "glass", so this cannot fail.
-            .expect("built-in glass theme is always present")
+            .or_else(|| self.themes.get("graphite"))
+            // `add_builtin_themes` always inserts "graphite", so this cannot fail.
+            .expect("built-in graphite theme is always present")
     }
 }
 
@@ -1363,9 +1364,28 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
     }
 
     #[test]
-    fn unknown_theme_name_falls_back_to_glass() {
+    fn unknown_theme_name_falls_back_to_graphite() {
         let c = parse("theme=\"nope\"").unwrap();
-        assert_eq!(c.active_theme().backdrop, Backdrop::Glass);
+        assert_eq!(c.active_theme().backdrop, Backdrop::Solid);
+        assert_eq!(c.active_theme().tint, Rgba(0x2B, 0x2B, 0x2E, 0xFF));
+    }
+
+    #[test]
+    fn graphite_is_the_default_and_a_named_theme_is_kept() {
+        // No theme named: new and default configs get Graphite.
+        for c in [Config::default(), parse("").unwrap()] {
+            assert_eq!(c.theme, "graphite");
+            assert_eq!(c.active_theme().backdrop, Backdrop::Solid);
+            assert_eq!(c.active_theme().tint, Rgba(0x2B, 0x2B, 0x2E, 0xFF));
+        }
+        // A theme the user already chose is never overwritten, including
+        // the previous default when it is written in the config.
+        assert_eq!(parse("theme = \"glass\"").unwrap().theme, "glass");
+        assert_eq!(
+            parse("theme = \"glass\"").unwrap().active_theme().backdrop,
+            Backdrop::Glass
+        );
+        assert_eq!(parse("theme = \"light\"").unwrap().theme, "light");
     }
 
     #[test]
