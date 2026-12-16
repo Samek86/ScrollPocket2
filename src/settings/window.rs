@@ -816,8 +816,9 @@ impl Win {
         let open = RectF { w: ew * k, h: eh * k, x: r.x + r.w * 0.72 - ew * k / 2.0, y: r.y + 12.0 };
         p.round_rect(open, isl.radius_expanded * k, fill);
         let st = TextStyle { size: 11.0, align: Align::Center, ..TextStyle::default() };
-        p.text("Calendar · Tasks · Clipboard", RectF { y: open.y + 8.0, h: 16.0, ..open }, &TextStyle { color: theme.text, ..st });
-        p.progress(RectF { x: open.x + 16.0, y: open.y + open.h - 22.0, w: open.w - 32.0, h: 4.0 }, 0.4, theme.accent);
+        let content = preview_content_rect(open);
+        p.text("Calendar · Tasks · Clipboard", RectF { y: open.y + 8.0, h: 16.0, ..content }, &TextStyle { color: theme.text, ..st });
+        p.progress(RectF { y: open.y + open.h - 22.0, h: 4.0, ..content }, 0.4, theme.accent);
     }
 
     fn draw_row(&mut self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
@@ -1021,7 +1022,7 @@ impl Win {
             p.round_rect(RectF { x: card.x + 14.0, y: card.y + 14.0, w: 44.0, h: 10.0 }, 5.0, Rgba(t.text.0, t.text.1, t.text.2, 0xE0));
             p.circle(card.x + card.w - 18.0, card.y + 19.0, 5.0, t.accent);
             let st = TextStyle { size: 12.0, weight: 600, color: t.text, ..TextStyle::default() };
-            p.text(&capitalise(name), RectF { x: card.x + 14.0, y: card.y + 34.0, w: card.w - 20.0, h: 18.0 }, &st);
+            p.text(&capitalise(name), RectF { x: card.x + 14.0, y: card.y + 34.0, w: card.w - 28.0, h: 18.0 }, &st);
             hits.push((card, Hit::Theme(name.to_string())));
         }
     }
@@ -1394,6 +1395,19 @@ impl Win {
 const TOP_ROW_H: f32 = 52.0;
 
 
+/// Side padding inside the appearance preview's open-island card. The
+/// sample text and progress bar share this inset so neither touches the
+/// card edge and the ellipsis stays inside it.
+const PREVIEW_INSET: f32 = 16.0;
+
+fn preview_content_rect(open: RectF) -> RectF {
+    RectF {
+        x: open.x + PREVIEW_INSET,
+        w: (open.w - 2.0 * PREVIEW_INSET).max(0.0),
+        ..open
+    }
+}
+
 /// Theme cards.
 const CARD_W: f32 = 104.0;
 const CARD_GAP: f32 = 14.0;
@@ -1579,6 +1593,14 @@ mod tests {
 
     fn work(left: i32, top: i32, right: i32, bottom: i32) -> RectI {
         RectI { left, top, right, bottom }
+    }
+
+    #[test]
+    fn appearance_preview_content_keeps_side_padding() {
+        let open = RectF { x: 100.0, y: 20.0, w: 220.0, h: 98.0 };
+        let content = preview_content_rect(open);
+        assert_eq!(content.x - open.x, PREVIEW_INSET);
+        assert_eq!(open.x + open.w - (content.x + content.w), PREVIEW_INSET);
     }
 
     #[test]
