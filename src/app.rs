@@ -426,10 +426,11 @@ fn draw_idle(
     }
 }
 
-/// The update card, centred in the island and always inside it.
-fn update_card_rect(area: RectF) -> RectF {
+/// The update card, centred in the island and always inside it. Its
+/// height follows the text it holds, so short notes leave no empty card.
+fn update_card_rect(area: RectF, content_h: f32) -> RectF {
     let w = (area.w - 32.0).clamp(0.0, 560.0);
-    let h = (area.h - 32.0).clamp(0.0, 380.0);
+    let h = content_h.clamp(0.0, (area.h - 32.0).clamp(0.0, 380.0));
     RectF {
         x: area.x + (area.w - w) / 2.0,
         y: area.y + (area.h - h) / 2.0,
@@ -459,20 +460,58 @@ fn draw_update_prompt(
         action: Action::Update(UpdateAction::Block),
         drag: false,
     });
-    let card = update_card_rect(area);
+    let pad = 20.0;
+    let button_h = 34.0;
+    let card_w = (area.w - 32.0).clamp(0.0, 560.0);
+    let inner_w = (card_w - 2.0 * pad).max(0.0);
+    let body_style = TextStyle {
+        size: 12.0,
+        color: theme.subtext,
+        ellipsis: false,
+        ..TextStyle::default()
+    };
+    let body = i18n::fill(
+        key::UPDATE_AVAILABLE_BODY,
+        &[("current", crate::update::CURRENT_VERSION)],
+    );
+    let body_h = p
+        .wrapped_size(&body, inner_w, &body_style)
+        .1
+        .clamp(16.0, 36.0);
+    // Release-note summary, truncated like PoitoMark's dialog.
+    let notes: String = release.notes.chars().take(800).collect();
+    let notes = notes.trim().to_string();
+    let notes_style = TextStyle {
+        size: 11.5,
+        color: theme.text,
+        ellipsis: false,
+        ..TextStyle::default()
+    };
+    let notes_h = if notes.is_empty() {
+        0.0
+    } else {
+        p.wrapped_size(&notes, (inner_w - 20.0).max(0.0), &notes_style)
+            .1
+            .max(16.0)
+    };
+    let notes_block_h = if notes.is_empty() {
+        0.0
+    } else {
+        notes_h + 12.0 + 14.0
+    };
+    let content_h = pad * 2.0 + 30.0 + body_h + 10.0 + notes_block_h + button_h;
+    let card = update_card_rect(area, content_h);
     let bg = crate::config::Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF);
     p.round_rect(card, 14.0, bg);
     p.round_rect(card, 14.0, faint(theme.text, 0x14));
     p.round_rect_stroke(card, 14.0, 1.0, faint(theme.text, 0x33));
 
-    let pad = 20.0;
     let inner = RectF {
         x: card.x + pad,
         y: card.y + pad,
-        w: (card.w - 2.0 * pad).max(0.0),
+        w: inner_w,
         h: (card.h - 2.0 * pad).max(0.0),
     };
-    let button_h = 34.0;
     let buttons_y = inner.y + inner.h - button_h;
     let mut y = inner.y;
     let title = i18n::fill(
@@ -495,20 +534,6 @@ fn draw_update_prompt(
         },
     );
     y += 30.0;
-    let body_style = TextStyle {
-        size: 12.0,
-        color: theme.subtext,
-        ellipsis: false,
-        ..TextStyle::default()
-    };
-    let body = i18n::fill(
-        key::UPDATE_AVAILABLE_BODY,
-        &[("current", crate::update::CURRENT_VERSION)],
-    );
-    let body_h = p
-        .wrapped_size(&body, inner.w, &body_style)
-        .1
-        .clamp(16.0, 36.0);
     p.text(
         &body,
         RectF {
@@ -521,20 +546,8 @@ fn draw_update_prompt(
     );
     y += body_h + 10.0;
 
-    // Release-note summary, truncated like PoitoMark's dialog.
-    let notes: String = release.notes.chars().take(800).collect();
-    let notes = notes.trim();
     if !notes.is_empty() && buttons_y - 12.0 > y {
-        let notes_style = TextStyle {
-            size: 11.5,
-            color: theme.text,
-            ellipsis: false,
-            ..TextStyle::default()
-        };
-        let notes_h = p
-            .wrapped_size(notes, (inner.w - 20.0).max(0.0), &notes_style)
-            .1
-            .clamp(16.0, (buttons_y - 24.0 - y).max(16.0));
+        let notes_h = notes_h.clamp(16.0, (buttons_y - 24.0 - y).max(16.0));
         let box_rect = RectF {
             x: inner.x,
             y,
@@ -544,7 +557,7 @@ fn draw_update_prompt(
         p.round_rect(box_rect, 8.0, faint(theme.text, 0x12));
         p.push_clip(box_rect);
         p.text(
-            notes,
+            &notes,
             RectF {
                 x: box_rect.x + 10.0,
                 y: box_rect.y + 6.0,
