@@ -40,6 +40,7 @@ use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, inline_icon_x, label_button_width_for,
+    tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
 use crate::ui::textbox::TextBox;
@@ -922,7 +923,7 @@ impl ClipPanel {
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            let w = label_button_width_for(p, label, &st, 8.0, false);
+            let w = tab_chip_width_for(p, label, &st, 8.0, 0.0);
             let pill = RectF { x, y: r.y, w, h: r.h };
             if on {
                 p.round_rect(pill, r.h / 2.0, faint(theme.text, 0x1F));

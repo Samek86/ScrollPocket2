@@ -25,7 +25,7 @@ use crate::ui::cursor::CursorKind;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
 
@@ -692,7 +692,7 @@ impl WeatherPanel {
         let mut flow = Flow::new(controls_left, (w - 4.0).max(controls_left), TOP_H);
         for (i, place) in self.places.iter().enumerate() {
             let shown = self.reports.get(place).map_or(place.as_str(), |r| r.place.as_str());
-            let width = p.text_width(shown, &chip_style) + 18.0;
+            let width = tab_chip_width_for(p, shown, &chip_style, 9.0, 34.0);
             out.chips.push((i, flow.put(width, 34.0, 24.0)));
         }
         out.add = flow.put(26.0, 26.0, 24.0);

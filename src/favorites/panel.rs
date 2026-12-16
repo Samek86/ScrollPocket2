@@ -31,7 +31,7 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::team_sync::{self, EditLock, Refresh};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::painter::{Align, Painter, TextStyle, tab_chip_width_for};
 use crate::ui::tooltip::{LinesTip, MeasuredTooltip, Tooltip};
 
 const TAB_H: f32 = 26.0;
@@ -1811,7 +1811,7 @@ impl FavoritesPanel {
         let titles: Vec<String> = self.tabs.iter().map(|tab| self.tab_title(tab)).collect();
         let widths: Vec<f32> = titles
             .iter()
-            .map(|title| (p.text_width(title, &style) + 22.0).clamp(44.0, 140.0))
+            .map(|title| tab_chip_width_for(p, title, &style, 11.0, 44.0))
             .collect();
         let content = RectF {
             w: (r.w - TAB_PLUS_W).max(0.0),

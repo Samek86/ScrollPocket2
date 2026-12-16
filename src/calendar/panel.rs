@@ -31,7 +31,7 @@ use crate::team_sync::{self, EditLock, LockOwner, Pack, Refresh, WatchStamp};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, effective_text_scale, label_button_width_for,
-    text_scale,
+    tab_chip_width_for, text_scale,
 };
 use crate::ui::tooltip::{CalendarTip, MeasuredTooltip, Tooltip};
 use crate::{log, shelf};
@@ -409,7 +409,7 @@ impl CalendarPanel {
                 align: Align::Center,
                 ..TextStyle::default()
             };
-            let w = label_button_width_for(p, label, &style, 10.0, false);
+            let w = tab_chip_width_for(p, label, &style, 10.0, 0.0);
             let chip = RectF { x, y: r.y, w, h: r.h };
             p.round_rect(
                 chip,

@@ -34,6 +34,7 @@ use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_icon_label_button, draw_label_button, label_button_width_for,
+    tab_chip_width_for,
 };
 use crate::ui::textbox::TextBox;
 use crate::ui::reorder;
@@ -2187,7 +2188,7 @@ impl NotesPanel {
                 ellipsis: true,
                 ..TextStyle::default()
             };
-            let w = (p.text_width(&label, &style) + 20.0).min(170.0);
+            let w = tab_chip_width_for(p, &label, &style, 10.0, 0.0);
             // Room for the + chip, and for the … chip when more folders
             // follow this one.
             let reserve = 34.0

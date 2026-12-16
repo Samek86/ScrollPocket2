@@ -25,7 +25,7 @@ use crate::popups::PopupKind;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
 
@@ -360,7 +360,7 @@ impl TimerPanel {
         let labels: Vec<String> = presets.iter().map(|preset| minutes_label(preset.minutes())).collect();
         let widths: Vec<f32> = labels
             .iter()
-            .map(|label| label_button_width_for(p, label, &style, 9.0, false).clamp(38.0, 96.0))
+            .map(|label| tab_chip_width_for(p, label, &style, 9.0, 38.0))
             .collect();
         let gap = 4.0;
         let total: f32 = widths.iter().sum::<f32>() + gap * (presets.len().saturating_sub(1)) as f32;
