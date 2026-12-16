@@ -124,6 +124,14 @@ mod tests {
     }
 
     #[test]
+    fn fullscreen_shows_by_default() {
+        assert_ne!(
+            presence(true, false, &IslandCfg::default()),
+            Presence::Hidden
+        );
+    }
+
+    #[test]
     fn fullscreen_hides_when_enabled() {
         assert_eq!(presence(true, false, &cfg(true, Dodge::Slim)), Presence::Hidden);
     }
