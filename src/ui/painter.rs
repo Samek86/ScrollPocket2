@@ -426,7 +426,7 @@ impl TextCache {
             return *found;
         }
         let families = self.families(dwrite);
-        let chosen = choose_icon(glyph, |ch, alt| {
+        let chosen = choose_icon(glyph, families.icon == "Segoe MDL2 Assets", |ch, alt| {
             family_has_char(
                 dwrite,
                 if alt { families.icon_alt } else { families.icon },
@@ -441,6 +441,9 @@ impl TextCache {
 /// A substitute for a glyph some icon fonts do not carry, in the same
 /// icon set: Folder (E8B7) is missing from the MDL2 Assets on PCs
 /// without Segoe Fluent Icons, while FolderOpen (E838) is in both.
+/// MDL2 does carry an E8B7, but it is a different picture (a page
+/// outline, the □ in captures), so on an MDL2-primary PC the folder
+/// substitute is used even though `HasCharacter` says yes.
 fn substitute_glyph(glyph: char) -> Option<char> {
     match glyph {
         '\u{E8B7}' => Some('\u{E838}'),
@@ -452,7 +455,17 @@ fn substitute_glyph(glyph: char) -> Option<char> {
 /// else the same glyph in the alternate font, else the substitute in
 /// either. When nothing has it, the original in the primary font, as
 /// before. `has(ch, alt)` says whether that font carries `ch`.
-fn choose_icon(glyph: char, has: impl Fn(char, bool) -> bool) -> (char, Family) {
+fn choose_icon(
+    glyph: char,
+    primary_is_mdl2: bool,
+    has: impl Fn(char, bool) -> bool,
+) -> (char, Family) {
+    if primary_is_mdl2
+        && let Some(substitute) = substitute_glyph(glyph)
+        && has(substitute, false)
+    {
+        return (substitute, Family::Icon);
+    }
     if has(glyph, false) {
         return (glyph, Family::Icon);
     }
@@ -1843,26 +1856,32 @@ mod tests {
         let folder = '\u{E8B7}';
         let folder_open = '\u{E838}';
         // Fluent carries it: drawn as-is, as before.
-        assert_eq!(choose_icon(folder, |_, _| true), (folder, Family::Icon));
+        assert_eq!(choose_icon(folder, false, |_, _| true), (folder, Family::Icon));
         // Only the alternate font carries it.
         assert_eq!(
-            choose_icon(folder, |ch, alt| alt && ch == folder),
+            choose_icon(folder, false, |ch, alt| alt && ch == folder),
             (folder, Family::IconAlt)
         );
         // An MDL2-only PC without E8B7 (the □ in captures): FolderOpen.
         assert_eq!(
-            choose_icon(folder, |ch, _| ch == folder_open),
+            choose_icon(folder, false, |ch, _| ch == folder_open),
             (folder_open, Family::Icon)
         );
         assert_eq!(
-            choose_icon(folder, |ch, alt| alt && ch == folder_open),
+            choose_icon(folder, false, |ch, alt| alt && ch == folder_open),
             (folder_open, Family::IconAlt)
         );
+        // MDL2 carries an E8B7, but it is a page outline, not a folder:
+        // the substitute wins even though the glyph exists.
+        assert_eq!(
+            choose_icon(folder, true, |_, _| true),
+            (folder_open, Family::Icon)
+        );
         // Nothing carries either: the original glyph, no worse than before.
-        assert_eq!(choose_icon(folder, |_, _| false), (folder, Family::Icon));
+        assert_eq!(choose_icon(folder, false, |_, _| false), (folder, Family::Icon));
         // A glyph with no substitute never changes.
         assert_eq!(
-            choose_icon('\u{E713}', |_, _| false),
+            choose_icon('\u{E713}', false, |_, _| false),
             ('\u{E713}', Family::Icon)
         );
     }
