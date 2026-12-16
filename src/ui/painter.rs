@@ -324,6 +324,42 @@ pub fn label_button_width_for(
     label_button_width_padded(p.text_width(label, style), pad_x, icon)
 }
 
+/// Widest an inner tab/chip may grow, in DIPs. This is a fixed layout cap:
+/// the measured text already follows the app-wide text size, so scaling the
+/// cap as well would let large-text tabs grow well past the intended limit.
+pub const TAB_CHIP_MAX_W: f32 = 150.0;
+/// Extra room beyond the measured text and padding. DirectWrite can trim a
+/// label whose layout is only a fraction of a DIP too narrow, turning a
+/// short name such as "Todo" into "To…" when the selected (semibold) style
+/// is wider than the style that was measured.
+const TAB_CHIP_TEXT_SLACK: f32 = 2.0;
+
+/// Pure width math for an inner tab/chip from an already-measured label.
+pub fn tab_chip_width_for_text(text_width: f32, pad_x: f32, min_w: f32) -> f32 {
+    let min_w = min_w.clamp(0.0, TAB_CHIP_MAX_W);
+    (text_width.max(0.0).ceil() + 2.0 * pad_x.max(0.0) + TAB_CHIP_TEXT_SLACK)
+        .clamp(min_w, TAB_CHIP_MAX_W)
+}
+
+/// Width for an inner tab/chip labelled `label`.
+///
+/// The label is measured in the widest style it can be rendered in: inner
+/// tabs switch to semibold when selected, so measuring the regular style
+/// under-sizes the chip and the selected label gets ellipsised.
+pub fn tab_chip_width_for(
+    p: &Painter,
+    label: &str,
+    style: &TextStyle,
+    pad_x: f32,
+    min_w: f32,
+) -> f32 {
+    let widest = TextStyle {
+        weight: style.weight.max(600),
+        ..*style
+    };
+    tab_chip_width_for_text(p.text_width(label, &widest), pad_x, min_w)
+}
+
 /// X of a row's first inline action icon: just after `measured` text, capped
 /// at `available`, the text width that leaves room for the icons.
 pub fn inline_icon_x(text_x: f32, measured: f32, available: f32, gap: f32) -> f32 {
@@ -1918,6 +1954,25 @@ mod tests {
             label_button_width(10.0, true) - label_button_width(10.0, false),
             LABEL_BUTTON_ICON_SLOT + LABEL_BUTTON_ICON_GAP
         );
+    }
+
+    #[test]
+    fn tab_chip_width_fits_short_names_and_caps_long_ones_at_150() {
+        // A short semibold label measured at 31.2 DIP with 12 DIP pads:
+        // the chip must leave the whole label room, plus slack, so the
+        // painter does not ellipsise it.
+        let short = tab_chip_width_for_text(31.2, 12.0, 34.0);
+        assert_eq!(short, 58.0);
+        assert!(short - 2.0 * 12.0 > 31.2);
+        // Long names stop at the fixed 150 DIP cap at every text size:
+        // the measured width already includes the text scale.
+        for measured in [200.0, 200.0 * 1.15, 200.0 * 1.3] {
+            assert_eq!(tab_chip_width_for_text(measured, 12.0, 34.0), TAB_CHIP_MAX_W);
+        }
+        assert_eq!(TAB_CHIP_MAX_W, 150.0);
+        // Minimum widths are kept, but never above the cap.
+        assert_eq!(tab_chip_width_for_text(4.0, 12.0, 44.0), 44.0);
+        assert_eq!(tab_chip_width_for_text(4.0, 12.0, 400.0), TAB_CHIP_MAX_W);
     }
 
     #[test]

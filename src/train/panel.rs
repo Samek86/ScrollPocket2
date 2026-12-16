@@ -19,7 +19,7 @@ use crate::settings::edit::{save_key, toml_array};
 use crate::timer::now_ms;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
 
@@ -480,7 +480,7 @@ impl TrainPanel {
             .iter()
             .map(|&i| {
                 let entry = &self.lines[i];
-                p.text_width(&Self::entry_label(entry), &chip_style) + 18.0
+                tab_chip_width_for(p, &Self::entry_label(entry), &chip_style, 9.0, 0.0)
             })
             .collect();
         let total = widths.iter().sum::<f32>() + 4.0 * (widths.len().saturating_sub(1)) as f32;

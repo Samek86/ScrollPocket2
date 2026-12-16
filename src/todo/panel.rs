@@ -15,7 +15,8 @@ use crate::team_sync::{self, EditLock, LockOwner, Pack, Refresh, WatchStamp};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, inline_icon_x,
+    Align, Painter, TextStyle, draw_label_button, inline_icon_x, tab_chip_width_for,
+    tab_chip_width_for_text,
 };
 use crate::ui::reorder::{self, ReorderDrag};
 
@@ -37,13 +38,12 @@ fn row_h() -> f32 {
     crate::ui::painter::scaled_row(ROW_H)
 }
 
-fn chip_width_for_text(text_width: f32, scale: f32) -> f32 {
-    crate::ui::painter::label_button_width_padded(text_width, CHIP_PAD_X, false)
-        .clamp(CHIP_MIN_W, (CHIP_MAX_W * scale).max(CHIP_MIN_W))
+fn chip_width_for_text(text_width: f32) -> f32 {
+    tab_chip_width_for_text(text_width, CHIP_PAD_X, CHIP_MIN_W)
 }
 
 fn chip_width_for(p: &Painter, label: &str, style: &TextStyle) -> f32 {
-    chip_width_for_text(p.text_width(label, style), crate::ui::painter::text_scale())
+    tab_chip_width_for(p, label, style, CHIP_PAD_X, CHIP_MIN_W)
 }
 
 /// The part of a chip its label may use; a truncated label keeps both pads.
@@ -106,7 +106,6 @@ fn show_done_width_for_text(text_width: f32, scale: f32) -> f32 {
 /// Padding on each side of a group or scope chip.
 const CHIP_PAD_X: f32 = 12.0;
 const CHIP_MIN_W: f32 = 34.0;
-const CHIP_MAX_W: f32 = 92.0;
 /// Width of one inline row action icon.
 const ACTION_W: f32 = 22.0;
 /// Distance from the edit icon to the delete icon.
@@ -2064,9 +2063,9 @@ mod tests {
 
     #[test]
     fn chip_labels_keep_their_padding_when_the_width_is_capped() {
-        assert_eq!(chip_width_for_text(20.0, 1.0), 44.0);
-        let wide = chip_width_for_text(1_000.0, 1.3);
-        assert!((wide - 92.0 * 1.3).abs() < 0.001);
+        assert_eq!(chip_width_for_text(20.0), 46.0);
+        let wide = chip_width_for_text(1_000.0);
+        assert_eq!(wide, crate::ui::painter::TAB_CHIP_MAX_W);
         let chip = RectF { x: 5.0, y: 0.0, w: wide, h: GROUP_H };
         let label = chip_label_rect(chip);
         assert_eq!(label.x - chip.x, CHIP_PAD_X);

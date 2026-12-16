@@ -23,7 +23,7 @@ use crate::render::image::{exe_icon_pixels, upload_pbgra};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,7 +385,7 @@ impl TaskPanel {
         .rev()
         {
             let label = i18n::text(k);
-            let w = (p.text_width(label, &st) + 16.0).max(38.0);
+            let w = tab_chip_width_for(p, label, &st, 8.0, 38.0);
             x -= w;
             let b = RectF { x, y: r.y, w, h: r.h };
             let on = self.view == view;
@@ -426,7 +426,7 @@ impl TaskPanel {
             (i18n::text(key::OPT_MEMORY), SortBy::Memory),
             (i18n::text(key::OPT_CPU), SortBy::Cpu),
         ] {
-            let w = (p.text_width(label, &st) + 12.0).max(30.0);
+            let w = tab_chip_width_for(p, label, &st, 6.0, 30.0);
             x -= w;
             let pill = RectF { x, y: r.y, w, h: r.h };
             let on = sort == by;
