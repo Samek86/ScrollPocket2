@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%2011-0B1220" alt="Platform: Windows 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-0B1220" alt="License: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/language-Rust-0B1220" alt="Language: Rust">
-  <a href="https://github.com/Samek86/ScrollPocket2/releases/latest"><img src="https://img.shields.io/github/v/release/Samek86/ScrollPocket2?include_prereleases&label=release&color=0284C7" alt="Latest release"></a>
+  <a href="https://github.com/Samek86/ScrollPocket2/releases/latest"><img src="https://img.shields.io/github/v/release/Samek86/ScrollPocket2?label=release&color=0284C7" alt="Latest release"></a>
 </p>
 
 <p align="center"><a href="README.md">日本語</a> | <a href="README.en.md">English</a> | <strong>한국어</strong></p>

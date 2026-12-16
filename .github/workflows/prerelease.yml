@@ -1,17 +1,17 @@
-name: Prerelease
+name: Release
 
 on:
   push:
-    tags: ['v*-beta*']
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: "タグ名（例: v0.1.0-beta.1）"
+        description: "タグ名（例: v0.1.0 / v0.1.0-beta.1）"
         required: true
       notes:
-        description: "リリースノート（日本語）"
+        description: "リリースノート（日本語、省略時は docs/release-notes/<タグ>.md か既定文）"
         required: false
-        default: "ScrollPocket2 のベータ版です。単一 exe で動作します。"
+        default: ""
 
 permissions:
   contents: write
@@ -53,10 +53,27 @@ jobs:
           Write-Host "exe: $($exe.Name) $mb MB"
           if ($exe.Length -gt 10MB) { throw "性能予算超過: $mb MB > 10 MB" }
 
-      - name: プレリリースを作成
+      - name: リリースを作成
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_NOTES: ${{ inputs.notes }}
         run: |
           $exe = Get-ChildItem target/release/*.exe | Select-Object -First 1
-          gh release create "${{ inputs.tag || github.ref_name }}" $exe.FullName --prerelease --title "ScrollPocket2 ${{ inputs.tag || github.ref_name }}" --notes "${{ inputs.notes || 'ScrollPocket2 のベータ版です。単一 exe で動作します。' }}"
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { "${{ github.ref_name }}" }
+          $isPrerelease = $tag -match '-'
+          $notesFile = "docs/release-notes/$tag.md"
+          $ghArgs = @('release', 'create', $tag, $exe.FullName, '--title', "ScrollPocket2 $tag")
+          if ($isPrerelease) { $ghArgs += '--prerelease' }
+          if ($env:INPUT_NOTES) {
+            $ghArgs += @('--notes', $env:INPUT_NOTES)
+          } elseif (Test-Path $notesFile) {
+            $ghArgs += @('--notes-file', $notesFile)
+          } elseif ($isPrerelease) {
+            $ghArgs += @('--notes', 'ScrollPocket2 のベータ版です。単一 exe で動作します。')
+          } else {
+            $ghArgs += @('--notes', 'ScrollPocket2 の正式版です。単一 exe で動作します。')
+          }
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
