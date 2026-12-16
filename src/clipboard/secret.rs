@@ -36,6 +36,19 @@ pub fn protect(bytes: &[u8], on: bool) -> Option<Vec<u8>> {
     Some(take(out))
 }
 
+/// `bytes` (a private picture's PNG), encrypted for the current Windows
+/// user; `None` if Windows refuses, in which case the caller must not
+/// write the plain bytes anywhere.
+pub fn seal_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    protect(bytes, true)
+}
+
+/// Decrypts what `seal_bytes` made; `None` for anything else or another
+/// user's data.
+pub fn unseal_bytes(sealed: &[u8]) -> Option<Vec<u8>> {
+    protect(sealed, false)
+}
+
 /// `text`, encrypted for the current Windows user, as text again.
 pub fn seal(text: &str) -> Option<String> {
     let bytes = protect(text.as_bytes(), true)?;
@@ -72,6 +85,16 @@ mod tests {
         assert!(s.starts_with(PREFIX));
         assert!(!s.contains("hunter2"));
         assert_eq!(unseal(&s).as_deref(), Some("hunter2"));
+    }
+
+    #[test]
+    fn sealed_bytes_round_trip_and_hide_the_picture() {
+        let png = b"\x89PNG\r\n\x1a\nsecret-picture-bytes";
+        let sealed = seal_bytes(png).unwrap();
+        assert!(!sealed.windows(6).any(|w| w == b"secret".as_slice()));
+        assert!(!sealed.starts_with(b"\x89PNG"));
+        assert_eq!(unseal_bytes(&sealed).as_deref(), Some(&png[..]));
+        assert_eq!(unseal_bytes(png), None, "plain bytes are not a sealed picture");
     }
 
     #[test]

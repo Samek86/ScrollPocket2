@@ -33,12 +33,13 @@ pub fn mode_of(bits: u32) -> Option<ProjectMode> {
 }
 
 pub fn label(m: ProjectMode) -> &'static str {
-    match m {
-        ProjectMode::PcOnly => "PC screen only",
-        ProjectMode::Duplicate => "Duplicate",
-        ProjectMode::Extend => "Extend",
-        ProjectMode::SecondOnly => "Second screen only",
-    }
+    use crate::i18n::{self, key};
+    i18n::text(match m {
+        ProjectMode::PcOnly => key::CTL_PROJECT_PC_ONLY,
+        ProjectMode::Duplicate => key::CTL_PROJECT_DUPLICATE,
+        ProjectMode::Extend => key::CTL_PROJECT_EXTEND,
+        ProjectMode::SecondOnly => key::CTL_PROJECT_SECOND,
+    })
 }
 
 pub fn current() -> Option<ProjectMode> {
@@ -61,7 +62,7 @@ pub fn current() -> Option<ProjectMode> {
 pub fn set(m: ProjectMode) -> Result<(), String> {
     let flags = SET_DISPLAY_CONFIG_FLAGS(topology_bits(m)) | SDC_APPLY;
     let r = unsafe { SetDisplayConfig(None, None, flags) };
-    if r == 0 { Ok(()) } else { Err("Windows couldn't switch the display mode".into()) }
+    if r == 0 { Ok(()) } else { Err(crate::i18n::text(crate::i18n::key::CTL_ERR_PROJECT).into()) }
 }
 
 #[cfg(test)]

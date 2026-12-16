@@ -112,13 +112,14 @@ fn wifi_rows(st: &ControlsState, pending: Option<&str>) -> Vec<DetailRow> {
         .enumerate()
         .map(|(i, n)| {
             let sub = match (pending == Some(n.ssid.as_str()), n.connected, n.secure) {
-                (true, _, _) => "Working on it…",
-                (_, true, true) => "Connected, secured",
-                (_, true, false) => "Connected",
-                (_, false, true) => "Secured",
-                (_, false, false) => "Open",
+                (true, _, _) => key::CTL_WORKING,
+                (_, true, true) => key::CTL_CONNECTED_SECURED,
+                (_, true, false) => key::CTL_CONNECTED,
+                (_, false, true) => key::CTL_SECURED,
+                (_, false, false) => key::CTL_OPEN_NETWORK,
             };
-            let button = if n.connected { "Disconnect" } else { "Connect" };
+            let sub = i18n::text(sub);
+            let button = i18n::text(if n.connected { key::CTL_DISCONNECT } else { key::CTL_CONNECT });
             let glyph = WIFI_BARS[usize::from(n.bars.min(4))];
             row(glyph, &n.ssid, Some(sub.into()), n.connected, RowControl::Button(button), Some(CtlAction::WifiRow(i)))
         })
@@ -130,16 +131,16 @@ fn bt_rows(st: &ControlsState, pending: Option<&str>) -> Vec<DetailRow> {
         .iter()
         .enumerate()
         .map(|(i, d)| {
-            let sub = if pending == Some(d.address.as_str()) {
-                "Working on it…"
+            let sub = i18n::text(if pending == Some(d.address.as_str()) {
+                key::CTL_WORKING
             } else if d.connected {
-                "Connected"
+                key::CTL_CONNECTED
             } else {
-                "Paired"
-            };
+                key::CTL_PAIRED
+            });
             let glyph = if d.audio { '\u{E7F6}' } else { '\u{E702}' };
             let (control, action) = if d.audio {
-                (RowControl::Button(if d.connected { "Disconnect" } else { "Connect" }), Some(CtlAction::BtRow(i)))
+                (RowControl::Button(i18n::text(if d.connected { key::CTL_DISCONNECT } else { key::CTL_CONNECT })), Some(CtlAction::BtRow(i)))
             } else {
                 (RowControl::None, None)
             };
@@ -151,13 +152,13 @@ fn bt_rows(st: &ControlsState, pending: Option<&str>) -> Vec<DetailRow> {
 fn access_rows(st: &ControlsState) -> Vec<DetailRow> {
     let a = &st.access;
     [
-        (AccessItem::Magnifier, '\u{E71E}', "Magnifier", a.magnifier),
-        (AccessItem::ColorFilters, '\u{E790}', "Color filters", a.color_filters),
-        (AccessItem::Narrator, '\u{ED1E}', "Narrator", a.narrator),
-        (AccessItem::MonoAudio, '\u{E767}', "Mono audio", a.mono_audio),
-        (AccessItem::LiveCaptions, '\u{ED1E}', "Live captions", a.live_captions),
-        (AccessItem::StickyKeys, '\u{E765}', "Sticky keys", a.sticky_keys),
-        (AccessItem::VoiceAccess, '\u{E720}', "Voice access", a.voice_access),
+        (AccessItem::Magnifier, '\u{E71E}', i18n::text(key::CTL_MAGNIFIER), a.magnifier),
+        (AccessItem::ColorFilters, '\u{E790}', i18n::text(key::CTL_COLOR_FILTERS), a.color_filters),
+        (AccessItem::Narrator, '\u{ED1E}', i18n::text(key::CTL_NARRATOR), a.narrator),
+        (AccessItem::MonoAudio, '\u{E767}', i18n::text(key::CTL_MONO_AUDIO), a.mono_audio),
+        (AccessItem::LiveCaptions, '\u{ED1E}', i18n::text(key::CTL_LIVE_CAPTIONS), a.live_captions),
+        (AccessItem::StickyKeys, '\u{E765}', i18n::text(key::CTL_STICKY_KEYS), a.sticky_keys),
+        (AccessItem::VoiceAccess, '\u{E720}', i18n::text(key::CTL_VOICE_ACCESS), a.voice_access),
     ]
     .into_iter()
     .filter_map(|(item, glyph, title, on)| {
@@ -202,9 +203,9 @@ fn detail_title(kind: DetailKind) -> &'static str {
     match kind {
         DetailKind::Wifi => "Wi-Fi",
         DetailKind::Bluetooth => "Bluetooth",
-        DetailKind::Accessibility => "Accessibility",
-        DetailKind::Project => "Project",
-        DetailKind::Cast => "Cast",
+        DetailKind::Accessibility => i18n::text(key::CTL_ACCESSIBILITY),
+        DetailKind::Project => i18n::text(key::CTL_PROJECT),
+        DetailKind::Cast => i18n::text(key::CTL_CAST),
         DetailKind::Audio => i18n::text(key::AUDIO_TITLE),
     }
 }
@@ -212,11 +213,11 @@ fn detail_title(kind: DetailKind) -> &'static str {
 /// (link text, Windows page) for the page's footer.
 fn detail_link(kind: DetailKind) -> (&'static str, &'static str) {
     match kind {
-        DetailKind::Wifi => ("More Wi-Fi settings", "ms-settings:network-wifi"),
-        DetailKind::Bluetooth => ("More Bluetooth settings", "ms-settings:bluetooth"),
-        DetailKind::Accessibility => ("More accessibility settings", "ms-settings:easeofaccess"),
-        DetailKind::Project | DetailKind::Cast => ("More display settings", "ms-settings:display"),
-        DetailKind::Audio => ("More sound settings", "ms-settings:sound"),
+        DetailKind::Wifi => (i18n::text(key::CTL_MORE_WIFI), "ms-settings:network-wifi"),
+        DetailKind::Bluetooth => (i18n::text(key::CTL_MORE_BLUETOOTH), "ms-settings:bluetooth"),
+        DetailKind::Accessibility => (i18n::text(key::CTL_MORE_ACCESSIBILITY), "ms-settings:easeofaccess"),
+        DetailKind::Project | DetailKind::Cast => (i18n::text(key::CTL_MORE_DISPLAY), "ms-settings:display"),
+        DetailKind::Audio => (i18n::text(key::AUDIO_MORE_SETTINGS), "ms-settings:sound"),
     }
 }
 
@@ -224,17 +225,17 @@ fn detail_link(kind: DetailKind) -> (&'static str, &'static str) {
 fn detail_empty(kind: DetailKind, st: &ControlsState) -> &'static str {
     match kind {
         DetailKind::Bluetooth if !st.list_ready && st.list_slow => {
-            "Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem."
+            i18n::text(key::CTL_BT_NOT_FOUND)
         }
-        DetailKind::Wifi if !st.list_ready => "Looking… Windows may ask for your location first",
-        _ if !st.list_ready => "Looking…",
-        DetailKind::Wifi if st.wifi == Some(false) => "Wi-Fi is off",
-        DetailKind::Wifi => "No networks found",
-        DetailKind::Bluetooth if st.bluetooth == Some(false) => "Bluetooth is off",
-        DetailKind::Bluetooth => "No paired devices",
-        DetailKind::Cast => "No wireless displays found",
-        DetailKind::Accessibility | DetailKind::Project => "Not available",
-        DetailKind::Audio => "Not available",
+        DetailKind::Wifi if !st.list_ready => i18n::text(key::CTL_LOOKING_WIFI),
+        _ if !st.list_ready => i18n::text(key::CTL_LOOKING),
+        DetailKind::Wifi if st.wifi == Some(false) => i18n::text(key::CTL_WIFI_OFF),
+        DetailKind::Wifi => i18n::text(key::CTL_NO_NETWORKS),
+        DetailKind::Bluetooth if st.bluetooth == Some(false) => i18n::text(key::CTL_BLUETOOTH_OFF),
+        DetailKind::Bluetooth => i18n::text(key::CTL_NO_PAIRED),
+        DetailKind::Cast => i18n::text(key::CTL_NO_CAST),
+        DetailKind::Accessibility | DetailKind::Project => i18n::text(key::CTL_NOT_AVAILABLE),
+        DetailKind::Audio => i18n::text(key::CTL_NOT_AVAILABLE),
     }
 }
 
@@ -243,7 +244,7 @@ const TROUBLESHOOT: &str = "ms-settings:troubleshoot";
 
 /// A button under the empty page's text: (label, Windows page).
 fn detail_help(kind: DetailKind, st: &ControlsState) -> Option<(&'static str, &'static str)> {
-    (kind == DetailKind::Bluetooth && !st.list_ready && st.list_slow).then_some(("Troubleshoot", TROUBLESHOOT))
+    (kind == DetailKind::Bluetooth && !st.list_ready && st.list_slow).then_some((i18n::text(key::CTL_TROUBLESHOOT), TROUBLESHOOT))
 }
 
 fn detail_kind_of(id: TileId) -> Option<DetailKind> {
@@ -385,19 +386,19 @@ pub fn tiles(st: &ControlsState) -> Vec<TileSpec> {
     vec![
         t(TileId::Wifi, '\u{E701}', wifi_label, switch(st.wifi), TileKind::Split),
         t(TileId::Bluetooth, '\u{E702}', "Bluetooth", switch(st.bluetooth), TileKind::Split),
-        t(TileId::Airplane, '\u{E709}', "Airplane mode", switch(st.airplane), TileKind::Switch),
-        t(TileId::Accessibility, '\u{E776}', "Accessibility", TileState::Off, TileKind::Open(true)),
-        t(TileId::EnergySaver, '\u{EC0A}', "Energy saver", switch(st.energy_saver), TileKind::Switch),
-        t(TileId::LiveCaptions, '\u{ED1E}', "Live captions", switch(Some(st.live_captions)), TileKind::Switch),
-        t(TileId::NightLight, '\u{E708}', "Night light", switch(st.night_light), TileKind::Switch),
-        t(TileId::Hotspot, '\u{E704}', "Mobile hotspot", switch(st.hotspot), TileKind::Switch),
-        t(TileId::Nearby, '\u{E72D}', "Nearby sharing", switch(st.nearby), TileKind::Switch),
-        t(TileId::Cast, '\u{EC15}', "Cast", TileState::Off, TileKind::Open(true)),
-        t(TileId::Project, '\u{EBC6}', "Project", TileState::Off, TileKind::Open(true)),
+        t(TileId::Airplane, '\u{E709}', i18n::text(key::CTL_AIRPLANE), switch(st.airplane), TileKind::Switch),
+        t(TileId::Accessibility, '\u{E776}', i18n::text(key::CTL_ACCESSIBILITY), TileState::Off, TileKind::Open(true)),
+        t(TileId::EnergySaver, '\u{EC0A}', i18n::text(key::CTL_ENERGY_SAVER), switch(st.energy_saver), TileKind::Switch),
+        t(TileId::LiveCaptions, '\u{ED1E}', i18n::text(key::CTL_LIVE_CAPTIONS), switch(Some(st.live_captions)), TileKind::Switch),
+        t(TileId::NightLight, '\u{E708}', i18n::text(key::CTL_NIGHT_LIGHT), switch(st.night_light), TileKind::Switch),
+        t(TileId::Hotspot, '\u{E704}', i18n::text(key::CTL_HOTSPOT), switch(st.hotspot), TileKind::Switch),
+        t(TileId::Nearby, '\u{E72D}', i18n::text(key::CTL_NEARBY), switch(st.nearby), TileKind::Switch),
+        t(TileId::Cast, '\u{EC15}', i18n::text(key::CTL_CAST), TileState::Off, TileKind::Open(true)),
+        t(TileId::Project, '\u{EBC6}', i18n::text(key::CTL_PROJECT), TileState::Off, TileKind::Open(true)),
         t(
             TileId::Mic,
             if st.mic_muted == Some(true) { '\u{EC54}' } else { '\u{E720}' },
-            "Microphone",
+            i18n::text(key::CTL_MICROPHONE),
             mic,
             TileKind::Split,
         ),
@@ -739,7 +740,7 @@ impl ControlsPanel {
         if has {
             hits.push(HitRegion { rect: btn, action: Action::Ctl(CtlAction::SpeakerMute), drag: false });
         }
-        heading(p, r, btn, "Volume", has.then(|| percent(level)).as_deref());
+        heading(p, r, btn, i18n::text(key::VOLUME), has.then(|| percent(level)).as_deref());
         let bar = if compact {
             RectF {
                 x: r.x + 10.0,
@@ -774,7 +775,7 @@ impl ControlsPanel {
         if chip.y + chip.h > r.y + r.h {
             return;
         }
-        let name = st.outputs.iter().find(|o| o.default).map_or("No output device", |o| o.name.as_str());
+        let name = st.outputs.iter().find(|o| o.default).map_or_else(|| i18n::text(key::CTL_NO_OUTPUT), |o| o.name.as_str());
         p.round_rect(chip, 12.0, fade(theme.text, 0x10));
         p.icon(GLYPH_SPEAKERS, RectF { w: 26.0, ..chip }, 11.0, theme.subtext);
         let t = TextStyle { size: 11.5, color: theme.subtext, ..TextStyle::default() };
@@ -814,7 +815,7 @@ impl ControlsPanel {
         };
         p.round_rect(ico, 14.0, fade(theme.text, 0x18));
         p.icon(GLYPH_SUN, ico, 13.0, if has { theme.text } else { theme.subtext });
-        heading(p, r, ico, "Brightness", has.then(|| percent(level)).as_deref());
+        heading(p, r, ico, i18n::text(key::BRIGHTNESS), has.then(|| percent(level)).as_deref());
         let bar = if compact {
             RectF {
                 x: r.x + 10.0,
@@ -834,7 +835,7 @@ impl ControlsPanel {
             draw_slider(p, bar, level, true, Slider::Brightness, true, hits);
         } else {
             let t = TextStyle { size: 11.5, color: theme.subtext, ..TextStyle::default() };
-            p.text("Not adjustable on this screen", bar, &t);
+            p.text(i18n::text(key::CTL_NOT_ADJUSTABLE), bar, &t);
         }
     }
 
@@ -855,7 +856,7 @@ impl ControlsPanel {
             ..TextStyle::default()
         };
         p.text(
-            "Sound output",
+            i18n::text(key::CTL_SOUND_OUTPUT),
             RectF {
                 x: head.x + 28.0,
                 w: head.w - 28.0,
@@ -1791,7 +1792,7 @@ impl Panel for ControlsPanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let Some(st) = self.state.clone() else {
             let t = TextStyle { size: 12.5, color: p.theme.subtext, align: Align::Center, ..TextStyle::default() };
-            return p.text("Loading controls…", area, &t);
+            return p.text(i18n::text(key::CTL_LOADING), area, &t);
         };
         if let Some(kind) = self.detail {
             self.tile_area = RectF::default();
@@ -2086,11 +2087,11 @@ mod tests {
     #[test]
     fn a_bluetooth_list_windows_never_gives_offers_its_troubleshooter() {
         let asked = ControlsState { list_ready: false, ..state() };
-        assert_eq!(detail_empty(DetailKind::Bluetooth, &asked), "Looking…");
+        assert_eq!(detail_empty(DetailKind::Bluetooth, &asked), i18n::text(key::CTL_LOOKING));
         assert_eq!(detail_help(DetailKind::Bluetooth, &asked), None);
         let slow = ControlsState { list_slow: true, ..asked.clone() };
-        assert!(detail_empty(DetailKind::Bluetooth, &slow).starts_with("Windows hasn't found"));
-        assert_eq!(detail_help(DetailKind::Bluetooth, &slow), Some(("Troubleshoot", "ms-settings:troubleshoot")));
+        assert_eq!(detail_empty(DetailKind::Bluetooth, &slow), i18n::text(key::CTL_BT_NOT_FOUND));
+        assert_eq!(detail_help(DetailKind::Bluetooth, &slow), Some((i18n::text(key::CTL_TROUBLESHOOT), "ms-settings:troubleshoot")));
         // Wi-Fi waits for the location question instead.
         assert_eq!(detail_help(DetailKind::Wifi, &slow), None);
         // A late list replaces it.
@@ -2212,11 +2213,11 @@ mod tests {
             ..state()
         };
         let rows = detail_rows(DetailKind::Wifi, &st, Some("Cafe"));
-        assert_eq!(rows[0].control, RowControl::Button("Disconnect"));
-        assert_eq!(rows[0].sub.as_deref(), Some("Connected, secured"));
+        assert_eq!(rows[0].control, RowControl::Button(i18n::text(key::CTL_DISCONNECT)));
+        assert_eq!(rows[0].sub.as_deref(), Some(i18n::text(key::CTL_CONNECTED_SECURED)));
         assert!(rows[0].selected);
-        assert_eq!(rows[1].control, RowControl::Button("Connect"));
-        assert_eq!(rows[1].sub.as_deref(), Some("Working on it…"));
+        assert_eq!(rows[1].control, RowControl::Button(i18n::text(key::CTL_CONNECT)));
+        assert_eq!(rows[1].sub.as_deref(), Some(i18n::text(key::CTL_WORKING)));
         assert_eq!(rows[1].action, Some(CtlAction::WifiRow(1)));
     }
 
@@ -2225,7 +2226,7 @@ mod tests {
         let st = ControlsState { project: Some(ProjectMode::Extend), ..state() };
         let rows = detail_rows(DetailKind::Project, &st, None);
         assert_eq!(rows.len(), 4);
-        assert_eq!(rows.iter().filter(|r| r.selected).map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Extend"]);
+        assert_eq!(rows.iter().filter(|r| r.selected).map(|r| r.title.as_str()).collect::<Vec<_>>(), [i18n::text(key::CTL_PROJECT_EXTEND)]);
     }
 
     #[test]
@@ -2235,7 +2236,7 @@ mod tests {
         st.access.sticky_keys = Some(false);
         let rows = detail_rows(DetailKind::Accessibility, &st, None);
         let got: Vec<(&str, RowControl)> = rows.iter().map(|r| (r.title.as_str(), r.control.clone())).collect();
-        assert_eq!(got, [("Magnifier", RowControl::Switch(true)), ("Sticky keys", RowControl::Switch(false))]);
+        assert_eq!(got, [(i18n::text(key::CTL_MAGNIFIER), RowControl::Switch(true)), (i18n::text(key::CTL_STICKY_KEYS), RowControl::Switch(false))]);
     }
 
     #[test]

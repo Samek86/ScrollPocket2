@@ -427,8 +427,8 @@ fn enumerate(enumerator: &IMMDeviceEnumerator, flow: Flow) -> Result<Vec<Endpoin
         let Ok(device) = (unsafe { all.Item(i) }) else { continue };
         let Some(id) = super::device_id(&device) else { continue };
         let name = super::friendly_name(&device).unwrap_or_else(|| match flow {
-            Flow::Render => "Speakers".to_string(),
-            Flow::Capture => "Microphone".to_string(),
+            Flow::Render => i18n::text(key::AUDIO_SPEAKER).to_string(),
+            Flow::Capture => i18n::text(key::CTL_MICROPHONE).to_string(),
         });
         let state = EndpointState::from_raw(unsafe { device.GetState() }.unwrap_or(DEVICE_STATE(0)));
         let muted = if state.usable() {

@@ -136,7 +136,7 @@ pub fn publish_wnf(name: u64, data: &[u8]) -> Result<(), String> {
     let len = u32::try_from(data.len()).map_err(|_| "notification too large".to_string())?;
     let buf = if data.is_empty() { std::ptr::null() } else { data.as_ptr().cast() };
     let status = unsafe { NtUpdateWnfStateData(&name, buf, len, std::ptr::null(), std::ptr::null(), 0, 0) };
-    if status < 0 { Err(format!("Windows refused the change ({status:#x})")) } else { Ok(()) }
+    if status < 0 { Err(crate::i18n::fill(crate::i18n::key::CTL_ERR_REFUSED, &[("code", &format!("{status:#x}"))])) } else { Ok(()) }
 }
 
 /// Turns Energy saver on or off the way Windows' Settings switch does.

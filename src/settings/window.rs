@@ -83,6 +83,12 @@ fn faint(text: Rgba, a: u8) -> Rgba {
     Rgba(text.0, text.1, text.2, a)
 }
 
+/// Secondary text: `faint` with the alpha floored on a light background
+/// so descriptions stay at WCAG AA (see `palette::secondary_alpha`).
+fn secondary(p: &Painter, a: u8) -> Rgba {
+    faint(p.theme.text, super::palette::secondary_alpha(p.theme.is_light(), a))
+}
+
 thread_local! {
     /// The open window, so the tray brings it forward instead of opening a second.
     static OPEN: Cell<isize> = const { Cell::new(0) };
@@ -720,7 +726,7 @@ impl Win {
         self.logo.set(logo);
         let title = TextStyle { size: 17.0, weight: 700, color: p.theme.text, ..TextStyle::default() };
         p.text("ScrollPocket2", RectF { x: 66.0, y: 22.0, w: 150.0, h: 24.0 }, &title);
-        let sub = TextStyle { size: 11.5, color: faint(p.theme.text, 0x88), ..TextStyle::default() };
+        let sub = TextStyle { size: 11.5, color: secondary(p, 0x88), ..TextStyle::default() };
         p.text(i18n::text_in(self.cfg.language, key::SETTINGS_TITLE), RectF { x: 66.0, y: 44.0, w: 150.0, h: 16.0 }, &sub);
         for (i, page) in self.pages.iter().enumerate() {
             let r = RectF { x: 12.0, y: 84.0 + i as f32 * 40.0, w: SIDEBAR_W - 24.0, h: 36.0 };
@@ -758,7 +764,7 @@ impl Win {
                 .shortcut_notice
                 .clone()
                 .unwrap_or_else(|| i18n::text_in(self.cfg.language, key::SHORTCUT_HINT).to_string());
-            let st = TextStyle { size: 11.5, color: faint(p.theme.text, 0x96), ..TextStyle::default() };
+            let st = TextStyle { size: 11.5, color: secondary(p, 0x96), ..TextStyle::default() };
             p.text(
                 &hint,
                 RectF { x: area.x + PAD, y: 56.0, w: area.w - 2.0 * PAD, h: 18.0 },
@@ -814,7 +820,7 @@ impl Win {
         let ly = if has_desc { r.y + 12.0 } else { r.y + (TOP_ROW_H - 20.0) / 2.0 };
         p.text(row.label, RectF { x: r.x + 18.0, y: ly, w: r.w * 0.55, h: 20.0 }, &label);
         if has_desc {
-            let d = TextStyle { size: 11.5, color: faint(p.theme.text, 0x96), ..TextStyle::default() };
+            let d = TextStyle { size: 11.5, color: secondary(p, 0x96), ..TextStyle::default() };
             p.text(row.desc, RectF { x: r.x + 18.0, y: r.y + 33.0, w: r.w * 0.55, h: 18.0 }, &d);
         }
         let cy = r.y + if has_desc { 32.0 } else { TOP_ROW_H / 2.0 };
@@ -866,7 +872,7 @@ impl Win {
                     if on {
                         p.round_rect(s, 13.0, faint(p.theme.text, 0x2A));
                     }
-                    let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: if on { p.theme.text } else { faint(p.theme.text, 0xA8) }, align: Align::Center, ..TextStyle::default() };
+                    let st = TextStyle { size: 12.0, weight: if on { 600 } else { 400 }, color: if on { p.theme.text } else { secondary(p, 0xA8) }, align: Align::Center, ..TextStyle::default() };
                     draw_label_button(p, s, l, &st);
                     hits.push((s, Hit::Choice(table, key, v)));
                     x += s.w;
@@ -893,7 +899,7 @@ impl Win {
             Control::ImportBackup => self.draw_import_backup(p, r, hits),
             Control::Calendars => {
                 let mut cal = Vec::new();
-                calendars::draw(p, r, self.provider, &mut cal, &mut button);
+                calendars::draw(p, r, self.cfg.language, self.provider, &mut cal, &mut button);
                 hits.extend(cal.into_iter().map(|(r, h)| (r, Hit::Cal(h))));
             }
             Control::TeamRoot => {
@@ -921,7 +927,7 @@ impl Win {
                     (i18n::text_in(language, key::TEAM_STATUS_CHECKING), faint(p.theme.text, 0xC8))
                 } else {
                     match self.team_status {
-                        Connection::Disabled => (i18n::text_in(language, key::TEAM_STATUS_DISABLED), faint(p.theme.text, 0x96)),
+                        Connection::Disabled => (i18n::text_in(language, key::TEAM_STATUS_DISABLED), secondary(p, 0x96)),
                         Connection::NotSet => (i18n::text_in(language, key::TEAM_STATUS_NOT_SET), faint(p.theme.text, 0xC8)),
                         Connection::Reachable => (
                             i18n::text_in(language, key::TEAM_STATUS_REACHABLE),
@@ -1015,7 +1021,7 @@ impl Win {
             hits.push((folder, Hit::ImportBackup(ImportPick::Folder)));
             hits.push((zip, Hit::ImportBackup(ImportPick::Zip)));
         }
-        let st = TextStyle { size: 11.5, color: faint(p.theme.text, 0xB0), ..TextStyle::default() };
+        let st = TextStyle { size: 11.5, color: secondary(p, 0xB0), ..TextStyle::default() };
         if self.import_running {
             p.text(
                 i18n::text_in(self.cfg.language, key::IMPORT_BACKUP_RUNNING),

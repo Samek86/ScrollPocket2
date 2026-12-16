@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-use windows::core::{HSTRING, PCWSTR, Result, w};
+use windows::core::{HSTRING, PCWSTR, Result};
 
 use super::News;
 use super::convert::endings;
@@ -21,9 +21,10 @@ fn pick() -> Result<Vec<String>> {
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(dialog.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM)?;
-        dialog.SetTitle(w!("Files to convert"))?;
+        dialog.SetTitle(&HSTRING::from(crate::i18n::text(crate::i18n::key::TOOL_CHOOSE_TITLE)))?;
         let pattern = HSTRING::from(pattern());
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Files that can be converted"), pszSpec: PCWSTR(pattern.as_ptr()) }])?;
+        let filter_name = HSTRING::from(crate::i18n::text(crate::i18n::key::TOOL_CHOOSE_FILTER));
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(filter_name.as_ptr()), pszSpec: PCWSTR(pattern.as_ptr()) }])?;
         // Fails too when it is closed without a choice.
         dialog.Show(None)?;
         let items = dialog.GetResults()?;

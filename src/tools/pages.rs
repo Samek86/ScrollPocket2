@@ -18,11 +18,13 @@ const SCALE: f32 = 200.0 / 96.0;
 /// The longest side of a picture: posters would fill the memory.
 const LONGEST: f32 = 6000.0;
 
-pub const LOCKED: &str = "That file has a password";
+pub fn locked() -> &'static str {
+    crate::i18n::text(crate::i18n::key::TOOL_ERR_PDF_PASSWORD)
+}
 
 fn why(e: &Error) -> String {
     log::debug(&format!("pdf: {e}"));
-    if e.code() == ERROR_WRONG_PASSWORD.to_hresult() { LOCKED } else { "That PDF can't be read" }.into()
+    if e.code() == ERROR_WRONG_PASSWORD.to_hresult() { locked() } else { crate::i18n::text(crate::i18n::key::TOOL_ERR_PDF_READ) }.into()
 }
 
 fn open(file: &Path) -> std::result::Result<PdfDocument, String> {
@@ -74,7 +76,7 @@ pub fn draw(file: &Path, to: To, out: &Path, stop: &AtomicBool, progress: &dyn F
             let bytes = page(&pdf, i, to).map_err(|e| why(&e))?;
             std::fs::write(&path, bytes).map_err(|e| {
                 log::debug(&format!("pdf page: {e}"));
-                "There is no room for the pictures".to_string()
+                crate::i18n::text(crate::i18n::key::TOOL_ERR_PDF_ROOM).to_string()
             })?;
             progress((i + 1) as f32 / n as f32);
             Ok(path)

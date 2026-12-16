@@ -153,7 +153,7 @@ pub fn set_connected(address: &str, on: bool) -> Result<(), String> {
             let _ = CloseHandle(h);
         }
     }
-    if any { Ok(()) } else { Err("That device can only be connected from Windows' Bluetooth settings".into()) }
+    if any { Ok(()) } else { Err(crate::i18n::text(crate::i18n::key::CTL_ERR_BT_SETTINGS).into()) }
 }
 
 #[cfg(test)]

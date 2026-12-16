@@ -98,7 +98,7 @@ fn stored() -> Option<Vec<u8>> {
 /// this code understands, so an unknown format is never overwritten.
 pub fn set(on: bool) -> Result<(), String> {
     let Some(old) = stored().filter(|b| is_on(b).is_some()) else {
-        return Err("Night light can't be changed on this Windows build".into());
+        return Err(crate::i18n::text(crate::i18n::key::CTL_ERR_NIGHT_LIGHT).into());
     };
     let unix = || SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string());
     if let Some(last) = stamp(&old) {

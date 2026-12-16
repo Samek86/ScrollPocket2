@@ -4,7 +4,7 @@
 
 use chrono::{Datelike, Local, NaiveDateTime, Timelike};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_SHIFT, VK_TAB};
 
 use super::dates::Day;
 use super::panel::{CalAction, category_colour, on_accent};
@@ -227,6 +227,32 @@ impl Editor {
         self.release();
         self.memo.keys.focus(hwnd);
         self.focus = Focus::Memo;
+    }
+
+    fn focus(&mut self, focus: Focus, hwnd: HWND) {
+        match focus {
+            Focus::None => self.release(),
+            Focus::Title => self.focus_title(hwnd),
+            Focus::Date => self.focus_date(hwnd),
+            Focus::Start => self.focus_start(hwnd),
+            Focus::End => self.focus_end(hwnd),
+            Focus::CustomTime => self.focus_custom_time(hwnd),
+            Focus::Memo => self.focus_memo(hwnd),
+        }
+    }
+
+    /// Tab / Shift+Tab: the next field in the order they are drawn,
+    /// skipping the time fields on an all-day event and the reminder
+    /// time unless it is shown. The memo is last; Tab there cycles on
+    /// instead of inserting a tab character.
+    fn cycle_focus(&mut self, forward: bool, hwnd: HWND) {
+        let next = next_focus(
+            self.focus,
+            forward,
+            self.event.is_all_day,
+            self.event.reminder_kind == ReminderKind::Custom,
+        );
+        self.focus(next, hwnd);
     }
 
     fn cycle_category(&mut self) {
@@ -460,6 +486,11 @@ impl Editor {
     }
 
     pub fn on_char(&mut self, c: char, ctx: &mut Ctx) -> EditorOutcome {
+        if c == '\t' {
+            // Tab moved the focus in `on_key`; the character that follows
+            // it must not land in the field (above all, the memo).
+            return EditorOutcome::Changed;
+        }
         if self.focus == Focus::None {
             return EditorOutcome::None;
         }
@@ -481,7 +512,12 @@ impl Editor {
         EditorOutcome::Changed
     }
 
-    pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
+    pub fn on_key(&mut self, key: VIRTUAL_KEY, hwnd: HWND) -> bool {
+        if key == VK_TAB {
+            let forward = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) >= 0 };
+            self.cycle_focus(forward, hwnd);
+            return true;
+        }
         match self.focus {
             Focus::None => false,
             Focus::Memo => self.memo.on_key(key),
@@ -1127,6 +1163,24 @@ impl Editor {
     }
 }
 
+/// The field Tab (or Shift+Tab) moves to from `current`, in drawn order:
+/// date, title, start, end, reminder time, memo.
+fn next_focus(current: Focus, forward: bool, all_day: bool, custom_reminder: bool) -> Focus {
+    let mut order = vec![Focus::Date, Focus::Title];
+    if !all_day {
+        order.extend([Focus::Start, Focus::End]);
+    }
+    if custom_reminder {
+        order.push(Focus::CustomTime);
+    }
+    order.push(Focus::Memo);
+    let Some(at) = order.iter().position(|f| *f == current) else {
+        return if forward { order[0] } else { order[order.len() - 1] };
+    };
+    let len = order.len();
+    order[if forward { (at + 1) % len } else { (at + len - 1) % len }]
+}
+
 fn clip_rect(r: RectF, clip: RectF) -> RectF {
     let left = r.x.max(clip.x);
     let top = r.y.max(clip.y);
@@ -1173,6 +1227,30 @@ mod tests {
         );
         assert!(parse_date_text("2026-02-30").is_none());
         assert!(parse_date_text("28/02/2026").is_none());
+    }
+
+    #[test]
+    fn tab_cycles_the_fields_in_drawn_order_and_back() {
+        let next = |f, forward| next_focus(f, forward, false, false);
+        assert_eq!(next(Focus::Date, true), Focus::Title);
+        assert_eq!(next(Focus::Title, true), Focus::Start);
+        assert_eq!(next(Focus::Start, true), Focus::End);
+        assert_eq!(next(Focus::End, true), Focus::Memo);
+        assert_eq!(next(Focus::Memo, true), Focus::Date, "wraps");
+        assert_eq!(next(Focus::Date, false), Focus::Memo, "Shift+Tab wraps back");
+        assert_eq!(next(Focus::Memo, false), Focus::End);
+        assert_eq!(next(Focus::None, true), Focus::Date);
+        assert_eq!(next(Focus::None, false), Focus::Memo);
+    }
+
+    #[test]
+    fn tab_skips_fields_that_are_not_shown() {
+        // All-day: no start/end. Custom reminder: its time joins in.
+        assert_eq!(next_focus(Focus::Title, true, true, false), Focus::Memo);
+        assert_eq!(next_focus(Focus::Memo, false, true, false), Focus::Title);
+        assert_eq!(next_focus(Focus::End, true, false, true), Focus::CustomTime);
+        assert_eq!(next_focus(Focus::CustomTime, true, false, true), Focus::Memo);
+        assert_eq!(next_focus(Focus::Title, true, true, true), Focus::CustomTime);
     }
 
     #[test]

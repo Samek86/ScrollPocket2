@@ -30,7 +30,7 @@ pub const NOTE_BEFORE: i64 = 10;
 /// The days kept, around today.
 const DAYS_BACK: i64 = 62;
 const DAYS_ON: i64 = 400;
-const MOST_FEEDS: usize = 8;
+pub const MOST_FEEDS: usize = 8;
 const LONGEST_LINK: usize = 2048;
 /// A larger calendar file is refused.
 const MOST_BYTES: u32 = 10 * 1024 * 1024;

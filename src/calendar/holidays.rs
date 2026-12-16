@@ -172,6 +172,61 @@ static RUNNING: [AtomicBool; 3] = [
     AtomicBool::new(false),
 ];
 
+/// Per country: the last refresh was answered by a proxy sign-in page
+/// instead of the holiday source. The cached list stays in use and the
+/// calendar tab shows the same sign-in banner as weather and trains.
+static AUTH: [AtomicBool; 3] = [
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+    AtomicBool::new(false),
+];
+
+/// The first enabled country whose refresh needs sign-in, if any.
+pub fn auth_country() -> Option<HolidayCountry> {
+    let enabled = enabled();
+    HolidayCountry::ALL
+        .into_iter()
+        .find(|country| enabled.contains(*country) && AUTH[*country as usize].load(Ordering::Relaxed))
+}
+
+/// Refreshes the countries waiting on sign-in again (after the user has
+/// had a chance to sign in from the banner).
+pub fn retry_auth(tx: &EventSender) {
+    let enabled = enabled();
+    for country in HolidayCountry::ALL {
+        if enabled.contains(country) && AUTH[country as usize].load(Ordering::Relaxed) {
+            start_country(country, tx);
+        }
+    }
+}
+
+/// The page to open so the proxy lets the next refresh through: the
+/// holiday source itself, as with weather and trains.
+pub fn auth_url(country: HolidayCountry) -> &'static str {
+    match country {
+        HolidayCountry::Japan => OFFICIAL_PAGE,
+        HolidayCountry::Korea | HolidayCountry::Usa => NAGER_SOURCE,
+    }
+}
+
+/// Why a refresh did not replace the cache.
+#[derive(Debug)]
+enum UpdateError {
+    /// A proxy sign-in page answered instead of the source.
+    Auth,
+    Failed(String),
+}
+
+impl From<net::FetchError> for UpdateError {
+    fn from(e: net::FetchError) -> Self {
+        match e {
+            net::FetchError::Auth { .. } => UpdateError::Auth,
+            net::FetchError::Offline => UpdateError::Failed("offline".into()),
+            net::FetchError::Http(status) => UpdateError::Failed(format!("HTTP {status}")),
+        }
+    }
+}
+
 pub fn enabled() -> HolidayCountries {
     HolidayCountries::from_bits(ENABLED.load(Ordering::Relaxed))
 }
@@ -222,16 +277,23 @@ fn start_country(country: HolidayCountry, tx: &EventSender) {
     }
     let tx = tx.clone();
     net::spawn(country.thread_name(), move || {
-        if let Err(e) = update_country(country, Local::now().naive_local()) {
-            log::debug(&format!("{} holiday update failed: {e}", country.thread_name()));
+        match update_country(country, Local::now().naive_local()) {
+            Ok(()) => AUTH[slot].store(false, Ordering::Relaxed),
+            Err(UpdateError::Auth) => {
+                AUTH[slot].store(true, Ordering::Relaxed);
+                log::debug(&format!("{} holiday update needs sign-in; keeping the cache", country.thread_name()));
+            }
+            Err(UpdateError::Failed(e)) => {
+                log::debug(&format!("{} holiday update failed: {e}", country.thread_name()));
+            }
         }
         RUNNING[slot].store(false, Ordering::SeqCst);
         tx.send(AppEvent::HolidaysUpdated);
     });
 }
 
-fn update_country(country: HolidayCountry, now: NaiveDateTime) -> Result<(), String> {
-    let net = net::Net::new().map_err(|e| e.to_string())?;
+fn update_country(country: HolidayCountry, now: NaiveDateTime) -> Result<(), UpdateError> {
+    let net = net::Net::new().map_err(|e| UpdateError::Failed(e.to_string()))?;
     let mut cache = HolidayCache::load_from(country.cache_path());
     let (holidays, source) = match country {
         HolidayCountry::Japan => {
@@ -241,27 +303,56 @@ fn update_country(country: HolidayCountry, now: NaiveDateTime) -> Result<(), Str
         HolidayCountry::Korea | HolidayCountry::Usa => download_nager(&net, country, now)?,
     };
     if holidays.is_empty() {
-        return Err(format!("no holidays in the {} answer", country.thread_name()));
+        // Not the answer the source gives; the cache stays as it was.
+        return Err(UpdateError::Failed(format!("no holidays in the {} answer", country.thread_name())));
     }
     cache.replace(holidays, &source, now);
-    cache.save().map_err(|e| e.to_string())
+    cache.save().map_err(|e| UpdateError::Failed(e.to_string()))
 }
 
-fn download(net: &net::Net) -> Result<(String, Vec<u8>), String> {
-    if let Some(bytes) = net.bytes(OFFICIAL_PAGE).map_err(|e| e.to_string())? {
-        let html = decode_csv(&bytes);
-        if let Some(url) = csv_link(&html) {
-            if let Some(csv) = net.bytes(&url).map_err(|e| e.to_string())? {
-                return Ok((url, csv));
+/// The Cabinet Office host; a CSV link anywhere else is not followed, so
+/// a sign-in page (or any other page) cannot send the download elsewhere.
+const CAO_HOST: &str = "cao.go.jp";
+
+fn download(net: &net::Net) -> Result<(String, Vec<u8>), UpdateError> {
+    // The same sign-in detection as weather and trains: status, the host
+    // the request ended on, and markers only the real page carries.
+    let page = net.fetch(
+        OFFICIAL_PAGE,
+        CAO_HOST,
+        net::Expect::Html(&["国民の祝日", "syukujitsu", "shukujitsu"]),
+    );
+    match page {
+        Ok(answer) => {
+            if let Some(url) = csv_link(&answer.body).filter(|url| host_is(url, CAO_HOST)) {
+                match net.fetch_bytes(&url, CAO_HOST) {
+                    Ok(csv) => return Ok((url, csv)),
+                    Err(e @ net::FetchError::Auth { .. }) => return Err(e.into()),
+                    Err(_) => {}
+                }
             }
         }
+        Err(e @ net::FetchError::Auth { .. }) => return Err(e.into()),
+        Err(_) => {}
     }
     for url in FALLBACK_CSV {
-        if let Some(csv) = net.bytes(url).map_err(|e| e.to_string())? {
-            return Ok((url.to_string(), csv));
+        match net.fetch_bytes(url, CAO_HOST) {
+            Ok(csv) => return Ok((url.to_string(), csv)),
+            Err(e @ net::FetchError::Auth { .. }) => return Err(e.into()),
+            Err(_) => {}
         }
     }
-    Err("the Cabinet Office CSV could not be downloaded".into())
+    Err(UpdateError::Failed("the Cabinet Office CSV could not be downloaded".into()))
+}
+
+/// Whether `url`'s host is `expected` or one of its subdomains.
+fn host_is(url: &str, expected: &str) -> bool {
+    let Some(rest) = url.split("://").nth(1) else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
+    host == expected || host.strip_suffix(expected).is_some_and(|rest| rest.ends_with('.'))
 }
 
 /// This year and next, so December can already show next year's days.
@@ -269,17 +360,16 @@ fn download_nager(
     net: &net::Net,
     country: HolidayCountry,
     now: NaiveDateTime,
-) -> Result<(Vec<CalendarHoliday>, String), String> {
-    let code = country.nager_code().ok_or("not a Nager.Date country")?;
+) -> Result<(Vec<CalendarHoliday>, String), UpdateError> {
+    let code = country
+        .nager_code()
+        .ok_or_else(|| UpdateError::Failed("not a Nager.Date country".into()))?;
     let mut found: BTreeMap<Day, String> = BTreeMap::new();
     for year in [now.year(), now.year() + 1] {
         let url = format!("{NAGER_API}/{year}/{code}");
-        let bytes = net
-            .bytes(&url)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("no answer from {url}"))?;
-        let text = String::from_utf8_lossy(&bytes);
-        for holiday in parse_nager_json(text.trim_start_matches('\u{feff}'))? {
+        let answer = net.fetch(&url, "date.nager.at", net::Expect::Json)?;
+        let text = answer.body.trim_start_matches('\u{feff}');
+        for holiday in parse_nager_json(text).map_err(UpdateError::Failed)? {
             found.insert(holiday.date, holiday.name);
         }
     }
@@ -561,5 +651,27 @@ mod tests {
         assert!(start.contains(HolidayCountry::Korea));
         assert!(!start.contains(HolidayCountry::Usa));
         assert_eq!(old.newly_enabled(old), HolidayCountries::NONE);
+    }
+
+    #[test]
+    fn a_csv_link_off_the_cabinet_office_host_is_not_followed() {
+        assert!(host_is("https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv", CAO_HOST));
+        assert!(host_is("https://cao.go.jp/a.csv", CAO_HOST));
+        assert!(!host_is("https://cao.go.jp.evil.example/a.csv", CAO_HOST));
+        assert!(!host_is("https://evil.example/a.csv", CAO_HOST));
+        assert!(!host_is("https://www8.cao.go.jp@evil.example/a.csv", CAO_HOST));
+        assert!(!host_is("/chosei/shukujitsu/syukujitsu.csv", CAO_HOST));
+    }
+
+    #[test]
+    fn a_proxy_sign_in_answer_is_told_from_an_ordinary_failure() {
+        assert!(matches!(
+            UpdateError::from(net::FetchError::Auth { url: "https://tenant.goskope.com/".into() }),
+            UpdateError::Auth
+        ));
+        assert!(matches!(UpdateError::from(net::FetchError::Http(500)), UpdateError::Failed(_)));
+        assert!(matches!(UpdateError::from(net::FetchError::Offline), UpdateError::Failed(_)));
+        assert_eq!(auth_url(HolidayCountry::Japan), OFFICIAL_PAGE);
+        assert_eq!(auth_url(HolidayCountry::Korea), NAGER_SOURCE);
     }
 }
