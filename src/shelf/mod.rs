@@ -500,6 +500,22 @@ mod tests {
         assert_eq!(Notice::Full.text_in(Language::En), "The shelf is full");
         assert_eq!(Notice::Full.text_in(Language::Ja), "シェルフがいっぱいです");
     }
+
+    #[test]
+    fn explorer_select_keeps_a_spaced_path_in_one_token() {
+        let path = r"C:\Program Files\Scroll Pocket\note.txt";
+        let arg = explorer_select_arg(path);
+        assert_eq!(arg, format!("/select,{path}"));
+        assert!(arg.starts_with("/select,"));
+        assert_eq!(arg.matches(' ').count(), path.matches(' ').count());
+        assert!(!arg.contains('"'));
+    }
+}
+
+/// One Explorer switch: the path stays in the same token as `/select,`.
+/// A second argument is quoted on its own, which Explorer does not select.
+pub fn explorer_select_arg(path: &str) -> String {
+    format!("/select,{path}")
 }
 
 /// Opens the folder `path` is in, with it selected.

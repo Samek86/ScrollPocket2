@@ -129,7 +129,10 @@ fn open_path(path: &str) {
     if path.is_empty() {
         return;
     }
-    if let Err(e) = std::process::Command::new("explorer.exe").arg("/select,").arg(path).spawn() {
+    if let Err(e) = std::process::Command::new("explorer.exe")
+        .arg(crate::shelf::explorer_select_arg(path))
+        .spawn()
+    {
         crate::log::debug(&format!("open file location failed: {e}"));
     }
 }
