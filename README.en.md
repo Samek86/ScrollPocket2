@@ -47,7 +47,7 @@ Markdown files in `MemoVault`, organized in nested groups. Editing and in-app pr
 
 ### 4. Calendar
 
-Month view with per-day events, Japanese, Korean and US holidays, and reminders. Choose holiday countries under **Settings → Calendar** (Japan: Cabinet Office; Korea and the US: Nager.Date). Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only. Calendar, Todo and timer alarms appear in a topmost window in the centre of the screen (switch back to the island under **Settings → Popups**).
+Month view with per-day events, Japanese, Korean and US holidays, and reminders. Choose holiday countries under **Settings → Calendar** (Japan: Cabinet Office; Korea and the US: Nager.Date). Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only. Calendar, Todo, timer, sticky-note, train-trouble and conversion-failure alarms appear in a topmost window in the centre of the screen (switch back to the island under **Settings → Popups**).
 
 <p align="center"><img src="docs/screenshots-20261217-en/calendar.png" alt="Calendar" width="760"></p>
 
@@ -71,7 +71,7 @@ General and mail templates, organized with tags and search. Copy a single field 
 
 ### 8. Weather and trains (Japan-focused)
 
-Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): current, hourly and 7-day. Train info shows JR West (Kinki area) and Hankyu service status with auto-refresh while the tab is open. Both fetch public pages directly over HTTP — no WebView2. **Weather and train info are Japan-focused features** (trains cover Kinki lines only).
+Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): current, hourly and 7-day. Train info shows JR West (Kinki area) and Hankyu service status with auto-refresh for chosen lines and an alert when one stops running normally. Both fetch public pages directly over HTTP — no WebView2. **Weather and train info are Japan-focused features** (trains cover Kinki lines only).
 
 <p align="center"><img src="docs/screenshots-20261217-en/weather.png" alt="Weather and trains (Japan-focused)" width="760"></p>
 

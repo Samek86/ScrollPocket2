@@ -4,6 +4,7 @@
 //! good data.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
@@ -14,6 +15,7 @@ use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::popups::PopupKind;
 use crate::render::device::RenderDevice;
 use crate::settings::edit::{save_key, toml_array};
 use crate::timer::now_ms;
@@ -79,12 +81,42 @@ struct OfficialImage {
     height: f32,
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct TrainAlertState {
+    initialized: bool,
+    /// `source:line` to its last abnormal signature; empty is normal.
+    known: HashMap<String, String>,
+}
+
+fn alert_state_file() -> PathBuf {
+    crate::config::data_dir()
+        .join("Config")
+        .join("TrainAlertState.json")
+}
+
+fn abnormal_signature(line: &super::LineStatus) -> String {
+    if line.normal {
+        String::new()
+    } else {
+        format!("{}|{}", line.status.trim(), line.detail.trim())
+    }
+}
+
+/// Whether `next` is newly abnormal, or abnormal in a new way.
+fn newly_abnormal(previous: Option<&str>, next: &str) -> bool {
+    !next.is_empty() && previous != Some(next)
+}
+
 pub struct TrainPanel {
     /// The operator in the file, used for plain line names and as a fallback.
     source: TrainSource,
     refresh_minutes: u32,
     show_normal: bool,
     show_official_image: bool,
+    alert_abnormal: bool,
+    alert_state: TrainAlertState,
+    alert_state_load_failed: bool,
+    popups: Vec<PopupKind>,
     lines: Vec<LineEntry>,
     selected: usize,
     reports: HashMap<TrainSource, TrainReport>,
@@ -134,6 +166,10 @@ impl Default for TrainPanel {
             refresh_minutes: 10,
             show_normal: true,
             show_official_image: true,
+            alert_abnormal: true,
+            alert_state: TrainAlertState::default(),
+            alert_state_load_failed: false,
+            popups: Vec::new(),
             lines: Vec::new(),
             selected: 0,
             reports,
@@ -215,6 +251,67 @@ impl TrainPanel {
         Self::default()
     }
 
+    pub fn with_config(cfg: &crate::config::TrainCfg) -> Self {
+        let mut panel = Self::default();
+        let cfg = super::effective_config(cfg);
+        panel.legacy_checked = true;
+        panel.source = cfg.source;
+        panel.refresh_minutes = cfg.refresh_minutes;
+        panel.show_normal = cfg.show_normal;
+        panel.show_official_image = cfg.show_official_image;
+        panel.alert_abnormal = cfg.alert_abnormal;
+        panel.image_height = cfg.image_height;
+        panel.lines = line_entries(&cfg);
+        let (state, failed) = crate::kept::load_checked(&alert_state_file());
+        panel.alert_state = state;
+        panel.alert_state_load_failed = failed;
+        panel
+    }
+
+    fn save_alert_state(&self) {
+        if !self.alert_state_load_failed {
+            let _ = crate::kept::save(&alert_state_file(), &self.alert_state);
+        }
+    }
+
+    fn note_report(&mut self, source: TrainSource, report: &TrainReport) {
+        let mut changed = false;
+        for entry in self.lines.iter().filter(|entry| entry.source == source) {
+            let Some(line) = report.lines.iter().find(|line| line.line == entry.line) else {
+                continue;
+            };
+            let signature = abnormal_signature(line);
+            let key = entry.prefixed();
+            let previous = self.alert_state.known.get(&key).cloned();
+            if self.alert_state.initialized
+                && self.alert_abnormal
+                && newly_abnormal(previous.as_deref(), &signature)
+            {
+                let when = if line.status.trim().is_empty() {
+                    i18n::text(key::TRAIN_DELAY).to_string()
+                } else {
+                    line.status.clone()
+                };
+                self.popups.push(PopupKind::Train {
+                    title: entry.line.clone(),
+                    when,
+                    detail: line.detail.clone(),
+                });
+            }
+            if previous.as_deref() != Some(signature.as_str()) {
+                self.alert_state.known.insert(key, signature);
+                changed = true;
+            }
+        }
+        if !self.alert_state.initialized {
+            self.alert_state.initialized = true;
+            changed = true;
+        }
+        if changed {
+            self.save_alert_state();
+        }
+    }
+
     fn current(&self) -> Option<&LineEntry> {
         self.lines.get(self.selected)
     }
@@ -237,6 +334,7 @@ impl TrainPanel {
         self.refresh_minutes = cfg.refresh_minutes;
         self.show_normal = cfg.show_normal;
         self.show_official_image = cfg.show_official_image;
+        self.alert_abnormal = cfg.alert_abnormal;
         if self.image_drag.is_none() {
             self.image_height = cfg.image_height;
         }
@@ -1495,6 +1593,7 @@ impl Panel for TrainPanel {
                 self.pending = self.pending.saturating_sub(1);
                 match answer {
                     Ok(report) => {
+                        self.note_report(*source, report);
                         self.reports.insert(*source, report.clone());
                         self.troubles.remove(source);
                     }
@@ -1508,7 +1607,7 @@ impl Panel for TrainPanel {
                 self.managing || self.current_source() == Some(*source)
             }
             AppEvent::TimerTick => {
-                if !self.open {
+                if !self.open && !self.alert_abnormal {
                     return false;
                 }
                 if let Some(at) = self.retry_at {
@@ -1530,7 +1629,7 @@ impl Panel for TrainPanel {
                 if self.open {
                     self.load_official_image(ctx.dev);
                 }
-                true
+                self.open
             }
             _ => false,
         }
@@ -1663,7 +1762,7 @@ impl Panel for TrainPanel {
     }
 
     fn background_tick_ms(&self) -> Option<u32> {
-        if !self.open {
+        if !self.open && !(self.alert_abnormal && !self.lines.is_empty()) {
             return None;
         }
         if self.retry_at.is_some() {
@@ -1671,12 +1770,16 @@ impl Panel for TrainPanel {
         }
         (self.refresh_minutes > 0).then_some(5_000)
     }
+
+    fn take_popups(&mut self) -> Vec<PopupKind> {
+        std::mem::take(&mut self.popups)
+    }
 }
 
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_image_height, dragged_image_height};
+    use super::{clamp_image_height, dragged_image_height, newly_abnormal};
     use crate::i18n::key;
 
     #[test]
@@ -1689,6 +1792,15 @@ mod tests {
         assert_eq!(dragged_image_height(180.0, 300.0, 340.0, 400.0), 140.0);
         // A body too short for the usual minimum gives the map what remains.
         assert_eq!(clamp_image_height(180.0, 140.0), 42.0);
+    }
+
+    #[test]
+    fn only_new_or_changed_trouble_alerts() {
+        assert!(newly_abnormal(None, "遅延|"));
+        assert!(newly_abnormal(Some(""), "遅延|"));
+        assert!(!newly_abnormal(Some("遅延|"), "遅延|"));
+        assert!(newly_abnormal(Some("遅延|"), "運転見合わせ|"));
+        assert!(!newly_abnormal(Some("遅延|"), ""));
     }
 
     #[test]
@@ -1723,6 +1835,8 @@ mod tests {
                 key::TRAIN_REFRESH_5,
                 key::TRAIN_REFRESH_10,
                 key::TRAIN_REFRESH_30,
+                key::TRAIN_ALERT_ABNORMAL,
+                key::DESC_TRAIN_ALERT_ABNORMAL,
                 key::TRAIN_ADD_LINES,
                 key::TRAIN_MANAGE_LINES,
                 key::TRAIN_DONE,

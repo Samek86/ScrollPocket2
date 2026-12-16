@@ -47,6 +47,9 @@ pub enum AlertKind {
     Calendar,
     Todo,
     Timer,
+    Sticky,
+    Train,
+    Tools,
 }
 
 impl AlertKind {
@@ -55,6 +58,9 @@ impl AlertKind {
             AlertKind::Calendar => '\u{E787}',
             AlertKind::Todo => '\u{E73A}',
             AlertKind::Timer => '\u{E916}',
+            AlertKind::Sticky => '\u{E8C3}',
+            AlertKind::Train => '\u{E7C0}',
+            AlertKind::Tools => '\u{E90F}',
         }
     }
 
@@ -63,6 +69,9 @@ impl AlertKind {
             AlertKind::Calendar => PanelId::Calendar,
             AlertKind::Todo => PanelId::Todo,
             AlertKind::Timer => PanelId::Timer,
+            AlertKind::Sticky => PanelId::Sticky,
+            AlertKind::Train => PanelId::Train,
+            AlertKind::Tools => PanelId::Tools,
         }
     }
 
@@ -71,6 +80,9 @@ impl AlertKind {
             AlertKind::Calendar => i18n::text(key::ALERT_CALENDAR),
             AlertKind::Todo => i18n::text(key::ALERT_TODO),
             AlertKind::Timer => i18n::text(key::ALERT_TIMER),
+            AlertKind::Sticky => i18n::text(key::ALERT_STICKY),
+            AlertKind::Train => i18n::text(key::ALERT_TRAIN),
+            AlertKind::Tools => i18n::text(key::ALERT_TOOLS),
         }
     }
 
@@ -82,6 +94,12 @@ impl AlertKind {
             (AlertKind::Todo, false) => Rgba(0xFF, 0x9E, 0x7A, 0xFF),
             (AlertKind::Timer, true) => Rgba(0x7A, 0x5A, 0x00, 0xFF),
             (AlertKind::Timer, false) => Rgba(0xFF, 0xD1, 0x66, 0xFF),
+            (AlertKind::Sticky, true) => Rgba(0x7A, 0x5A, 0x00, 0xFF),
+            (AlertKind::Sticky, false) => Rgba(0xFF, 0xD1, 0x66, 0xFF),
+            (AlertKind::Train, true) => Rgba(0xB3, 0x26, 0x1E, 0xFF),
+            (AlertKind::Train, false) => Rgba(0xFF, 0x9E, 0x7A, 0xFF),
+            (AlertKind::Tools, true) => Rgba(0xB3, 0x26, 0x1E, 0xFF),
+            (AlertKind::Tools, false) => Rgba(0xFF, 0x9E, 0x7A, 0xFF),
         }
     }
 }

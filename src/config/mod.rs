@@ -735,6 +735,9 @@ pub struct TrainCfg {
     pub show_normal: bool,
     /// Show JR West's official route map under the line's state.
     pub show_official_image: bool,
+    /// Tell the user in the centre of the screen when a chosen line
+    /// stops running normally.
+    pub alert_abnormal: bool,
     /// Height of the route map in DIPs. 0 keeps the automatic height.
     pub image_height: f32,
     /// Designated lines, in subtab order. New entries are `jr:<name>` or
@@ -753,6 +756,7 @@ impl Default for TrainCfg {
             refresh_minutes: 10,
             show_normal: true,
             show_official_image: true,
+            alert_abnormal: true,
             image_height: 0.0,
             lines: Vec::new(),
             present: false,
@@ -766,6 +770,7 @@ impl PartialEq for TrainCfg {
             && self.refresh_minutes == other.refresh_minutes
             && self.show_normal == other.show_normal
             && self.show_official_image == other.show_official_image
+            && self.alert_abnormal == other.alert_abnormal
             && self.image_height == other.image_height
             && self.lines == other.lines
     }

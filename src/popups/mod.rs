@@ -47,6 +47,22 @@ pub enum PopupKind {
         title: String,
         when: String,
     },
+    /// A sticky note reminder whose time has come.
+    Sticky {
+        title: String,
+        when: String,
+    },
+    /// A chosen train line stopped running normally.
+    Train {
+        title: String,
+        when: String,
+        detail: String,
+    },
+    /// A file conversion failed, wholly or partly.
+    ToolFailure {
+        title: String,
+        detail: String,
+    },
     /// Something the Tools tab has done (or couldn't do).
     Note {
         glyph: char,
@@ -76,7 +92,11 @@ impl PopupKind {
         match self {
             PopupKind::Error(_) => ERROR_MS,
             PopupKind::Timer { .. } | PopupKind::TimerAlarm { .. } => TIMER_MS,
-            PopupKind::Reminder { .. } | PopupKind::Todo { .. } => REMINDER_MS,
+            PopupKind::Reminder { .. }
+            | PopupKind::Todo { .. }
+            | PopupKind::Sticky { .. }
+            | PopupKind::Train { .. }
+            | PopupKind::ToolFailure { .. } => REMINDER_MS,
             PopupKind::Bluetooth { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
         }
@@ -95,6 +115,9 @@ impl PopupKind {
             | PopupKind::TimerAlarm { .. }
             | PopupKind::Reminder { .. }
             | PopupKind::Todo { .. }
+            | PopupKind::Sticky { .. }
+            | PopupKind::Train { .. }
+            | PopupKind::ToolFailure { .. }
             | PopupKind::Note { .. } => SizeClass::Popup,
         }
     }
@@ -112,6 +135,9 @@ impl PopupKind {
                 | PopupKind::Todo { .. }
                 | PopupKind::Timer { .. }
                 | PopupKind::TimerAlarm { .. }
+                | PopupKind::Sticky { .. }
+                | PopupKind::Train { .. }
+                | PopupKind::ToolFailure { .. }
         )
     }
 
@@ -146,6 +172,28 @@ impl PopupKind {
                     label.clone()
                 },
                 when: time.clone(),
+                detail: String::new(),
+            }),
+            PopupKind::Sticky { title, when } => Some(Alert {
+                kind: AlertKind::Sticky,
+                title: title.clone(),
+                when: when.clone(),
+                detail: String::new(),
+            }),
+            PopupKind::Train {
+                title,
+                when,
+                detail,
+            } => Some(Alert {
+                kind: AlertKind::Train,
+                title: title.clone(),
+                when: when.clone(),
+                detail: detail.clone(),
+            }),
+            PopupKind::ToolFailure { title, detail } => Some(Alert {
+                kind: AlertKind::Tools,
+                title: title.clone(),
+                when: detail.clone(),
                 detail: String::new(),
             }),
             _ => None,
@@ -282,6 +330,11 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         }
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
         PopupKind::Todo { title, when } => ('\u{E73A}', title.clone(), when.clone(), None),
+        PopupKind::Sticky { title, when } => ('\u{E8C3}', title.clone(), when.clone(), None),
+        PopupKind::Train { title, when, .. } => ('\u{E7C0}', title.clone(), when.clone(), None),
+        PopupKind::ToolFailure { title, detail } => {
+            ('\u{E783}', title.clone(), detail.clone(), None)
+        }
         PopupKind::Note {
             glyph,
             title,
@@ -498,6 +551,33 @@ mod tests {
             .is_none()
         );
         assert!(PopupKind::Caps(true).alert().is_none());
+        for (popup, kind) in [
+            (
+                PopupKind::Sticky {
+                    title: "메모".into(),
+                    when: "09:00".into(),
+                },
+                AlertKind::Sticky,
+            ),
+            (
+                PopupKind::Train {
+                    title: "神戸線".into(),
+                    when: "遅延".into(),
+                    detail: String::new(),
+                },
+                AlertKind::Train,
+            ),
+            (
+                PopupKind::ToolFailure {
+                    title: "변환 실패".into(),
+                    detail: "a.wav".into(),
+                },
+                AlertKind::Tools,
+            ),
+        ] {
+            assert!(popup.can_wait());
+            assert_eq!(popup.alert().unwrap().kind, kind);
+        }
         assert!(
             PopupKind::Note {
                 glyph: 'x',

@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 #[allow(unused_imports)]
 pub use data::{
     StickyNote, StickyNoteData, StickyNoteSettings, StickyNoteSettingData, StickyNoteVault,
-    StickyStore, DEFAULT_NOTEBOOK_ID, FILE_NAME as STICKY_NOTE_FILE,
+    StickyStore, DueStickyReminder, ReminderPreset, DEFAULT_NOTEBOOK_ID, FILE_NAME as STICKY_NOTE_FILE,
 };
 pub use panel::StickyPanel;
 

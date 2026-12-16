@@ -251,6 +251,13 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Keep visible when the main window is tucked away",
             "메인 창을 접어도 표시 유지",
         ),
+        key::STICKY_MENU_REMINDER => ("リマインダー", "Reminder", "리마인더"),
+        key::STICKY_REMINDER_OFF => ("なし", "Off", "없음"),
+        key::STICKY_REMINDER_10M => ("10分後", "In 10 minutes", "10분 뒤"),
+        key::STICKY_REMINDER_1H => ("1時間後", "In 1 hour", "1시간 뒤"),
+        key::STICKY_REMINDER_TOMORROW => ("明日 9:00", "Tomorrow 09:00", "내일 09:00"),
+        key::STICKY_REMINDER_DAILY => ("毎日 9:00", "Every day 09:00", "매일 09:00"),
+        key::STICKY_REMINDER_WEEKLY => ("毎週 9:00", "Every week 09:00", "매주 09:00"),
         key::STICKY_MENU_FORMAT => ("書式", "Format", "서식"),
         key::STICKY_MENU_BOLD => ("太字", "Bold", "굵게"),
         key::STICKY_MENU_ITALIC => ("斜体", "Italic", "기울임꼴"),
@@ -762,6 +769,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TRAIN_REFRESH_5 => ("5分", "5 minutes", "5분"),
         key::TRAIN_REFRESH_10 => ("10分", "10 minutes", "10분"),
         key::TRAIN_REFRESH_30 => ("30分", "30 minutes", "30분"),
+        key::TRAIN_ALERT_ABNORMAL => (
+            "運行異常を画面中央で知らせる",
+            "Alert me to service trouble in the centre of the screen",
+            "운행 이상을 화면 중앙에 알리기",
+        ),
+        key::DESC_TRAIN_ALERT_ABNORMAL => (
+            "オンで選んだ路線が平常運転でなくなったときに知らせます。オフでは知らせません",
+            "When on, tells you when a chosen line stops running normally. Off tells you nothing",
+            "켜면 선택한 노선이 정상 운행이 아니게 될 때 알려줍니다. 끄면 알리지 않습니다",
+        ),
         key::AUTH_REQUIRED => (
             "認証が必要です。サイトを開いてサインインしてください",
             "Authentication required. Open the site to sign in.",
@@ -1166,13 +1183,16 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "알람을 화면 중앙에 표시",
         ),
         key::DESC_CENTER_ALERTS => (
-            "オンでカレンダー・Todo・タイマーのアラームを画面中央の最前面ウィンドウで知らせます。オフではアイランドだけに表示します",
-            "When on, calendar, Todo and timer alarms appear in a topmost window in the centre of the screen. Off shows them only on the island",
-            "켜면 캘린더·Todo·타이머 알람을 화면 중앙의 최상위 창으로 알려줍니다. 끄면 아일랜드에만 표시합니다",
+            "オンでカレンダー・Todo・タイマー・付箋・電車・変換失敗のアラームを画面中央の最前面ウィンドウで知らせます。オフではアイランドだけに表示します",
+            "When on, calendar, Todo, timer, sticky, train and conversion-failure alarms appear in a topmost window in the centre of the screen. Off shows them only on the island",
+            "켜면 캘린더·Todo·타이머·메모지·열차·변환 실패 알람을 화면 중앙의 최상위 창으로 알려줍니다. 끄면 아일랜드에만 표시합니다",
         ),
         key::ALERT_CALENDAR => ("カレンダーのリマインダー", "Calendar reminder", "캘린더 알림"),
         key::ALERT_TODO => ("Todo の期限", "Todo due", "Todo 기한"),
         key::ALERT_TIMER => ("タイマー", "Timer", "타이머"),
+        key::ALERT_STICKY => ("付箋のリマインダー", "Sticky reminder", "메모지 리마인더"),
+        key::ALERT_TRAIN => ("電車の運行情報", "Train service", "열차 운행 정보"),
+        key::ALERT_TOOLS => ("ファイル変換", "File conversion", "파일 변환"),
         key::ALERT_DISMISS => ("確認", "Dismiss", "확인"),
         key::ALERT_OPEN => ("タブを開く", "Open tab", "탭 열기"),
         key::ALERT_SNOOZE => ("{minutes}分後にもう一度", "Snooze {minutes} min", "{minutes}분 뒤 다시 알림"),
@@ -2209,6 +2229,13 @@ pub mod key {
     pub const STICKY_MENU_TOPMOST: &str = "sticky.menu_topmost";
     pub const STICKY_MENU_KEEP_VISIBLE: &str = "sticky.menu_keep_visible";
     pub const STICKY_DELETE_CONFIRM: &str = "sticky.delete_confirm";
+    pub const STICKY_MENU_REMINDER: &str = "sticky.menu_reminder";
+    pub const STICKY_REMINDER_OFF: &str = "sticky.reminder_off";
+    pub const STICKY_REMINDER_10M: &str = "sticky.reminder_10m";
+    pub const STICKY_REMINDER_1H: &str = "sticky.reminder_1h";
+    pub const STICKY_REMINDER_TOMORROW: &str = "sticky.reminder_tomorrow";
+    pub const STICKY_REMINDER_DAILY: &str = "sticky.reminder_daily";
+    pub const STICKY_REMINDER_WEEKLY: &str = "sticky.reminder_weekly";
     pub const STICKY_MENU_FORMAT: &str = "sticky.menu_format";
     pub const STICKY_MENU_BOLD: &str = "sticky.menu_bold";
     pub const STICKY_MENU_ITALIC: &str = "sticky.menu_italic";
@@ -2443,6 +2470,8 @@ pub mod key {
     pub const TRAIN_REFRESH_5: &str = "train.refresh.5";
     pub const TRAIN_REFRESH_10: &str = "train.refresh.10";
     pub const TRAIN_REFRESH_30: &str = "train.refresh.30";
+    pub const TRAIN_ALERT_ABNORMAL: &str = "train.alert_abnormal";
+    pub const DESC_TRAIN_ALERT_ABNORMAL: &str = "train.alert_abnormal.desc";
     pub const AUTH_REQUIRED: &str = "auth.required";
     pub const AUTH_OPEN_SITE: &str = "auth.open_site";
     pub const AUTH_RETRYING: &str = "auth.retrying";
@@ -2650,6 +2679,9 @@ pub mod key {
     pub const ALERT_CALENDAR: &str = "alert.calendar";
     pub const ALERT_TODO: &str = "alert.todo";
     pub const ALERT_TIMER: &str = "alert.timer";
+    pub const ALERT_STICKY: &str = "alert.sticky";
+    pub const ALERT_TRAIN: &str = "alert.train";
+    pub const ALERT_TOOLS: &str = "alert.tools";
     pub const ALERT_DISMISS: &str = "alert.dismiss";
     pub const ALERT_OPEN: &str = "alert.open";
     pub const ALERT_SNOOZE: &str = "alert.snooze";
