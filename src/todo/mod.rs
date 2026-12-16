@@ -270,6 +270,9 @@ pub struct TodoSetting {
     file: PathBuf,
     /// This session could not read the file, so it must not be saved.
     load_failed: bool,
+    /// The file as it was when loaded; a save refuses to replace a
+    /// different (newer shared) copy.
+    baseline: kept::Baseline,
     root: Mapping,
     data: Vec<DataEntry>,
     data_shape: DataShape,
@@ -286,6 +289,7 @@ impl Default for TodoSetting {
         let mut setting = TodoSetting {
             file: PathBuf::new(),
             load_failed: false,
+            baseline: kept::Baseline::Unknown,
             root: Mapping::new(),
             data: Vec::new(),
             data_shape: DataShape::Map,
@@ -316,6 +320,7 @@ impl TodoSetting {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let mut setting = TodoSetting::default();
                 setting.file = file;
+                setting.baseline = kept::Baseline::Missing;
                 return setting;
             }
             Err(e) => {
@@ -335,6 +340,9 @@ impl TodoSetting {
                         file.display()
                     ));
                     setting.load_failed = true;
+                    setting.baseline = kept::Baseline::Unknown;
+                } else {
+                    setting.baseline = kept::Baseline::Present(bytes.clone());
                 }
                 setting.file = file;
                 setting
@@ -343,6 +351,7 @@ impl TodoSetting {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
                 let mut setting = TodoSetting::default();
+                setting.baseline = kept::Baseline::Missing;
                 if let Err(rename) = std::fs::rename(&file, &bad) {
                     log::debug(&format!(
                         "putting {} aside as {} failed: {rename}",
@@ -350,6 +359,7 @@ impl TodoSetting {
                         bad.display()
                     ));
                     setting.load_failed = true;
+                    setting.baseline = kept::Baseline::Unknown;
                 }
                 setting.file = file;
                 setting
@@ -369,6 +379,7 @@ impl TodoSetting {
         let mut setting = TodoSetting {
             file: PathBuf::new(),
             load_failed: false,
+            baseline: kept::Baseline::Unknown,
             root: root.clone(),
             data,
             data_shape,
@@ -505,7 +516,7 @@ impl TodoSetting {
         self.load_failed
     }
 
-    pub fn save_to(&self, file: &Path) -> io::Result<()> {
+    pub fn save_to(&mut self, file: &Path) -> io::Result<()> {
         if self.load_failed {
             log::debug(&format!(
                 "refusing to save {}; the file could not be read",
@@ -519,11 +530,18 @@ impl TodoSetting {
             std::fs::create_dir_all(parent)?;
         }
         let text = self.to_yaml().map_err(io::Error::other)?;
-        kept::write(file, text.into_bytes())
+        if file == self.file {
+            kept::write_guarded(file, text.as_bytes(), &self.baseline)?;
+            self.baseline = kept::Baseline::Present(text.into_bytes());
+            Ok(())
+        } else {
+            kept::write(file, text.into_bytes())
+        }
     }
 
-    pub fn save(&self) -> io::Result<()> {
-        self.save_to(&self.file)
+    pub fn save(&mut self) -> io::Result<()> {
+        let file = self.file.clone();
+        self.save_to(&file)
     }
 
     pub fn selected_group(&self) -> &str {
@@ -1094,7 +1112,7 @@ IsEndTaskVisible: true
         let dir = guard_dir("readfail");
         let file = dir.join(FILE_NAME);
         std::fs::create_dir(&file).unwrap();
-        let setting = TodoSetting::load(file.clone());
+        let mut setting = TodoSetting::load(file.clone());
         assert!(setting.load_failed());
         let err = setting.save().unwrap_err();
         assert!(err.to_string().contains("could not be read"), "{err}");
@@ -1111,7 +1129,7 @@ IsEndTaskVisible: true
         let bad = file.with_extension("yaml.bad");
         std::fs::create_dir(&bad).unwrap();
         std::fs::write(bad.join("occupied"), b"keep").unwrap();
-        let setting = TodoSetting::load(file.clone());
+        let mut setting = TodoSetting::load(file.clone());
         assert!(setting.load_failed());
         assert!(setting.save().unwrap_err().to_string().contains("could not be read"));
         assert_eq!(std::fs::read(&file).unwrap(), broken);
@@ -1124,10 +1142,31 @@ IsEndTaskVisible: true
         let file = dir.join(FILE_NAME);
         let original = b"SelectedTodoGroupId: \x82\xa0\n";
         std::fs::write(&file, original).unwrap();
-        let setting = TodoSetting::load(file.clone());
+        let mut setting = TodoSetting::load(file.clone());
         assert!(setting.load_failed());
         assert!(setting.save().is_err());
         assert_eq!(std::fs::read(&file).unwrap(), original);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn a_todo_file_changed_since_load_is_not_overwritten() {
+        let dir = guard_dir("conflict");
+        let file = dir.join(FILE_NAME);
+        let original = format!("{SYNTHETIC}\nFutureField: keep-me\n");
+        std::fs::write(&file, &original).unwrap();
+        let mut setting = TodoSetting::load(file.clone());
+        // A normal save keeps fields this version does not know.
+        setting.save().unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("FutureField: keep-me"));
+        // Someone else saved in between: the stale copy must not win.
+        let external = original.replace("TabName", "ExternalName");
+        let external = format!("{external}\nExternalMarker: yes\n");
+        std::fs::write(&file, &external).unwrap();
+        let group = setting.selected_group().to_string();
+        setting.add_item("Stale task", &group).unwrap();
+        assert!(setting.save().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), external);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

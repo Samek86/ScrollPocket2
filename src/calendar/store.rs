@@ -349,6 +349,9 @@ pub struct CalendarSetting {
     file: PathBuf,
     /// This session could not read the file, so it must not be saved.
     load_failed: bool,
+    /// The file as it was when loaded; a save refuses to replace a
+    /// different (newer shared) copy.
+    baseline: kept::Baseline,
     root: Mapping,
     entries: Vec<Entry>,
     pub view_year: i32,
@@ -362,6 +365,7 @@ impl Default for CalendarSetting {
         CalendarSetting {
             file: PathBuf::new(),
             load_failed: false,
+            baseline: kept::Baseline::Unknown,
             root: Mapping::new(),
             entries: Vec::new(),
             view_year: today.year(),
@@ -388,7 +392,10 @@ impl CalendarSetting {
         };
         let bytes = match std::fs::read(&file) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return setting,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                setting.baseline = kept::Baseline::Missing;
+                return setting;
+            }
             Err(e) => {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
                 setting.load_failed = true;
@@ -404,6 +411,9 @@ impl CalendarSetting {
                         file.display()
                     ));
                     loaded.load_failed = true;
+                    loaded.baseline = kept::Baseline::Unknown;
+                } else {
+                    loaded.baseline = kept::Baseline::Present(bytes.clone());
                 }
                 loaded.file = file;
                 loaded
@@ -411,6 +421,7 @@ impl CalendarSetting {
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
+                setting.baseline = kept::Baseline::Missing;
                 if let Err(rename) = std::fs::rename(&file, &bad) {
                     log::debug(&format!(
                         "putting {} aside as {} failed: {rename}",
@@ -418,6 +429,7 @@ impl CalendarSetting {
                         bad.display()
                     ));
                     setting.load_failed = true;
+                    setting.baseline = kept::Baseline::Unknown;
                 }
                 setting.file = file;
                 setting
@@ -452,6 +464,7 @@ impl CalendarSetting {
         Ok(CalendarSetting {
             file: PathBuf::new(),
             load_failed: false,
+            baseline: kept::Baseline::Unknown,
             view_year: int_of(field(&root, "CalendarViewYear"))
                 .map(|y| y as i32)
                 .unwrap_or_else(|| today.year()),
@@ -586,7 +599,7 @@ impl CalendarSetting {
         self.load_failed
     }
 
-    pub fn save_to(&self, file: &Path) -> io::Result<()> {
+    pub fn save_to(&mut self, file: &Path) -> io::Result<()> {
         if self.load_failed {
             log::debug(&format!(
                 "refusing to save {}; the file could not be read",
@@ -600,17 +613,24 @@ impl CalendarSetting {
             std::fs::create_dir_all(parent)?;
         }
         let text = self.to_yaml().map_err(io::Error::other)?;
-        kept::write(file, text.into_bytes())
+        if file == self.file {
+            kept::write_guarded(file, text.as_bytes(), &self.baseline)?;
+            self.baseline = kept::Baseline::Present(text.into_bytes());
+            Ok(())
+        } else {
+            kept::write(file, text.into_bytes())
+        }
     }
 
-    pub fn save(&self) -> io::Result<()> {
+    pub fn save(&mut self) -> io::Result<()> {
         if self.file.as_os_str().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "no calendar file",
             ));
         }
-        self.save_to(&self.file)
+        let file = self.file.clone();
+        self.save_to(&file)
     }
 }
 
@@ -1132,7 +1152,7 @@ UnknownHolidayRoot: keep this too
         let dir = guard_dir("readfail");
         let file = dir.join(FILE_NAME);
         std::fs::create_dir(&file).unwrap();
-        let setting = CalendarSetting::load_from(file.clone());
+        let mut setting = CalendarSetting::load_from(file.clone());
         assert!(setting.load_failed());
         let err = setting.save().unwrap_err();
         assert!(err.to_string().contains("could not be read"), "{err}");
@@ -1149,7 +1169,7 @@ UnknownHolidayRoot: keep this too
         let bad = file.with_extension("yaml.bad");
         std::fs::create_dir(&bad).unwrap();
         std::fs::write(bad.join("occupied"), b"keep").unwrap();
-        let setting = CalendarSetting::load_from(file.clone());
+        let mut setting = CalendarSetting::load_from(file.clone());
         assert!(setting.load_failed());
         assert!(setting.save().unwrap_err().to_string().contains("could not be read"));
         assert_eq!(std::fs::read(&file).unwrap(), broken);
@@ -1160,10 +1180,27 @@ UnknownHolidayRoot: keep this too
     fn a_missing_calendar_file_can_be_saved() {
         let dir = guard_dir("missing");
         let file = dir.join(FILE_NAME);
-        let setting = CalendarSetting::load_from(file.clone());
+        let mut setting = CalendarSetting::load_from(file.clone());
         assert!(!setting.load_failed());
         setting.save().unwrap();
         assert!(file.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn a_calendar_file_changed_since_load_is_not_overwritten() {
+        let dir = guard_dir("conflict");
+        let file = dir.join(FILE_NAME);
+        let original = "CalendarEventList: []\nFutureField: keep-me\n";
+        std::fs::write(&file, original).unwrap();
+        let mut setting = CalendarSetting::load_from(file.clone());
+        setting.save().unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("FutureField: keep-me"));
+        let external = "CalendarEventList: []\nFutureField: external\n";
+        std::fs::write(&file, external).unwrap();
+        setting.set_view_month(2027, 1);
+        assert!(setting.save().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), external);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

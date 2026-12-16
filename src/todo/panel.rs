@@ -345,10 +345,12 @@ impl TodoPanel {
     }
 
     fn save(&mut self) {
-        self.sync_active();
         if let Err(e) = self.store.save() {
             log::debug(&format!("keeping the todos failed: {e}"));
         }
+        // Sync after saving so the stored clone carries the new baseline;
+        // on failure it still carries the unsaved edits.
+        self.sync_active();
     }
 
     fn sync_active(&mut self) {
