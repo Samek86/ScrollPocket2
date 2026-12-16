@@ -81,6 +81,35 @@ fn opacity_fraction(opacity: f32) -> f32 {
     ((opacity - MIN_DESKTOP_OPACITY) / (1.0 - MIN_DESKTOP_OPACITY)).clamp(0.0, 1.0)
 }
 
+/// Places the analog face so the circle's centre is the centre of the
+/// content area below the controls, with the digital time under it. The
+/// face shrinks when the area is short so the digital block still fits
+/// below the centred circle instead of pushing the circle up.
+fn clock_layout(area: RectF, content_top: f32, digital_h: f32) -> (RectF, RectF) {
+    let content = RectF {
+        x: area.x,
+        y: content_top,
+        w: area.w,
+        h: (area.y + area.h - content_top).max(0.0),
+    };
+    let face_side = (area.w - 24.0)
+        .min(content.h - 2.0 * (digital_h + 4.0))
+        .clamp(44.0, 320.0);
+    let face = RectF {
+        x: content.x + (content.w - face_side) / 2.0,
+        y: content.y + (content.h - face_side) / 2.0,
+        w: face_side,
+        h: face_side,
+    };
+    let digital = RectF {
+        x: area.x,
+        y: face.y + face.h + 4.0,
+        w: area.w,
+        h: digital_h,
+    };
+    (face, digital)
+}
+
 pub struct ClockPanel;
 
 impl ClockPanel {
@@ -376,16 +405,8 @@ impl Panel for ClockPanel {
 
         let theme = p.theme.clone();
         let digital_h = DIGITAL_H.min(area.h * 0.28);
-        let face_top = controls_y + controls_h + TOOL_GAP;
-        let face_side = (area.w - 24.0)
-            .min(area.h - (face_top - area.y) - digital_h - 10.0)
-            .clamp(44.0, 320.0);
-        let face_rect = RectF {
-            x: area.x + (area.w - face_side) / 2.0,
-            y: face_top,
-            w: face_side,
-            h: face_side,
-        };
+        let content_top = controls_y + controls_h + TOOL_GAP;
+        let (face_rect, digital) = clock_layout(area, content_top, digital_h);
 
         face::draw_face(
             p,
@@ -400,12 +421,6 @@ impl Panel for ClockPanel {
             &FaceColors::from_theme(&theme),
         );
 
-        let digital = RectF {
-            x: area.x,
-            y: face_rect.y + face_rect.h + 4.0,
-            w: area.w,
-            h: digital_h,
-        };
         let size = (digital_h * 0.40).clamp(15.0, 28.0);
         face::draw_digital(p, digital, &now, theme.text, size);
     }
@@ -444,6 +459,72 @@ impl Panel for ClockPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_face_is_centred_in_the_content_area() {
+        // Tall, default and narrow windows, with the digital block at
+        // different heights (text-size steps change it).
+        for (area, content_top, digital_h) in [
+            (
+                RectF {
+                    x: 16.0,
+                    y: 48.0,
+                    w: 1068.0,
+                    h: 576.0,
+                },
+                116.0,
+                66.0,
+            ),
+            (
+                RectF {
+                    x: 16.0,
+                    y: 48.0,
+                    w: 868.0,
+                    h: 436.0,
+                },
+                116.0,
+                66.0,
+            ),
+            (
+                RectF {
+                    x: 16.0,
+                    y: 48.0,
+                    w: 488.0,
+                    h: 436.0,
+                },
+                150.0,
+                56.0,
+            ),
+            (
+                RectF {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1200.0,
+                    h: 800.0,
+                },
+                68.0,
+                66.0,
+            ),
+        ] {
+            let (face, digital) = clock_layout(area, content_top, digital_h);
+            let content_cx = area.x + area.w / 2.0;
+            let content_cy = content_top + (area.y + area.h - content_top) / 2.0;
+            assert!(
+                (face.x + face.w / 2.0 - content_cx).abs() < 0.01,
+                "face centre x {} != content centre x {content_cx}",
+                face.x + face.w / 2.0
+            );
+            assert!(
+                (face.y + face.h / 2.0 - content_cy).abs() < 0.01,
+                "face centre y {} != content centre y {content_cy}",
+                face.y + face.h / 2.0
+            );
+            assert!(face.w <= 320.0);
+            // The digital block sits below the face and inside the area.
+            assert!(digital.y >= face.y + face.h);
+            assert!(digital.y + digital.h <= area.y + area.h + 0.01);
+        }
+    }
 
     #[test]
     fn picture_clock() {
