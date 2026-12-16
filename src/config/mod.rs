@@ -183,8 +183,8 @@ pub enum Backdrop {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SortBy {
-    #[default]
     Cpu,
+    #[default]
     Memory,
     Name,
 }
@@ -555,7 +555,7 @@ pub struct TaskMgrCfg {
 
 impl Default for TaskMgrCfg {
     fn default() -> Self {
-        Self { rows: 8, sort: SortBy::Cpu }
+        Self { rows: 12, sort: SortBy::Memory }
     }
 }
 
@@ -1397,6 +1397,18 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
                 .island
                 .hide_in_fullscreen
         );
+    }
+
+    #[test]
+    fn task_manager_defaults_to_memory_sort_and_twelve_rows() {
+        let default = parse("").unwrap().taskmgr;
+        assert_eq!(default.sort, SortBy::Memory);
+        assert_eq!(default.rows, 12);
+        assert_eq!(SortBy::default(), SortBy::Memory);
+
+        let explicit = parse("[taskmgr]\nrows = 8\nsort = \"cpu\"").unwrap().taskmgr;
+        assert_eq!(explicit.sort, SortBy::Cpu);
+        assert_eq!(explicit.rows, 8);
     }
 
     #[test]

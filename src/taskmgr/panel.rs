@@ -14,7 +14,7 @@ use super::calc::{AppRow, ProcId, filter_rows};
 use super::endtask::{self, EndEvent, EndState, FORCE_AFTER_MS, end_step};
 use super::sampler::{Sampler, SystemSample};
 use super::startup::{self, StartupEntry};
-use crate::config::{Rgba, SortBy, Theme};
+use crate::config::{Rgba, SortBy, TaskMgrCfg, Theme};
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
@@ -191,7 +191,7 @@ impl TaskPanel {
             search_rect: RectF::default(),
             search_pressed: false,
             view: TaskView::Apps,
-            rows: 8,
+            rows: TaskMgrCfg::default().rows,
             startup: Vec::new(),
             scroll: 0.0,
             scroll_max: 0,
