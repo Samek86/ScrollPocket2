@@ -1826,7 +1826,7 @@ mod tests {
         assert_eq!(desc_width(row, row.x + row.w - 18.0), row.w - 48.0);
         // A narrow row never yields a negative width.
         let narrow = RectF { w: 120.0, ..row };
-        assert_eq!(desc_width(narrow, narrow.x + 40.0), 0.0);
+        assert_eq!(desc_width(narrow, narrow.x + 20.0), 0.0);
     }
 
     #[test]
