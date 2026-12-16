@@ -1657,6 +1657,12 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "붙여넣을 텍스트가 없습니다",
         ),
 
+        key::APP_VERSION => ("バージョン", "Version", "버전"),
+        key::DESC_APP_VERSION => (
+            "ScrollPocket2 の現在のバージョン",
+            "The current ScrollPocket2 version",
+            "현재 ScrollPocket2 버전",
+        ),
         key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
         key::DESC_DATA_FOLDER => (
             "設定とクリップボード履歴の保存場所",
@@ -2762,6 +2768,8 @@ pub mod key {
     pub const CLIP_EDIT_HINT: &str = "clipboard.edit_hint";
     pub const CLIP_NO_TEXT: &str = "clipboard.no_text";
 
+    pub const APP_VERSION: &str = "settings.app_version";
+    pub const DESC_APP_VERSION: &str = "settings.app_version.desc";
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
     pub const IMPORT_BACKUP: &str = "settings.import_backup";

@@ -1,9 +1,9 @@
 [package]
 name = "scrollpocket2"
-version = "1.2.6"
+version = "0.1.0"
 authors = ["Samek86"]
-description = "A light Dynamic-Island-style notch and dock for Windows 11"
-license = "MIT"
+description = "A top-edge pocket for Windows: favorites, memos, calendar, todo, clipboard, weather, trains and more, opened with a mouse wheel at the top of the screen. Single portable exe."
+license = "GPL-3.0-only"
 repository = "https://github.com/Samek86/ScrollPocket2"
 edition = "2024"
 

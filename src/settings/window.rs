@@ -902,6 +902,14 @@ impl Win {
                 hits.push((b, Hit::ResetPosition));
             }
             Control::Themes => self.draw_themes(p, r, hits),
+            Control::AppVersion => {
+                let st = TextStyle { size: 13.0, weight: 600, color: p.theme.text, align: Align::Right, mono: true, ..TextStyle::default() };
+                p.text(
+                    concat!("v", env!("CARGO_PKG_VERSION")),
+                    RectF { x: right - 160.0, y: cy - 9.0, w: 160.0, h: 18.0 },
+                    &st,
+                );
+            }
             Control::DataFolder => draw_data(p, r, hits),
             Control::ImportBackup => self.draw_import_backup(p, r, hits),
             Control::Calendars => {

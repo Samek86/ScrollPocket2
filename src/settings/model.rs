@@ -22,6 +22,8 @@ pub enum Control {
     Panel(&'static str),
     /// Theme cards with colour swatches (top-level `theme`).
     Themes,
+    /// The app version, shown as plain text.
+    AppVersion,
     /// Data folder path and buttons.
     DataFolder,
     /// 初代バックアップの取り込み。
@@ -562,6 +564,7 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             title: t(key::PAGE_DATA_ABOUT),
             glyph: '\u{E946}',
             rows: vec![
+                row(t(key::APP_VERSION), t(key::DESC_APP_VERSION), Control::AppVersion),
                 row(t(key::DATA_FOLDER), t(key::DESC_DATA_FOLDER), Control::DataFolder),
                 row(
                     t(key::IMPORT_BACKUP),
