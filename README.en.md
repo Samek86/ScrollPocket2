@@ -111,13 +111,13 @@ Under **Settings → Data & app info → Import original backup**, choose a back
 
 For **Windows 11**. Download `scrollpocket2.exe` from the [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest), put it in any folder and run it. No admin rights needed. It starts at sign-in by default (**Settings → Start with Windows** to turn off).
 
-Put an empty `portable.txt` next to the exe for portable mode, keeping settings and history in `data\`. Updating is just replacing the exe.
+Put an empty `portable.txt` next to the exe for portable mode, keeping settings and history in `data\`. Updating is just replacing the exe. At startup the app checks GitHub's latest stable release at most once every 24 hours and only tells you when a newer version exists. If you approve, it verifies `scrollpocket2.exe.sha256`, replaces the exe and restarts. Turn automatic checks off or check manually under **Settings → Data & app info**.
 
 ## Data and privacy
 
 Settings and history live in **`%APPDATA%\ScrollPocket2`**, cache in `%LOCALAPPDATA%\ScrollPocket2`. No account, ads or trackers; your memos and history are never sent to the developer.
 
-The app's own network traffic is only weather (Yahoo!天気 / Open-Meteo / JMA), train info (JR West, Hankyu), holidays (Japan: Cabinet Office; Korea and the US: Nager.Date), subscribed calendars you registered, and your team shared folder when team mode is on.
+The app's own network traffic is only update checks (GitHub Releases), weather (Yahoo!天気 / Open-Meteo / JMA), train info (JR West, Hankyu), holidays (Japan: Cabinet Office; Korea and the US: Nager.Date), subscribed calendars you registered, and your team shared folder when team mode is on.
 
 ## Building from source
 

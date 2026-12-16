@@ -40,6 +40,7 @@ mod todo;
 mod tools;
 mod train;
 mod ui;
+mod update;
 mod weather;
 mod window;
 

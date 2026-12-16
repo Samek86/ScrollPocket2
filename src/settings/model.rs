@@ -24,6 +24,8 @@ pub enum Control {
     Themes,
     /// The app version, shown as plain text.
     AppVersion,
+    /// Manual update check button and its status line.
+    UpdateCheck,
     /// Data folder path and buttons.
     DataFolder,
     /// 初代バックアップの取り込み。
@@ -565,6 +567,12 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             glyph: '\u{E946}',
             rows: vec![
                 row(t(key::APP_VERSION), t(key::DESC_APP_VERSION), Control::AppVersion),
+                row(
+                    t(key::UPDATE_CHECK_ON_STARTUP),
+                    t(key::DESC_UPDATE_CHECK_ON_STARTUP),
+                    toggle("update", "check_on_startup", |c| c.update.check_on_startup),
+                ),
+                row(t(key::UPDATE_CHECK_NOW), t(key::DESC_UPDATE_CHECK_NOW), Control::UpdateCheck),
                 row(t(key::DATA_FOLDER), t(key::DESC_DATA_FOLDER), Control::DataFolder),
                 row(
                     t(key::IMPORT_BACKUP),

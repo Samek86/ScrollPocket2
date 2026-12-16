@@ -1673,6 +1673,71 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "The current ScrollPocket2 version",
             "현재 ScrollPocket2 버전",
         ),
+        key::UPDATE_CHECK_ON_STARTUP => (
+            "起動時に更新を確認",
+            "Check for updates at startup",
+            "시작할 때 업데이트 확인",
+        ),
+        key::DESC_UPDATE_CHECK_ON_STARTUP => (
+            "オンにすると起動時に GitHub で新しいバージョンを確認します。オフにすると自動では確認しません",
+            "On checks GitHub for a newer version at startup. Off never checks automatically",
+            "켜면 시작할 때 GitHub에서 새 버전을 확인합니다. 끄면 자동으로 확인하지 않습니다",
+        ),
+        key::UPDATE_CHECK_NOW => ("更新を確認", "Check for updates", "업데이트 확인"),
+        key::DESC_UPDATE_CHECK_NOW => (
+            "GitHub の最新正式版を確認します。新しいバージョンがあるときだけ知らせます",
+            "Checks the latest stable release on GitHub and only reports a newer version",
+            "GitHub의 최신 정식 버전을 확인하고 새 버전이 있을 때만 알립니다",
+        ),
+        key::UPDATE_CHECKING => ("確認しています…", "Checking…", "확인하는 중…"),
+        key::UPDATE_UP_TO_DATE => (
+            "最新バージョンです（v{version}）",
+            "You are up to date (v{version})",
+            "최신 버전입니다 (v{version})",
+        ),
+        key::UPDATE_CHECK_FAILED => (
+            "更新を確認できませんでした。ネットワークやプロキシを確認してください",
+            "Could not check for updates. Check the network or proxy",
+            "업데이트를 확인하지 못했습니다. 네트워크나 프록시를 확인하세요",
+        ),
+        key::UPDATE_AVAILABLE_TITLE => (
+            "新しいバージョン v{version} があります",
+            "Version v{version} is available",
+            "새 버전 v{version}이 있습니다",
+        ),
+        key::UPDATE_AVAILABLE_BODY => (
+            "現在は v{current} です。更新するとアプリを再起動します。データと設定はそのまま使えます",
+            "You have v{current}. Updating restarts the app; your data and settings stay as they are",
+            "현재 버전은 v{current}입니다. 업데이트하면 앱이 재시작되고 데이터와 설정은 그대로 유지됩니다",
+        ),
+        key::UPDATE_NOW => ("更新する", "Update", "업데이트"),
+        key::UPDATE_LATER => ("後で", "Later", "나중에"),
+        key::UPDATE_SKIP_VERSION => (
+            "このバージョンをスキップ",
+            "Skip this version",
+            "이 버전 건너뛰기",
+        ),
+        key::UPDATE_RELEASE_NOTES => ("リリースノート", "Release notes", "릴리스 노트"),
+        key::UPDATE_DOWNLOADING => (
+            "v{version} をダウンロードしています…",
+            "Downloading v{version}…",
+            "v{version} 다운로드 중…",
+        ),
+        key::UPDATE_FAILED => (
+            "更新できませんでした: {reason}",
+            "Update failed: {reason}",
+            "업데이트하지 못했습니다: {reason}",
+        ),
+        key::UPDATE_SKIPPED => (
+            "v{version} の通知をスキップしました",
+            "Skipped notifications for v{version}",
+            "v{version} 알림을 건너뛰었습니다",
+        ),
+        key::UPDATE_NOT_WRITABLE => (
+            "インストール先フォルダーに書き込めないため更新できません",
+            "Cannot update because the install folder is not writable",
+            "설치 폴더에 쓸 수 없어 업데이트할 수 없습니다",
+        ),
         key::DATA_FOLDER => ("データフォルダー", "Data folder", "데이터 폴더"),
         key::DESC_DATA_FOLDER => (
             "設定とクリップボード履歴の保存場所",
@@ -2782,6 +2847,23 @@ pub mod key {
 
     pub const APP_VERSION: &str = "settings.app_version";
     pub const DESC_APP_VERSION: &str = "settings.app_version.desc";
+    pub const UPDATE_CHECK_ON_STARTUP: &str = "settings.update.check_on_startup";
+    pub const DESC_UPDATE_CHECK_ON_STARTUP: &str = "settings.update.check_on_startup.desc";
+    pub const UPDATE_CHECK_NOW: &str = "settings.update.check_now";
+    pub const DESC_UPDATE_CHECK_NOW: &str = "settings.update.check_now.desc";
+    pub const UPDATE_CHECKING: &str = "update.checking";
+    pub const UPDATE_UP_TO_DATE: &str = "update.up_to_date";
+    pub const UPDATE_CHECK_FAILED: &str = "update.check_failed";
+    pub const UPDATE_AVAILABLE_TITLE: &str = "update.available.title";
+    pub const UPDATE_AVAILABLE_BODY: &str = "update.available.body";
+    pub const UPDATE_NOW: &str = "update.now";
+    pub const UPDATE_LATER: &str = "update.later";
+    pub const UPDATE_SKIP_VERSION: &str = "update.skip_version";
+    pub const UPDATE_RELEASE_NOTES: &str = "update.release_notes";
+    pub const UPDATE_DOWNLOADING: &str = "update.downloading";
+    pub const UPDATE_FAILED: &str = "update.failed";
+    pub const UPDATE_SKIPPED: &str = "update.skipped";
+    pub const UPDATE_NOT_WRITABLE: &str = "update.not_writable";
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
     pub const IMPORT_BACKUP: &str = "settings.import_backup";

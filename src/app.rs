@@ -55,8 +55,9 @@ use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
 use crate::ui::cursor::{self, CursorKind};
 use crate::ui::field::joined_char;
-use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_test};
-use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
+use crate::i18n::{self, key};
+use crate::ui::hit::{Action, HitRegion, UpdateAction, clip_hits, drag_action, drag_out, hit_test};
+use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{self, StripHover, draw_tabs};
 use crate::ui::tooltip::{ANCHOR_GAP, MeasuredTooltip, place_anchored, place_at_cursor};
 use crate::window::hotkeys::{Hotkeys, Job, JOBS};
@@ -309,6 +310,11 @@ pub struct App {
     /// The tab/calendar hover tooltip, in its own click-through window.
     tooltip: Option<TooltipWindow>,
     tray: Tray,
+    /// A newer release waiting for the user's choice, shown as a card
+    /// over the open island. Nothing is downloaded before approval.
+    update_prompt: Option<crate::update::ReleaseInfo>,
+    /// An approved update is downloading/verifying.
+    update_busy: bool,
     shell_restart: u32,
     /// Single-instance mutex; released early on Restart.
     mutex: HANDLE,
@@ -417,6 +423,193 @@ fn draw_idle(
             9.0,
             d.color,
         );
+    }
+}
+
+/// The update card, centred in the island and always inside it.
+fn update_card_rect(area: RectF) -> RectF {
+    let w = (area.w - 32.0).clamp(0.0, 560.0);
+    let h = (area.h - 32.0).clamp(0.0, 380.0);
+    RectF {
+        x: area.x + (area.w - w) / 2.0,
+        y: area.y + (area.h - h) / 2.0,
+        w,
+        h,
+    }
+}
+
+fn faint(c: crate::config::Rgba, a: u8) -> crate::config::Rgba {
+    crate::config::Rgba(c.0, c.1, c.2, a)
+}
+
+/// New-version card in the island's own theme: version, release-note
+/// summary, and Update / Later / Skip / Release notes choices. Nothing
+/// downloads until Update is pressed.
+fn draw_update_prompt(
+    p: &mut Painter,
+    area: RectF,
+    release: &crate::update::ReleaseInfo,
+    hits: &mut Vec<HitRegion>,
+) {
+    let theme = p.theme.clone();
+    p.round_rect(area, 0.0, crate::config::Rgba(0, 0, 0, 0x99));
+    // Swallow clicks outside the card so the panel behind stays untouched.
+    hits.push(HitRegion {
+        rect: area,
+        action: Action::Update(UpdateAction::Block),
+        drag: false,
+    });
+    let card = update_card_rect(area);
+    let bg = crate::config::Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF);
+    p.round_rect(card, 14.0, bg);
+    p.round_rect(card, 14.0, faint(theme.text, 0x14));
+    p.round_rect_stroke(card, 14.0, 1.0, faint(theme.text, 0x33));
+
+    let pad = 20.0;
+    let inner = RectF {
+        x: card.x + pad,
+        y: card.y + pad,
+        w: (card.w - 2.0 * pad).max(0.0),
+        h: (card.h - 2.0 * pad).max(0.0),
+    };
+    let button_h = 34.0;
+    let buttons_y = inner.y + inner.h - button_h;
+    let mut y = inner.y;
+    let title = i18n::fill(
+        key::UPDATE_AVAILABLE_TITLE,
+        &[("version", &release.version.to_string())],
+    );
+    p.text(
+        &title,
+        RectF {
+            x: inner.x,
+            y,
+            w: inner.w,
+            h: 24.0,
+        },
+        &TextStyle {
+            size: 16.0,
+            weight: 700,
+            color: theme.text,
+            ..TextStyle::default()
+        },
+    );
+    y += 30.0;
+    let body_style = TextStyle {
+        size: 12.0,
+        color: theme.subtext,
+        ellipsis: false,
+        ..TextStyle::default()
+    };
+    let body = i18n::fill(
+        key::UPDATE_AVAILABLE_BODY,
+        &[("current", crate::update::CURRENT_VERSION)],
+    );
+    let body_h = p
+        .wrapped_size(&body, inner.w, &body_style)
+        .1
+        .clamp(16.0, 36.0);
+    p.text(
+        &body,
+        RectF {
+            x: inner.x,
+            y,
+            w: inner.w,
+            h: body_h,
+        },
+        &body_style,
+    );
+    y += body_h + 10.0;
+
+    // Release-note summary, truncated like PoitoMark's dialog.
+    let notes: String = release.notes.chars().take(800).collect();
+    let notes = notes.trim();
+    if !notes.is_empty() && buttons_y - 12.0 > y {
+        let box_rect = RectF {
+            x: inner.x,
+            y,
+            w: inner.w,
+            h: (buttons_y - 12.0 - y).max(0.0),
+        };
+        p.round_rect(box_rect, 8.0, faint(theme.text, 0x12));
+        p.push_clip(box_rect);
+        p.text(
+            notes,
+            RectF {
+                x: box_rect.x + 10.0,
+                y: box_rect.y + 6.0,
+                w: (box_rect.w - 20.0).max(0.0),
+                h: (box_rect.h - 12.0).max(0.0),
+            },
+            &TextStyle {
+                size: 11.5,
+                color: theme.text,
+                ellipsis: false,
+                ..TextStyle::default()
+            },
+        );
+        p.pop_clip();
+    }
+
+    let btn_style = TextStyle {
+        size: 12.5,
+        weight: 600,
+        ..TextStyle::default()
+    };
+    let labels = [
+        (
+            i18n::text(key::UPDATE_RELEASE_NOTES),
+            UpdateAction::ReleaseNotes,
+            false,
+        ),
+        (
+            i18n::text(key::UPDATE_SKIP_VERSION),
+            UpdateAction::Skip,
+            false,
+        ),
+        (i18n::text(key::UPDATE_LATER), UpdateAction::Later, false),
+        (i18n::text(key::UPDATE_NOW), UpdateAction::Install, true),
+    ];
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|(label, _, _)| (p.text_width(label, &btn_style) + 28.0).clamp(72.0, 190.0))
+        .collect();
+    let total: f32 = widths.iter().sum::<f32>() + 8.0 * (labels.len() - 1) as f32;
+    let mut x = inner.x + (inner.w - total).max(0.0);
+    for ((label, action, primary), w) in labels.into_iter().zip(widths) {
+        let rect = RectF {
+            x,
+            y: buttons_y,
+            w,
+            h: button_h,
+        };
+        let fill = if primary {
+            theme.accent
+        } else {
+            faint(theme.text, 0x1C)
+        };
+        p.round_rect(rect, 9.0, fill);
+        p.text(
+            label,
+            rect,
+            &TextStyle {
+                size: 12.5,
+                weight: 600,
+                color: if primary {
+                    theme.on_accent()
+                } else {
+                    theme.text
+                },
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect,
+            action: Action::Update(action),
+            drag: false,
+        });
+        x += w + 8.0;
     }
 }
 
@@ -552,6 +745,8 @@ impl App {
             preview: None,
             tooltip: None,
             tray,
+            update_prompt: None,
+            update_busy: false,
             shell_restart,
             mutex,
         };
@@ -574,6 +769,8 @@ impl App {
             log::debug(&format!("clipboard listener failed: {e}"));
         }
         app.apply_autostart();
+        crate::settings::window::set_event_sender(app.tx.clone());
+        app.schedule_startup_update_check();
         Ok(app)
     }
 
@@ -1102,6 +1299,7 @@ impl App {
         let active = self.active;
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.current(Self::now_ms()).cloned();
+        let update_prompt = self.update_prompt.clone();
         let live = self.panels.iter().find_map(|p| p.live());
         let grip = resize_grip(&self.cfg.current.island, size);
         let tab_bar = &mut self.tab_bar;
@@ -1138,6 +1336,9 @@ impl App {
                             }
                         }
 
+                        if let Some(release) = &update_prompt {
+                            draw_update_prompt(p, full, release, &mut hits);
+                        }
                         tip = tabs::hover_tooltip(p, tab_bar, max_tip_w)
                             .or_else(|| panels[active].hover_tooltip(p, max_tip_w));
                     }
@@ -2033,6 +2234,10 @@ impl App {
                 crate::settings::window::open_on_pocket_monitor(&self.dev, self.hwnd());
                 false
             }
+            Action::Update(action) => {
+                self.on_update_action(*action);
+                false
+            }
             #[allow(unreachable_patterns)]
             a => self.with_active(|p, ctx| p.on_action(a, ctx)),
         };
@@ -2064,6 +2269,11 @@ impl App {
                 }
             }
             AppEvent::Run(cmd) => self.run_tray(cmd),
+            AppEvent::UpdateChecked { manual, outcome } => self.on_update_checked(manual, outcome),
+            AppEvent::UpdateInstall(release) => self.start_update_install(*release),
+            AppEvent::UpdateDownloaded { release, result } => {
+                self.on_update_downloaded(*release, result)
+            }
             AppEvent::CloseIsland => self.collapse(),
             AppEvent::Tool(n) => {
                 self.on_tool(&n);
@@ -2458,6 +2668,165 @@ impl App {
 
     fn open_settings(&self) {
         crate::settings::window::open(&self.dev);
+    }
+
+    /// PoitoMark's startup check: on by default, at most once per
+    /// interval (24 hours unless configured), silent on failure.
+    fn schedule_startup_update_check(&self) {
+        let cfg = &self.cfg.current.update;
+        if !cfg.check_on_startup {
+            return;
+        }
+        let now = unix_now();
+        if crate::update::is_within_check_interval(cfg.last_check_unix(), now, cfg.interval_hours())
+        {
+            return;
+        }
+        let tx = self.tx.clone();
+        crate::net::spawn("update-check", move || {
+            let outcome = crate::update::check_latest();
+            tx.send(AppEvent::UpdateChecked {
+                manual: false,
+                outcome,
+            });
+        });
+    }
+
+    fn on_update_checked(&mut self, manual: bool, outcome: crate::update::CheckOutcome) {
+        use crate::update::CheckOutcome;
+        match outcome {
+            CheckOutcome::Failed => {
+                // Automatic checks fail silently (offline, proxy sign-in,
+                // rate limit); manual checks report in Settings itself.
+                log::debug("update check failed");
+            }
+            CheckOutcome::UpToDate { .. } => self.record_update_check(),
+            CheckOutcome::Available(release) => {
+                self.record_update_check();
+                if !crate::update::should_notify(
+                    &release,
+                    &self.cfg.current.update.skipped_version,
+                    manual,
+                ) {
+                    return;
+                }
+                self.update_prompt = Some(*release);
+                if self.size != SizeClass::Expanded {
+                    self.expand();
+                }
+                self.redraw();
+            }
+        }
+    }
+
+    fn record_update_check(&mut self) {
+        let now = unix_now().to_string();
+        if let Err(e) = crate::settings::edit::save_key(
+            "update",
+            "last_check_utc",
+            &crate::settings::edit::toml_string(&now),
+        ) {
+            log::debug(&format!("update check time was not saved: {e}"));
+        }
+    }
+
+    fn on_update_action(&mut self, action: UpdateAction) {
+        let Some(release) = self.update_prompt.clone() else {
+            return;
+        };
+        match action {
+            UpdateAction::Block => {}
+            UpdateAction::ReleaseNotes => open_url(&release.html_url),
+            UpdateAction::Later => {
+                self.update_prompt = None;
+                self.redraw();
+            }
+            UpdateAction::Skip => {
+                let version = release.version.to_string();
+                if let Err(e) = crate::settings::edit::save_key(
+                    "update",
+                    "skipped_version",
+                    &crate::settings::edit::toml_string(&version),
+                ) {
+                    log::debug(&format!("skipped update version was not saved: {e}"));
+                }
+                self.update_prompt = None;
+                self.redraw();
+            }
+            UpdateAction::Install => self.start_update_install(release),
+        }
+    }
+
+    /// Approved: verify the install folder is writable, close the pocket
+    /// through the normal path (panels save on close), then download and
+    /// verify off the UI thread. The exe is replaced only after that.
+    fn start_update_install(&mut self, release: crate::update::ReleaseInfo) {
+        if self.update_busy {
+            return;
+        }
+        if crate::update::can_write_to_install_dir().is_err() {
+            self.push_popup(PopupKind::Note {
+                glyph: '\u{E783}',
+                title: i18n::text(key::UPDATE_CHECK_NOW).to_string(),
+                detail: i18n::text(key::UPDATE_NOT_WRITABLE).to_string(),
+            });
+            open_url(&release.html_url);
+            return;
+        }
+        // Explicitly choosing update clears any skipped version.
+        if !self.cfg.current.update.skipped_version.is_empty() {
+            let _ = crate::settings::edit::save_key(
+                "update",
+                "skipped_version",
+                &crate::settings::edit::toml_string(""),
+            );
+        }
+        self.update_busy = true;
+        self.update_prompt = None;
+        self.collapse();
+        self.push_popup(PopupKind::Note {
+            glyph: '\u{E895}',
+            title: i18n::text(key::UPDATE_CHECK_NOW).to_string(),
+            detail: i18n::fill(
+                key::UPDATE_DOWNLOADING,
+                &[("version", &release.version.to_string())],
+            ),
+        });
+        let tx = self.tx.clone();
+        crate::net::spawn("update-download", move || {
+            let dir = crate::config::cache_dir().join("updates");
+            let _ = std::fs::create_dir_all(&dir);
+            let target = dir.join(format!("scrollpocket2_{}.exe", release.version));
+            let result = crate::update::download_and_verify(&release, &target).map(|()| target);
+            tx.send(AppEvent::UpdateDownloaded {
+                release: Box::new(release),
+                result,
+            });
+        });
+    }
+
+    fn on_update_downloaded(
+        &mut self,
+        release: crate::update::ReleaseInfo,
+        result: std::result::Result<std::path::PathBuf, String>,
+    ) {
+        self.update_busy = false;
+        match result {
+            Ok(path) => match crate::update::start_replace_and_relaunch(&path) {
+                Ok(()) => self.quit(),
+                Err(reason) => self.update_failed(&release, &reason),
+            },
+            Err(reason) => self.update_failed(&release, &reason),
+        }
+    }
+
+    fn update_failed(&mut self, release: &crate::update::ReleaseInfo, reason: &str) {
+        log::debug(&format!("update to {} failed: {reason}", release.version));
+        self.push_popup(PopupKind::Note {
+            glyph: '\u{E783}',
+            title: i18n::text(key::UPDATE_CHECK_NOW).to_string(),
+            detail: i18n::fill(key::UPDATE_FAILED, &[("reason", reason)]),
+        });
     }
 
     fn run_tray(&mut self, cmd: TrayCommand) {
@@ -3074,6 +3443,29 @@ fn open_settings_file() {
             None,
             w!("open"),
             &HSTRING::from(path.as_os_str()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn open_url(url: &str) {
+    if !url.starts_with("https://github.com/Samek86/ScrollPocket2/releases/") {
+        return;
+    }
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
             None,
             None,
             SW_SHOWNORMAL,

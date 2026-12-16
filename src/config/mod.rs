@@ -209,6 +209,43 @@ impl Default for TeamCfg {
     }
 }
 
+/// Automatic update checks, in the shape the first PoitoMark used:
+/// check at startup at most once per interval, remember the last check
+/// and any version the user chose to skip.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateCfg {
+    /// Check GitHub for a newer release when the app starts.
+    pub check_on_startup: bool,
+    /// Hours between automatic checks. Values below 1 read as 24.
+    pub check_interval_hours: u32,
+    /// Unix seconds of the last automatic check, as text ("" = never).
+    pub last_check_utc: String,
+    /// A release version the user skipped; it is not offered again.
+    pub skipped_version: String,
+}
+
+impl Default for UpdateCfg {
+    fn default() -> Self {
+        Self {
+            check_on_startup: true,
+            check_interval_hours: 24,
+            last_check_utc: String::new(),
+            skipped_version: String::new(),
+        }
+    }
+}
+
+impl UpdateCfg {
+    pub fn interval_hours(&self) -> u32 {
+        if self.check_interval_hours < 1 { 24 } else { self.check_interval_hours }
+    }
+
+    pub fn last_check_unix(&self) -> i64 {
+        self.last_check_utc.trim().parse().unwrap_or(0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct General {
@@ -821,6 +858,7 @@ pub struct Config {
     #[serde(default, rename = "widgets")]
     pub legacy_widgets: Option<WeatherCfg>,
     pub preview: PreviewCfg,
+    pub update: UpdateCfg,
     /// The old `[screenshots]` table. It has no effect; old configs must load.
     #[serde(default, rename = "screenshots")]
     pub removed_screenshots: RemovedSection,
@@ -851,6 +889,7 @@ impl Default for Config {
             train: TrainCfg::default(),
             legacy_widgets: None,
             preview: PreviewCfg::default(),
+            update: UpdateCfg::default(),
             removed_screenshots: RemovedSection,
         };
         c.add_builtin_themes();

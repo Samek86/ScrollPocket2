@@ -3,7 +3,7 @@
 //! written straight into config.toml, which the island already watches, so
 //! it applies live.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -64,6 +64,7 @@ use crate::ui::painter::{
     Align, Painter, TextCache, TextStyle, draw_label_button, draw_on,
     label_button_width_for,
 };
+use crate::events::{AppEvent, EventSender};
 use crate::team::{self, Connection};
 use crate::ui::field::{Field, joined_char};
 use crate::ui::cursor::CursorKind;
@@ -96,6 +97,14 @@ fn secondary(p: &Painter, a: u8) -> Rgba {
 thread_local! {
     /// The open window, so the tray brings it forward instead of opening a second.
     static OPEN: Cell<isize> = const { Cell::new(0) };
+    /// The island's event channel, for handing an approved update to the
+    /// app (it owns closing panels and quitting).
+    static EVENT_TX: RefCell<Option<EventSender>> = const { RefCell::new(None) };
+}
+
+/// Called once by the app so Settings can hand work back to it.
+pub fn set_event_sender(tx: EventSender) {
+    EVENT_TX.with(|slot| *slot.borrow_mut() = Some(tx));
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +126,10 @@ enum Hit {
     TeamRootApply,
     Shortcut(Job),
     ResetShortcut(Job),
+    UpdateCheck,
+    UpdateInstall,
+    UpdateSkip,
+    UpdateNotes,
 }
 
 /// 取り込み元の選び方。
@@ -133,6 +146,8 @@ const CHECK_MS: u32 = 250;
 const WM_IMPORT_DONE: u32 = WM_APP + 20;
 /// The team folder check finished (the path may be on a file server).
 const WM_TEAM_STATUS: u32 = WM_APP + 21;
+/// A manual update check finished.
+const WM_UPDATE_DONE: u32 = WM_APP + 22;
 
 struct Win {
     hwnd: HWND,
@@ -170,6 +185,11 @@ struct Win {
     team_generation: u64,
     team_tx: Sender<(u64, Connection)>,
     team_rx: Receiver<(u64, Connection)>,
+    update_checking: bool,
+    update_status: Option<String>,
+    update_release: Option<crate::update::ReleaseInfo>,
+    update_tx: Sender<crate::update::CheckOutcome>,
+    update_rx: Receiver<crate::update::CheckOutcome>,
     /// Shortcut row waiting for a key combination.
     capturing: Option<Job>,
     /// What the last assignment did, shown above the rows.
@@ -451,6 +471,7 @@ impl Win {
         let cfg = read_config();
         let (import_tx, import_rx) = channel();
         let (team_tx, team_rx) = channel();
+        let (update_tx, update_rx) = channel();
         let mut win = Win {
             hwnd,
             dev,
@@ -480,6 +501,11 @@ impl Win {
             team_generation: 0,
             team_tx,
             team_rx,
+            update_checking: false,
+            update_status: None,
+            update_release: None,
+            update_tx,
+            update_rx,
             capturing: None,
             shortcut_notice: None,
             desc_tips: Vec::new(),
@@ -608,6 +634,7 @@ impl Win {
                 self.redraw();
             }
             WM_IMPORT_DONE => self.finish_import(),
+            WM_UPDATE_DONE => self.finish_update_check(),
             WM_TEAM_STATUS => {
                 while let Ok((generation, status)) = self.team_rx.try_recv() {
                     if generation == self.team_generation {
@@ -998,6 +1025,7 @@ impl Win {
             Control::Themes
             | Control::DataFolder
             | Control::ImportBackup
+            | Control::UpdateCheck
             | Control::Calendars => right,
         }
     }
@@ -1111,6 +1139,7 @@ impl Win {
                 );
             }
             Control::DataFolder => draw_data(p, r, hits),
+            Control::UpdateCheck => self.draw_update_check(p, r, hits),
             Control::ImportBackup => self.draw_import_backup(p, r, hits),
             Control::Calendars => {
                 let mut cal = Vec::new();
@@ -1263,6 +1292,148 @@ impl Win {
         }
     }
 
+    fn draw_update_check(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
+        let language = self.cfg.language;
+        let check_label = i18n::text_in(language, key::UPDATE_CHECK_NOW);
+        let check = button(p, r.x + 18.0, r.y + 58.0, check_label);
+        if !self.update_checking {
+            hits.push((check, Hit::UpdateCheck));
+        }
+        let mut x = check.x + check.w + 10.0;
+        if self.update_release.is_some() && !self.update_checking {
+            for (label_key, hit) in [
+                (key::UPDATE_NOW, Hit::UpdateInstall),
+                (key::UPDATE_SKIP_VERSION, Hit::UpdateSkip),
+                (key::UPDATE_RELEASE_NOTES, Hit::UpdateNotes),
+            ] {
+                let b = button(p, x, r.y + 58.0, i18n::text_in(language, label_key));
+                hits.push((b, hit));
+                x += b.w + 10.0;
+            }
+        }
+        let status = if self.update_checking {
+            i18n::text_in(language, key::UPDATE_CHECKING).to_string()
+        } else {
+            self.update_status
+                .clone()
+                .unwrap_or_else(|| format!("v{}", crate::update::CURRENT_VERSION))
+        };
+        let st = TextStyle {
+            size: 11.5,
+            color: secondary(p, 0xB0),
+            ..TextStyle::default()
+        };
+        p.text(
+            &status,
+            RectF {
+                x: r.x + 18.0,
+                y: r.y + 96.0,
+                w: r.w - 36.0,
+                h: 18.0,
+            },
+            &st,
+        );
+    }
+
+    /// Manual check: always reports, even a skipped version.
+    fn start_update_check(&mut self) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_status = None;
+        self.redraw();
+        let tx = self.update_tx.clone();
+        let hwnd = self.hwnd.0 as isize;
+        crate::net::spawn("update-check-manual", move || {
+            let outcome = crate::update::check_latest();
+            if tx.send(outcome).is_ok() {
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(hwnd as *mut _)),
+                        WM_UPDATE_DONE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            }
+        });
+    }
+
+    fn finish_update_check(&mut self) {
+        use crate::update::CheckOutcome;
+        while let Ok(outcome) = self.update_rx.try_recv() {
+            self.update_checking = false;
+            let language = self.cfg.language;
+            match outcome {
+                CheckOutcome::Failed => {
+                    self.update_release = None;
+                    self.update_status =
+                        Some(i18n::text_in(language, key::UPDATE_CHECK_FAILED).to_string());
+                }
+                CheckOutcome::UpToDate { latest } => {
+                    self.record_update_check();
+                    self.update_release = None;
+                    self.update_status = Some(i18n::fill_in(
+                        language,
+                        key::UPDATE_UP_TO_DATE,
+                        &[("version", &latest.to_string())],
+                    ));
+                }
+                CheckOutcome::Available(release) => {
+                    self.record_update_check();
+                    self.update_status = Some(i18n::fill_in(
+                        language,
+                        key::UPDATE_AVAILABLE_TITLE,
+                        &[("version", &release.version.to_string())],
+                    ));
+                    self.update_release = Some(*release);
+                }
+            }
+        }
+        self.redraw();
+    }
+
+    fn record_update_check(&mut self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_default();
+        self.write("update", "last_check_utc", &toml_string(&now));
+    }
+
+    fn install_update(&mut self) {
+        let Some(release) = self.update_release.clone() else {
+            return;
+        };
+        self.update_status = Some(i18n::fill_in(
+            self.cfg.language,
+            key::UPDATE_DOWNLOADING,
+            &[("version", &release.version.to_string())],
+        ));
+        EVENT_TX.with(|slot| {
+            if let Some(tx) = slot.borrow().as_ref() {
+                tx.send(AppEvent::UpdateInstall(Box::new(release)));
+            }
+        });
+    }
+
+    fn skip_update(&mut self) {
+        let Some(release) = self.update_release.take() else {
+            return;
+        };
+        self.write(
+            "update",
+            "skipped_version",
+            &toml_string(&release.version.to_string()),
+        );
+        self.update_status = Some(i18n::fill_in(
+            self.cfg.language,
+            key::UPDATE_SKIPPED,
+            &[("version", &release.version.to_string())],
+        ));
+    }
+
     /// ファイル選択とコピーは別スレッド。終わったら WM_IMPORT_DONE で知らせる。
     fn start_import(&mut self, pick: ImportPick) {
         if self.import_running {
@@ -1361,6 +1532,19 @@ impl Win {
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
             Hit::ImportBackup(pick) => self.start_import(pick),
+            Hit::UpdateCheck => self.start_update_check(),
+            Hit::UpdateInstall => self.install_update(),
+            Hit::UpdateSkip => self.skip_update(),
+            Hit::UpdateNotes => {
+                if let Some(release) = &self.update_release {
+                    if release
+                        .html_url
+                        .starts_with("https://github.com/Samek86/ScrollPocket2/releases/")
+                    {
+                        shell_open(&release.html_url);
+                    }
+                }
+            }
             Hit::Slider(i, track) => {
                 self.hide_desc_tooltip();
                 unsafe {
@@ -1643,6 +1827,7 @@ fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
         Control::Themes => 62.0 + themes.div_ceil(themes_in_row(w)) as f32 * CARD_STEP,
         Control::DataFolder => 150.0,
         Control::ImportBackup => 180.0,
+        Control::UpdateCheck => 124.0,
         Control::TeamRoot => 100.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
         _ if r.desc.is_empty() => TOP_ROW_H,
