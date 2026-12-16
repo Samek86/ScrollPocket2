@@ -78,7 +78,7 @@ impl Audio {
             .filter_map(|i| {
                 let d = unsafe { all.Item(i) }.ok()?;
                 let id = device_id(&d)?;
-                let name = friendly_name(&d).unwrap_or_else(|| "Speakers".into());
+                let name = friendly_name(&d).unwrap_or_else(|| crate::i18n::text(crate::i18n::key::AUDIO_SPEAKER).into());
                 Some(Output { default: default.as_deref() == Some(id.as_str()), id, name })
             })
             .collect()

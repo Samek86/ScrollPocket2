@@ -71,6 +71,21 @@ pub fn text(key: &str) -> &str {
     text_in(language(), key)
 }
 
+/// `key` の文字列の `{name}` のような差し込みを埋める。動的な文は
+/// 言語ごとに語順が違うので、部品を連結せずテンプレートで持つ。
+pub fn fill(key: &str, parts: &[(&str, &str)]) -> String {
+    fill_in(language(), key, parts)
+}
+
+/// `fill` in a chosen language (the Settings window's own).
+pub fn fill_in(language: Language, key: &str, parts: &[(&str, &str)]) -> String {
+    let mut out = text_in(language, key).to_string();
+    for (name, value) in parts {
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out
+}
+
 /// `language` で `key` の文字列を引く。未知のキーはキー自身を返す。
 pub fn text_in(language: Language, key: &str) -> &str {
     let (ja, en, ko) = match key {
@@ -1738,6 +1753,155 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TRAY_PAUSE_NOTCH => ("ノッチを一時停止", "Pause notch", "노치 일시 중지"),
         key::TRAY_RESTART => ("再起動", "Restart", "다시 시작"),
         key::TRAY_QUIT => ("終了", "Quit", "종료"),
+        key::CTL_LOADING => ("コントロールを読み込み中…", "Loading controls…", "컨트롤 불러오는 중…"),
+        key::CTL_NO_OUTPUT => ("出力デバイスがありません", "No output device", "출력 장치 없음"),
+        key::CTL_NOT_ADJUSTABLE => ("この画面では調整できません", "Not adjustable on this screen", "이 화면에서는 조정할 수 없음"),
+        key::CTL_SOUND_OUTPUT => ("サウンド出力", "Sound output", "사운드 출력"),
+        key::CTL_WORKING => ("処理中…", "Working on it…", "처리 중…"),
+        key::CTL_CONNECTED_SECURED => ("接続済み（セキュリティ保護）", "Connected, secured", "연결됨, 보안됨"),
+        key::CTL_CONNECTED => ("接続済み", "Connected", "연결됨"),
+        key::CTL_SECURED => ("セキュリティ保護", "Secured", "보안됨"),
+        key::CTL_OPEN_NETWORK => ("オープン", "Open", "개방형"),
+        key::CTL_CONNECT => ("接続", "Connect", "연결"),
+        key::CTL_DISCONNECT => ("切断", "Disconnect", "연결 해제"),
+        key::CTL_PAIRED => ("ペアリング済み", "Paired", "페어링됨"),
+        key::CTL_MAGNIFIER => ("拡大鏡", "Magnifier", "돋보기"),
+        key::CTL_COLOR_FILTERS => ("カラーフィルター", "Color filters", "색상 필터"),
+        key::CTL_NARRATOR => ("ナレーター", "Narrator", "내레이터"),
+        key::CTL_MONO_AUDIO => ("モノラル オーディオ", "Mono audio", "모노 오디오"),
+        key::CTL_LIVE_CAPTIONS => ("ライブ キャプション", "Live captions", "실시간 자막"),
+        key::CTL_STICKY_KEYS => ("固定キー", "Sticky keys", "고정 키"),
+        key::CTL_VOICE_ACCESS => ("音声アクセス", "Voice access", "음성 액세스"),
+        key::CTL_ACCESSIBILITY => ("アクセシビリティ", "Accessibility", "접근성"),
+        key::CTL_PROJECT => ("プロジェクト", "Project", "프로젝트"),
+        key::CTL_CAST => ("キャスト", "Cast", "캐스트"),
+        key::CTL_MORE_WIFI => ("Wi-Fi の設定をもっと見る", "More Wi-Fi settings", "추가 Wi-Fi 설정"),
+        key::CTL_MORE_BLUETOOTH => ("Bluetooth の設定をもっと見る", "More Bluetooth settings", "추가 Bluetooth 설정"),
+        key::CTL_MORE_ACCESSIBILITY => ("アクセシビリティの設定をもっと見る", "More accessibility settings", "추가 접근성 설정"),
+        key::CTL_MORE_DISPLAY => ("ディスプレイの設定をもっと見る", "More display settings", "추가 디스플레이 설정"),
+        key::CTL_BT_NOT_FOUND => ("Windows が Bluetooth デバイスを見つけられません。Windows の Bluetooth ページでも検索が続く場合は、問題を調べられます。", "Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.", "Windows가 Bluetooth 기기를 찾지 못했습니다. Windows의 Bluetooth 페이지에서도 계속 검색 중이라면 문제를 확인할 수 있습니다."),
+        key::CTL_LOOKING_WIFI => ("検索中… 先に位置情報の許可を求められることがあります", "Looking… Windows may ask for your location first", "찾는 중… 먼저 위치 권한을 요청할 수 있습니다"),
+        key::CTL_LOOKING => ("検索中…", "Looking…", "찾는 중…"),
+        key::CTL_WIFI_OFF => ("Wi-Fi はオフです", "Wi-Fi is off", "Wi-Fi가 꺼져 있습니다"),
+        key::CTL_NO_NETWORKS => ("ネットワークが見つかりません", "No networks found", "네트워크를 찾을 수 없습니다"),
+        key::CTL_BLUETOOTH_OFF => ("Bluetooth はオフです", "Bluetooth is off", "Bluetooth가 꺼져 있습니다"),
+        key::CTL_NO_PAIRED => ("ペアリング済みデバイスがありません", "No paired devices", "페어링된 기기가 없습니다"),
+        key::CTL_NO_CAST => ("ワイヤレス ディスプレイが見つかりません", "No wireless displays found", "무선 디스플레이를 찾을 수 없습니다"),
+        key::CTL_NOT_AVAILABLE => ("利用できません", "Not available", "사용할 수 없음"),
+        key::CTL_TROUBLESHOOT => ("トラブルシューティング", "Troubleshoot", "문제 해결"),
+        key::CTL_AIRPLANE => ("機内モード", "Airplane mode", "비행기 모드"),
+        key::CTL_ENERGY_SAVER => ("バッテリー節約機能", "Energy saver", "절전 모드"),
+        key::CTL_NIGHT_LIGHT => ("夜間モード", "Night light", "야간 모드"),
+        key::CTL_HOTSPOT => ("モバイル ホットスポット", "Mobile hotspot", "모바일 핫스팟"),
+        key::CTL_NEARBY => ("近距離共有", "Nearby sharing", "근처 공유"),
+        key::CTL_MICROPHONE => ("マイク", "Microphone", "마이크"),
+        key::CTL_PROJECT_PC_ONLY => ("PC 画面のみ", "PC screen only", "PC 화면만"),
+        key::CTL_PROJECT_DUPLICATE => ("複製", "Duplicate", "복제"),
+        key::CTL_PROJECT_EXTEND => ("拡張", "Extend", "확장"),
+        key::CTL_PROJECT_SECOND => ("セカンド スクリーンのみ", "Second screen only", "두 번째 화면만"),
+        key::CTL_ERR_COLOR_FILTER => ("設定でカラーフィルターのショートカットを一度オンにしてください", "Turn on the color filter shortcut in Settings once", "설정에서 색상 필터 바로 가기를 한 번 켜세요"),
+        key::CTL_ERR_STICKY => ("固定キーを利用できません", "Sticky keys aren't available", "고정 키를 사용할 수 없습니다"),
+        key::CTL_ERR_BT_SETTINGS => ("このデバイスは Windows の Bluetooth 設定からでないと接続できません", "That device can only be connected from Windows' Bluetooth settings", "이 기기는 Windows의 Bluetooth 설정에서만 연결할 수 있습니다"),
+        key::CTL_ERR_HOTSPOT_UNAVAILABLE => ("この接続ではモバイル ホットスポットを利用できません", "Mobile hotspot isn't available on this connection", "이 연결에서는 모바일 핫스팟을 사용할 수 없습니다"),
+        key::CTL_ERR_HOTSPOT_UNCHANGED => ("Windows がモバイル ホットスポットを変更しませんでした", "Windows didn't change the mobile hotspot", "Windows가 모바일 핫스팟을 변경하지 않았습니다"),
+        key::CTL_ERR_NIGHT_LIGHT => ("この Windows では夜間モードを変更できません", "Night light can't be changed on this Windows build", "이 Windows에서는 야간 모드를 변경할 수 없습니다"),
+        key::CTL_ERR_PROJECT => ("Windows が表示モードを切り替えられませんでした", "Windows couldn't switch the display mode", "Windows가 디스플레이 모드를 전환하지 못했습니다"),
+        key::CTL_ERR_NO_SOUND => ("サウンド デバイスがありません", "No sound device", "사운드 장치가 없습니다"),
+        key::CTL_ERR_BRIGHTNESS => ("この画面では明るさを変更できません", "Brightness can't be changed on this screen", "이 화면에서는 밝기를 변경할 수 없습니다"),
+        key::CTL_ERR_NO_WIFI => ("Wi-Fi アダプターがありません", "No Wi-Fi adapter", "Wi-Fi 어댑터가 없습니다"),
+        key::CTL_ERR_WIFI_LIST => ("Windows が Wi-Fi ネットワークを一覧できませんでした", "Windows couldn't list Wi-Fi networks", "Windows가 Wi-Fi 네트워크 목록을 가져오지 못했습니다"),
+        key::CTL_ERR_WIFI_JOIN => ("{name} に接続できませんでした", "Windows couldn't join {name}", "{name}에 연결하지 못했습니다"),
+        key::CTL_ERR_TURN_ON => ("Windows が{name}をオンにしませんでした", "Windows didn't turn {name} on", "Windows가 {name}을(를) 켜지 않았습니다"),
+        key::CTL_ERR_KEPT_ON => ("Windows が{name}をオンのままにしました", "Windows kept {name} on", "Windows가 {name}을(를) 켠 상태로 두었습니다"),
+        key::CTL_ERR_REFUSED => ("Windows が変更を拒否しました（{code}）", "Windows refused the change ({code})", "Windows가 변경을 거부했습니다({code})"),
+        key::CTL_WIFI_NEEDS_PASSWORD => ("パスワードが必要です。Windows の Wi-Fi 一覧を開きます", "Needs a password: opening Windows' Wi-Fi list", "비밀번호가 필요합니다. Windows Wi-Fi 목록을 엽니다"),
+        key::CTL_WIFI_LOCATION_OFF => ("ネットワークを見るにはデスクトップ アプリの位置情報をオンにしてください", "Turn on location for desktop apps to see networks", "네트워크를 보려면 데스크톱 앱의 위치를 켜세요"),
+        key::TOOL_CONVERT_FILES => ("ファイルを変換", "Convert files", "파일 변환"),
+        key::TOOL_DROP => ("画像、動画、文書をここにドロップ", "Drop pictures, videos or documents here", "사진, 동영상, 문서를 여기에 놓으세요"),
+        key::TOOL_CHOOSE_FILES => ("ファイルを選ぶ", "Choose files", "파일 선택"),
+        key::TOOL_CHOOSE_TITLE => ("変換するファイル", "Files to convert", "변환할 파일"),
+        key::TOOL_CHOOSE_FILTER => ("変換できるファイル", "Files that can be converted", "변환할 수 있는 파일"),
+        key::TOOL_COUNT_PICTURES => ("画像 {n} 件", "{n} pictures", "사진 {n}개"),
+        key::TOOL_COUNT_SOUNDS => ("音声ファイル {n} 件", "{n} sound files", "오디오 파일 {n}개"),
+        key::TOOL_COUNT_VIDEOS => ("動画 {n} 件", "{n} videos", "동영상 {n}개"),
+        key::TOOL_COUNT_DOCUMENTS => ("文書 {n} 件", "{n} documents", "문서 {n}개"),
+        key::TOOL_COUNT_PDFS => ("PDF {n} 件", "{n} PDFs", "PDF {n}개"),
+        key::TOOL_COUNT_SHEETS => ("スプレッドシート {n} 件", "{n} spreadsheets", "스프레드시트 {n}개"),
+        key::TOOL_COUNT_SLIDES => ("プレゼンテーション {n} 件", "{n} presentations", "프레젠테이션 {n}개"),
+        key::TOOL_SAVED_AS => ("{name} として保存しました", "Saved as {name}", "{name}(으)로 저장됨"),
+        key::TOOL_SAVED_COUNT => ("ファイル {n} 件を保存しました", "{n} files saved", "파일 {n}개를 저장했습니다"),
+        key::TOOL_REST_STOPPED => ("停止しました。残りは変換されていません", "Stopped; the rest wasn't converted", "중지했습니다. 나머지는 변환되지 않았습니다"),
+        key::TOOL_REST_NEXT => ("元のファイルの隣にあります（元はそのままです）", "Next to the original, which is unchanged", "원본 옆에 있습니다(원본은 그대로입니다)"),
+        key::TOOL_NOT_CONVERTED_ONE => ("変換できませんでした: {name}", "Not converted: {name}", "변환하지 못함: {name}"),
+        key::TOOL_NOT_CONVERTED_MORE => ("変換できませんでした: {name} ほか {n} 件", "Not converted: {name} and {n} more", "변환하지 못함: {name} 외 {n}개"),
+        key::TOOL_WAIT => ("先にこちらが終わるまで待ってください", "Wait for this one first", "먼저 이 작업이 끝날 때까지 기다리세요"),
+        key::TOOL_KIND_UNSUPPORTED => ("この種類のファイルは変換できません", "That kind of file can't be converted", "이 종류의 파일은 변환할 수 없습니다"),
+        key::TOOL_CONVERTED => ("変換しました", "Converted", "변환 완료"),
+        key::TOOL_NOT_ALL => ("すべては変換できませんでした", "Not all converted", "일부만 변환됨"),
+        key::TOOL_NOT_CONVERTED => ("変換できませんでした", "Not converted", "변환하지 못함"),
+        key::TOOL_HINT_PDF_OFFICE => ("Word へは Office か LibreOffice が必要です", "Into Word it needs Office or LibreOffice", "Word로 변환하려면 Office나 LibreOffice가 필요합니다"),
+        key::TOOL_HINT_OFFICE => ("Office か LibreOffice（無料）が必要です", "Needs Office or LibreOffice (free)", "Office나 LibreOffice(무료)가 필요합니다"),
+        key::TOOL_HINT_PICTURES_PDF => ("変換先を選んでください（まとめて1つの PDF もできます）", "Make them… (one PDF for all)", "변환 형식을 선택하세요(하나의 PDF로도 가능)"),
+        key::TOOL_HINT_MAKE => ("変換先を選んでください", "Make it…", "변환 형식을 선택하세요"),
+        key::TOOL_GET_LIBRE => ("LibreOffice を入手", "Get LibreOffice", "LibreOffice 받기"),
+        key::TOOL_TO_PROGRESS => ("{format} へ変換中 · {n}%", "To {format} · {n}%", "{format}(으)로 변환 중 · {n}%"),
+        key::TOOL_SHOW_IT => ("フォルダーで表示", "Show it", "폴더에서 보기"),
+        key::TOOL_MORE_FILES => ("ほかのファイル", "More files", "다른 파일"),
+        key::TOOL_TEXT_FORMAT => ("テキスト", "Text", "텍스트"),
+        key::TOOL_ERR_PICTURE_UNREADABLE => ("Windows がこの画像を読めません", "Windows can't read that picture", "Windows가 이 사진을 읽을 수 없습니다"),
+        key::TOOL_ERR_PICTURE_SUPPORT => ("Windows の画像機能がありません", "Windows' picture support is missing", "Windows의 사진 기능이 없습니다"),
+        key::TOOL_ERR_PICTURE_WRITE => ("この画像を書き込めませんでした", "That picture couldn't be written", "이 사진을 쓸 수 없었습니다"),
+        key::TOOL_ERR_FOLDER_WRITE => ("このフォルダーに書き込めません", "That folder can't be written to", "이 폴더에 쓸 수 없습니다"),
+        key::TOOL_ERR_NO_NAME => ("このファイルには名前がありません", "That file has no name", "이 파일에는 이름이 없습니다"),
+        key::TOOL_ERR_NO_ROOM => ("作業する場所がありません", "There is no room to work in", "작업할 공간이 없습니다"),
+        key::TOOL_ERR_NOTHING => ("このファイルから何もできませんでした", "Nothing came out of that file", "이 파일에서 아무것도 나오지 않았습니다"),
+        key::TOOL_ERR_OFFICE_TIMEOUT => ("Office の処理に時間がかかりすぎました", "Office took too long", "Office 처리에 시간이 너무 오래 걸렸습니다"),
+        key::TOOL_ERR_OFFICE_CONVERT => ("Office がこのファイルを変換できませんでした", "Office couldn't convert that file", "Office가 이 파일을 변환하지 못했습니다"),
+        key::TOOL_ERR_OFFICE_START => ("Office を起動できませんでした", "Office couldn't be started", "Office를 시작할 수 없었습니다"),
+        key::TOOL_ERR_FILE_READ => ("このファイルを読めません", "That file can't be read", "이 파일을 읽을 수 없습니다"),
+        key::TOOL_ERR_NEEDS_OFFICE => ("Microsoft Office か LibreOffice が必要です", "This needs Microsoft Office or LibreOffice", "Microsoft Office나 LibreOffice가 필요합니다"),
+        key::TOOL_ERR_LIBRE_GONE => ("LibreOffice が見つかりません", "LibreOffice isn't there any more", "LibreOffice를 찾을 수 없습니다"),
+        key::TOOL_ERR_LIBRE_CONVERT => ("LibreOffice がこのファイルを変換できませんでした", "LibreOffice couldn't convert that file", "LibreOffice가 이 파일을 변환하지 못했습니다"),
+        key::TOOL_ERR_LIBRE_TIMEOUT => ("LibreOffice の処理に時間がかかりすぎました", "LibreOffice took too long", "LibreOffice 처리에 시간이 너무 오래 걸렸습니다"),
+        key::TOOL_ERR_MEDIA_CODEC => ("Windows がこのファイル形式に対応していません", "Windows has no support for this file's format", "Windows가 이 파일 형식을 지원하지 않습니다"),
+        key::TOOL_ERR_MEDIA_PROFILE => ("このファイルはその形式にできません", "This file can't be made into that format", "이 파일은 해당 형식으로 만들 수 없습니다"),
+        key::TOOL_ERR_MEDIA_CONVERT => ("このファイルを変換できませんでした", "This file couldn't be converted", "이 파일을 변환하지 못했습니다"),
+        key::TOOL_ERR_PDF_PASSWORD => ("このファイルにはパスワードがあります", "That file has a password", "이 파일에는 비밀번호가 있습니다"),
+        key::TOOL_ERR_PDF_READ => ("この PDF を読めません", "That PDF can't be read", "이 PDF를 읽을 수 없습니다"),
+        key::TOOL_ERR_PDF_ROOM => ("画像を置く場所がありません", "There is no room for the pictures", "사진을 둘 공간이 없습니다"),
+        key::CALSUB_GOOGLE_1 => ("下のボタンで Google カレンダーの設定を開きます。", "Open Google Calendar's settings with the button below.", "아래 버튼으로 Google 캘린더 설정을 엽니다."),
+        key::CALSUB_GOOGLE_2 => ("左側の「マイカレンダーの設定」でカレンダーを選びます。", "On the left, under “Settings for my calendars”, pick a calendar.", "왼쪽의 “내 캘린더 설정”에서 캘린더를 선택합니다."),
+        key::CALSUB_GOOGLE_3 => ("「iCal 形式の非公開 URL」をコピーして、「リンクを貼り付け」を押します。", "Copy “Secret address in iCal format”, then press Paste link.", "“iCal 형식의 비공개 주소”를 복사한 뒤 “링크 붙여넣기”를 누릅니다."),
+        key::CALSUB_OUTLOOK_1 => ("下のボタンで Outlook の共有カレンダー設定を開きます。", "Open Outlook's shared calendar settings with the button below.", "아래 버튼으로 Outlook 공유 캘린더 설정을 엽니다."),
+        key::CALSUB_OUTLOOK_2 => ("「予定表を発行する」でカレンダーと「すべての詳細を表示できます」を選んで発行します。", "Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.", "“캘린더 게시”에서 캘린더와 “모든 세부 정보 보기 가능”을 선택한 뒤 게시합니다."),
+        key::CALSUB_OUTLOOK_3 => ("ICS リンクをコピーして、「リンクを貼り付け」を押します。", "Copy the ICS link, then press Paste link.", "ICS 링크를 복사한 뒤 “링크 붙여넣기”를 누릅니다."),
+        key::CALSUB_TODOIST_1 => ("下のボタンで Todoist の連携設定を開きます。", "Open Todoist's integration settings with the button below.", "아래 버튼으로 Todoist 연동 설정을 엽니다."),
+        key::CALSUB_TODOIST_2 => ("「Calendar Subscription URL」（またはプロジェクトの「Project calendar feed」）を見つけます。", "Find “Calendar Subscription URL” (or a project's “Project calendar feed”).", "“Calendar Subscription URL”(또는 프로젝트의 “Project calendar feed”)을 찾습니다."),
+        key::CALSUB_TODOIST_3 => ("リンクをコピーして、「リンクを貼り付け」を押します。", "Copy the link, then press Paste link.", "링크를 복사한 뒤 “링크 붙여넣기”를 누릅니다."),
+        key::CALSUB_OPEN => ("{name} を開く", "Open {name}", "{name} 열기"),
+        key::CALSUB_PASTE => ("リンクを貼り付け", "Paste link", "링크 붙여넣기"),
+        key::CALSUB_IDLE => ("読み取り専用です。ScrollPocket2 がカレンダーを変更することはありません。", "Only read: ScrollPocket2 never changes your calendar.", "읽기 전용입니다. ScrollPocket2가 캘린더를 변경하지 않습니다."),
+        key::CALSUB_CHECKING => ("リンクを確認中…", "Checking the link…", "링크 확인 중…"),
+        key::CALSUB_FOUND => ("{name} に予定 {n} 件が見つかりました ✓", "Found {n} {unit} in {name} ✓", "{name}에서 일정 {n}개를 찾았습니다 ✓"),
+        key::CALSUB_EVENT_ONE => ("件", "event", "개"),
+        key::CALSUB_EVENT_MANY => ("件", "events", "개"),
+        key::CALSUB_NOT_A_LINK => ("カレンダーのリンクではありません。先にリンクをコピーして「リンクを貼り付け」を押してください。", "That isn't a calendar link: copy the link first, then press Paste link.", "캘린더 링크가 아닙니다. 먼저 링크를 복사한 뒤 “링크 붙여넣기”를 누르세요."),
+        key::CALSUB_NOT_CALENDAR => ("そのリンクは Web ページで、カレンダーではありません。非公開（iCal）アドレスをコピーしてください。", "That link gives a web page, not a calendar: copy the secret (iCal) address.", "그 링크는 웹 페이지이며 캘린더가 아닙니다. 비공개(iCal) 주소를 복사하세요."),
+        key::CALSUB_NO_ANSWER => ("リンクが応答しません。インターネット接続を確認するか、コピーし直してください。", "The link didn't answer: check the internet connection, or copy it again.", "링크가 응답하지 않습니다. 인터넷 연결을 확인하거나 다시 복사하세요."),
+        key::CALSUB_ALREADY => ("そのカレンダーはすでに追加されています。", "That calendar is here already.", "그 캘린더는 이미 추가되어 있습니다."),
+        key::CALSUB_TOO_MANY => ("フォローできるカレンダーは {n} 件までです。", "Up to {n} calendars can be followed.", "캘린더는 최대 {n}개까지 팔로우할 수 있습니다."),
+        key::CALSUB_EVENTS => ("予定 {n} 件", "{n} {unit}", "일정 {n}개"),
+        key::CALSUB_NOT_READ => ("まだ読まれていません", "Not read yet", "아직 읽지 않음"),
+        key::CLIP_EMPTY_TITLE => ("まだ何もコピーされていません", "Nothing copied yet", "아직 복사한 내용이 없습니다"),
+        key::CLIP_EMPTY_SUB => ("テキスト、リンク、画像、ファイルをコピーするとここに表示されます", "Copy text, links, pictures or files and they show up here", "텍스트, 링크, 사진, 파일을 복사하면 여기에 표시됩니다"),
+        key::CLIP_NO_MATCH_TITLE => ("一致するものがありません", "No matches", "일치하는 항목이 없습니다"),
+        key::CLIP_NO_MATCH_SUB => ("別の言葉か、別のタブを試してください", "Try another word, or another tab", "다른 단어나 다른 탭을 시도하세요"),
+        key::CLIP_TAB_ALL => ("すべて", "All", "전체"),
+        key::CLIP_TAB_TEXT => ("テキスト", "Text", "텍스트"),
+        key::CLIP_TAB_LINKS => ("リンク", "Links", "링크"),
+        key::CLIP_TAB_IMAGES => ("画像", "Images", "이미지"),
+        key::CLIP_TAB_FILES => ("ファイル", "Files", "파일"),
+        key::CLIP_NOW => ("今", "now", "지금"),
         _ => return key,
     };
     match language {
@@ -2512,6 +2676,155 @@ pub mod key {
     pub const TRAY_PAUSE_NOTCH: &str = "tray.pause_notch";
     pub const TRAY_RESTART: &str = "tray.restart";
     pub const TRAY_QUIT: &str = "tray.quit";
+    pub const CTL_LOADING: &str = "controls.loading";
+    pub const CTL_NO_OUTPUT: &str = "controls.no_output";
+    pub const CTL_NOT_ADJUSTABLE: &str = "controls.not_adjustable";
+    pub const CTL_SOUND_OUTPUT: &str = "controls.sound_output";
+    pub const CTL_WORKING: &str = "controls.working";
+    pub const CTL_CONNECTED_SECURED: &str = "controls.connected_secured";
+    pub const CTL_CONNECTED: &str = "controls.connected";
+    pub const CTL_SECURED: &str = "controls.secured";
+    pub const CTL_OPEN_NETWORK: &str = "controls.open_network";
+    pub const CTL_CONNECT: &str = "controls.connect";
+    pub const CTL_DISCONNECT: &str = "controls.disconnect";
+    pub const CTL_PAIRED: &str = "controls.paired";
+    pub const CTL_MAGNIFIER: &str = "controls.magnifier";
+    pub const CTL_COLOR_FILTERS: &str = "controls.color_filters";
+    pub const CTL_NARRATOR: &str = "controls.narrator";
+    pub const CTL_MONO_AUDIO: &str = "controls.mono_audio";
+    pub const CTL_LIVE_CAPTIONS: &str = "controls.live_captions";
+    pub const CTL_STICKY_KEYS: &str = "controls.sticky_keys";
+    pub const CTL_VOICE_ACCESS: &str = "controls.voice_access";
+    pub const CTL_ACCESSIBILITY: &str = "controls.accessibility";
+    pub const CTL_PROJECT: &str = "controls.project";
+    pub const CTL_CAST: &str = "controls.cast";
+    pub const CTL_MORE_WIFI: &str = "controls.more_wifi";
+    pub const CTL_MORE_BLUETOOTH: &str = "controls.more_bluetooth";
+    pub const CTL_MORE_ACCESSIBILITY: &str = "controls.more_accessibility";
+    pub const CTL_MORE_DISPLAY: &str = "controls.more_display";
+    pub const CTL_BT_NOT_FOUND: &str = "controls.bt_not_found";
+    pub const CTL_LOOKING_WIFI: &str = "controls.looking_wifi";
+    pub const CTL_LOOKING: &str = "controls.looking";
+    pub const CTL_WIFI_OFF: &str = "controls.wifi_off";
+    pub const CTL_NO_NETWORKS: &str = "controls.no_networks";
+    pub const CTL_BLUETOOTH_OFF: &str = "controls.bluetooth_off";
+    pub const CTL_NO_PAIRED: &str = "controls.no_paired";
+    pub const CTL_NO_CAST: &str = "controls.no_cast";
+    pub const CTL_NOT_AVAILABLE: &str = "controls.not_available";
+    pub const CTL_TROUBLESHOOT: &str = "controls.troubleshoot";
+    pub const CTL_AIRPLANE: &str = "controls.airplane";
+    pub const CTL_ENERGY_SAVER: &str = "controls.energy_saver";
+    pub const CTL_NIGHT_LIGHT: &str = "controls.night_light";
+    pub const CTL_HOTSPOT: &str = "controls.hotspot";
+    pub const CTL_NEARBY: &str = "controls.nearby";
+    pub const CTL_MICROPHONE: &str = "controls.microphone";
+    pub const CTL_PROJECT_PC_ONLY: &str = "controls.project_pc_only";
+    pub const CTL_PROJECT_DUPLICATE: &str = "controls.project_duplicate";
+    pub const CTL_PROJECT_EXTEND: &str = "controls.project_extend";
+    pub const CTL_PROJECT_SECOND: &str = "controls.project_second";
+    pub const CTL_ERR_COLOR_FILTER: &str = "controls.err_color_filter";
+    pub const CTL_ERR_STICKY: &str = "controls.err_sticky";
+    pub const CTL_ERR_BT_SETTINGS: &str = "controls.err_bt_settings";
+    pub const CTL_ERR_HOTSPOT_UNAVAILABLE: &str = "controls.err_hotspot_unavailable";
+    pub const CTL_ERR_HOTSPOT_UNCHANGED: &str = "controls.err_hotspot_unchanged";
+    pub const CTL_ERR_NIGHT_LIGHT: &str = "controls.err_night_light";
+    pub const CTL_ERR_PROJECT: &str = "controls.err_project";
+    pub const CTL_ERR_NO_SOUND: &str = "controls.err_no_sound";
+    pub const CTL_ERR_BRIGHTNESS: &str = "controls.err_brightness";
+    pub const CTL_ERR_NO_WIFI: &str = "controls.err_no_wifi";
+    pub const CTL_ERR_WIFI_LIST: &str = "controls.err_wifi_list";
+    pub const CTL_ERR_WIFI_JOIN: &str = "controls.err_wifi_join";
+    pub const CTL_ERR_TURN_ON: &str = "controls.err_turn_on";
+    pub const CTL_ERR_KEPT_ON: &str = "controls.err_kept_on";
+    pub const CTL_ERR_REFUSED: &str = "controls.err_refused";
+    pub const CTL_WIFI_NEEDS_PASSWORD: &str = "controls.wifi_needs_password";
+    pub const CTL_WIFI_LOCATION_OFF: &str = "controls.wifi_location_off";
+    pub const TOOL_CONVERT_FILES: &str = "tools.convert_files";
+    pub const TOOL_DROP: &str = "tools.drop";
+    pub const TOOL_CHOOSE_FILES: &str = "tools.choose_files";
+    pub const TOOL_CHOOSE_TITLE: &str = "tools.choose_title";
+    pub const TOOL_CHOOSE_FILTER: &str = "tools.choose_filter";
+    pub const TOOL_COUNT_PICTURES: &str = "tools.count_pictures";
+    pub const TOOL_COUNT_SOUNDS: &str = "tools.count_sounds";
+    pub const TOOL_COUNT_VIDEOS: &str = "tools.count_videos";
+    pub const TOOL_COUNT_DOCUMENTS: &str = "tools.count_documents";
+    pub const TOOL_COUNT_PDFS: &str = "tools.count_pdfs";
+    pub const TOOL_COUNT_SHEETS: &str = "tools.count_sheets";
+    pub const TOOL_COUNT_SLIDES: &str = "tools.count_slides";
+    pub const TOOL_SAVED_AS: &str = "tools.saved_as";
+    pub const TOOL_SAVED_COUNT: &str = "tools.saved_count";
+    pub const TOOL_REST_STOPPED: &str = "tools.rest_stopped";
+    pub const TOOL_REST_NEXT: &str = "tools.rest_next";
+    pub const TOOL_NOT_CONVERTED_ONE: &str = "tools.not_converted_one";
+    pub const TOOL_NOT_CONVERTED_MORE: &str = "tools.not_converted_more";
+    pub const TOOL_WAIT: &str = "tools.wait";
+    pub const TOOL_KIND_UNSUPPORTED: &str = "tools.kind_unsupported";
+    pub const TOOL_CONVERTED: &str = "tools.converted";
+    pub const TOOL_NOT_ALL: &str = "tools.not_all";
+    pub const TOOL_NOT_CONVERTED: &str = "tools.not_converted";
+    pub const TOOL_HINT_PDF_OFFICE: &str = "tools.hint_pdf_office";
+    pub const TOOL_HINT_OFFICE: &str = "tools.hint_office";
+    pub const TOOL_HINT_PICTURES_PDF: &str = "tools.hint_pictures_pdf";
+    pub const TOOL_HINT_MAKE: &str = "tools.hint_make";
+    pub const TOOL_GET_LIBRE: &str = "tools.get_libre";
+    pub const TOOL_TO_PROGRESS: &str = "tools.to_progress";
+    pub const TOOL_SHOW_IT: &str = "tools.show_it";
+    pub const TOOL_MORE_FILES: &str = "tools.more_files";
+    pub const TOOL_TEXT_FORMAT: &str = "tools.text_format";
+    pub const TOOL_ERR_PICTURE_UNREADABLE: &str = "tools.err_picture_unreadable";
+    pub const TOOL_ERR_PICTURE_SUPPORT: &str = "tools.err_picture_support";
+    pub const TOOL_ERR_PICTURE_WRITE: &str = "tools.err_picture_write";
+    pub const TOOL_ERR_FOLDER_WRITE: &str = "tools.err_folder_write";
+    pub const TOOL_ERR_NO_NAME: &str = "tools.err_no_name";
+    pub const TOOL_ERR_NO_ROOM: &str = "tools.err_no_room";
+    pub const TOOL_ERR_NOTHING: &str = "tools.err_nothing";
+    pub const TOOL_ERR_OFFICE_TIMEOUT: &str = "tools.err_office_timeout";
+    pub const TOOL_ERR_OFFICE_CONVERT: &str = "tools.err_office_convert";
+    pub const TOOL_ERR_OFFICE_START: &str = "tools.err_office_start";
+    pub const TOOL_ERR_FILE_READ: &str = "tools.err_file_read";
+    pub const TOOL_ERR_NEEDS_OFFICE: &str = "tools.err_needs_office";
+    pub const TOOL_ERR_LIBRE_GONE: &str = "tools.err_libre_gone";
+    pub const TOOL_ERR_LIBRE_CONVERT: &str = "tools.err_libre_convert";
+    pub const TOOL_ERR_LIBRE_TIMEOUT: &str = "tools.err_libre_timeout";
+    pub const TOOL_ERR_MEDIA_CODEC: &str = "tools.err_media_codec";
+    pub const TOOL_ERR_MEDIA_PROFILE: &str = "tools.err_media_profile";
+    pub const TOOL_ERR_MEDIA_CONVERT: &str = "tools.err_media_convert";
+    pub const TOOL_ERR_PDF_PASSWORD: &str = "tools.err_pdf_password";
+    pub const TOOL_ERR_PDF_READ: &str = "tools.err_pdf_read";
+    pub const TOOL_ERR_PDF_ROOM: &str = "tools.err_pdf_room";
+    pub const CALSUB_GOOGLE_1: &str = "settings.calendars.google_1";
+    pub const CALSUB_GOOGLE_2: &str = "settings.calendars.google_2";
+    pub const CALSUB_GOOGLE_3: &str = "settings.calendars.google_3";
+    pub const CALSUB_OUTLOOK_1: &str = "settings.calendars.outlook_1";
+    pub const CALSUB_OUTLOOK_2: &str = "settings.calendars.outlook_2";
+    pub const CALSUB_OUTLOOK_3: &str = "settings.calendars.outlook_3";
+    pub const CALSUB_TODOIST_1: &str = "settings.calendars.todoist_1";
+    pub const CALSUB_TODOIST_2: &str = "settings.calendars.todoist_2";
+    pub const CALSUB_TODOIST_3: &str = "settings.calendars.todoist_3";
+    pub const CALSUB_OPEN: &str = "settings.calendars.open";
+    pub const CALSUB_PASTE: &str = "settings.calendars.paste";
+    pub const CALSUB_IDLE: &str = "settings.calendars.idle";
+    pub const CALSUB_CHECKING: &str = "settings.calendars.checking";
+    pub const CALSUB_FOUND: &str = "settings.calendars.found";
+    pub const CALSUB_EVENT_ONE: &str = "settings.calendars.event_one";
+    pub const CALSUB_EVENT_MANY: &str = "settings.calendars.event_many";
+    pub const CALSUB_NOT_A_LINK: &str = "settings.calendars.not_a_link";
+    pub const CALSUB_NOT_CALENDAR: &str = "settings.calendars.not_calendar";
+    pub const CALSUB_NO_ANSWER: &str = "settings.calendars.no_answer";
+    pub const CALSUB_ALREADY: &str = "settings.calendars.already";
+    pub const CALSUB_TOO_MANY: &str = "settings.calendars.too_many";
+    pub const CALSUB_EVENTS: &str = "settings.calendars.events";
+    pub const CALSUB_NOT_READ: &str = "settings.calendars.not_read";
+    pub const CLIP_EMPTY_TITLE: &str = "clipboard.empty_title";
+    pub const CLIP_EMPTY_SUB: &str = "clipboard.empty_sub";
+    pub const CLIP_NO_MATCH_TITLE: &str = "clipboard.no_match_title";
+    pub const CLIP_NO_MATCH_SUB: &str = "clipboard.no_match_sub";
+    pub const CLIP_TAB_ALL: &str = "clipboard.tab_all";
+    pub const CLIP_TAB_TEXT: &str = "clipboard.tab_text";
+    pub const CLIP_TAB_LINKS: &str = "clipboard.tab_links";
+    pub const CLIP_TAB_IMAGES: &str = "clipboard.tab_images";
+    pub const CLIP_TAB_FILES: &str = "clipboard.tab_files";
+    pub const CLIP_NOW: &str = "clipboard.now";
 }
 
 #[cfg(test)]
@@ -3280,6 +3593,170 @@ mod tests {
                 key::SHORTCUT_SETTINGS_OPEN_DESC,
                 key::SHORTCUT_EXPLORER_NEW_FILE,
                 key::SHORTCUT_EXPLORER_NEW_FILE_DESC,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn controls_tools_calendars_and_clipboard_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::CTL_AIRPLANE), "機内モード");
+        assert_eq!(text_in(Language::En, key::TOOL_CONVERTED), "Converted");
+        assert_eq!(text_in(Language::Ko, key::CLIP_EMPTY_TITLE), "아직 복사한 내용이 없습니다");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::CTL_LOADING,
+                key::CTL_NO_OUTPUT,
+                key::CTL_NOT_ADJUSTABLE,
+                key::CTL_SOUND_OUTPUT,
+                key::CTL_WORKING,
+                key::CTL_CONNECTED_SECURED,
+                key::CTL_CONNECTED,
+                key::CTL_SECURED,
+                key::CTL_OPEN_NETWORK,
+                key::CTL_CONNECT,
+                key::CTL_DISCONNECT,
+                key::CTL_PAIRED,
+                key::CTL_MAGNIFIER,
+                key::CTL_COLOR_FILTERS,
+                key::CTL_NARRATOR,
+                key::CTL_MONO_AUDIO,
+                key::CTL_LIVE_CAPTIONS,
+                key::CTL_STICKY_KEYS,
+                key::CTL_VOICE_ACCESS,
+                key::CTL_ACCESSIBILITY,
+                key::CTL_PROJECT,
+                key::CTL_CAST,
+                key::CTL_MORE_WIFI,
+                key::CTL_MORE_BLUETOOTH,
+                key::CTL_MORE_ACCESSIBILITY,
+                key::CTL_MORE_DISPLAY,
+                key::CTL_BT_NOT_FOUND,
+                key::CTL_LOOKING_WIFI,
+                key::CTL_LOOKING,
+                key::CTL_WIFI_OFF,
+                key::CTL_NO_NETWORKS,
+                key::CTL_BLUETOOTH_OFF,
+                key::CTL_NO_PAIRED,
+                key::CTL_NO_CAST,
+                key::CTL_NOT_AVAILABLE,
+                key::CTL_TROUBLESHOOT,
+                key::CTL_AIRPLANE,
+                key::CTL_ENERGY_SAVER,
+                key::CTL_NIGHT_LIGHT,
+                key::CTL_HOTSPOT,
+                key::CTL_NEARBY,
+                key::CTL_MICROPHONE,
+                key::CTL_PROJECT_PC_ONLY,
+                key::CTL_PROJECT_DUPLICATE,
+                key::CTL_PROJECT_EXTEND,
+                key::CTL_PROJECT_SECOND,
+                key::CTL_ERR_COLOR_FILTER,
+                key::CTL_ERR_STICKY,
+                key::CTL_ERR_BT_SETTINGS,
+                key::CTL_ERR_HOTSPOT_UNAVAILABLE,
+                key::CTL_ERR_HOTSPOT_UNCHANGED,
+                key::CTL_ERR_NIGHT_LIGHT,
+                key::CTL_ERR_PROJECT,
+                key::CTL_ERR_NO_SOUND,
+                key::CTL_ERR_BRIGHTNESS,
+                key::CTL_ERR_NO_WIFI,
+                key::CTL_ERR_WIFI_LIST,
+                key::CTL_ERR_WIFI_JOIN,
+                key::CTL_ERR_TURN_ON,
+                key::CTL_ERR_KEPT_ON,
+                key::CTL_ERR_REFUSED,
+                key::CTL_WIFI_NEEDS_PASSWORD,
+                key::CTL_WIFI_LOCATION_OFF,
+                key::TOOL_CONVERT_FILES,
+                key::TOOL_DROP,
+                key::TOOL_CHOOSE_FILES,
+                key::TOOL_CHOOSE_TITLE,
+                key::TOOL_CHOOSE_FILTER,
+                key::TOOL_COUNT_PICTURES,
+                key::TOOL_COUNT_SOUNDS,
+                key::TOOL_COUNT_VIDEOS,
+                key::TOOL_COUNT_DOCUMENTS,
+                key::TOOL_COUNT_PDFS,
+                key::TOOL_COUNT_SHEETS,
+                key::TOOL_COUNT_SLIDES,
+                key::TOOL_SAVED_AS,
+                key::TOOL_SAVED_COUNT,
+                key::TOOL_REST_STOPPED,
+                key::TOOL_REST_NEXT,
+                key::TOOL_NOT_CONVERTED_ONE,
+                key::TOOL_NOT_CONVERTED_MORE,
+                key::TOOL_WAIT,
+                key::TOOL_KIND_UNSUPPORTED,
+                key::TOOL_CONVERTED,
+                key::TOOL_NOT_ALL,
+                key::TOOL_NOT_CONVERTED,
+                key::TOOL_HINT_PDF_OFFICE,
+                key::TOOL_HINT_OFFICE,
+                key::TOOL_HINT_PICTURES_PDF,
+                key::TOOL_HINT_MAKE,
+                key::TOOL_GET_LIBRE,
+                key::TOOL_TO_PROGRESS,
+                key::TOOL_SHOW_IT,
+                key::TOOL_MORE_FILES,
+                key::TOOL_TEXT_FORMAT,
+                key::TOOL_ERR_PICTURE_UNREADABLE,
+                key::TOOL_ERR_PICTURE_SUPPORT,
+                key::TOOL_ERR_PICTURE_WRITE,
+                key::TOOL_ERR_FOLDER_WRITE,
+                key::TOOL_ERR_NO_NAME,
+                key::TOOL_ERR_NO_ROOM,
+                key::TOOL_ERR_NOTHING,
+                key::TOOL_ERR_OFFICE_TIMEOUT,
+                key::TOOL_ERR_OFFICE_CONVERT,
+                key::TOOL_ERR_OFFICE_START,
+                key::TOOL_ERR_FILE_READ,
+                key::TOOL_ERR_NEEDS_OFFICE,
+                key::TOOL_ERR_LIBRE_GONE,
+                key::TOOL_ERR_LIBRE_CONVERT,
+                key::TOOL_ERR_LIBRE_TIMEOUT,
+                key::TOOL_ERR_MEDIA_CODEC,
+                key::TOOL_ERR_MEDIA_PROFILE,
+                key::TOOL_ERR_MEDIA_CONVERT,
+                key::TOOL_ERR_PDF_PASSWORD,
+                key::TOOL_ERR_PDF_READ,
+                key::TOOL_ERR_PDF_ROOM,
+                key::CALSUB_GOOGLE_1,
+                key::CALSUB_GOOGLE_2,
+                key::CALSUB_GOOGLE_3,
+                key::CALSUB_OUTLOOK_1,
+                key::CALSUB_OUTLOOK_2,
+                key::CALSUB_OUTLOOK_3,
+                key::CALSUB_TODOIST_1,
+                key::CALSUB_TODOIST_2,
+                key::CALSUB_TODOIST_3,
+                key::CALSUB_OPEN,
+                key::CALSUB_PASTE,
+                key::CALSUB_IDLE,
+                key::CALSUB_CHECKING,
+                key::CALSUB_FOUND,
+                key::CALSUB_EVENT_ONE,
+                key::CALSUB_EVENT_MANY,
+                key::CALSUB_NOT_A_LINK,
+                key::CALSUB_NOT_CALENDAR,
+                key::CALSUB_NO_ANSWER,
+                key::CALSUB_ALREADY,
+                key::CALSUB_TOO_MANY,
+                key::CALSUB_EVENTS,
+                key::CALSUB_NOT_READ,
+                key::CLIP_EMPTY_TITLE,
+                key::CLIP_EMPTY_SUB,
+                key::CLIP_NO_MATCH_TITLE,
+                key::CLIP_NO_MATCH_SUB,
+                key::CLIP_TAB_ALL,
+                key::CLIP_TAB_TEXT,
+                key::CLIP_TAB_LINKS,
+                key::CLIP_TAB_IMAGES,
+                key::CLIP_TAB_FILES,
+                key::CLIP_NOW,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

@@ -10,6 +10,7 @@ use super::{News, choose, libre};
 use crate::config::Rgba;
 use crate::controls::system;
 use crate::events::AppEvent;
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
@@ -84,31 +85,39 @@ fn file_name(path: &str) -> String {
 fn called(kind: Kind, files: &[String]) -> String {
     match (files, kind) {
         ([one], _) => file_name(one),
-        (many, Kind::Picture) => format!("{} pictures", many.len()),
-        (many, Kind::Sound) => format!("{} sound files", many.len()),
-        (many, Kind::Video) => format!("{} videos", many.len()),
-        (many, Kind::Document) => format!("{} documents", many.len()),
-        (many, Kind::Pdf) => format!("{} PDFs", many.len()),
-        (many, Kind::Sheet) => format!("{} spreadsheets", many.len()),
-        (many, Kind::Slides) => format!("{} presentations", many.len()),
+        (many, kind) => i18n::fill(
+            match kind {
+                Kind::Picture => key::TOOL_COUNT_PICTURES,
+                Kind::Sound => key::TOOL_COUNT_SOUNDS,
+                Kind::Video => key::TOOL_COUNT_VIDEOS,
+                Kind::Document => key::TOOL_COUNT_DOCUMENTS,
+                Kind::Pdf => key::TOOL_COUNT_PDFS,
+                Kind::Sheet => key::TOOL_COUNT_SHEETS,
+                Kind::Slides => key::TOOL_COUNT_SLIDES,
+            },
+            &[("n", &many.len().to_string())],
+        ),
     }
 }
 
 /// "Saved as holiday.jpg", or "4 files saved".
 fn made_text(made: &[String]) -> String {
     match made {
-        [one] => format!("Saved as {}", file_name(one)),
-        many => format!("{} files saved", many.len()),
+        [one] => i18n::fill(key::TOOL_SAVED_AS, &[("name", &file_name(one))]),
+        many => i18n::fill(key::TOOL_SAVED_COUNT, &[("n", &many.len().to_string())]),
     }
 }
 
 /// What to say below it: which weren't converted, if any.
 fn rest_text(o: &Outcome) -> String {
     match o.failed.as_slice() {
-        [] if o.stopped => "Stopped; the rest wasn't converted".into(),
-        [] => "Next to the original, which is unchanged".into(),
-        [one] => format!("Not converted: {}", file_name(one)),
-        many => format!("Not converted: {} and {} more", file_name(&many[0]), many.len() - 1),
+        [] if o.stopped => i18n::text(key::TOOL_REST_STOPPED).into(),
+        [] => i18n::text(key::TOOL_REST_NEXT).into(),
+        [one] => i18n::fill(key::TOOL_NOT_CONVERTED_ONE, &[("name", &file_name(one))]),
+        many => i18n::fill(
+            key::TOOL_NOT_CONVERTED_MORE,
+            &[("name", &file_name(&many[0])), ("n", &(many.len() - 1).to_string())],
+        ),
     }
 }
 
@@ -120,7 +129,7 @@ impl ToolsPanel {
     /// Takes new files in, unless it is busy.
     fn take_files(&mut self, files: &[String]) {
         if matches!(self.work, Work::Running { .. }) {
-            self.trouble = Some("Wait for this one first".into());
+            self.trouble = Some(i18n::text(key::TOOL_WAIT).into());
             return;
         }
         match convert::together(files) {
@@ -129,7 +138,7 @@ impl ToolsPanel {
                 self.work = Work::Ready { kind, files };
                 self.trouble = None;
             }
-            None => self.trouble = Some("That kind of file can't be converted".into()),
+            None => self.trouble = Some(i18n::text(key::TOOL_KIND_UNSUPPORTED).into()),
         }
     }
 
@@ -165,7 +174,7 @@ impl ToolsPanel {
         let note = |glyph, title: &str, detail| PopupKind::Note { glyph, title: title.into(), detail };
         self.trouble = None;
         if !o.made.is_empty() {
-            let title = if o.failed.is_empty() { "Converted" } else { "Not all converted" };
+            let title = i18n::text(if o.failed.is_empty() { key::TOOL_CONVERTED } else { key::TOOL_NOT_ALL });
             self.popups.push(note(GLYPH_DONE, title, made_text(&o.made)));
             self.work = Work::Done(o.clone());
             return true;
@@ -173,7 +182,7 @@ impl ToolsPanel {
         // Another format may still work. Stopped by hand: no words.
         self.work = Work::Ready { kind, files };
         if !o.stopped {
-            self.popups.push(note(GLYPH_TROUBLE, "Not converted", o.why.clone()));
+            self.popups.push(note(GLYPH_TROUBLE, i18n::text(key::TOOL_NOT_CONVERTED), o.why.clone()));
             self.trouble = Some(o.why.clone());
         }
         true
@@ -182,7 +191,7 @@ impl ToolsPanel {
 
     fn draw_convert(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        head(p, r, "Convert files");
+        head(p, r, i18n::text(key::TOOL_CONVERT_FILES));
         let all = r.inset(PAD);
         let inner = RectF { y: all.y + HEAD + 8.0, h: all.h - HEAD - 8.0, ..all };
         let name = TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() };
@@ -194,24 +203,24 @@ impl ToolsPanel {
             Work::Empty => {
                 p.icon(GLYPH_FILES, RectF { h: 30.0, ..inner }, 20.0, theme.subtext);
                 let mid = TextStyle { align: Align::Center, ..soft };
-                p.text(trouble.unwrap_or("Drop pictures, videos or documents here"), line(34.0), &mid);
-                let w = label_button_width_for(p, "Choose files", &button_style(), 10.0, false);
-                button(p, RectF { x: foot.x + (foot.w - w) / 2.0, w, ..foot }, None, "Choose files", ToolAction::Choose, hits);
+                p.text(trouble.unwrap_or_else(|| i18n::text(key::TOOL_DROP)), line(34.0), &mid);
+                let w = label_button_width_for(p, i18n::text(key::TOOL_CHOOSE_FILES), &button_style(), 10.0, false);
+                button(p, RectF { x: foot.x + (foot.w - w) / 2.0, w, ..foot }, None, i18n::text(key::TOOL_CHOOSE_FILES), ToolAction::Choose, hits);
             }
             Work::Ready { kind, files } => {
                 corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits);
                 p.text(&called(*kind, files), line(0.0), &name);
                 let missing = kind.is_document() && self.engine.is_none();
-                let hint = match kind {
-                    Kind::Pdf if missing => "Into Word it needs Office or LibreOffice",
-                    _ if missing => "Needs Office or LibreOffice (free)",
-                    Kind::Picture if files.len() > 1 => "Make them… (one PDF for all)",
-                    _ => "Make it…",
-                };
+                let hint = i18n::text(match kind {
+                    Kind::Pdf if missing => key::TOOL_HINT_PDF_OFFICE,
+                    _ if missing => key::TOOL_HINT_OFFICE,
+                    Kind::Picture if files.len() > 1 => key::TOOL_HINT_PICTURES_PDF,
+                    _ => key::TOOL_HINT_MAKE,
+                });
                 p.text(trouble.unwrap_or(hint), line(20.0), &soft);
                 let (mut x, mut y) = (inner.x, inner.y + 46.0);
                 let offers = convert::offers(*kind, files, self.engine).into_iter().map(|to| (to.label(), ToolAction::Convert(to)));
-                for (label, action) in offers.chain(missing.then_some(("Get LibreOffice", ToolAction::GetLibre))) {
+                for (label, action) in offers.chain(missing.then_some((i18n::text(key::TOOL_GET_LIBRE), ToolAction::GetLibre))) {
                     let w = label_button_width_for(p, label, &name, CHIP_PAD, false);
                     if x + w > inner.x + inner.w {
                         (x, y) = (inner.x, y + CHIP_H + 6.0);
@@ -222,19 +231,19 @@ impl ToolsPanel {
             }
             Work::Running { to, part, kind, files, .. } => {
                 p.text(&called(*kind, files), line(0.0), &name);
-                let how_far = format!("To {}  ·  {}%", to.label(), (part * 100.0) as u32);
+                let how_far = i18n::fill(key::TOOL_TO_PROGRESS, &[("format", to.label()), ("n", &((part * 100.0) as u32).to_string())]);
                 p.text(trouble.unwrap_or(&how_far), line(20.0), &soft);
                 p.progress(RectF { y: inner.y + 44.0, h: 6.0, ..inner }, *part, theme.accent);
-                let w = label_button_width_for(p, "Cancel", &button_style(), 10.0, false);
-                button(p, RectF { w, ..foot }, None, "Cancel", ToolAction::Cancel, hits);
+                let w = label_button_width_for(p, i18n::text(key::MEMO_CANCEL), &button_style(), 10.0, false);
+                button(p, RectF { w, ..foot }, None, i18n::text(key::MEMO_CANCEL), ToolAction::Cancel, hits);
             }
             Work::Done(o) => {
                 corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits);
                 p.text(&made_text(&o.made), line(0.0), &name);
                 p.text(trouble.unwrap_or(&rest_text(o)), line(20.0), &soft);
                 let w = (foot.w - GAP) / 2.0;
-                button(p, RectF { w, ..foot }, Some(GLYPH_FOLDER), "Show it", ToolAction::Show, hits);
-                button(p, RectF { x: foot.x + w + GAP, w, ..foot }, None, "More files", ToolAction::Choose, hits);
+                button(p, RectF { w, ..foot }, Some(GLYPH_FOLDER), i18n::text(key::TOOL_SHOW_IT), ToolAction::Show, hits);
+                button(p, RectF { x: foot.x + w + GAP, w, ..foot }, None, i18n::text(key::TOOL_MORE_FILES), ToolAction::Choose, hits);
             }
         }
     }
@@ -382,7 +391,7 @@ mod tests {
         assert!(!t.on_progress(3, 0.9) && t.on_progress(4, 0.5));
         assert!(!t.on_converted(3, &Outcome { made: s(&["D:\\x.mp3"]), ..Default::default() }));
         assert!(t.on_converted(4, &Outcome { made: s(&["D:\\a.mp3"]), ..Default::default() }));
-        assert!(matches!(&t.work, Work::Done(o) if made_text(&o.made) == "Saved as a.mp3"));
+        assert!(matches!(&t.work, Work::Done(o) if made_text(&o.made) == i18n::fill(key::TOOL_SAVED_AS, &[("name", "a.mp3")])));
         assert_eq!(t.popups.len(), 1);
     }
 
@@ -400,11 +409,11 @@ mod tests {
     #[test]
     fn several_files_are_counted() {
         assert_eq!(called(Kind::Picture, &s(&["D:\\a.png"])), "a.png");
-        assert_eq!(called(Kind::Video, &s(&["a.mp4", "b.mp4"])), "2 videos");
-        assert_eq!(made_text(&s(&["a", "b", "c"])), "3 files saved");
+        assert_eq!(called(Kind::Video, &s(&["a.mp4", "b.mp4"])), i18n::fill(key::TOOL_COUNT_VIDEOS, &[("n", "2")]));
+        assert_eq!(made_text(&s(&["a", "b", "c"])), i18n::fill(key::TOOL_SAVED_COUNT, &[("n", "3")]));
         let o = |failed: &[&str], stopped| rest_text(&Outcome { made: s(&["a"]), failed: s(failed), stopped, ..Default::default() });
-        assert_eq!(o(&["D:\\x.png", "D:\\y.png"], false), "Not converted: x.png and 1 more");
-        assert!(o(&[], true).starts_with("Stopped"));
+        assert_eq!(o(&["D:\\x.png", "D:\\y.png"], false), i18n::fill(key::TOOL_NOT_CONVERTED_MORE, &[("name", "x.png"), ("n", "1")]));
+        assert_eq!(o(&[], true), i18n::text(key::TOOL_REST_STOPPED));
     }
 
     #[test]

@@ -64,9 +64,9 @@ fn fit_small(profile: &MediaEncodingProfile, source: &StorageFile) -> Result<()>
 
 fn why(reason: TranscodeFailureReason) -> &'static str {
     match reason {
-        TranscodeFailureReason::CodecNotFound => "Windows has no support for this file's format",
-        TranscodeFailureReason::InvalidProfile => "This file can't be made into that format",
-        _ => "This file couldn't be converted",
+        TranscodeFailureReason::CodecNotFound => crate::i18n::text(crate::i18n::key::TOOL_ERR_MEDIA_CODEC),
+        TranscodeFailureReason::InvalidProfile => crate::i18n::text(crate::i18n::key::TOOL_ERR_MEDIA_PROFILE),
+        _ => crate::i18n::text(crate::i18n::key::TOOL_ERR_MEDIA_CONVERT),
     }
 }
 
@@ -76,7 +76,7 @@ pub fn convert(from: &Path, to_file: &Path, to: To, stop: &AtomicBool, progress:
     let done = run(from, to_file, to, stop, progress);
     done.unwrap_or_else(|e| {
         log::debug(&format!("convert: {e}"));
-        Err("This file couldn't be converted".into())
+        Err(crate::i18n::text(crate::i18n::key::TOOL_ERR_MEDIA_CONVERT).into())
     })
 }
 
@@ -117,7 +117,7 @@ fn run(from: &Path, to_file: &Path, to: To, stop: &AtomicBool, progress: &(dyn F
             Ok(Word::Over(_)) if stopping => return Ok(Err(String::new())),
             Ok(Word::Over(_)) | Err(RecvTimeoutError::Disconnected) => {
                 job.GetResults()?;
-                return Ok(Err("This file couldn't be converted".into()));
+                return Ok(Err(crate::i18n::text(crate::i18n::key::TOOL_ERR_MEDIA_CONVERT).into()));
             }
             Err(RecvTimeoutError::Timeout) => {}
         }

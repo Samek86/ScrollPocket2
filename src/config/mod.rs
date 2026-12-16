@@ -356,6 +356,15 @@ pub const MAIN_COLOR: Rgba = Rgba(0x2B, 0xE4, 0xEA, 0xFF);
 pub const MAIN_COLOR_DEEP: Rgba = Rgba(0x12, 0x83, 0x8F, 0xFF);
 const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
 const WHITE_DIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x99);
+/// Subtext on glass: brighter than on a solid theme, because the surface
+/// behind it can be a white window. At the tint floor below, white text
+/// is ~8:1 and this subtext ~5:1 over white; the old 0x80 tint with
+/// 0x99 subtext was ~3.3:1 / ~2.2:1.
+const WHITE_DIM_GLASS: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xCC);
+/// The least opaque a glass tint may be, blur or not. Below this, white
+/// text over a bright desktop falls under WCAG AA; at 0xC4 the blur
+/// still shows through while text and subtext pass (see the test).
+pub const GLASS_MIN_ALPHA: u8 = 0xC4;
 const INK: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xFF);
 const INK_DIM: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xB3);
 
@@ -364,9 +373,9 @@ impl Default for Theme {
     fn default() -> Self {
         Self {
             backdrop: Backdrop::Glass,
-            tint: Rgba(0x1C, 0x1C, 0x1E, 0x80),
+            tint: Rgba(0x1C, 0x1C, 0x1E, GLASS_MIN_ALPHA),
             text: WHITE,
-            subtext: WHITE_DIM,
+            subtext: WHITE_DIM_GLASS,
             accent: MAIN_COLOR,
         }
     }
@@ -452,8 +461,8 @@ fn without_removed_panels(names: &[String]) -> Vec<String> {
 
 /// In the order Settings shows them.
 fn builtin_themes() -> [(&'static str, Theme); 9] {
-    let solid = |tint| Theme { backdrop: Backdrop::Solid, tint, ..Theme::default() };
-    let glass = |(r, g, b), accent| Theme { tint: Rgba(r, g, b, 0xB8), accent, ..Theme::default() };
+    let solid = |tint| Theme { backdrop: Backdrop::Solid, tint, subtext: WHITE_DIM, ..Theme::default() };
+    let glass = |(r, g, b), accent| Theme { tint: Rgba(r, g, b, GLASS_MIN_ALPHA), accent, ..Theme::default() };
     [
         ("glass", Theme::default()),
         ("black", solid(Rgba(0x00, 0x00, 0x00, 0xFF))),
@@ -983,6 +992,29 @@ mod tests {
         let subtext = composite(theme.subtext, surface);
         assert!(contrast_ratio(theme.text, surface) >= 4.5);
         assert!(contrast_ratio(subtext, surface) >= 4.5);
+    }
+
+    #[test]
+    fn glass_text_meets_aa_over_a_white_desktop() {
+        // The worst case for a glass theme: a white window behind the
+        // island, with a panel card (text colour at 0x12) over the tint.
+        let white = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
+        let c = Config::default();
+        for name in ["glass", "ocean", "forest", "sunset", "rose", "violet"] {
+            let theme = &c.themes[name];
+            assert_eq!(theme.backdrop, Backdrop::Glass, "{name}");
+            assert!(theme.tint.3 >= GLASS_MIN_ALPHA, "{name}: tint alpha {:#x}", theme.tint.3);
+            let surface = composite(theme.tint, white);
+            let card = composite(Rgba(theme.text.0, theme.text.1, theme.text.2, 0x12), surface);
+            for (what, ink, on) in [
+                ("text", theme.text, surface),
+                ("subtext", composite(theme.subtext, surface), surface),
+                ("subtext on card", composite(theme.subtext, card), card),
+            ] {
+                let ratio = contrast_ratio(ink, on);
+                assert!(ratio >= 4.5, "{name} {what}: {ratio:.2} on {on:?}");
+            }
+        }
     }
 
     #[test]

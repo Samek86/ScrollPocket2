@@ -54,9 +54,13 @@ pub fn ssid_text(len: u32, raw: &[u8; 32]) -> String {
 }
 
 /// The error `connect` gives when Windows has no saved password for it.
-pub const NEEDS_PASSWORD: &str = "Needs a password: opening Windows' Wi-Fi list";
+pub fn needs_password() -> &'static str {
+    crate::i18n::text(crate::i18n::key::CTL_WIFI_NEEDS_PASSWORD)
+}
 /// Windows hides nearby networks from apps while location is off.
-pub const LOCATION_OFF: &str = "Turn on location for desktop apps to see networks";
+pub fn location_off() -> &'static str {
+    crate::i18n::text(crate::i18n::key::CTL_WIFI_LOCATION_OFF)
+}
 
 const CLIENT_VERSION: u32 = 2;
 
@@ -134,10 +138,10 @@ impl Wifi {
             let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
             let r = WlanGetAvailableNetworkList(self.handle, &self.iface, 0, None, &mut list);
             if r == ERROR_ACCESS_DENIED.0 {
-                return Err(LOCATION_OFF.into());
+                return Err(location_off().into());
             }
             if r != 0 || list.is_null() {
-                return Err("Windows couldn't list Wi-Fi networks".into());
+                return Err(crate::i18n::text(crate::i18n::key::CTL_ERR_WIFI_LIST).into());
             }
             let first = std::ptr::addr_of!((*list).Network).cast::<WLAN_AVAILABLE_NETWORK>();
             let items = std::slice::from_raw_parts(first, (*list).dwNumberOfItems as usize);
@@ -161,7 +165,7 @@ impl Wifi {
             return Err(format!("{} is out of range", want.ssid));
         }
         let Some((s, profile)) = same.find_map(|s| s.profile.as_ref().map(|p| (s, p))) else {
-            return Err(NEEDS_PASSWORD.into());
+            return Err(needs_password().into());
         };
         let params = WLAN_CONNECTION_PARAMETERS {
             wlanConnectionMode: wlan_connection_mode_profile,
@@ -173,7 +177,7 @@ impl Wifi {
         };
         match unsafe { WlanConnect(self.handle, &self.iface, &params, None) } {
             0 => Ok(()),
-            _ => Err(format!("Windows couldn't join {}", want.ssid)),
+            _ => Err(crate::i18n::fill(crate::i18n::key::CTL_ERR_WIFI_JOIN, &[("name", &want.ssid)])),
         }
     }
 

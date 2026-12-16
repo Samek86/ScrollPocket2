@@ -250,35 +250,55 @@ pub fn auth_required(status: u16, final_host: &str, body: &str, expected_host: &
 }
 
 /// Whether a text answer carries the words of a proxy's sign-in page.
+///
+/// Only phrases that ask for sign-in count. A bare "ログイン" link or the
+/// letters `sso` inside `lesson` are part of ordinary pages, so short
+/// markers must stand as their own word and the Japanese/Korean ones must
+/// be part of a "sign-in is required" phrase. The redirect host is the
+/// primary signal (see `auth_required`); this is the backup for a login
+/// page served without one.
 fn sign_in_page(body: &str) -> bool {
     let lower = body.to_ascii_lowercase();
-    const MARKERS: [&str; 24] = [
+    /// Long or specific enough to match anywhere.
+    const PHRASES: [&str; 20] = [
         "netskope",
         "proxy authentication",
         "authentication required",
-        "authenticate",
         "access denied",
         "request was blocked",
         "blocked by your administrator",
         "login.microsoftonline",
         "adfs/ls",
-        "saml",
         "single sign-on",
-        "sign in",
-        "signin",
-        "sso",
         "captive portal",
-        "認証",
         "認証が必要です",
         "認証してください",
-        "ログイン",
-        "サインイン",
-        "サインオン",
-        "인증",
-        "로그인",
-        "로그인이 필요",
+        "ログインが必要です",
+        "ログインしてください",
+        "サインインが必要です",
+        "サインインしてください",
+        "로그인이 필요합니다",
+        "로그인해 주세요",
+        "인증이 필요합니다",
+        "인증해 주세요",
     ];
-    MARKERS.iter().any(|m| lower.contains(m))
+    if PHRASES.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    /// Short markers, only as a word of their own (`/sso/`, `SSO login`),
+    /// never inside another word (`lesson`, `associate`).
+    const WORDS: [&str; 5] = ["authenticate", "saml", "sign in", "signin", "sso"];
+    WORDS.iter().any(|w| contains_word(&lower, w))
+}
+
+/// Whether `word` occurs in `text` bounded by non-alphanumeric characters
+/// (or the ends of the text) on both sides.
+fn contains_word(text: &str, word: &str) -> bool {
+    let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    text.match_indices(word).any(|(at, _)| {
+        boundary(text[..at].chars().next_back())
+            && boundary(text[at + word.len()..].chars().next())
+    })
 }
 
 pub fn url_encode(s: &str) -> String {
@@ -335,5 +355,37 @@ mod tests {
         assert!(!auth_required(500, "api.example.com", "<h1>error</h1>", "example.com", Expect::Json));
         assert!(host_matches("weather.yahoo.co.jp", "yahoo.co.jp"));
         assert!(!host_matches("yahoo.co.jp.evil.example", "yahoo.co.jp"));
+    }
+
+    #[test]
+    fn short_markers_inside_other_words_are_not_a_sign_in_page() {
+        // "sso" inside ordinary words, and a bare login link or heading.
+        for page in [
+            "<p>Today's lesson for associates</p>",
+            "<a href=\"/login\">ログイン</a><h1>認証</h1>",
+            "<p>로그인</p><p>인증</p>",
+            "<p>SSO2 and myssologin</p>",
+        ] {
+            assert!(!sign_in_page(page), "{page}");
+            assert!(
+                !auth_required(200, "weather.yahoo.co.jp", page, "yahoo.co.jp", Expect::Html(&["yjw_pinpoint"])),
+                "{page}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_real_sign_in_page_still_counts() {
+        for page in [
+            "<p>Please sign in to continue</p>",
+            "<a href=\"https://idp.example/sso/login\">SSO</a>",
+            "<p>SAML authentication</p>",
+            "<p>ログインが必要です</p>",
+            "<p>認証してください</p>",
+            "<p>로그인이 필요합니다</p>",
+            "<p>Netskope</p>",
+        ] {
+            assert!(sign_in_page(page), "{page}");
+        }
     }
 }

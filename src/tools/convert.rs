@@ -90,7 +90,7 @@ impl To {
             To::Flac => "FLAC",
             To::Docx => "Word",
             To::Rtf => "RTF",
-            To::Txt => "Text",
+            To::Txt => crate::i18n::text(crate::i18n::key::TOOL_TEXT_FORMAT),
             To::Xlsx => "Excel",
             To::Csv => "CSV",
             To::Pptx => "PowerPoint",
@@ -231,16 +231,18 @@ pub fn cannot(what: &str, e: impl std::fmt::Display) -> String {
     what.to_string()
 }
 
-const UNREADABLE: &str = "Windows can't read that picture";
+fn unreadable() -> &'static str {
+    crate::i18n::text(crate::i18n::key::TOOL_ERR_PICTURE_UNREADABLE)
+}
 
 /// The picture upright, at full size.
 fn read(wic: &windows::Win32::Graphics::Imaging::IWICImagingFactory, file: &str) -> Result<(u32, u32, Vec<u8>), String> {
-    picture::open(wic, Path::new(file)).and_then(|p| picture::pixels(wic, &p, u32::MAX)).map_err(|e| cannot(UNREADABLE, e))
+    picture::open(wic, Path::new(file)).and_then(|p| picture::pixels(wic, &p, u32::MAX)).map_err(|e| cannot(unreadable(), e))
 }
 
 /// A picture file's new bytes.
 fn picture_bytes(files: &[String], to: To, stop: &AtomicBool, progress: &dyn Fn(f32)) -> Result<Vec<u8>, String> {
-    let wic = picture::factory().map_err(|e| cannot("Windows' picture support is missing", e))?;
+    let wic = picture::factory().map_err(|e| cannot(crate::i18n::text(crate::i18n::key::TOOL_ERR_PICTURE_SUPPORT), e))?;
     let format = match to {
         To::Jpg | To::Pdf => picture::Format::Jpeg,
         To::Bmp => picture::Format::Bmp,
@@ -249,11 +251,11 @@ fn picture_bytes(files: &[String], to: To, stop: &AtomicBool, progress: &dyn Fn(
     };
     let encode = |file: &String| -> Result<Page, String> {
         let (w, h, px) = read(&wic, file)?;
-        let jpeg = picture::encode(&wic, w, h, &px, format).map_err(|e| cannot("That picture couldn't be written", e))?;
+        let jpeg = picture::encode(&wic, w, h, &px, format).map_err(|e| cannot(crate::i18n::text(crate::i18n::key::TOOL_ERR_PICTURE_WRITE), e))?;
         Ok(Page { jpeg, size: (w, h) })
     };
     if to != To::Pdf {
-        return files.first().ok_or_else(|| UNREADABLE.to_string()).and_then(encode).map(|p| p.jpeg);
+        return files.first().ok_or_else(|| unreadable().to_string()).and_then(encode).map(|p| p.jpeg);
     }
     let mut pages = Vec::new();
     for (i, f) in files.iter().enumerate() {
@@ -268,7 +270,9 @@ fn picture_bytes(files: &[String], to: To, stop: &AtomicBool, progress: &dyn Fn(
     Ok(pdf::write(&pages))
 }
 
-const NO_ROOM: &str = "That folder can't be written to";
+fn no_room() -> &'static str {
+    crate::i18n::text(crate::i18n::key::TOOL_ERR_FOLDER_WRITE)
+}
 
 /// A name Windows takes: sheets may be called things files may not.
 fn cleaned(name: &str) -> String {
@@ -325,23 +329,23 @@ fn place(made: &[Made], dir: &Path, stem: &str, ending: &str, stop: &AtomicBool)
 /// One new file from `files` (several pictures become one PDF).
 fn make(files: &[String], kind: Kind, to: To, stop: &AtomicBool, progress: &(dyn Fn(f32) + Sync)) -> Result<String, String> {
     let first = Path::new(&files[0]);
-    let (dir, stem) = first.parent().zip(first.file_stem()).ok_or("That file has no name")?;
+    let (dir, stem) = first.parent().zip(first.file_stem()).ok_or_else(|| crate::i18n::text(crate::i18n::key::TOOL_ERR_NO_NAME))?;
     let stem = stem.to_string_lossy();
     if kind.is_document() {
-        let work = WorkDir::new().map_err(|e| cannot("There is no room to work in", e))?;
+        let work = WorkDir::new().map_err(|e| cannot(crate::i18n::text(crate::i18n::key::TOOL_ERR_NO_ROOM), e))?;
         let made = documents::make(first, kind, to, &work, stop, progress)?;
         if stop.load(Ordering::Relaxed) || made.is_empty() {
-            return Err(if made.is_empty() { "Nothing came out of that file".into() } else { String::new() });
+            return Err(if made.is_empty() { crate::i18n::text(crate::i18n::key::TOOL_ERR_NOTHING).into() } else { String::new() });
         }
         let placed = place(&made, dir, &stem, to.ending(), stop).map(|p| p.to_string_lossy().into_owned());
-        return placed.map_err(|e| if e.kind() == ErrorKind::Interrupted { String::new() } else { cannot(NO_ROOM, e) });
+        return placed.map_err(|e| if e.kind() == ErrorKind::Interrupted { String::new() } else { cannot(no_room(), e) });
     }
-    let part = Unfinished::begin(dir, &format!("{stem}.{}", to.ending())).map_err(|e| cannot(NO_ROOM, e))?;
+    let part = Unfinished::begin(dir, &format!("{stem}.{}", to.ending())).map_err(|e| cannot(no_room(), e))?;
     match kind {
-        Kind::Picture => std::fs::write(&part.0, picture_bytes(files, to, stop, progress)?).map_err(|e| cannot(NO_ROOM, e))?,
+        Kind::Picture => std::fs::write(&part.0, picture_bytes(files, to, stop, progress)?).map_err(|e| cannot(no_room(), e))?,
         _ => media::convert(first, &part.0, to, stop, progress)?,
     }
-    let done = part.finish(dir, &stem, to.ending()).map_err(|e| cannot(NO_ROOM, e))?;
+    let done = part.finish(dir, &stem, to.ending()).map_err(|e| cannot(no_room(), e))?;
     Ok(done.to_string_lossy().into_owned())
 }
 
@@ -564,7 +568,7 @@ mod tests {
         std::fs::write(&bad, b"no picture").unwrap();
         let mixed = [files[0].clone(), bad.to_string_lossy().into_owned(), files[1].clone()];
         let o = convert(&mixed, Kind::Picture, To::Bmp, &go, &|_| {});
-        assert_eq!((o.made.len(), o.failed.as_slice(), o.why.as_str()), (2, &mixed[1..2], UNREADABLE));
+        assert_eq!((o.made.len(), o.failed.as_slice(), o.why.as_str()), (2, &mixed[1..2], unreadable()));
         let o = convert(&mixed, Kind::Picture, To::Pdf, &go, &|_| {});
         assert!(o.made.is_empty() && o.why.ends_with("bad.png"));
         go.store(true, Ordering::Relaxed);
@@ -608,7 +612,7 @@ mod tests {
             assert_eq!(run(file, to).made.len(), 1, "{file}");
         }
         for file in ["lockeda.docx", "locked.xlsx", "lockedc.pptx"] {
-            assert_eq!(run(file, To::Pdf).why, super::super::pages::LOCKED);
+            assert_eq!(run(file, To::Pdf).why, super::super::pages::locked());
         }
         // Stopped while Word is at it.
         std::thread::scope(|s| {

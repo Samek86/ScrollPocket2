@@ -51,6 +51,17 @@ impl Palette {
     }
 }
 
+/// The least alpha secondary text may have on a light background. Ink at
+/// 0x88/0x96 over the light card is only ~3.4:1/~4.0:1; 0xB3 is ~5.6:1,
+/// past WCAG AA for body text. On dark backgrounds the same alphas
+/// already pass, so they are left as designed.
+pub const MIN_SECONDARY_ALPHA_LIGHT: u8 = 0xB3;
+
+/// `a`, raised to the readable floor when the background is light.
+pub fn secondary_alpha(light: bool, a: u8) -> u8 {
+    if light { a.max(MIN_SECONDARY_ALPHA_LIGHT) } else { a }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +122,34 @@ mod tests {
         assert_eq!(p.faint(0x40), Rgba(0xFF, 0xFF, 0xFF, 0x40));
         let light = Palette::from_theme(&Config::default().themes["light"]);
         assert_eq!(light.faint(0x40), Rgba(0x1C, 0x1C, 0x1E, 0x40));
+    }
+
+    fn composite(over: Rgba, under: Rgba) -> Rgba {
+        let a = u32::from(over.3);
+        let mix = |f: u8, b: u8| ((u32::from(f) * a + u32::from(b) * (255 - a) + 127) / 255) as u8;
+        Rgba(mix(over.0, under.0), mix(over.1, under.1), mix(over.2, under.2), 0xFF)
+    }
+
+    #[test]
+    fn light_secondary_text_meets_aa_on_the_card_and_sidebar() {
+        let light = Palette::from_theme(&Config::default().themes["light"]);
+        // The surfaces secondary text sits on: the row card (text at
+        // 0x0C over the background) and the sidebar (text at 0x0A).
+        for surface_alpha in [0x0C, 0x0A] {
+            let surface = composite(light.faint(surface_alpha), light.bg);
+            for designed in [0x88, 0x96, 0xA8, 0xB0] {
+                let ink = composite(light.faint(secondary_alpha(true, designed)), surface);
+                let ratio = contrast_ratio(ink, surface);
+                assert!(ratio >= MIN_CONTRAST, "alpha {designed:#x} on {surface:?}: {ratio:.2}");
+            }
+        }
+        // The floor is what makes it pass: the designed alphas alone do not.
+        let card = composite(light.faint(0x0C), light.bg);
+        assert!(contrast_ratio(composite(light.faint(0x88), card), card) < MIN_CONTRAST);
+        assert!(contrast_ratio(composite(light.faint(0x96), card), card) < MIN_CONTRAST);
+        // Dark backgrounds keep the designed alpha.
+        assert_eq!(secondary_alpha(false, 0x88), 0x88);
+        assert_eq!(secondary_alpha(true, 0xC8), 0xC8);
     }
 
     #[test]

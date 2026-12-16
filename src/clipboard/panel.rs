@@ -2,7 +2,7 @@
 //! filters, pin, delete, copy back, drag out and a hover preview.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,6 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use super::dragout::{self, DragPayload};
 use super::imaging;
 use super::preview::{self, ImageInfo};
+use super::secret;
 use super::store::{
     ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, MAX_PINNED_TEXT_BYTES,
     accept_text, classify_text, plain_text, prune_images,
@@ -95,11 +96,11 @@ const GLYPH_LOCK: char = '\u{E72E}';
 const GLYPH_PIN: char = '\u{E718}';
 
 const TABS: [(&str, Option<ClipKind>); 5] = [
-    ("All", None),
-    ("Text", Some(ClipKind::Text)),
-    ("Links", Some(ClipKind::Link)),
-    ("Images", Some(ClipKind::Image)),
-    ("Files", Some(ClipKind::Files)),
+    (key::CLIP_TAB_ALL, None),
+    (key::CLIP_TAB_TEXT, Some(ClipKind::Text)),
+    (key::CLIP_TAB_LINKS, Some(ClipKind::Link)),
+    (key::CLIP_TAB_IMAGES, Some(ClipKind::Image)),
+    (key::CLIP_TAB_FILES, Some(ClipKind::Files)),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +135,7 @@ struct ClipEdit {
 pub fn relative_time(now_ms: i64, at_ms: i64) -> String {
     let s = (now_ms - at_ms).max(0) / 1000;
     match s {
-        0..60 => "now".into(),
+        0..60 => i18n::text(key::CLIP_NOW).into(),
         60..3600 => format!("{}m", s / 60),
         3600..86_400 => format!("{}h", s / 3600),
         _ => format!("{}d", s / 86_400),
@@ -286,12 +287,110 @@ pub struct ClipPanel {
     edit_pressed: bool,
 }
 
-/// Clipboard pictures are stored as `{digits}.png` and nothing else.
+/// A private picture is stored sealed (DPAPI) under this suffix, never
+/// as a plain PNG.
+const SEALED_SUFFIX: &str = ".png.dpapi";
+
+/// Clipboard pictures are stored as `{digits}.png` (or, when private,
+/// `{digits}.png.dpapi`) and nothing else.
 fn valid_clipboard_image_name(name: &str) -> bool {
-    let Some(stem) = name.strip_suffix(".png") else {
-        return false;
-    };
-    !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit())
+    let stem = name
+        .strip_suffix(SEALED_SUFFIX)
+        .or_else(|| name.strip_suffix(".png"));
+    stem.is_some_and(|stem| !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_sealed_image_name(name: &str) -> bool {
+    name.ends_with(SEALED_SUFFIX) && valid_clipboard_image_name(name)
+}
+
+/// The PNG bytes of a stored picture, unsealing a private one. `None`
+/// when the file is missing, the name is not one this app writes, or a
+/// sealed picture cannot be opened by this account.
+fn read_image_png(images: &Path, name: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(image_path_under(images, name)?).ok()?;
+    if is_sealed_image_name(name) {
+        secret::unseal_bytes(&bytes)
+    } else {
+        Some(bytes)
+    }
+}
+
+/// Overwrites a plain private picture before removing it, so a failed
+/// removal does not leave the picture readable under its old name.
+fn erase_plain(path: &Path, len: u64) {
+    if let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let zeros = [0_u8; 8192];
+        let mut left = len;
+        while left > 0 {
+            let n = left.min(zeros.len() as u64) as usize;
+            if file.write_all(&zeros[..n]).is_err() {
+                break;
+            }
+            left -= n as u64;
+        }
+        let _ = file.sync_all();
+    }
+    let _ = std::fs::remove_file(path);
+}
+
+/// Seals private pictures an older version stored as plain PNGs, in
+/// place. One that cannot be sealed is deleted with its item rather
+/// than left in the clear. Returns whether the history changed.
+fn migrate_private_images(store: &mut ClipStore, images: &Path) -> bool {
+    migrate_private_images_with(store, images, secret::seal_bytes)
+}
+
+fn migrate_private_images_with(
+    store: &mut ClipStore,
+    images: &Path,
+    seal: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> bool {
+    let mut changed = false;
+    store.items.retain_mut(|item| {
+        if !item.private || item.kind != ClipKind::Image {
+            return true;
+        }
+        let Some(name) = item.image_file.clone() else {
+            return true;
+        };
+        if is_sealed_image_name(&name) || !valid_clipboard_image_name(&name) {
+            return true;
+        }
+        let Some(plain) = image_path_under(images, &name) else {
+            return true;
+        };
+        let png = match std::fs::read(&plain) {
+            Ok(png) => png,
+            // Nothing on disk to protect; the item stays as it was.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {
+                changed = true;
+                let len = std::fs::metadata(&plain).map(|m| m.len()).unwrap_or(0);
+                erase_plain(&plain, len);
+                return false;
+            }
+        };
+        let sealed_name = format!("{name}.dpapi");
+        let sealed = seal(&png).and_then(|bytes| {
+            crate::kept::write(&images.join(&sealed_name), bytes).ok()
+        });
+        changed = true;
+        // The plain copy goes either way: sealed, it is replaced; not
+        // sealed, it must not stay readable.
+        erase_plain(&plain, png.len() as u64);
+        match sealed {
+            Some(()) => {
+                item.image_file = Some(sealed_name);
+                true
+            }
+            None => {
+                log::debug("clipboard: a private picture could not be sealed and was removed");
+                false
+            }
+        }
+    });
+    changed
 }
 
 /// A picture path under `images` for a name this app would have written.
@@ -309,7 +408,10 @@ impl ClipPanel {
     }
 
     pub fn with_max(max: usize) -> Self {
-        let store = ClipStore::load(&dir().join("history.json"), max);
+        let mut store = ClipStore::load(&dir().join("history.json"), max);
+        if migrate_private_images(&mut store, &dir().join("images")) {
+            let _ = store.save(&dir().join("history.json"));
+        }
         let next_id = store.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
         ClipPanel {
             store,
@@ -489,8 +591,21 @@ impl ClipPanel {
                         return None;
                     }
                 };
-                let name = format!("{id}.png");
-                if let Err(e) = std::fs::write(dir().join("images").join(&name), &png) {
+                // A private picture is sealed before it touches the
+                // disk; if sealing fails it is dropped, never written
+                // in the clear.
+                let (name, stored) = if private {
+                    match secret::seal_bytes(&png) {
+                        Some(sealed) => (format!("{id}{SEALED_SUFFIX}"), sealed),
+                        None => {
+                            log::debug("clipboard: a private picture could not be sealed and was dropped");
+                            return None;
+                        }
+                    }
+                } else {
+                    (format!("{id}.png"), png.clone())
+                };
+                if let Err(e) = crate::kept::write(&dir().join("images").join(&name), stored) {
                     log::debug(&format!("clipboard image save failed: {e}"));
                     return None;
                 }
@@ -546,7 +661,7 @@ impl ClipPanel {
         let bmp = item
             .image_file
             .as_ref()
-            .and_then(|f| std::fs::read(dir().join("images").join(f)).ok())
+            .and_then(|f| read_image_png(&dir().join("images"), f))
             .and_then(|b| decode_art(dev, &b, THUMB_PX).ok())
             .map(|a| a.bitmap);
         if let Some(b) = bmp {
@@ -571,7 +686,7 @@ impl ClipPanel {
                 .iter()
                 .find(|i| i.id == id)
                 .and_then(|i| i.image_file.as_ref())
-                .and_then(|f| read_image_info(&dir().join("images").join(f)));
+                .and_then(|f| read_image_info(&dir().join("images"), f));
             self.image_info.insert(id, info);
         }
         self.image_info.get(&id).copied().flatten()
@@ -599,13 +714,13 @@ impl ClipPanel {
             ClipKind::Files => watch::write(hwnd, Payload::Files(&item.files)),
             ClipKind::Image => {
                 let Some(f) = &item.image_file else { return false };
-                match std::fs::read(dir().join("images").join(f)) {
-                    Ok(png) => match imaging::png_to_dib(&png) {
+                match read_image_png(&dir().join("images"), f) {
+                    Some(png) => match imaging::png_to_dib(&png) {
                         Ok(dib) => watch::write(hwnd, Payload::Image { png: &png, dib: &dib }),
                         Err(e) => Err(e),
                     },
-                    Err(e) => {
-                        log::debug(&format!("clipboard image missing: {e}"));
+                    None => {
+                        log::debug("clipboard image missing or unreadable");
                         return false;
                     }
                 }
@@ -753,13 +868,42 @@ impl ClipPanel {
 
     fn drag_out(&mut self, id: u64) {
         let Some(item) = self.store.items.iter().find(|i| i.id == id).cloned() else { return };
-        let image_path: Vec<String> =
-            item.image_file.iter().map(|f| dir().join("images").join(f).to_string_lossy().into_owned()).collect();
+        // A private picture has no plain file to hand over. Dragging it
+        // out is the user exporting it on purpose, so the PNG goes to a
+        // temporary file for the length of the drag and is deleted after.
+        let mut temp_export: Option<PathBuf> = None;
+        let image_path: Vec<String> = match (&item.image_file, item.private) {
+            (Some(f), true) => match read_image_png(&dir().join("images"), f) {
+                Some(png) => {
+                    let path = std::env::temp_dir()
+                        .join(format!("scrollpocket2-clip-{}-{id}.png", std::process::id()));
+                    match crate::kept::write(&path, png) {
+                        Ok(()) => {
+                            let shown = path.to_string_lossy().into_owned();
+                            temp_export = Some(path);
+                            vec![shown]
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                }
+                None => Vec::new(),
+            },
+            (Some(f), false) => image_path_under(&dir().join("images"), f)
+                .map(|path| vec![path.to_string_lossy().into_owned()])
+                .unwrap_or_default(),
+            (None, _) => Vec::new(),
+        };
+        if item.kind == ClipKind::Image && image_path.is_empty() {
+            return;
+        }
         let res = match item.kind {
             ClipKind::Text | ClipKind::Link => dragout::drag(DragPayload::Text(item.text.as_deref().unwrap_or("")), DROPEFFECT_COPY),
             ClipKind::Files => dragout::drag(DragPayload::Files(&item.files), DROPEFFECT_COPY),
             ClipKind::Image => dragout::drag(DragPayload::Files(&image_path), DROPEFFECT_COPY),
         };
+        if let Some(path) = temp_export {
+            let _ = std::fs::remove_file(path);
+        }
         if let Err(e) = res {
             log::debug(&format!("drag out failed: {e}"));
         }
@@ -768,7 +912,8 @@ impl ClipPanel {
     fn draw_head(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = r.x;
-        for (label, kind) in TABS {
+        for (label_key, kind) in TABS {
+            let label = i18n::text(label_key);
             let on = self.tab == kind;
             let st = TextStyle {
                 size: 11.5,
@@ -1148,9 +1293,9 @@ impl ClipPanel {
         let mid = r.y + r.h / 2.0;
         p.icon(GLYPH_EMPTY, RectF { y: mid - 46.0, h: 30.0, ..r }, 22.0, theme.subtext);
         let (title, sub) = if self.search.text.is_empty() {
-            ("Nothing copied yet", "Copy text, links, pictures or files and they show up here")
+            (i18n::text(key::CLIP_EMPTY_TITLE), i18n::text(key::CLIP_EMPTY_SUB))
         } else {
-            ("No matches", "Try another word, or another tab")
+            (i18n::text(key::CLIP_NO_MATCH_TITLE), i18n::text(key::CLIP_NO_MATCH_SUB))
         };
         let t = TextStyle { size: 14.0, weight: 700, color: theme.text, align: Align::Center, ..TextStyle::default() };
         p.text(title, RectF { y: mid - 10.0, h: 20.0, ..r }, &t);
@@ -1804,8 +1949,13 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
 }
 
-fn read_image_info(path: &std::path::Path) -> Option<ImageInfo> {
-    let mut file = std::fs::File::open(path).ok()?;
+fn read_image_info(images: &Path, name: &str) -> Option<ImageInfo> {
+    if is_sealed_image_name(name) {
+        let png = read_image_png(images, name)?;
+        let (width, height) = imaging::png_size(&png)?;
+        return Some(ImageInfo { width, height, bytes: png.len() as u64 });
+    }
+    let mut file = std::fs::File::open(image_path_under(images, name)?).ok()?;
     let mut head = [0u8; 24];
     file.read_exact(&mut head).ok()?;
     let (width, height) = imaging::png_size(&head)?;
@@ -1867,11 +2017,11 @@ mod tests {
     #[test]
     fn relative_times_read_naturally() {
         let now = 10_000_000;
-        assert_eq!(relative_time(now, now - 5_000), "now");
+        assert_eq!(relative_time(now, now - 5_000), i18n::text(key::CLIP_NOW));
         assert_eq!(relative_time(now, now - 3 * 60_000), "3m");
         assert_eq!(relative_time(now, now - 5 * 3_600_000), "5h");
         assert_eq!(relative_time(now + 3 * 86_400_000, now), "3d");
-        assert_eq!(relative_time(now, now + 1_000), "now", "clock skew");
+        assert_eq!(relative_time(now, now + 1_000), i18n::text(key::CLIP_NOW), "clock skew");
     }
 
     #[test]
@@ -1923,6 +2073,9 @@ mod tests {
     fn clipboard_image_deletes_accept_only_digit_png_names() {
         assert!(valid_clipboard_image_name("1.png"));
         assert!(valid_clipboard_image_name("42.png"));
+        assert!(valid_clipboard_image_name("42.png.dpapi"));
+        assert!(is_sealed_image_name("42.png.dpapi"));
+        assert!(!is_sealed_image_name("42.png"));
         let images = Path::new("images");
         for rejected in [
             "a.png",
@@ -1936,6 +2089,9 @@ mod tests {
             "..",
             ".png",
             "1.png/2.png",
+            "a.png.dpapi",
+            "1.dpapi",
+            "../1.png.dpapi",
         ] {
             assert!(!valid_clipboard_image_name(rejected), "{rejected}");
             assert!(image_path_under(images, rejected).is_none(), "{rejected}");
@@ -1944,6 +2100,61 @@ mod tests {
             image_path_under(images, "7.png"),
             Some(images.join("7.png"))
         );
+    }
+
+    #[test]
+    fn a_plain_private_picture_is_sealed_on_load_and_a_public_one_is_left() {
+        let images = std::env::temp_dir().join(format!("np-clip-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&images);
+        std::fs::create_dir_all(&images).unwrap();
+        let png = b"\x89PNG\r\n\x1a\nprivate-picture";
+        std::fs::write(images.join("1.png"), png).unwrap();
+        std::fs::write(images.join("2.png"), png).unwrap();
+        let item = |id: u64, private: bool| ClipItem {
+            id,
+            kind: ClipKind::Image,
+            text: None,
+            files: Vec::new(),
+            image_file: Some(format!("{id}.png")),
+            pinned: false,
+            at_ms: id as i64,
+            private,
+        };
+        let mut store = ClipStore::new(10);
+        store.items = vec![item(1, true), item(2, false)];
+        assert!(migrate_private_images(&mut store, &images));
+        assert_eq!(store.items[0].image_file.as_deref(), Some("1.png.dpapi"));
+        assert!(!images.join("1.png").exists(), "the plain copy is gone");
+        let sealed = std::fs::read(images.join("1.png.dpapi")).unwrap();
+        assert!(!sealed.windows(7).any(|w| w == b"private".as_slice()));
+        assert_eq!(read_image_png(&images, "1.png.dpapi").as_deref(), Some(&png[..]));
+        assert_eq!(store.items[1].image_file.as_deref(), Some("2.png"));
+        assert!(images.join("2.png").exists());
+        assert!(!migrate_private_images(&mut store, &images), "already sealed: nothing to do");
+        let _ = std::fs::remove_dir_all(&images);
+    }
+
+    #[test]
+    fn a_private_picture_that_cannot_be_sealed_is_deleted_not_left_plain() {
+        let images = std::env::temp_dir().join(format!("np-clip-migrate-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&images);
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join("1.png"), b"plain").unwrap();
+        let mut store = ClipStore::new(10);
+        store.items = vec![ClipItem {
+            id: 1,
+            kind: ClipKind::Image,
+            text: None,
+            files: Vec::new(),
+            image_file: Some("1.png".into()),
+            pinned: false,
+            at_ms: 1,
+            private: true,
+        }];
+        assert!(migrate_private_images_with(&mut store, &images, |_| None));
+        assert!(store.items.is_empty());
+        assert!(!images.join("1.png").exists());
+        let _ = std::fs::remove_dir_all(&images);
     }
 
     #[test]

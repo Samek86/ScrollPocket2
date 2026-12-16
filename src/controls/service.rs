@@ -17,7 +17,7 @@ use super::radios::{Kind, Radios};
 use super::access::{self, AccessItem, AccessState};
 use super::bluetooth::{self, BtDevice};
 use super::project::{self, ProjectMode};
-use super::wifi::{LOCATION_OFF, NEEDS_PASSWORD, Wifi, WifiNet};
+use super::wifi::{Wifi, WifiNet, location_off, needs_password};
 use super::{network, nightlight, radios, system};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
@@ -419,7 +419,7 @@ fn run(tx: &EventSender, rx: &Receiver<ControlAction>) {
 }
 
 fn apply(tx: &EventSender, d: &mut Devices, a: &ControlAction) -> Result<(), String> {
-    let audio = || d.audio.as_ref().ok_or_else(|| "No sound device".to_string());
+    let audio = || d.audio.as_ref().ok_or_else(|| crate::i18n::text(crate::i18n::key::CTL_ERR_NO_SOUND).to_string());
     let win = |r: windows::core::Result<()>| r.map_err(|e| e.message().to_string());
     match a {
         ControlAction::Volume(v) => win(audio()?.set_volume(*v)),
@@ -434,14 +434,14 @@ fn apply(tx: &EventSender, d: &mut Devices, a: &ControlAction) -> Result<(), Str
                 d.brightness = Some(*v);
                 Ok(())
             } else {
-                Err("Brightness can't be changed on this screen".into())
+                Err(crate::i18n::text(crate::i18n::key::CTL_ERR_BRIGHTNESS).into())
             }
         }
         ControlAction::Wifi(on) => set_radio(&d.radios, Kind::Wifi, *on),
         ControlAction::Bluetooth(on) => set_radio(&d.radios, Kind::Bluetooth, *on),
         ControlAction::Airplane(on) => {
             win(radios::set_airplane(*on))?;
-            until("Airplane mode", *on, radios::airplane)
+            until(crate::i18n::text(crate::i18n::key::CTL_AIRPLANE), *on, radios::airplane)
         }
         ControlAction::NightLight(on) => nightlight::set(*on),
         ControlAction::Hotspot(on) => network::set_hotspot(*on),
@@ -533,8 +533,8 @@ fn apply(tx: &EventSender, d: &mut Devices, a: &ControlAction) -> Result<(), Str
             Ok(())
         }
         ControlAction::WifiConnect(net) => {
-            let r = d.wifi().ok_or_else(|| "No Wi-Fi adapter".to_string())?.connect(net);
-            if matches!(&r, Err(e) if e == NEEDS_PASSWORD) {
+            let r = d.wifi().ok_or_else(|| crate::i18n::text(crate::i18n::key::CTL_ERR_NO_WIFI).to_string())?.connect(net);
+            if matches!(&r, Err(e) if e == needs_password()) {
                 system::open("ms-availablenetworks:");
             }
             d.refresh_list(false);
@@ -569,7 +569,7 @@ fn apply(tx: &EventSender, d: &mut Devices, a: &ControlAction) -> Result<(), Str
 
 fn set_energy_saver(on: bool) -> Result<(), String> {
     system::set_energy_saver(on)?;
-    until("Energy saver", on, system::energy_saver)
+    until(crate::i18n::text(crate::i18n::key::CTL_ENERGY_SAVER), on, system::energy_saver)
 }
 
 fn set_radio(r: &Radios, k: Kind, on: bool) -> Result<(), String> {
@@ -591,7 +591,8 @@ fn until(name: &str, on: bool, state: impl Fn() -> Option<bool>) -> Result<(), S
     let end = Instant::now() + Duration::from_millis(SWITCH_MS);
     while state() != Some(on) {
         if Instant::now() >= end {
-            return Err(if on { format!("Windows didn't turn {name} on") } else { format!("Windows kept {name} on") });
+            let k = if on { crate::i18n::key::CTL_ERR_TURN_ON } else { crate::i18n::key::CTL_ERR_KEPT_ON };
+            return Err(crate::i18n::fill(k, &[("name", name)]));
         }
         std::thread::sleep(Duration::from_millis(LOOK_MS));
     }
@@ -642,7 +643,7 @@ fn read_again<T>(mut read: impl FnMut() -> Result<T, String>, tries: u32, wait: 
     let mut got = read();
     for _ in 1..tries {
         match &got {
-            Err(e) if e != LOCATION_OFF => std::thread::sleep(wait),
+            Err(e) if e != location_off() => std::thread::sleep(wait),
             _ => break,
         }
         got = read();
@@ -673,13 +674,13 @@ mod tests {
         let got: Result<u8, String> = read_again(|| { calls += 1; Err("no".to_string()) }, 4, Duration::ZERO);
         assert_eq!((got, calls), (Err("no".to_string()), 4));
         let mut calls = 0;
-        let got: Result<u8, String> = read_again(|| { calls += 1; Err(LOCATION_OFF.to_string()) }, 4, Duration::ZERO);
-        assert_eq!((got, calls), (Err(LOCATION_OFF.to_string()), 1));
+        let got: Result<u8, String> = read_again(|| { calls += 1; Err(location_off().to_string()) }, 4, Duration::ZERO);
+        assert_eq!((got, calls), (Err(location_off().to_string()), 1));
     }
 
     #[test]
     fn no_list_error_shows_while_wifi_is_off() {
-        let e = Some("Windows couldn't list Wi-Fi networks".to_string());
+        let e = Some(crate::i18n::text(crate::i18n::key::CTL_ERR_WIFI_LIST).to_string());
         assert_eq!(list_error_shown(e.clone(), Some(false)), None);
         assert_eq!(list_error_shown(e.clone(), Some(true)), e);
         assert_eq!(list_error_shown(e.clone(), None), e);
