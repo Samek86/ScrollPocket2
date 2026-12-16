@@ -912,6 +912,20 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "저장하지 못했습니다",
         ),
         key::FAV_NEW_TAB => ("新しいタブ", "New tab", "새 탭"),
+        key::FAV_TEAM_LAUNCH_TITLE => (
+            "チーム項目を実行しますか？",
+            "Run this team item?",
+            "팀 항목을 실행할까요?",
+        ),
+        key::FAV_TEAM_LAUNCH_BODY => (
+            "共有フォルダーの項目です。対象と引数が正しいか確認してください。",
+            "This item comes from the shared team folder. Check the target and arguments before running it.",
+            "공유 폴더의 항목입니다. 실행하기 전에 대상과 인수가 올바른지 확인하세요.",
+        ),
+        key::FAV_TEAM_LAUNCH_TARGET => ("対象", "Target", "대상"),
+        key::FAV_TEAM_LAUNCH_ARGS => ("引数", "Arguments", "인수"),
+        key::FAV_TEAM_LAUNCH_NO_ARGS => ("（なし）", "(none)", "(없음)"),
+        key::FAV_TEAM_LAUNCH_RUN => ("実行", "Run", "실행"),
 
         key::TIMER_COUNTDOWN => ("カウントダウン", "Countdown", "카운트다운"),
         key::TIMER_START => ("開始", "Start", "시작"),
@@ -2139,6 +2153,12 @@ pub mod key {
     pub const FAV_ERROR_NUMBER: &str = "favorites.error_number";
     pub const FAV_ERROR_SAVE: &str = "favorites.error_save";
     pub const FAV_NEW_TAB: &str = "favorites.new_tab";
+    pub const FAV_TEAM_LAUNCH_TITLE: &str = "favorites.team_launch_title";
+    pub const FAV_TEAM_LAUNCH_BODY: &str = "favorites.team_launch_body";
+    pub const FAV_TEAM_LAUNCH_TARGET: &str = "favorites.team_launch_target";
+    pub const FAV_TEAM_LAUNCH_ARGS: &str = "favorites.team_launch_args";
+    pub const FAV_TEAM_LAUNCH_NO_ARGS: &str = "favorites.team_launch_no_args";
+    pub const FAV_TEAM_LAUNCH_RUN: &str = "favorites.team_launch_run";
 
     pub const TIMER_COUNTDOWN: &str = "timer.countdown";
     pub const TIMER_START: &str = "timer.start";
@@ -2574,6 +2594,12 @@ mod tests {
                 key::FAVORITES_NO_ITEMS,
                 key::FAVORITES_NO_MATCH,
                 key::FAVORITES_UNTITLED,
+                key::FAV_TEAM_LAUNCH_TITLE,
+                key::FAV_TEAM_LAUNCH_BODY,
+                key::FAV_TEAM_LAUNCH_TARGET,
+                key::FAV_TEAM_LAUNCH_ARGS,
+                key::FAV_TEAM_LAUNCH_NO_ARGS,
+                key::FAV_TEAM_LAUNCH_RUN,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

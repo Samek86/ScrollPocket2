@@ -83,7 +83,7 @@ pub fn for_action(action: &Action) -> CursorKind {
         Action::Todo(TodoAction::Write) => Text,
         Action::Timer(TimerAction::FocusAlarmTime | TimerAction::FocusAlarmLabel) => Text,
         Action::Fav(FavAction::FocusSearch | FavAction::EditorFocus(_)) => Text,
-        Action::Fav(FavAction::EditorBlock) => Arrow,
+        Action::Fav(FavAction::EditorBlock | FavAction::LaunchBlock) => Arrow,
         Action::Ctl(CtlAction::Slider(_) | CtlAction::Slide(..)) => Hand,
         _ => Hand,
     }
@@ -135,6 +135,7 @@ mod tests {
             Action::Clip(ClipAction::Block),
             Action::Note(NoteAction::Block),
             Action::Fav(FavAction::EditorBlock),
+            Action::Fav(FavAction::LaunchBlock),
             Action::Cal(CalAction::Editor(EditorAction::Block)),
         ];
         for action in &blocks {

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, VIRTUAL_KEY, VK_ESCAPE, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, VIRTUAL_KEY, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
 };
@@ -152,6 +154,24 @@ pub enum FavAction {
     EditorBrowseIcon,
     EditorSave,
     EditorCancel,
+    LaunchBlock,
+    LaunchCancel,
+    LaunchRun,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LaunchFocus {
+    Cancel,
+    Run,
+}
+
+/// A team item waiting for its run confirmation. The plan is the exact one
+/// that will run; cancelling drops it without touching the item.
+struct PendingLaunch {
+    name: String,
+    confirmation: super::launch::TeamLaunchConfirmation,
+    plan: super::launch::LaunchPlan,
+    focus: LaunchFocus,
 }
 
 #[derive(Clone, Debug)]
@@ -257,6 +277,7 @@ pub struct FavoritesPanel {
     last_click: Option<(usize, Instant)>,
     editor: Option<Editor>,
     editor_pressed: bool,
+    pending_launch: Option<PendingLaunch>,
     menu_open: bool,
     tree_rows: Vec<TreeRow>,
     item_rows: Vec<ItemRow>,
@@ -301,6 +322,7 @@ impl FavoritesPanel {
             last_click: None,
             editor: None,
             editor_pressed: false,
+            pending_launch: None,
             menu_open: false,
             tree_rows: Vec::new(),
             item_rows: Vec::new(),
@@ -318,6 +340,7 @@ impl FavoritesPanel {
     }
 
     fn reload(&mut self) {
+        self.pending_launch = None;
         self.tab_drag = None;
         let was = self
             .tabs
@@ -707,18 +730,51 @@ impl FavoritesPanel {
     }
 
     fn open_item(&mut self, index: usize, ctx: &mut Ctx) {
-        let Some(favorite) = self.tab().and_then(|tab| tab.items.get(index)) else {
+        let Some(favorite) = self.tab().and_then(|tab| tab.items.get(index)).cloned() else {
             return;
         };
-        let Some(plan) = accepted_plan(favorite, ctx.hwnd) else {
+        let Some(plan) = accepted_plan(&favorite, ctx.hwnd) else {
             return;
         };
         log::debug(&format!(
             "favourites: open {} ({:?})",
             favorite.name, favorite.kind
         ));
+        self.launch_or_confirm(&favorite, plan, ctx);
+    }
+
+    /// Team executables and argument-carrying items stop for one explicit
+    /// confirmation; everything else runs at once, as before.
+    fn launch_or_confirm(
+        &mut self,
+        favorite: &Favorite,
+        plan: super::launch::LaunchPlan,
+        ctx: &mut Ctx,
+    ) {
+        let is_team = self.tab().is_some_and(Tab::is_team);
+        if let Some(confirmation) = super::launch::team_confirmation(is_team, favorite, &plan) {
+            self.search.release();
+            self.hover_item = None;
+            self.drag = None;
+            self.tab_drag = None;
+            self.pending_launch = Some(PendingLaunch {
+                name: favorite.name.clone(),
+                confirmation,
+                plan,
+                // The safe button starts focused: Enter alone never runs it.
+                focus: LaunchFocus::Cancel,
+            });
+            return;
+        }
         super::launch::execute(plan);
         ctx.tx.send(AppEvent::CloseIsland);
+    }
+
+    fn confirm_pending_launch(&mut self, ctx: &mut Ctx) {
+        if let Some(pending) = self.pending_launch.take() {
+            super::launch::execute(pending.plan);
+            ctx.tx.send(AppEvent::CloseIsland);
+        }
     }
 
     fn open_with(&mut self, index: usize, double: DoubleClickKind, ctx: &mut Ctx) {
@@ -730,8 +786,7 @@ impl FavoritesPanel {
         let Some(plan) = accepted_plan(&favorite, ctx.hwnd) else {
             return;
         };
-        super::launch::execute(plan);
-        ctx.tx.send(AppEvent::CloseIsland);
+        self.launch_or_confirm(&favorite, plan, ctx);
     }
 
     fn select_or_open(&mut self, index: usize, ctx: &mut Ctx) {
@@ -1967,6 +2022,160 @@ fn draw_tab_insert_line(p: &mut Painter, x: f32, y: f32, h: f32, color: Rgba) {
         color,
     );
 }
+/// The confirmation card, centred in the island and always inside it.
+fn launch_modal_rect(area: RectF) -> RectF {
+    let w = (area.w - 32.0).clamp(280.0, 560.0).min(area.w.max(0.0));
+    let h = (area.h - 32.0).clamp(220.0, 320.0).min(area.h.max(0.0));
+    RectF {
+        x: area.x + (area.w - w) / 2.0,
+        y: area.y + (area.h - h) / 2.0,
+        w,
+        h,
+    }
+}
+
+impl FavoritesPanel {
+    fn draw_launch_confirmation(&self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        let Some(pending) = &self.pending_launch else {
+            return;
+        };
+        let theme = p.theme.clone();
+        p.round_rect(area, 0.0, Rgba(0, 0, 0, 0x99));
+        hits.push(HitRegion {
+            rect: area,
+            action: Action::Fav(FavAction::LaunchBlock),
+            drag: false,
+        });
+        let card = launch_modal_rect(area);
+        let bg = Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF);
+        p.round_rect(card, 14.0, bg);
+        p.round_rect(card, 14.0, faint(theme.text, 0x14));
+        p.round_rect_stroke(card, 14.0, 1.0, faint(theme.text, 0x33));
+
+        let pad = 20.0;
+        let inner = RectF {
+            x: card.x + pad,
+            y: card.y + pad,
+            w: (card.w - 2.0 * pad).max(0.0),
+            h: (card.h - 2.0 * pad).max(0.0),
+        };
+        let button_h = 34.0;
+        let buttons_y = inner.y + inner.h - button_h;
+        let mut y = inner.y;
+        // Title with the command glyph.
+        let icon = RectF { x: inner.x, y, w: 26.0, h: 26.0 };
+        p.round_rect(icon, 8.0, faint(theme.accent, 0x2E));
+        p.icon(GLYPH_COMMAND, icon, 14.0, theme.accent);
+        p.text(
+            i18n::text(key::FAV_TEAM_LAUNCH_TITLE),
+            RectF { x: inner.x + 34.0, y: y + 2.0, w: (inner.w - 34.0).max(0.0), h: 22.0 },
+            &TextStyle { size: 15.0, weight: 700, color: theme.text, ..TextStyle::default() },
+        );
+        y += 30.0;
+        p.text(
+            &pending.name,
+            RectF { x: inner.x, y, w: inner.w, h: 18.0 },
+            &TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() },
+        );
+        y += 20.0;
+        let body_style = TextStyle {
+            size: 11.5,
+            color: theme.subtext,
+            ellipsis: false,
+            ..TextStyle::default()
+        };
+        let body = i18n::text(key::FAV_TEAM_LAUNCH_BODY);
+        let body_h = p.wrapped_size(body, inner.w, &body_style).1.clamp(15.0, 32.0);
+        p.text(body, RectF { x: inner.x, y, w: inner.w, h: body_h }, &body_style);
+        y += body_h + 8.0;
+
+        // Target and arguments, each in its own box so they can be read
+        // exactly. Long values wrap inside the box; the buttons keep their
+        // own row whatever the value length.
+        let rows_top = y;
+        let rows_room = (buttons_y - 12.0 - rows_top).max(0.0);
+        let row_h = (rows_room / 2.0).clamp(0.0, 52.0);
+        let args = if pending.confirmation.args.trim().is_empty() {
+            i18n::text(key::FAV_TEAM_LAUNCH_NO_ARGS)
+        } else {
+            &pending.confirmation.args
+        };
+        for (index, (label, value)) in [
+            (i18n::text(key::FAV_TEAM_LAUNCH_TARGET), pending.confirmation.target.as_str()),
+            (i18n::text(key::FAV_TEAM_LAUNCH_ARGS), args),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = RectF {
+                x: inner.x,
+                y: rows_top + index as f32 * row_h,
+                w: inner.w,
+                h: (row_h - 6.0).max(0.0),
+            };
+            if row.h <= 0.0 {
+                continue;
+            }
+            p.round_rect(row, 8.0, faint(theme.text, 0x12));
+            let label_w = 64.0_f32.min(row.w * 0.3);
+            p.text(
+                label,
+                RectF { x: row.x + 10.0, y: row.y, w: label_w, h: row.h },
+                &TextStyle { size: 11.0, weight: 600, color: theme.subtext, ..TextStyle::default() },
+            );
+            p.text(
+                value,
+                RectF {
+                    x: row.x + 10.0 + label_w,
+                    y: row.y + 3.0,
+                    w: (row.w - 20.0 - label_w).max(0.0),
+                    h: (row.h - 6.0).max(0.0),
+                },
+                &TextStyle {
+                    size: 11.5,
+                    color: theme.text,
+                    ellipsis: false,
+                    ..TextStyle::default()
+                },
+            );
+        }
+
+        let cancel_label = i18n::text(key::FAV_CANCEL);
+        let run_label = i18n::text(key::FAV_TEAM_LAUNCH_RUN);
+        let btn_style = TextStyle { size: 12.5, weight: 600, ..TextStyle::default() };
+        let cancel_w = (p.text_width(cancel_label, &btn_style) + 36.0).clamp(96.0, 180.0);
+        let run_w = (p.text_width(run_label, &btn_style) + 36.0).clamp(96.0, 180.0);
+        let run = RectF { x: inner.x + inner.w - run_w, y: buttons_y, w: run_w, h: button_h };
+        let cancel = RectF { x: run.x - 10.0 - cancel_w, y: buttons_y, w: cancel_w, h: button_h };
+        for (rect, label, action, focused, primary) in [
+            (cancel, cancel_label, FavAction::LaunchCancel, pending.focus == LaunchFocus::Cancel, false),
+            (run, run_label, FavAction::LaunchRun, pending.focus == LaunchFocus::Run, true),
+        ] {
+            let fill = if primary {
+                theme.accent
+            } else {
+                faint(theme.text, 0x1C)
+            };
+            p.round_rect(rect, 9.0, fill);
+            if focused {
+                p.round_rect_stroke(rect.inset(-2.0), 11.0, 2.0, theme.accent);
+            }
+            p.text(
+                label,
+                rect,
+                &TextStyle {
+                    size: 12.5,
+                    weight: 600,
+                    color: if primary { theme.on_accent() } else { theme.text },
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            hits.push(HitRegion { rect, action: Action::Fav(action), drag: false });
+        }
+    }
+}
+
 /// A plan that may be launched. A rejection tells the user and leaves the
 /// island open; `Nothing` launches nothing.
 fn accepted_plan(favorite: &Favorite, hwnd: HWND) -> Option<super::launch::LaunchPlan> {
@@ -2007,6 +2216,7 @@ impl Panel for FavoritesPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        self.pending_launch = None;
         self.search.release();
         self.close_editor();
         self.drag = None;
@@ -2083,12 +2293,21 @@ impl Panel for FavoritesPanel {
         if let Some(editor) = &mut self.editor {
             editor.draw(p, area, hits);
         }
+        self.draw_launch_confirmation(p, area, hits);
     }
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
         let Action::Fav(action) = action else {
             return false;
         };
+        if self.pending_launch.is_some() {
+            match action {
+                FavAction::LaunchRun => self.confirm_pending_launch(ctx),
+                FavAction::LaunchCancel => self.pending_launch = None,
+                _ => {}
+            }
+            return true;
+        }
         if let Some(editor) = &mut self.editor {
             let outcome = editor.handle(action, ctx.hwnd);
             match outcome {
@@ -2190,7 +2409,7 @@ impl Panel for FavoritesPanel {
                     false
                 }
             }
-            AppEvent::Favorite(News::Over { x, y }) => {
+            AppEvent::Favorite(News::Over { x, y }) if self.pending_launch.is_none() => {
                 self.drop_hover = self.drop_target_at(*x, *y);
                 if let Some(DropTarget::Folder(id)) = &self.drop_hover {
                     self.expanded.insert(id.clone(), true);
@@ -2201,7 +2420,9 @@ impl Panel for FavoritesPanel {
                 self.drop_hover = None;
                 true
             }
-            AppEvent::Favorite(News::Dropped { files, url, x, y }) => {
+            AppEvent::Favorite(News::Dropped { files, url, x, y })
+                if self.pending_launch.is_none() =>
+            {
                 self.drop_hover = None;
                 self.drop_files(files, url.clone(), *x, *y);
                 true
@@ -2222,6 +2443,9 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
+        if self.pending_launch.is_some() {
+            return true;
+        }
         if let Some(editor) = &mut self.editor {
             match editor.on_char(c, ctx.hwnd) {
                 Outcome::None => {}
@@ -2259,6 +2483,28 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
+        if let Some(focus) = self.pending_launch.as_ref().map(|pending| pending.focus) {
+            match key {
+                VK_ESCAPE => self.pending_launch = None,
+                VK_TAB | VK_LEFT | VK_RIGHT => {
+                    if let Some(pending) = &mut self.pending_launch {
+                        pending.focus = match focus {
+                            LaunchFocus::Cancel => LaunchFocus::Run,
+                            LaunchFocus::Run => LaunchFocus::Cancel,
+                        };
+                    }
+                }
+                VK_RETURN | VK_SPACE => {
+                    if focus == LaunchFocus::Run {
+                        self.confirm_pending_launch(ctx);
+                    } else {
+                        self.pending_launch = None;
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
         if let Some(editor) = &mut self.editor {
             if key == VK_TAB {
                 editor.cycle_focus(ctx.hwnd);
@@ -2285,10 +2531,16 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_context_menu(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.pending_launch.is_some() {
+            return true;
+        }
         self.context_menu(x, y, ctx)
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.pending_launch.is_some() {
+            return false;
+        }
         if let Some(editor) = &mut self.editor {
             let Some(id) = editor.field_at(x, y) else {
                 self.editor_pressed = false;
@@ -2360,6 +2612,9 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
+        if self.pending_launch.is_some() {
+            return;
+        }
         if let Some(drag) = self.tab_drag.as_ref() {
             if !drag.moved && (x - drag.start.0).hypot(y - drag.start.1) < DRAG_START {
                 return;
@@ -2407,6 +2662,11 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if self.pending_launch.is_some() {
+            self.drag = None;
+            self.tab_drag = None;
+            return true;
+        }
         if let Some(drag) = self.tab_drag.take() {
             if !drag.moved {
                 if let Some(index) = self.tab_index_at(x, y) {
@@ -2534,6 +2794,12 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        if self.pending_launch.is_some() {
+            self.over_tree = false;
+            self.over_list = false;
+            self.over_tabs = false;
+            return self.hover_item.take().is_some();
+        }
         if self.tab_drag.is_some() {
             return self.hover_item.take().is_some();
         }
@@ -2556,7 +2822,11 @@ impl Panel for FavoritesPanel {
     }
 
     fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
-        if self.editor.is_some() || self.drag.is_some() || self.tab_drag.is_some() {
+        if self.pending_launch.is_some()
+            || self.editor.is_some()
+            || self.drag.is_some()
+            || self.tab_drag.is_some()
+        {
             return None;
         }
         let item = self.tab()?.items.get(self.hover_item?)?;
@@ -2571,7 +2841,9 @@ impl Panel for FavoritesPanel {
     }
 
     fn caret_rect(&self) -> Option<RectF> {
-        if let Some(editor) = &self.editor {
+        if self.pending_launch.is_some() {
+            None
+        } else if let Some(editor) = &self.editor {
             editor.caret_rect()
         } else {
             self.search.caret_rect()
@@ -2579,7 +2851,8 @@ impl Panel for FavoritesPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.menu_open
+        self.pending_launch.is_some()
+            || self.menu_open
             || self.editor.is_some()
             || self.search.has_keyboard()
             || self.drag.is_some()
@@ -2587,6 +2860,9 @@ impl Panel for FavoritesPanel {
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.pending_launch.is_some() {
+            return true;
+        }
         if self.tab_drag.is_some() {
             return false;
         }
@@ -2845,6 +3121,23 @@ DataDic:
                 i18n::text(key::FAV_MISSING).to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn the_launch_confirmation_card_stays_inside_the_island() {
+        for area in [
+            RectF { x: 0.0, y: 0.0, w: 1100.0, h: 640.0 },
+            RectF { x: 12.0, y: 8.0, w: 520.0, h: 240.0 },
+            RectF { x: 0.0, y: 0.0, w: 300.0, h: 200.0 },
+        ] {
+            let card = launch_modal_rect(area);
+            assert!(card.x >= area.x && card.y >= area.y, "{card:?} in {area:?}");
+            assert!(card.x + card.w <= area.x + area.w, "{card:?} in {area:?}");
+            assert!(card.y + card.h <= area.y + area.h, "{card:?} in {area:?}");
+            assert!(card.w > 0.0 && card.h > 0.0);
+        }
+        let big = launch_modal_rect(RectF { x: 0.0, y: 0.0, w: 1100.0, h: 640.0 });
+        assert_eq!((big.w, big.h), (560.0, 320.0));
     }
 
     #[test]
