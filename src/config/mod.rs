@@ -1030,7 +1030,7 @@ mod tests {
     fn empty_text_gives_defaults() {
         let c = parse("").unwrap();
         assert_eq!(c.panels, PANELS);
-        assert_eq!(c.theme, "glass");
+        assert_eq!(c.theme, "graphite");
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
