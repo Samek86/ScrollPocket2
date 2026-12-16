@@ -1471,6 +1471,32 @@ pub(crate) fn category_colour(category: &str) -> Rgba {
     }
 }
 
+/// The sign-in banner weather and trains show, for a holiday refresh
+/// a proxy answered instead of the source. The cached list stays.
+fn draw_holiday_auth( p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    let theme = p.theme.clone();
+    p.round_rect(r, 8.0, Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x30));
+    let label = i18n::text(key::AUTH_OPEN_SITE);
+    let style = TextStyle {
+        size: 10.5,
+        weight: 600,
+        color: theme.text,
+        align: Align::Center,
+        ..TextStyle::default()
+    };
+    let w = label_button_width_for(p, label, &style, 8.0, false);
+    let button = RectF { x: r.x + r.w - 8.0 - w, y: r.y + 3.0, w, h: (r.h - 6.0).max(0.0) };
+    p.text(
+        i18n::text(key::AUTH_REQUIRED),
+        RectF { x: r.x + 10.0, w: (button.x - r.x - 18.0).max(0.0), ..r },
+        &TextStyle { size: 11.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
+    );
+    p.round_rect(button, button.h / 2.0, Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x50));
+    draw_label_button(p, button, label, &style);
+    hits.push(HitRegion { rect: button, action: Action::Cal(CalAction::OpenHolidayAuth), drag: false });
+}
+
+
 impl Panel for CalendarPanel {
     fn id(&self) -> PanelId {
         PanelId::Calendar
@@ -1495,35 +1521,10 @@ impl Panel for CalendarPanel {
         self.reminders.see();
     }
 
-    /// The sign-in banner weather and trains show, for a holiday refresh
-    /// a proxy answered instead of the source. The cached list stays.
-    fn draw_holiday_auth(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
-        let theme = p.theme.clone();
-        p.round_rect(r, 8.0, Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x30));
-        let label = i18n::text(key::AUTH_OPEN_SITE);
-        let style = TextStyle {
-            size: 10.5,
-            weight: 600,
-            color: theme.text,
-            align: Align::Center,
-            ..TextStyle::default()
-        };
-        let w = label_button_width_for(p, label, &style, 8.0, false);
-        let button = RectF { x: r.x + r.w - 8.0 - w, y: r.y + 3.0, w, h: (r.h - 6.0).max(0.0) };
-        p.text(
-            i18n::text(key::AUTH_REQUIRED),
-            RectF { x: r.x + 10.0, w: (button.x - r.x - 18.0).max(0.0), ..r },
-            &TextStyle { size: 11.0, weight: 600, color: theme.text, ellipsis: true, ..TextStyle::default() },
-        );
-        p.round_rect(button, button.h / 2.0, Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x50));
-        draw_label_button(p, button, label, &style);
-        hits.push(HitRegion { rect: button, action: Action::Cal(CalAction::OpenHolidayAuth), drag: false });
-    }
-
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let today = Day::today();
         let area = if holidays::auth_country().is_some() && area.h > 120.0 {
-            self.draw_holiday_auth(p, RectF { h: 30.0, ..area }, hits);
+            draw_holiday_auth(p, RectF { h: 30.0, ..area }, hits);
             RectF { y: area.y + 34.0, h: area.h - 34.0, ..area }
         } else {
             area
