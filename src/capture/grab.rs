@@ -48,10 +48,59 @@ pub struct Shot {
     pub rect: RectI,
 }
 
+/// A screen DC from `GetDC`, released on drop so a failed capture cannot
+/// leak it on an early `?` return.
+struct ScreenDc(HDC);
+
+impl Drop for ScreenDc {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe { ReleaseDC(None, self.0) };
+        }
+    }
+}
+
+/// A memory DC from `CreateCompatibleDC`, deleted on drop. Ownership moves
+/// into [`Dib`] once a bitmap is selected into it.
+struct MemDc(HDC);
+
+impl Drop for MemDc {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = DeleteDC(self.0);
+            }
+        }
+    }
+}
+
+/// A memory DC with a DIB section selected into it. Dropping restores the
+/// previous object, then deletes the bitmap and the DC, so every failure
+/// path after creation (a second DIB, the selection window) frees both.
 struct Dib {
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
+}
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        unsafe {
+            // `old` is null or HGDI_ERROR (-1) when selecting the bitmap
+            // failed; there is then nothing to restore. The bitmap is
+            // deleted even without a DC, so a failed `CreateCompatibleDC`
+            // cannot leak it either.
+            if !self.dc.0.is_null() && !self.old.0.is_null() && self.old.0 as isize != -1 {
+                SelectObject(self.dc, self.old);
+            }
+            if !self.bmp.0.is_null() {
+                let _ = DeleteObject(self.bmp.into());
+            }
+            if !self.dc.0.is_null() {
+                let _ = DeleteDC(self.dc);
+            }
+        }
+    }
 }
 
 struct SelectState {
@@ -105,22 +154,30 @@ fn capture_rect(rect: RectI) -> Option<Shot> {
             },
             ..Default::default()
         };
-        let screen = GetDC(None);
-        let dc = CreateCompatibleDC(Some(screen));
+        // Guards first: if the DIB section cannot be made, both DCs are
+        // released by dropping instead of leaking on the `?`.
+        let screen = ScreenDc(GetDC(None));
+        let dc = MemDc(CreateCompatibleDC(Some(screen.0)));
+        if screen.0.0.is_null() || dc.0.0.is_null() {
+            return None;
+        }
         let mut bits = std::ptr::null_mut();
-        let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let old = SelectObject(dc, bmp.into());
-        let ok = BitBlt(dc, 0, 0, w, h, Some(screen), rect.left, rect.top, SRCCOPY | CAPTUREBLT).is_ok();
+        let bmp = CreateDIBSection(Some(dc.0), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        let old = SelectObject(dc.0, bmp.into());
+        let dib = Dib { dc: dc.0, bmp, old };
+        std::mem::forget(dc);
+        if old.0.is_null() || old.0 as isize == -1 {
+            return None;
+        }
+        let ok = BitBlt(dib.dc, 0, 0, w, h, Some(screen.0), rect.left, rect.top, SRCCOPY | CAPTUREBLT).is_ok();
         let _ = GdiFlush();
         let mut bgra = if ok && !bits.is_null() {
             std::slice::from_raw_parts(bits.cast::<u8>(), w as usize * h as usize * 4).to_vec()
         } else {
             Vec::new()
         };
-        SelectObject(dc, old);
-        let _ = DeleteObject(bmp.into());
-        let _ = DeleteDC(dc);
-        ReleaseDC(None, screen);
+        drop(dib);
+        drop(screen);
         if !ok || bgra.is_empty() {
             return None;
         }
@@ -133,8 +190,11 @@ fn capture_rect(rect: RectI) -> Option<Shot> {
 
 fn make_dib(width: i32, height: i32, pixels: &[u8]) -> Option<Dib> {
     unsafe {
-        let screen = GetDC(None);
-        let dc = CreateCompatibleDC(Some(screen));
+        let screen = ScreenDc(GetDC(None));
+        let dc = MemDc(CreateCompatibleDC(Some(screen.0)));
+        if screen.0.0.is_null() || dc.0.0.is_null() {
+            return None;
+        }
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -148,17 +208,21 @@ fn make_dib(width: i32, height: i32, pixels: &[u8]) -> Option<Dib> {
             ..Default::default()
         };
         let mut bits = std::ptr::null_mut();
-        let bmp = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        let bmp = CreateDIBSection(Some(dc.0), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        // From here the Dib owns the DC and bitmap; the null-bits return
+        // below frees them by dropping it.
+        let mut dib = Dib { dc: dc.0, bmp, old: HGDIOBJ::default() };
+        std::mem::forget(dc);
         if bits.is_null() {
-            let _ = DeleteObject(bmp.into());
-            let _ = DeleteDC(dc);
-            ReleaseDC(None, screen);
             return None;
         }
         std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u8>(), pixels.len());
-        let old = SelectObject(dc, bmp.into());
-        ReleaseDC(None, screen);
-        Some(Dib { dc, bmp, old })
+        dib.old = SelectObject(dib.dc, dib.bmp.into());
+        if dib.old.0.is_null() || dib.old.0 as isize == -1 {
+            return None;
+        }
+        drop(screen);
+        Some(dib)
     }
 }
 
@@ -260,13 +324,10 @@ pub fn select(mode: Mode) -> Option<Shot> {
         let mut state = state.borrow_mut();
         (state.result, std::mem::replace(&mut state.dim, dummy_dib()), std::mem::replace(&mut state.normal, dummy_dib()))
     };
-    for dib in [dim, normal] {
-        unsafe {
-            SelectObject(dib.dc, dib.old);
-            let _ = DeleteObject(dib.bmp.into());
-            let _ = DeleteDC(dib.dc);
-        }
-    }
+    // Dropping frees each DIB's bitmap and DC; the dummies left in the
+    // state hold null handles and free nothing.
+    drop(dim);
+    drop(normal);
     let result = result?;
     let clipped = intersect(result, screen)?;
     Some(crop(&state.borrow().frozen, clipped))
@@ -713,6 +774,13 @@ mod tests {
         assert_eq!(part.bgra, shot.bgra[4..12]);
         let edge = crop(&shot, RectI { left: 13, top: 21, right: 99, bottom: 99 });
         assert_eq!((edge.width, edge.height), (1, 1));
+    }
+
+    #[test]
+    fn dropping_null_gdi_guards_frees_nothing_and_does_not_crash() {
+        drop(dummy_dib());
+        drop(ScreenDc(HDC::default()));
+        drop(MemDc(HDC::default()));
     }
 
     #[test]

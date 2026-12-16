@@ -122,21 +122,40 @@ pub fn dotnet_hash(text: &str) -> u32 {
 }
 
 pub fn lock_content(relative_path: &str) -> String {
-    let machine = machine_name();
+    lock_content_for(relative_path, &machine_name(), std::process::id())
+}
+
+fn lock_content_for(relative_path: &str, machine: &str, process_id: u32) -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| machine.clone());
+        .unwrap_or_else(|_| machine.to_string());
     format!(
         "RelativePath: {relative_path}\n\
          DisplayName: {user}\n\
          AccountName: {user}\n\
          Sid: \n\
          MachineName: {machine}\n\
-         ProcessId: {}\n\
+         ProcessId: {process_id}\n\
          HeartbeatUtc: {}\n",
-        std::process::id(),
         chrono::Utc::now().to_rfc3339()
     )
+}
+
+/// The machine and process that own a lock file, from its text.
+fn lock_owner(lock_text: &str) -> Option<(String, u32)> {
+    let mut machine = None;
+    let mut process_id = None;
+    for line in lock_text.lines() {
+        if let Some(value) = line.strip_prefix("MachineName:") {
+            machine = Some(value.trim().to_string());
+        } else if let Some(value) = line.strip_prefix("ProcessId:") {
+            process_id = value.trim().parse::<u32>().ok();
+        }
+    }
+    match (machine, process_id) {
+        (Some(machine), Some(process_id)) if !machine.is_empty() => Some((machine, process_id)),
+        _ => None,
+    }
 }
 
 pub fn machine_name() -> String {
@@ -175,6 +194,13 @@ pub fn move_to_trash(root: &Path, relative: &str) -> io::Result<PathBuf> {
 pub struct MemoLock {
     path: PathBuf,
     relative_path: String,
+    /// The owner written into the lock file when it was taken. A heartbeat
+    /// or a release may only touch the file while it still names this
+    /// machine and process: after a sleep longer than the stale limit
+    /// another editor may have taken the lock over, and writing or deleting
+    /// it then would steal it back.
+    machine: String,
+    process_id: u32,
 }
 
 impl MemoLock {
@@ -187,36 +213,64 @@ impl MemoLock {
         let dir = locks_dir(root);
         fs::create_dir_all(&dir).map_err(|e| format!("lock folder: {e}"))?;
         let path = lock_path(root, relative_path);
-        let content = lock_content(relative_path);
+        let machine = machine_name();
+        let process_id = std::process::id();
+        let content = lock_content_for(relative_path, &machine, process_id);
+        let taken = |path: PathBuf| MemoLock {
+            path,
+            relative_path: relative_path.to_string(),
+            machine: machine.clone(),
+            process_id,
+        };
         if create_lock(&path, &content).is_ok() {
-            return Ok(MemoLock {
-                path,
-                relative_path: relative_path.to_string(),
-            });
+            return Ok(taken(path));
         }
         if is_stale_at(&path, SystemTime::now()) {
             let _ = fs::remove_file(&path);
             if create_lock(&path, &content).is_ok() {
-                return Ok(MemoLock {
-                    path,
-                    relative_path: relative_path.to_string(),
-                });
+                return Ok(taken(path));
             }
         }
         Err(fs::read_to_string(&path).unwrap_or_default())
     }
 
-    pub fn refresh(&mut self) {
+    /// True while the lock file on disk still names this machine and
+    /// process as its owner. A missing or unreadable file is not ours.
+    pub fn is_ours(&self) -> bool {
         if self.path.as_os_str().is_empty() {
-            return;
+            return false;
         }
-        if let Err(e) = fs::write(&self.path, lock_content(&self.relative_path)) {
-            crate::log::debug(&format!("memo lock heartbeat failed: {e}"));
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return false;
+        };
+        lock_owner(&text).is_some_and(|(machine, process_id)| {
+            process_id == self.process_id && machine.eq_ignore_ascii_case(&self.machine)
+        })
+    }
+
+    /// Heartbeat: rewrites the lock file only while it is still ours.
+    /// Returns false when somebody else owns it now (or it is gone), so the
+    /// caller can stop treating the memo as locked by this editor.
+    pub fn refresh(&mut self) -> bool {
+        if !self.is_ours() {
+            return false;
+        }
+        let content = lock_content_for(&self.relative_path, &self.machine, self.process_id);
+        match fs::write(&self.path, content) {
+            Ok(()) => true,
+            Err(e) => {
+                crate::log::debug(&format!("memo lock heartbeat failed: {e}"));
+                false
+            }
         }
     }
 
+    /// Removes the lock file only while it is still ours; a lock taken over
+    /// by another editor is left alone.
     pub fn release(self) {
-        let _ = fs::remove_file(&self.path);
+        if self.is_ours() {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -391,6 +445,53 @@ mod tests {
         assert!(!lock_path(&root, "A/other.md").exists());
         first.release();
         assert!(!lock_path(&root, "A/note.md").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_taken_over_lock_is_not_refreshed_or_released() {
+        let root = temp_dir("takeover");
+        let mut lock = MemoLock::acquire(&root, "note.md").unwrap();
+        assert!(lock.is_ours());
+        assert!(lock.refresh(), "our own heartbeat goes through");
+
+        // Another editor took the stale lock over while this one slept.
+        let theirs = lock_content_for("note.md", "OTHER-PC", 4242);
+        fs::write(lock.path(), &theirs).unwrap();
+        assert!(!lock.is_ours());
+        assert!(!lock.refresh(), "heartbeat must not steal it back");
+        assert_eq!(fs::read_to_string(lock.path()).unwrap(), theirs);
+        // Re-acquiring (what ensure_lock does before a save) must also
+        // leave the other editor's fresh lock alone.
+        assert!(MemoLock::acquire(&root, "note.md").is_err());
+        assert_eq!(fs::read_to_string(lock.path()).unwrap(), theirs);
+        let path = lock.path().to_path_buf();
+        lock.release();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            theirs,
+            "release must not delete another editor's lock"
+        );
+
+        // Same machine, another process is also another owner.
+        let mut lock = MemoLock::acquire(&root, "other.md").unwrap();
+        let sibling = lock_content_for("other.md", &machine_name(), std::process::id() + 1);
+        fs::write(lock.path(), &sibling).unwrap();
+        assert!(!lock.is_ours());
+        assert!(!lock.refresh());
+        assert_eq!(fs::read_to_string(lock.path()).unwrap(), sibling);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_lock_file_is_not_ours() {
+        let root = temp_dir("gone");
+        let mut lock = MemoLock::acquire(&root, "note.md").unwrap();
+        fs::remove_file(lock.path()).unwrap();
+        assert!(!lock.is_ours());
+        assert!(!lock.refresh(), "heartbeat does not recreate a lost lock");
+        assert!(!lock.path().exists());
+        lock.release();
         let _ = fs::remove_dir_all(&root);
     }
 

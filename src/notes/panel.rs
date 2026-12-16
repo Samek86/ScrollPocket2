@@ -722,11 +722,11 @@ impl NotesPanel {
         if !self.is_shared() {
             return true;
         }
-        if self
-            .lock
-            .as_ref()
-            .is_some_and(|lock| lock.path().is_file())
-        {
+        // The file merely existing is not enough: after a long sleep it may
+        // name another editor who took the stale lock over. Only a lock
+        // still owned by this machine and process counts as held; dropping
+        // ours here must not delete their file, so no release().
+        if self.lock.as_ref().is_some_and(|lock| lock.is_ours()) {
             return true;
         }
         self.lock = None;
@@ -1075,8 +1075,10 @@ impl NotesPanel {
                 self.loaded_stamp = share::file_stamp(
                     &vault::resolve_path(&self.vault_root, path).unwrap_or_default(),
                 );
-                if let Some(lock) = &mut self.lock {
-                    lock.refresh();
+                if self.lock.as_mut().is_some_and(|lock| !lock.refresh()) {
+                    self.lock = None;
+                    self.lock_blocked = true;
+                    self.lock_message = i18n::text(key::MEMO_LOCKED).to_string();
                 }
             }
             Ok(share::SharedSave::Conflict(conflict)) => {
@@ -1552,8 +1554,13 @@ impl NotesPanel {
             return;
         }
         self.last_shared_refresh = Instant::now();
-        if let Some(lock) = &mut self.lock {
-            lock.refresh();
+        if self.lock.as_mut().is_some_and(|lock| !lock.refresh()) {
+            // Taken over (or gone): stop claiming it. The file is not
+            // deleted; acquire_lock below re-takes it if it is free, or
+            // reports the new owner.
+            self.lock = None;
+            self.lock_blocked = true;
+            self.lock_message = i18n::text(key::MEMO_LOCKED).to_string();
         }
         if self.work_read_only {
             self.prepare_work_folder();

@@ -5,6 +5,7 @@
 //! to `Backups\BeforeMemoMarkdownMigration_<time>` first, exactly as the
 //! first generation does.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -37,8 +38,66 @@ fn backup_settings(settings_file: &Path, data_root: &Path, now: DateTime<Local>)
     Ok(())
 }
 
+/// The name of a root memo file that already holds exactly `memo` under
+/// this title (`Ideas.md`, `Ideas (2).md`, ...), and that no earlier entry
+/// of this run has claimed. Such a file is what an interrupted earlier run
+/// left behind, so the entry is done. A same-named file with other text is
+/// somebody else's memo and is left alone; a same-named file that cannot be
+/// read stops the migration rather than risking a duplicate.
+fn already_migrated(
+    root: &Path,
+    title: &str,
+    memo: &str,
+    claimed: &HashSet<String>,
+) -> io::Result<Option<String>> {
+    let base = vault::memo_base_name(title).to_lowercase();
+    let mut candidates: Vec<String> = Vec::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_lowercase();
+        let Some(stem) = lower.strip_suffix(".md") else {
+            continue;
+        };
+        let numbered = stem
+            .strip_prefix(&base)
+            .and_then(|rest| rest.strip_prefix(" ("))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|n| n.parse::<usize>().is_ok_and(|n| n >= 2));
+        if (stem == base || numbered) && !claimed.contains(&lower) {
+            candidates.push(name);
+        }
+    }
+    // The plain name first, then the uniquifiers in order, so claiming is
+    // deterministic across runs.
+    candidates.sort_by_key(|name| {
+        let lower = name.to_lowercase();
+        if lower == format!("{base}.md") {
+            1usize
+        } else {
+            lower
+                .strip_suffix(".md")
+                .and_then(|stem| stem.rsplit(" (").next())
+                .and_then(|n| n.strip_suffix(')'))
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(usize::MAX)
+        }
+    });
+    for name in candidates {
+        if fs::read(root.join(&name))? == memo.as_bytes() {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
 /// Migrates when `MemoStorageVersion` is below 2. Returns how many memos were
-/// written. `settings_file` is where the settings are read from and saved to.
+/// written by this run; entries an interrupted earlier run already wrote
+/// are recognised and skipped, so re-running never duplicates them.
+/// `settings_file` is where the settings are read from and saved to.
 pub fn migrate_at(
     settings: &mut MemoSettings,
     data_root: &Path,
@@ -64,14 +123,29 @@ pub fn migrate_at(
     vault::ensure_vault(&root)?;
     let memos = settings.legacy_memos();
     let mut written = 0usize;
+    // Files this run has accounted for, by lower-case name. A run that was
+    // interrupted (or whose final settings save failed) leaves the version
+    // below 2, so the next run sees the same list again: an entry whose
+    // file is already there with exactly its text is claimed and skipped
+    // instead of duplicated as `Ideas (2).md`, `Ideas (3).md`, ...
+    let mut claimed: HashSet<String> = HashSet::new();
     for legacy in memos {
         let title = if legacy.title.trim().is_empty() {
             title_from_memo(&legacy.memo)
         } else {
             legacy.title.trim().to_string()
         };
-        let relative = vault::create_memo(&root, "", &title)?;
-        vault::write_memo(&root, &relative, &legacy.memo)?;
+        if let Some(existing) = already_migrated(&root, &title, &legacy.memo, &claimed)? {
+            claimed.insert(existing.to_lowercase());
+            continue;
+        }
+        // Write the finished file in one atomic step under a fresh name,
+        // rather than create-empty-then-write: an interruption then leaves
+        // either no file or the complete memo, never an empty placeholder
+        // the next run would have to work around.
+        let name = vault::unique_file_name(&root, vault::memo_base_name(&title).as_str(), ".md");
+        vault::write_memo(&root, &name, &legacy.memo)?;
+        claimed.insert(name.to_lowercase());
         written += 1;
     }
     settings.memo_storage_version = STORAGE_VERSION;
@@ -169,6 +243,127 @@ MemoDataList:
         let reparsed = MemoSettings::parse(&fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(reparsed.memo_storage_version, 2);
         assert!(reparsed.has_legacy_memo_data(), "old entries stay in the file");
+    }
+
+    fn legacy_settings() -> MemoSettings {
+        MemoSettings::parse(
+            r#"MemoStorageVersion: 1
+MemoDataList:
+  first:
+    Title: Ideas
+    Memo: one
+  second:
+    Title: Ideas
+    Memo: again
+  third:
+    Title: Notes
+    Memo: three
+"#,
+        )
+        .unwrap()
+    }
+
+    fn vault_names(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.ends_with(".md"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn an_interrupted_migration_resumes_without_duplicates() {
+        let temp = TempDir::new("resume");
+        let data = temp.path();
+        let file = data.join("Config").join("MemoSetting.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut settings = legacy_settings();
+        settings.save_to(&file).unwrap();
+        // An earlier run wrote the first entry, then died before the
+        // version was saved.
+        let root = data.join("MemoVault");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("Ideas.md"), "one").unwrap();
+
+        let written = migrate_at(&mut settings, data, &file, at()).unwrap();
+        assert_eq!(written, 2, "only the entries not yet written");
+        assert_eq!(settings.memo_storage_version, 2);
+        assert_eq!(vault_names(&root), ["Ideas (2).md", "Ideas.md", "Notes.md"]);
+        assert_eq!(fs::read_to_string(root.join("Ideas.md")).unwrap(), "one");
+        assert_eq!(fs::read_to_string(root.join("Ideas (2).md")).unwrap(), "again");
+
+        // Even if the version save is lost and the whole list runs again,
+        // nothing new is created.
+        let mut again = legacy_settings();
+        assert_eq!(migrate_at(&mut again, data, &file, at()).unwrap(), 0);
+        assert_eq!(vault_names(&root), ["Ideas (2).md", "Ideas.md", "Notes.md"]);
+    }
+
+    #[test]
+    fn identical_legacy_entries_each_get_their_own_file() {
+        let temp = TempDir::new("identical");
+        let data = temp.path();
+        let file = data.join("Config").join("MemoSetting.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut settings = MemoSettings::parse(
+            "MemoStorageVersion: 1\nMemoDataList:\n  a:\n    Title: Same\n    Memo: body\n  b:\n    Title: Same\n    Memo: body\n",
+        )
+        .unwrap();
+        settings.save_to(&file).unwrap();
+        let root = data.join("MemoVault");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("Same.md"), "body").unwrap();
+
+        // One file already there covers one entry; the twin still needs its own.
+        assert_eq!(migrate_at(&mut settings, data, &file, at()).unwrap(), 1);
+        assert_eq!(vault_names(&root), ["Same (2).md", "Same.md"]);
+    }
+
+    #[test]
+    fn a_same_named_memo_with_other_text_is_left_alone() {
+        let temp = TempDir::new("other-text");
+        let data = temp.path();
+        let file = data.join("Config").join("MemoSetting.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut settings = legacy_settings();
+        settings.save_to(&file).unwrap();
+        let root = data.join("MemoVault");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("Ideas.md"), "the user's own memo").unwrap();
+
+        migrate_at(&mut settings, data, &file, at()).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("Ideas.md")).unwrap(),
+            "the user's own memo"
+        );
+        assert_eq!(
+            vault_names(&root),
+            ["Ideas (2).md", "Ideas (3).md", "Ideas.md", "Notes.md"]
+        );
+    }
+
+    #[test]
+    fn a_resumed_migration_recognises_sanitised_titles() {
+        let temp = TempDir::new("sanitised");
+        let data = temp.path();
+        let file = data.join("Config").join("MemoSetting.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut settings = MemoSettings::parse(
+            "MemoStorageVersion: 1\nMemoDataList:\n  a:\n    Title: \"a/b.md\"\n    Memo: body\n",
+        )
+        .unwrap();
+        settings.save_to(&file).unwrap();
+        // What create_memo made of that title in the interrupted run:
+        // the .md tail stripped, the separator sanitised.
+        let root = data.join("MemoVault");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a_b.md"), "body").unwrap();
+
+        assert_eq!(migrate_at(&mut settings, data, &file, at()).unwrap(), 0);
+        assert_eq!(vault_names(&root), ["a_b.md"]);
     }
 
     #[test]

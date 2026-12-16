@@ -337,6 +337,13 @@ pub fn unique_file_name(parent: &Path, title: &str, extension: &str) -> String {
     unique_file_name_except(parent, title, extension, None)
 }
 
+/// The file-name stem a memo title gets before any ` (2)` uniquifier:
+/// `create_memo` and the legacy migration must agree on it so a resumed
+/// migration can recognise the files an earlier run already made.
+pub(crate) fn memo_base_name(title: &str) -> String {
+    name_or(strip_md_extension(title), DEFAULT_MEMO)
+}
+
 pub fn unique_group_name(parent: &Path, title: &str) -> String {
     unique_group_name_except(parent, title, None)
 }

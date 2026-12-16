@@ -465,7 +465,8 @@ fn stage_and_apply(
         return Err(io_error("退避フォルダーの確定", &backup_dir, e));
     }
 
-    // 4. 置き換える。途中で失敗したら退避から戻す。
+    // 4. 置き換える。既存の木は消さずに一時フォルダーへ退避してから置く。
+    //    失敗したら apply が元へ戻し、戻し切れない時だけ退避から復元する。
     let report = ImportReport {
         source: info.source,
         has_manifest: info.has_manifest,
@@ -483,7 +484,17 @@ fn stage_and_apply(
             + capture_files
             + usize::from(info.has_setting_yaml),
     };
-    if let Err(e) = apply(data_root, &incoming, info) {
+    if let Err(failure) = apply(data_root, &incoming, &work.join("replaced"), info) {
+        let e = &failure.error;
+        if failure.rolled_back {
+            // apply が元の木をすべて戻し終えた。restore() で生きている
+            // フォルダーをもう一度消して写し直すことはしない。
+            let _ = fs::remove_dir_all(work);
+            return Err(format!(
+                "置き換えに失敗したため元に戻しました（退避: {}）: {e}",
+                backup_dir.display()
+            ));
+        }
         let restored = restore(data_root, &backup_dir);
         let _ = fs::remove_dir_all(work);
         return Err(match restored {
@@ -501,23 +512,148 @@ fn stage_and_apply(
     Ok(report)
 }
 
+/// apply の失敗。`rolled_back` なら元のフォルダーはすべて元の場所へ戻っている。
+#[derive(Debug)]
+struct ApplyFailure {
+    error: io::Error,
+    rolled_back: bool,
+}
+
 /// 一時フォルダーの内容を data_root へ移す。
-fn apply(data_root: &Path, incoming: &Path, info: &BackupInfo) -> io::Result<()> {
-    for name in PART_DIRS {
-        let staged = incoming.join(name);
-        if !staged.exists() {
-            continue;
-        }
-        let target = data_root.join(name);
-        remove_any(&target)?;
-        move_path(&staged, &target)?;
-    }
+///
+/// 既存のフォルダーは先に消さない。新しい木は `incoming` に用意済みで、
+/// 既存の木は `replaced`（一時フォルダーの中）へ退避してから新しい木を
+/// 置く。途中でプロセスが死んでも、元の木は `replaced` の下か
+/// `BeforeImport_*` の退避にそのまま残り、手で戻せる。エラーで戻る場合は
+/// 置き換え済みの分も含めて元へ戻し、戻し切れたかどうかを伝える。
+/// 成功時は退避した元の木が `replaced` に残るので、呼び出し側が
+/// 一時フォルダーごと消す（確定した退避は `BeforeImport_*` の方）。
+fn apply(
+    data_root: &Path,
+    incoming: &Path,
+    replaced: &Path,
+    info: &BackupInfo,
+) -> Result<(), ApplyFailure> {
+    let mut names: Vec<&str> = PART_DIRS
+        .into_iter()
+        .filter(|name| incoming.join(name).exists())
+        .collect();
     if info.has_setting_yaml {
-        let target = data_root.join(SETTING_FILE);
-        remove_any(&target)?;
-        move_path(&incoming.join(SETTING_FILE), &target)?;
+        names.push(SETTING_FILE);
+    }
+    if let Err(e) = fs::create_dir_all(replaced) {
+        return Err(ApplyFailure { error: e, rolled_back: true });
+    }
+    // (対象, 退避先) のうち、すでに置き換えた分。
+    let mut swapped: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    for name in names {
+        let staged = incoming.join(name);
+        let target = data_root.join(name);
+        let aside = replaced.join(name);
+        match swap_in(&staged, &target, &aside) {
+            Ok(had_original) => {
+                swapped.push((target, had_original.then_some(aside)));
+            }
+            Err(failure) => {
+                // 置き換え済みの分は常に戻す。失敗した分そのものの元の木が
+                // 戻っていない時は、退避 (replaced) を消してよいとは言えない。
+                let previous = rollback(&swapped);
+                return Err(ApplyFailure {
+                    error: failure.error,
+                    rolled_back: failure.original_in_place && previous,
+                });
+            }
+        }
     }
     Ok(())
+}
+
+/// swap_in の失敗。`original_in_place` なら対象は元のまま（元が無ければ
+/// 無いまま）で、退避先を消しても元の木は失われない。false なら元の木は
+/// `aside` にしか無いかもしれず、呼び出し側は作業フォルダーを消す前に
+/// `BeforeImport_*` から復元しなければならない。
+struct SwapFailure {
+    error: io::Error,
+    original_in_place: bool,
+}
+
+/// 1 つ分を置き換える。元の木があったら true。
+///
+/// 元の木を `aside` へ移してから新しい木を置く。置くのに失敗したら、
+/// 中途半端な新しい木を取り除いて元の木を戻す。戻し切れたかどうかを
+/// 必ず伝える。戻せていないのに「戻した」と言うと、呼び出し側が
+/// `aside` の元の木ごと作業フォルダーを消してしまう。
+fn swap_in(staged: &Path, target: &Path, aside: &Path) -> Result<bool, SwapFailure> {
+    let untouched = |error: io::Error| SwapFailure {
+        error,
+        original_in_place: true,
+    };
+    // 退避先は空のはず。何かあれば、対象に触る前に止める。
+    match fs::symlink_metadata(aside) {
+        Ok(_) => {
+            return Err(untouched(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("退避先が既にあります: {}", aside.display()),
+            )));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(untouched(e)),
+    }
+    let had_original = match fs::symlink_metadata(target) {
+        Ok(_) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(untouched(e)),
+    };
+    if had_original {
+        if let Err(e) = move_path(target, aside) {
+            // コピーへのフォールバックが途中で失敗すると、元の木は対象と
+            // 退避先の両方に分かれているかもしれない。退避先に何か
+            // できていたら「元のまま」とは言わない。
+            return Err(SwapFailure {
+                error: e,
+                original_in_place: fs::symlink_metadata(aside).is_err(),
+            });
+        }
+    }
+    if let Err(e) = move_path(staged, target) {
+        if remove_any(target).is_err() {
+            // 中途半端な新しい木が残り、元の木は aside にある。
+            return Err(SwapFailure {
+                error: e,
+                original_in_place: false,
+            });
+        }
+        if had_original {
+            if let Err(back) = move_path(aside, target) {
+                return Err(SwapFailure {
+                    error: io::Error::new(
+                        back.kind(),
+                        format!("{e}; 元のフォルダーを戻せませんでした: {back}"),
+                    ),
+                    original_in_place: false,
+                });
+            }
+        }
+        return Err(untouched(e));
+    }
+    Ok(had_original)
+}
+
+/// 置き換え済みの分を元へ戻す。すべて戻せたら true。
+fn rollback(swapped: &[(PathBuf, Option<PathBuf>)]) -> bool {
+    let mut all = true;
+    for (target, aside) in swapped.iter().rev() {
+        if remove_any(target).is_err() {
+            all = false;
+            continue;
+        }
+        if let Some(aside) = aside {
+            if move_path(aside, target).is_err() {
+                all = false;
+            }
+        }
+    }
+    all
 }
 
 /// 退避した data_root の中身を書き戻す。
@@ -931,6 +1067,124 @@ mod tests {
             "setting: 1\n"
         );
         assert_eq!(fs::read_to_string(data.join("Config/app.yaml")).unwrap(), "app: 1\n");
+    }
+
+    fn apply_info() -> BackupInfo {
+        BackupInfo {
+            root: PathBuf::new(),
+            source: SourceKind::Backup,
+            has_manifest: true,
+            has_setting_yaml: false,
+            config: ElementInfo::default(),
+            favorite_data: ElementInfo::default(),
+            memo_vault: ElementInfo::default(),
+            sticky_note_vault: ElementInfo::default(),
+            capture: ElementInfo::default(),
+        }
+    }
+
+    #[test]
+    fn apply_swaps_trees_without_deleting_the_original_first() {
+        let temp = Temp::new("apply-swap");
+        let data = temp.path().join("data");
+        let incoming = temp.path().join("incoming");
+        let replaced = temp.path().join("replaced");
+        write(&data.join("MemoVault/old.md"), "old\n");
+        write(&incoming.join("MemoVault/new.md"), "new\n");
+
+        apply(&data, &incoming, &replaced, &apply_info()).unwrap();
+        assert_eq!(fs::read_to_string(data.join("MemoVault/new.md")).unwrap(), "new\n");
+        assert!(!data.join("MemoVault/old.md").exists());
+        // The original tree itself survives in the work folder until the
+        // caller cleans it up, so an interruption never leaves a hole.
+        assert_eq!(
+            fs::read_to_string(replaced.join("MemoVault/old.md")).unwrap(),
+            "old\n"
+        );
+    }
+
+    #[test]
+    fn a_failed_apply_puts_every_original_back() {
+        let temp = Temp::new("apply-fail");
+        let data = temp.path().join("data");
+        let incoming = temp.path().join("incoming");
+        let replaced = temp.path().join("replaced");
+        write(&data.join("Config/old.yaml"), "old config\n");
+        write(&data.join("FavoriteData/old.fav"), "old fav\n");
+        write(&incoming.join("Config/new.yaml"), "new config\n");
+        write(&incoming.join("FavoriteData/new.fav"), "new fav\n");
+        // Block the second part's aside slot with a file, so moving the
+        // original FavoriteData there fails after Config already swapped.
+        write(&replaced.join("FavoriteData"), "in the way\n");
+
+        let failure = apply(&data, &incoming, &replaced, &apply_info()).unwrap_err();
+        assert!(failure.rolled_back, "{}", failure.error);
+        assert_eq!(
+            fs::read_to_string(data.join("Config/old.yaml")).unwrap(),
+            "old config\n"
+        );
+        assert!(!data.join("Config/new.yaml").exists());
+        assert_eq!(
+            fs::read_to_string(data.join("FavoriteData/old.fav")).unwrap(),
+            "old fav\n"
+        );
+        assert!(!data.join("FavoriteData/new.fav").exists());
+    }
+
+    #[test]
+    fn a_swap_that_cannot_place_the_new_tree_restores_the_original() {
+        let temp = Temp::new("swap-restore");
+        let data = temp.path().join("data");
+        let incoming = temp.path().join("incoming");
+        let replaced = temp.path().join("replaced");
+        write(&data.join("MemoVault/old.md"), "old\n");
+        fs::create_dir_all(&replaced).unwrap();
+
+        // The staged tree is missing, so placing it fails after the
+        // original was moved aside; the original must come back.
+        let failure = swap_in(
+            &incoming.join("MemoVault"),
+            &data.join("MemoVault"),
+            &replaced.join("MemoVault"),
+        )
+        .unwrap_err();
+        assert!(failure.original_in_place, "{}", failure.error);
+        assert_eq!(
+            fs::read_to_string(data.join("MemoVault/old.md")).unwrap(),
+            "old\n"
+        );
+        assert!(!replaced.join("MemoVault").exists());
+    }
+
+    #[test]
+    fn a_blocked_aside_slot_leaves_the_original_untouched() {
+        let temp = Temp::new("swap-blocked");
+        let data = temp.path().join("data");
+        let incoming = temp.path().join("incoming");
+        let replaced = temp.path().join("replaced");
+        write(&data.join("MemoVault/old.md"), "old\n");
+        write(&incoming.join("MemoVault/new.md"), "new\n");
+        write(&replaced.join("MemoVault"), "in the way\n");
+
+        let failure = swap_in(
+            &incoming.join("MemoVault"),
+            &data.join("MemoVault"),
+            &replaced.join("MemoVault"),
+        )
+        .unwrap_err();
+        assert!(failure.original_in_place, "{}", failure.error);
+        assert_eq!(
+            fs::read_to_string(data.join("MemoVault/old.md")).unwrap(),
+            "old\n"
+        );
+        assert_eq!(
+            fs::read_to_string(incoming.join("MemoVault/new.md")).unwrap(),
+            "new\n"
+        );
+        assert_eq!(
+            fs::read_to_string(replaced.join("MemoVault")).unwrap(),
+            "in the way\n"
+        );
     }
 
     #[test]

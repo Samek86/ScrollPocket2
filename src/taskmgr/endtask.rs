@@ -84,6 +84,12 @@ fn filetime(f: FILETIME) -> u64 {
 
 /// Asks every visible top-level window of these processes to close (the app
 /// can still show its own "save changes?" prompt). Returns how many were asked.
+///
+/// Only processes that are still the ones sampled (same creation time, as in
+/// `force_end`) are asked: the confirm dialog can sit open long enough for
+/// the target to exit and Windows to reuse its PID for another app. The
+/// verified handles stay open until the messages are posted, so a PID cannot
+/// be reused in between either.
 pub fn polite_close(procs: &[ProcId]) -> usize {
     struct Search {
         pids: HashSet<u32>,
@@ -98,14 +104,36 @@ pub fn polite_close(procs: &[ProcId]) -> usize {
         }
         BOOL(1)
     }
-    let mut s = Search { pids: procs.iter().map(|p| p.pid).collect(), found: Vec::new() };
+    let mut verified: Vec<(u32, HANDLE)> = Vec::new();
+    for &id in procs {
+        if verified.iter().any(|(pid, _)| *pid == id.pid) {
+            continue;
+        }
+        if let Some(h) = open_same(id, windows::Win32::System::Threading::PROCESS_ACCESS_RIGHTS(0)) {
+            verified.push((id.pid, h));
+        }
+    }
+    let mut s = Search { pids: verified.iter().map(|(pid, _)| *pid).collect(), found: Vec::new() };
+    let mut asked = 0usize;
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut s as *mut Search as isize));
         for &h in &s.found {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            // The window may have been destroyed and its handle reused
+            // since the enumeration; only ask if it still belongs to a
+            // verified process.
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if s.pids.contains(&pid)
+                && PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+            {
+                asked += 1;
+            }
+        }
+        for (_, h) in verified {
+            let _ = CloseHandle(h);
         }
     }
-    s.found.len()
+    asked
 }
 
 /// Terminates the processes that are still the ones we sampled.
@@ -210,6 +238,16 @@ mod tests {
         assert_eq!(end_step(&EndState::Idle, EndEvent::AllExited, 0), EndState::Idle);
         let c = EndState::Confirm { key: "a".into() };
         assert_eq!(end_step(&c, EndEvent::Force, 0), c);
+    }
+
+    #[test]
+    fn a_reused_pid_is_never_asked_to_close() {
+        // Our own pid with another creation time stands in for a PID that
+        // Windows reused after the sampled process exited: no window of it
+        // may be asked, however many windows this process has.
+        let stale = ProcId { pid: std::process::id(), create_time: 1 };
+        assert_eq!(polite_close(&[stale]), 0);
+        assert_eq!(polite_close(&[]), 0);
     }
 
     /// Real processes: a polite close ends Notepad (no unsaved text), and a
