@@ -315,20 +315,37 @@ pub fn item_thumbnail(item: &CaptureItem) -> PathBuf {
     data::resolve_path(item.thumbnail_path(), "")
 }
 
-/// Only files below our own data folder are removed; a YAML file must not be
-/// able to point the delete at a document.
+/// Only a real file strictly inside the data folder is removed. Both paths are
+/// canonicalized, so `..`, a path outside the folder, or a path that does not
+/// exist cannot delete anything.
 fn remove_file(path: &Path) {
+    remove_file_under(&crate::config::data_dir(), path);
+}
+
+fn remove_file_under(root: &Path, path: &Path) {
     if path.as_os_str().is_empty() {
         return;
     }
-    let root = crate::config::data_dir();
-    if !path.starts_with(&root) {
-        crate::log::debug(&format!("capture: not deleting {} outside the data folder", path.display()));
+    let Ok(root) = std::fs::canonicalize(root) else {
+        crate::log::debug(&format!(
+            "capture: not deleting {}; the data folder could not be resolved",
+            path.display()
+        ));
+        return;
+    };
+    let Ok(target) = std::fs::canonicalize(path) else {
+        return;
+    };
+    if target == root || !target.starts_with(&root) {
+        crate::log::debug(&format!(
+            "capture: not deleting {} outside the data folder",
+            target.display()
+        ));
         return;
     }
-    if let Err(e) = std::fs::remove_file(path) {
+    if let Err(e) = std::fs::remove_file(&target) {
         if e.kind() != std::io::ErrorKind::NotFound {
-            crate::log::debug(&format!("deleting {} failed: {e}", path.display()));
+            crate::log::debug(&format!("deleting {} failed: {e}", target.display()));
         }
     }
 }
@@ -541,5 +558,41 @@ mod tests {
         assert_eq!(clipboard_path("  \"C:\\Temp\\a.png\" \r\n"), Some("C:\\Temp\\a.png".to_string()));
         assert_eq!(clipboard_path("one\ntwo"), None);
         assert_eq!(clipboard_path("   "), None);
+    }
+
+    #[test]
+    fn deletes_stay_inside_the_canonical_data_root() {
+        let root = std::env::temp_dir().join(format!(
+            "scrollpocket2-capture-root-{}",
+            std::process::id()
+        ));
+        let outside = std::env::temp_dir().join(format!(
+            "scrollpocket2-capture-outside-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
+        std::fs::create_dir_all(root.join("images")).unwrap();
+        let inside = root.join("images").join("shot.png");
+        std::fs::write(&inside, b"inside").unwrap();
+        std::fs::write(&outside, b"keep").unwrap();
+
+        remove_file_under(&root, &root.join("images").join("missing.png"));
+        assert!(inside.is_file());
+        remove_file_under(&root, &inside);
+        assert!(!inside.exists());
+
+        let escaped = root.join("..").join(outside.file_name().unwrap());
+        assert!(escaped.components().any(|part| part == std::path::Component::ParentDir));
+        remove_file_under(&root, &escaped);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+
+        remove_file_under(&root, &outside);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+        remove_file_under(&root, &root);
+        assert!(root.is_dir());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
     }
 }

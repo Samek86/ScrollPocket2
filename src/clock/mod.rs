@@ -133,6 +133,9 @@ pub struct ClockSettings {
         deserialize_with = "deserialize_desktop_opacity"
     )]
     pub desktop_opacity: f32,
+    /// This session could not read the settings file, so it must not be saved.
+    #[serde(skip)]
+    load_failed: bool,
 }
 
 impl Default for ClockSettings {
@@ -148,6 +151,7 @@ impl Default for ClockSettings {
             date: true,
             desktop_theme: DesktopClockTheme::Dark,
             desktop_opacity: 1.0,
+            load_failed: false,
         }
     }
 }
@@ -158,7 +162,17 @@ impl ClockSettings {
     }
 
     pub fn load() -> ClockSettings {
-        crate::kept::load::<ClockSettings>(&Self::file()).sanitized()
+        Self::load_from(&Self::file())
+    }
+
+    pub fn load_from(file: &std::path::Path) -> ClockSettings {
+        let (mut settings, failed) = crate::kept::load_checked::<ClockSettings>(file);
+        settings.load_failed = failed;
+        settings.sanitized()
+    }
+
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
     }
 
     fn sanitized(mut self) -> ClockSettings {
@@ -167,7 +181,20 @@ impl ClockSettings {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        crate::kept::save(&Self::file(), self)
+        self.save_to(&Self::file())
+    }
+
+    pub fn save_to(&self, file: &std::path::Path) -> io::Result<()> {
+        if self.load_failed {
+            crate::log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
+        crate::kept::save(file, self)
     }
 }
 
@@ -749,5 +776,57 @@ mod tests {
             ),
             None
         );
+    }
+
+    fn clock_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-clock-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_clock_file_is_not_saved_over() {
+        let dir = clock_dir("readfail");
+        let file = dir.join("clock.json");
+        std::fs::create_dir(&file).unwrap();
+        let settings = ClockSettings::load_from(&file);
+        assert!(settings.load_failed());
+        assert!(settings.clone().sanitized().load_failed());
+        let err = settings.save_to(&file).unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_clock_file_is_kept_when_the_bad_rename_fails() {
+        let dir = clock_dir("badrename");
+        let file = dir.join("clock.json");
+        let broken = b"{not json";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let settings = ClockSettings::load_from(&file);
+        assert!(settings.load_failed());
+        assert!(settings.save_to(&file).unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_clock_file_can_be_saved() {
+        let dir = clock_dir("missing");
+        let file = dir.join("clock.json");
+        let settings = ClockSettings::load_from(&file);
+        assert!(!settings.load_failed());
+        settings.save_to(&file).unwrap();
+        assert!(file.is_file());
+        let again = ClockSettings::load_from(&file);
+        assert!(!again.load_failed());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

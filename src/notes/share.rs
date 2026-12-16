@@ -308,6 +308,13 @@ pub fn save_shared(
     if !path.is_file() {
         return Ok(SharedSave::Missing);
     }
+    let existing = fs::read(&path)?;
+    if std::str::from_utf8(&existing).is_err() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "refusing to overwrite a memo that is not valid UTF-8",
+        ));
+    }
     if let Some(loaded) = loaded {
         let changed = file_stamp(&path).is_some_and(|now| now != *loaded);
         if changed {
@@ -453,6 +460,30 @@ mod tests {
             SharedSave::Missing
         ));
         assert!(!root.join("gone.md").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_non_utf8_shared_memo_is_not_written_or_copied_aside() {
+        let root = temp_dir("lossy");
+        vault::ensure_vault(&root).unwrap();
+        let rel = "legacy.md";
+        let original = [0x82u8, 0xA0, 0x82, 0xA2];
+        fs::write(root.join(rel), original).unwrap();
+        let at = Local.with_ymd_and_hms(2026, 12, 12, 13, 14, 15).unwrap();
+        let loaded = FileStamp {
+            modified: SystemTime::UNIX_EPOCH,
+            len: 1,
+        };
+        let err = save_shared(&root, rel, "mine", Some(&loaded), "PC", at).unwrap_err();
+        assert!(err.to_string().contains("not valid UTF-8"), "{err}");
+        assert_eq!(fs::read(root.join(rel)).unwrap(), original);
+        assert!(save_shared(&root, rel, "mine", None, "PC", at).is_err());
+        assert_eq!(fs::read(root.join(rel)).unwrap(), original);
+        let leaked = fs::read_dir(&root).unwrap().flatten().any(|entry| {
+            entry.file_name().to_string_lossy().contains("conflict")
+        });
+        assert!(!leaked);
         let _ = fs::remove_dir_all(&root);
     }
 }

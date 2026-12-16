@@ -207,6 +207,8 @@ enum PresetEntry {
 #[derive(Clone, Debug)]
 pub struct TimerSetting {
     file: PathBuf,
+    /// This session could not read the file, so it must not be saved.
+    load_failed: bool,
     root: Mapping,
     presets: Vec<PresetEntry>,
     pub timer_snap_minutes: u32,
@@ -246,6 +248,7 @@ impl Default for TimerSetting {
     fn default() -> Self {
         TimerSetting {
             file: PathBuf::new(),
+            load_failed: false,
             root: Mapping::new(),
             presets: default_presets(),
             timer_snap_minutes: 5,
@@ -283,19 +286,35 @@ impl TimerSetting {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
                 let mut setting = TimerSetting::default();
                 setting.file = file;
+                setting.load_failed = true;
                 return setting;
             }
         };
         match Self::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(mut setting) => {
+                if std::str::from_utf8(&bytes).is_err() {
+                    // Shown lossily, but saving would replace the original bytes.
+                    log::debug(&format!(
+                        "{} is not valid UTF-8; it will not be saved",
+                        file.display()
+                    ));
+                    setting.load_failed = true;
+                }
                 setting.file = file;
                 setting
             }
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
-                let _ = std::fs::rename(&file, &bad);
                 let mut setting = TimerSetting::default();
+                if let Err(rename) = std::fs::rename(&file, &bad) {
+                    log::debug(&format!(
+                        "putting {} aside as {} failed: {rename}",
+                        file.display(),
+                        bad.display()
+                    ));
+                    setting.load_failed = true;
+                }
                 setting.file = file;
                 setting
             }
@@ -312,6 +331,7 @@ impl TimerSetting {
         };
         let mut setting = TimerSetting {
             file: PathBuf::new(),
+            load_failed: false,
             root: root.clone(),
             presets: Vec::new(),
             timer_snap_minutes: int_of(field(&root, "TimerSnapMinutes")).unwrap_or(5).clamp(1, 60) as u32,
@@ -528,7 +548,20 @@ impl TimerSetting {
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn save_to(&self, file: &Path) -> io::Result<()> {
+        if self.load_failed {
+            log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1023,5 +1056,55 @@ FutureRootField:
         assert!(!state.warning(&setting, 269_999));
         assert!(state.warning(&setting, 270_000));
         assert!((state.elapsed_fraction(270_000) - 0.9).abs() < 0.001);
+    }
+
+    fn guard_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-timer-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_timer_file_is_not_saved_over() {
+        let dir = guard_dir("readfail");
+        let file = dir.join(FILE_NAME);
+        std::fs::create_dir(&file).unwrap();
+        let setting = TimerSetting::load(file.clone());
+        assert!(setting.load_failed());
+        let err = setting.save().unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert!(setting.save_to(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_timer_file_is_kept_when_the_bad_rename_fails() {
+        let dir = guard_dir("badrename");
+        let file = dir.join(FILE_NAME);
+        let broken = b"TimerPresetList: [";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("yaml.bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let setting = TimerSetting::load(file.clone());
+        assert!(setting.load_failed());
+        assert!(setting.save().unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_timer_file_can_be_saved() {
+        let dir = guard_dir("missing");
+        let file = dir.join(FILE_NAME);
+        let setting = TimerSetting::load(file.clone());
+        assert!(!setting.load_failed());
+        setting.save().unwrap();
+        assert!(file.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

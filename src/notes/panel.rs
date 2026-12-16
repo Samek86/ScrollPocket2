@@ -209,6 +209,8 @@ pub struct NotesPanel {
     edited_at: Option<Instant>,
     saved_at: Option<Instant>,
     save_failed: bool,
+    /// The open memo was not valid UTF-8, so an edit must not be written back.
+    selected_lossy_utf8: bool,
     preview: bool,
     preview_blocks: Vec<Block>,
     preview_dirty: bool,
@@ -274,6 +276,7 @@ impl Default for NotesPanel {
             edited_at: None,
             saved_at: None,
             save_failed: false,
+            selected_lossy_utf8: false,
             preview: false,
             preview_blocks: Vec::new(),
             preview_dirty: false,
@@ -312,6 +315,7 @@ impl NotesPanel {
     fn save_settings(&mut self) {
         if let Err(e) = self.settings.save() {
             log::debug(&format!("saving MemoSetting.yaml failed: {e}"));
+            self.status_note = Some(i18n::text(key::MEMO_SAVE_FAILED).to_string());
         }
     }
 
@@ -391,7 +395,7 @@ impl NotesPanel {
     }
 
     fn can_edit_memo(&self) -> bool {
-        self.can_write_folder() && !self.lock_blocked
+        self.can_write_folder() && !self.lock_blocked && !self.selected_lossy_utf8
     }
 
     fn rebuild_work_folders(&mut self) {
@@ -488,6 +492,7 @@ impl NotesPanel {
         self.saved_text.clear();
         self.dirty = false;
         self.save_failed = false;
+        self.selected_lossy_utf8 = false;
         self.lock_blocked = false;
         self.lock_message.clear();
         self.loaded_stamp = None;
@@ -618,6 +623,7 @@ impl NotesPanel {
                 self.text.set("");
                 self.saved_text.clear();
                 self.dirty = false;
+                self.selected_lossy_utf8 = false;
                 self.loaded_stamp = None;
                 self.release_lock();
                 self.lock_blocked = false;
@@ -652,14 +658,22 @@ impl NotesPanel {
         self.work_selections
             .insert(self.vault_root.clone(), path.clone());
         self.current_group = parent_of(&path);
-        let body = vault::read_memo(&self.vault_root, &path).unwrap_or_default();
+        let (body, lossy) = match vault::read_memo_checked(&self.vault_root, &path) {
+            Ok(read) => read,
+            Err(_) => (String::new(), false),
+        };
+        self.selected_lossy_utf8 = lossy;
         self.saved_text = body.clone();
         self.text.set(&body);
         self.dirty = false;
         self.edited_at = None;
         self.save_failed = false;
         self.saved_at = None;
-        self.status_note = None;
+        self.status_note = if lossy {
+            Some(i18n::text(key::MEMO_READ_ONLY).to_string())
+        } else {
+            None
+        };
         self.loaded_stamp = share::file_stamp(
             &vault::resolve_path(&self.vault_root, &path).unwrap_or_default(),
         );
@@ -680,7 +694,7 @@ impl NotesPanel {
         let Some(path) = self.selected.clone() else {
             return;
         };
-        if self.work_read_only {
+        if self.work_read_only || self.selected_lossy_utf8 {
             self.lock_blocked = true;
             self.lock_message = i18n::text(key::MEMO_READ_ONLY).to_string();
             return;
@@ -976,6 +990,12 @@ impl NotesPanel {
             self.dirty = false;
             return;
         };
+        if self.selected_lossy_utf8 {
+            self.save_failed = true;
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            self.edited_at = None;
+            return;
+        }
         if !self.can_write_folder() {
             self.save_failed = true;
             self.status_note = Some(
@@ -1019,6 +1039,12 @@ impl NotesPanel {
     }
 
     fn flush_shared_save(&mut self, path: &str) {
+        if self.selected_lossy_utf8 {
+            self.save_failed = true;
+            self.status_note = Some(i18n::text(key::MEMO_READ_ONLY).to_string());
+            self.edited_at = None;
+            return;
+        }
         if !self.ensure_lock() {
             self.save_failed = true;
             self.status_note = Some(if self.lock_message.is_empty() {
@@ -1306,6 +1332,7 @@ impl NotesPanel {
             self.text.set("");
             self.saved_text.clear();
             self.dirty = false;
+            self.selected_lossy_utf8 = false;
             self.loaded_stamp = None;
             self.release_lock();
             self.lock_blocked = false;

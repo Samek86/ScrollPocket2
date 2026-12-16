@@ -116,6 +116,8 @@ pub struct LegacyMemo {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoSettings {
     file: PathBuf,
+    /// This session could not read the file, so it must not be saved.
+    load_failed: bool,
     root: Mapping,
     pub memo_vault_path: String,
     pub selected_memo_relative_path: String,
@@ -145,6 +147,7 @@ impl Default for MemoSettings {
     fn default() -> Self {
         MemoSettings {
             file: PathBuf::new(),
+            load_failed: false,
             root: Mapping::new(),
             memo_vault_path: String::new(),
             selected_memo_relative_path: String::new(),
@@ -188,25 +191,35 @@ impl MemoSettings {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
                 let mut setting = MemoSettings::default();
                 setting.file = file;
+                setting.load_failed = true;
                 return setting;
             }
         };
         match Self::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(mut setting) => {
+                if std::str::from_utf8(&bytes).is_err() {
+                    // Shown lossily, but saving would replace the original bytes.
+                    log::debug(&format!(
+                        "{} is not valid UTF-8; it will not be saved",
+                        file.display()
+                    ));
+                    setting.load_failed = true;
+                }
                 setting.file = file;
                 setting
             }
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
+                let mut setting = MemoSettings::default();
                 if let Err(rename) = std::fs::rename(&file, &bad) {
                     log::debug(&format!(
                         "putting {} aside as {} failed: {rename}",
                         file.display(),
                         bad.display()
                     ));
+                    setting.load_failed = true;
                 }
-                let mut setting = MemoSettings::default();
                 setting.file = file;
                 setting
             }
@@ -227,6 +240,7 @@ impl MemoSettings {
         };
         Ok(MemoSettings {
             file: PathBuf::new(),
+            load_failed: false,
             memo_vault_path: string_setting(&root, "MemoVaultPath"),
             selected_memo_relative_path: string_setting(&root, "SelectedMemoRelativePath"),
             font_size: f32_setting(&root, "MemoFontSize", DEFAULT_FONT_SIZE, 8.0, 32.0),
@@ -366,7 +380,20 @@ impl MemoSettings {
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn save_to(&self, file: &Path) -> io::Result<()> {
+        if self.load_failed {
+            log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
         if let Some(parent) = file
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -779,6 +806,7 @@ CustomTop:
         let file = dir.path().join(FILE_NAME);
         std::fs::write(&file, "MemoFontSize: [\n").unwrap();
         let setting = MemoSettings::load(file.clone());
+        assert!(!setting.load_failed());
         assert_defaults(&setting);
         assert_eq!(setting.file, file);
         let bad = file.with_extension("yaml.bad");
@@ -867,5 +895,54 @@ CustomTop:
             setting.memo_expanded_groups_by_work_folder.get(r"D:\Good"),
             Some(&vec!["B".to_string()])
         );
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_not_saved_over() {
+        let dir = TestDir::new("readfail");
+        let file = dir.path().join(FILE_NAME);
+        std::fs::create_dir(&file).unwrap();
+        let setting = MemoSettings::load(file.clone());
+        assert!(setting.load_failed());
+        let err = setting.save().unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert!(setting.save_to(&file).is_err());
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_when_the_bad_rename_fails() {
+        let dir = TestDir::new("badrename");
+        let file = dir.path().join(FILE_NAME);
+        let broken = b"MemoFontSize: [\n";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("yaml.bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let setting = MemoSettings::load(file.clone());
+        assert!(setting.load_failed());
+        assert!(setting.save().unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+    }
+
+    #[test]
+    fn a_missing_settings_file_can_be_saved() {
+        let dir = TestDir::new("missing-save");
+        let file = dir.path().join(FILE_NAME);
+        let setting = MemoSettings::load(file.clone());
+        assert!(!setting.load_failed());
+        setting.save().unwrap();
+        assert!(file.is_file());
+    }
+
+    #[test]
+    fn a_non_utf8_settings_file_is_not_saved_over() {
+        let dir = TestDir::new("lossy");
+        let file = dir.path().join(FILE_NAME);
+        let original = b"MemoVaultPath: \x82\xa0\nMemoStorageVersion: 2\n";
+        std::fs::write(&file, original).unwrap();
+        let setting = MemoSettings::load(file.clone());
+        assert!(setting.load_failed());
+        assert!(setting.save().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
     }
 }

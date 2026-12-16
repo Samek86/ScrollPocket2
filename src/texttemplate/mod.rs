@@ -469,6 +469,8 @@ enum Shape {
 #[derive(Clone, Debug)]
 pub struct TextTemplateStore {
     file: PathBuf,
+    /// This session could not read the file, so it must not be saved.
+    load_failed: bool,
     root: Mapping,
     entries: Vec<Entry>,
     shape: Shape,
@@ -478,6 +480,7 @@ impl Default for TextTemplateStore {
     fn default() -> Self {
         TextTemplateStore {
             file: PathBuf::new(),
+            load_failed: false,
             root: Mapping::new(),
             entries: Vec::new(),
             shape: Shape::Map,
@@ -544,19 +547,35 @@ impl TextTemplateStore {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
                 let mut store = TextTemplateStore::with_sample();
                 store.file = file;
+                store.load_failed = true;
                 return store;
             }
         };
         match Self::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(mut store) => {
+                if std::str::from_utf8(&bytes).is_err() {
+                    // Shown lossily, but saving would replace the original bytes.
+                    log::debug(&format!(
+                        "{} is not valid UTF-8; it will not be saved",
+                        file.display()
+                    ));
+                    store.load_failed = true;
+                }
                 store.file = file;
                 store
             }
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
-                let _ = std::fs::rename(&file, &bad);
                 let mut store = TextTemplateStore::with_sample();
+                if let Err(rename) = std::fs::rename(&file, &bad) {
+                    log::debug(&format!(
+                        "putting {} aside as {} failed: {rename}",
+                        file.display(),
+                        bad.display()
+                    ));
+                    store.load_failed = true;
+                }
                 store.file = file;
                 store
             }
@@ -580,6 +599,7 @@ impl TextTemplateStore {
         let (shape, entries) = parse_templates(data);
         Ok(TextTemplateStore {
             file: PathBuf::new(),
+            load_failed: false,
             root,
             entries,
             shape,
@@ -628,7 +648,20 @@ impl TextTemplateStore {
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn save_to(&self, file: &Path) -> io::Result<()> {
+        if self.load_failed {
+            log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1736,6 +1769,46 @@ SnippetDataList:
         assert!(!store.migrate_snippets_at(&source, at(2026, 12, 3, 14, 5, 9)));
         assert!(source.exists());
         assert!(!dir.join("SnippetSetting.yaml.migrated").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_template_file_is_not_saved_over() {
+        let dir = temp_dir("readfail");
+        let file = dir.join(FILE_NAME);
+        std::fs::create_dir(&file).unwrap();
+        let store = TextTemplateStore::load(file.clone());
+        assert!(store.load_failed());
+        let err = store.save().unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert!(store.save_to(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_template_file_is_kept_when_the_bad_rename_fails() {
+        let dir = temp_dir("badrename");
+        let file = dir.join(FILE_NAME);
+        let broken = b"TextTemplateDataList: [";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("yaml.bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let store = TextTemplateStore::load(file.clone());
+        assert!(store.load_failed());
+        assert!(store.save().unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_template_file_can_be_saved() {
+        let dir = temp_dir("missing-save");
+        let file = dir.join(FILE_NAME);
+        let store = TextTemplateStore::load(file.clone());
+        assert!(!store.load_failed());
+        store.save().unwrap();
+        assert!(file.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

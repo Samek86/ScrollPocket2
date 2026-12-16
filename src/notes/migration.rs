@@ -45,6 +45,11 @@ pub fn migrate_at(
     settings_file: &Path,
     now: DateTime<Local>,
 ) -> io::Result<usize> {
+    if settings.load_failed() {
+        return Err(io::Error::other(
+            "refusing to migrate memo settings because the file could not be read",
+        ));
+    }
     if settings.memo_storage_version >= STORAGE_VERSION {
         return Ok(0);
     }
@@ -191,5 +196,27 @@ MemoDataList:
         assert_eq!(settings.memo_storage_version, 2);
         assert!(file.is_file());
         assert!(!data.join("Backups").exists(), "nothing to back up");
+    }
+
+    #[test]
+    fn a_failed_load_does_not_migrate() {
+        let temp = TempDir::new("unreadable");
+        let data = temp.path();
+        let file = data.join("Config").join("MemoSetting.yaml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let original = b"MemoStorageVersion: 1\nMemoDataList:\n  one:\n    Title: Keep\n    Memo: old\n";
+        fs::write(&file, original).unwrap();
+
+        let blocked = data.join("unreadable.yaml");
+        fs::create_dir(&blocked).unwrap();
+        let mut settings = MemoSettings::load(blocked);
+        assert!(settings.load_failed());
+        let version = settings.memo_storage_version;
+        let err = migrate_at(&mut settings, data, &file, at()).unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert_eq!(settings.memo_storage_version, version);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert!(!data.join("MemoVault").exists());
+        assert!(!data.join("Backups").exists());
     }
 }

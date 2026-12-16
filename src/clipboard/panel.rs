@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
@@ -260,6 +260,23 @@ pub struct ClipPanel {
     edit_pressed: bool,
 }
 
+/// Clipboard pictures are stored as `{digits}.png` and nothing else.
+fn valid_clipboard_image_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".png") else {
+        return false;
+    };
+    !stem.is_empty() && stem.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A picture path under `images` for a name this app would have written.
+fn image_path_under(images: &Path, name: &str) -> Option<PathBuf> {
+    if !valid_clipboard_image_name(name) {
+        log::debug(&format!("clipboard: skipping image name {name:?}"));
+        return None;
+    }
+    Some(images.join(name))
+}
+
 impl ClipPanel {
     pub fn new() -> Self {
         Self::with_max(crate::config::ClipboardCfg::default().max_items)
@@ -317,8 +334,11 @@ impl ClipPanel {
 
     fn delete_files(&mut self, files: Vec<String>) {
         let images = dir().join("images");
-        for f in files {
-            let _ = std::fs::remove_file(images.join(&f));
+        for name in files {
+            let Some(path) = image_path_under(&images, &name) else {
+                continue;
+            };
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -330,19 +350,27 @@ impl ClipPanel {
             .items
             .iter()
             .filter_map(|i| {
-                let f = i.image_file.clone()?;
-                let len = std::fs::metadata(images.join(&f)).map(|m| m.len()).unwrap_or(0);
-                Some((f, len, i.pinned, i.at_ms))
+                let name = i.image_file.clone()?;
+                let path = image_path_under(&images, &name)?;
+                let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                Some((name, len, i.pinned, i.at_ms))
             })
             .collect();
-        for f in prune_images(&sizes, MAX_IMAGE_DIR_BYTES) {
-            if let Some(i) = self.store.items.iter().find(|i| i.image_file.as_deref() == Some(f.as_str())) {
+        for name in prune_images(&sizes, MAX_IMAGE_DIR_BYTES) {
+            if let Some(i) = self
+                .store
+                .items
+                .iter()
+                .find(|i| i.image_file.as_deref() == Some(name.as_str()))
+            {
                 let id = i.id;
                 self.store.remove(id);
                 self.image_info.remove(&id);
                 self.thumbs.remove(&id);
             }
-            let _ = std::fs::remove_file(images.join(&f));
+            if let Some(path) = image_path_under(&images, &name) {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 
@@ -1720,6 +1748,33 @@ mod tests {
         assert_eq!(idle_text_room(r, false), time_rect(r).x - 8.0 - text_x(r));
         assert_eq!(idle_text_room(r, true), pin_slot_rect(r).x - 6.0 - text_x(r));
         assert!(idle_text_room(r, false) > hover_text_room(r));
+    }
+
+    #[test]
+    fn clipboard_image_deletes_accept_only_digit_png_names() {
+        assert!(valid_clipboard_image_name("1.png"));
+        assert!(valid_clipboard_image_name("42.png"));
+        let images = Path::new("images");
+        for rejected in [
+            "a.png",
+            "1.PNG",
+            "",
+            "1.png ",
+            "../1.png",
+            r"..\1.png",
+            "/tmp/1.png",
+            r"C:\1.png",
+            "..",
+            ".png",
+            "1.png/2.png",
+        ] {
+            assert!(!valid_clipboard_image_name(rejected), "{rejected}");
+            assert!(image_path_under(images, rejected).is_none(), "{rejected}");
+        }
+        assert_eq!(
+            image_path_under(images, "7.png"),
+            Some(images.join("7.png"))
+        );
     }
 
     #[test]

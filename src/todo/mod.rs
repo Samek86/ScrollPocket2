@@ -268,6 +268,8 @@ enum GroupShape {
 #[derive(Clone, Debug)]
 pub struct TodoSetting {
     file: PathBuf,
+    /// This session could not read the file, so it must not be saved.
+    load_failed: bool,
     root: Mapping,
     data: Vec<DataEntry>,
     data_shape: DataShape,
@@ -283,6 +285,7 @@ impl Default for TodoSetting {
     fn default() -> Self {
         let mut setting = TodoSetting {
             file: PathBuf::new(),
+            load_failed: false,
             root: Mapping::new(),
             data: Vec::new(),
             data_shape: DataShape::Map,
@@ -319,19 +322,35 @@ impl TodoSetting {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
                 let mut setting = TodoSetting::default();
                 setting.file = file;
+                setting.load_failed = true;
                 return setting;
             }
         };
         match Self::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(mut setting) => {
+                if std::str::from_utf8(&bytes).is_err() {
+                    // Shown lossily, but saving would replace the original bytes.
+                    log::debug(&format!(
+                        "{} is not valid UTF-8; it will not be saved",
+                        file.display()
+                    ));
+                    setting.load_failed = true;
+                }
                 setting.file = file;
                 setting
             }
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
-                let _ = std::fs::rename(&file, &bad);
                 let mut setting = TodoSetting::default();
+                if let Err(rename) = std::fs::rename(&file, &bad) {
+                    log::debug(&format!(
+                        "putting {} aside as {} failed: {rename}",
+                        file.display(),
+                        bad.display()
+                    ));
+                    setting.load_failed = true;
+                }
                 setting.file = file;
                 setting
             }
@@ -349,6 +368,7 @@ impl TodoSetting {
         let (data_shape, data) = parse_data(field(&root, "TodoDataList"));
         let mut setting = TodoSetting {
             file: PathBuf::new(),
+            load_failed: false,
             root: root.clone(),
             data,
             data_shape,
@@ -481,7 +501,20 @@ impl TodoSetting {
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn save_to(&self, file: &Path) -> io::Result<()> {
+        if self.load_failed {
+            log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -1033,6 +1066,7 @@ IsEndTaskVisible: true
         let file = std::env::temp_dir().join(format!("scrollpocket2-todo-missing-{}.yaml", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let mut setting = TodoSetting::load(file.clone());
+        assert!(!setting.load_failed());
         assert!(!file.exists());
         let group = setting.selected_group().to_string();
         setting.add_item("First task", &group).unwrap();
@@ -1043,5 +1077,57 @@ IsEndTaskVisible: true
         assert_eq!(again.shown_items(DEFAULT_GROUP_ID, true)[0].title(), "First task");
         assert!(!file.with_extension("yaml.tmp").exists());
         std::fs::remove_file(file).unwrap();
+    }
+
+    fn guard_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-todo-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_todo_file_is_not_saved_over() {
+        let dir = guard_dir("readfail");
+        let file = dir.join(FILE_NAME);
+        std::fs::create_dir(&file).unwrap();
+        let setting = TodoSetting::load(file.clone());
+        assert!(setting.load_failed());
+        let err = setting.save().unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert!(setting.save_to(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_todo_file_is_kept_when_the_bad_rename_fails() {
+        let dir = guard_dir("badrename");
+        let file = dir.join(FILE_NAME);
+        let broken = b"TodoDataList: [";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("yaml.bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let setting = TodoSetting::load(file.clone());
+        assert!(setting.load_failed());
+        assert!(setting.save().unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_non_utf8_todo_file_is_not_saved_over() {
+        let dir = guard_dir("lossy");
+        let file = dir.join(FILE_NAME);
+        let original = b"SelectedTodoGroupId: \x82\xa0\n";
+        std::fs::write(&file, original).unwrap();
+        let setting = TodoSetting::load(file.clone());
+        assert!(setting.load_failed());
+        assert!(setting.save().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

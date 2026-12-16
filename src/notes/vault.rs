@@ -9,7 +9,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local};
 
@@ -277,10 +276,12 @@ fn name_or(name: &str, fallback: &str) -> String {
 }
 
 fn strip_md_extension(name: &str) -> &str {
-    if name.len() >= 3 && name[name.len() - 3..].eq_ignore_ascii_case(".md") {
-        &name[..name.len() - 3]
-    } else {
-        name
+    let Some(start) = name.len().checked_sub(3) else {
+        return name;
+    };
+    match name.get(start..) {
+        Some(tail) if tail.eq_ignore_ascii_case(".md") => &name[..start],
+        _ => name,
     }
 }
 
@@ -409,10 +410,22 @@ pub fn create_group(root: &Path, parent_relative: &str, title: &str) -> io::Resu
 }
 
 pub fn read_memo(root: &Path, relative: &str) -> io::Result<String> {
+    Ok(read_memo_checked(root, relative)?.0)
+}
+
+/// The memo text and whether bytes that were not UTF-8 were replaced.
+/// A leading BOM is removed either way; a file that is only a BOM is not lossy.
+pub fn read_memo_checked(root: &Path, relative: &str) -> io::Result<(String, bool)> {
     let path = resolve_path(root, relative)?;
     let bytes = fs::read(path)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+    let (text, lossy) = match String::from_utf8(bytes) {
+        Ok(text) => (text, false),
+        Err(err) => (String::from_utf8_lossy(err.as_bytes()).into_owned(), true),
+    };
+    Ok((
+        text.strip_prefix('\u{feff}').unwrap_or(&text).to_string(),
+        lossy,
+    ))
 }
 
 pub fn write_memo(root: &Path, relative: &str, text: &str) -> io::Result<()> {
@@ -432,56 +445,46 @@ pub fn write_memo(root: &Path, relative: &str, text: &str) -> io::Result<()> {
             "a memo must be a .md file",
         ));
     }
+    if path.is_file() {
+        let existing = fs::read(&path)?;
+        if std::str::from_utf8(&existing).is_err() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "refusing to overwrite a memo that is not valid UTF-8",
+            ));
+        }
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     write_atomic(&path, text.as_bytes())
 }
 
-static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
-
 fn temp_name(path: &Path) -> PathBuf {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    path.with_file_name(format!(
-        ".{file}.{}.{}.{}.tmp",
-        std::process::id(),
-        nanos,
-        unique
-    ))
+    path.with_file_name(format!(".{file}.{}.tmp", std::process::id()))
 }
 
-/// Writes in the destination folder, then replaces the file. A failure never
-/// leaves a half-written memo behind.
+/// Writes `bytes` to a temporary file beside `path`, then renames it into place.
+/// The temporary name is `.{file}.{pid}.tmp`, so a retry replaces the previous
+/// attempt instead of leaving another file behind.
+///
+/// A failed rename leaves the destination untouched and keeps the finished
+/// temporary file; its path is included in the error. A failure while writing
+/// the temporary file removes that partial file.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = temp_name(path);
     if let Err(e) = fs::write(&temp, bytes) {
+        let _ = fs::remove_file(&temp);
         return Err(e);
     }
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(first) => {
-            if path.exists() {
-                match fs::write(path, bytes) {
-                    Ok(()) => {
-                        let _ = fs::remove_file(&temp);
-                        Ok(())
-                    }
-                    Err(_) => {
-                        let _ = fs::remove_file(&temp);
-                        Err(first)
-                    }
-                }
-            } else {
-                let _ = fs::remove_file(&temp);
-                Err(first)
-            }
-        }
+    if let Err(e) = fs::rename(&temp, path) {
+        return Err(io::Error::new(
+            e.kind(),
+            format!("{e}; temporary file kept at {}", temp.display()),
+        ));
     }
+    Ok(())
 }
 
 pub fn rename(root: &Path, relative: &str, new_title: &str) -> io::Result<String> {
@@ -949,5 +952,86 @@ mod tests {
         assert!(rename(root, ".trash", "elsewhere").is_err());
         assert!(move_to_group(root, ".trash", "A").is_err());
         assert!(duplicate_memo(root, ".trash").is_err());
+    }
+
+    #[test]
+    fn md_extension_is_stripped_only_on_a_char_boundary() {
+        assert_eq!(strip_md_extension("メモ1"), "メモ1");
+        assert_eq!(strip_md_extension("노트1"), "노트1");
+        assert_eq!(strip_md_extension("あa"), "あa");
+        assert_eq!(strip_md_extension("会議2"), "会議2");
+        assert_eq!(strip_md_extension("note.md"), "note");
+        assert_eq!(strip_md_extension("note.MD"), "note");
+        assert_eq!(strip_md_extension("メモ.md"), "メモ");
+        assert_eq!(strip_md_extension("md"), "md");
+
+        let temp = TempDir::new("boundary");
+        let root = temp.path();
+        for title in ["メモ1", "노트1", "あa", "会議2"] {
+            let relative = create_memo(root, "", title).unwrap();
+            assert!(relative.starts_with(title), "{relative}");
+        }
+    }
+
+    #[test]
+    fn a_failed_rename_keeps_the_temporary_file_and_the_destination() {
+        let temp = TempDir::new("atomic-fail");
+        let dest = temp.path().join("note.md");
+        fs::create_dir(&dest).unwrap();
+        let kept = dest.join("keep.txt");
+        fs::write(&kept, b"original").unwrap();
+        let err = write_atomic(&dest, b"new bytes").unwrap_err();
+        let tmp = temp
+            .path()
+            .join(format!(".note.md.{}.tmp", std::process::id()));
+        assert!(err.to_string().contains(&tmp.display().to_string()), "{err}");
+        assert_eq!(fs::read(&kept).unwrap(), b"original");
+        assert_eq!(fs::read(&tmp).unwrap(), b"new bytes");
+        assert!(write_atomic(&dest, b"second").is_err());
+        assert_eq!(fs::read(&tmp).unwrap(), b"second");
+        assert_eq!(fs::read(&kept).unwrap(), b"original");
+    }
+
+    #[test]
+    fn write_atomic_replaces_a_file_and_leaves_no_temporary() {
+        let temp = TempDir::new("atomic-ok");
+        let path = temp.path().join("note.md");
+        fs::write(&path, b"old").unwrap();
+        write_atomic(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(!temp
+            .path()
+            .join(format!(".note.md.{}.tmp", std::process::id()))
+            .exists());
+    }
+
+    #[test]
+    fn a_non_utf8_memo_is_shown_as_lossy_and_not_overwritten() {
+        let temp = TempDir::new("lossy-memo");
+        let root = temp.path();
+        let rel = "legacy.md";
+        let original = [0x82u8, 0xA0, 0x82, 0xA2];
+        fs::write(root.join(rel), original).unwrap();
+        let (text, lossy) = read_memo_checked(root, rel).unwrap();
+        assert!(lossy);
+        assert_eq!(read_memo(root, rel).unwrap(), text);
+        let err = write_memo(root, rel, "新しい").unwrap_err();
+        assert!(err.to_string().contains("not valid UTF-8"), "{err}");
+        assert_eq!(fs::read(root.join(rel)).unwrap(), original);
+
+        fs::write(root.join("bom.md"), "\u{feff}こんにちは").unwrap();
+        let (text, lossy) = read_memo_checked(root, "bom.md").unwrap();
+        assert!(!lossy);
+        assert_eq!(text, "こんにちは");
+        fs::write(root.join("bom-only.md"), "\u{feff}").unwrap();
+        let (text, lossy) = read_memo_checked(root, "bom-only.md").unwrap();
+        assert!(!lossy);
+        assert!(text.is_empty());
+
+        let rel = create_memo(root, "", "メモ").unwrap();
+        write_memo(root, &rel, "日本語と한국어\u{FFFD}").unwrap();
+        let (text, lossy) = read_memo_checked(root, &rel).unwrap();
+        assert!(!lossy);
+        assert_eq!(text, "日本語と한국어\u{FFFD}");
     }
 }

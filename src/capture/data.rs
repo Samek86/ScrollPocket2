@@ -353,6 +353,8 @@ enum Shape {
 #[derive(Clone, Debug)]
 pub struct CaptureStore {
     file: PathBuf,
+    /// This session could not read the file, so it must not be saved.
+    load_failed: bool,
     root: Mapping,
     entries: Vec<Entry>,
     shape: Shape,
@@ -363,6 +365,7 @@ impl Default for CaptureStore {
     fn default() -> Self {
         CaptureStore {
             file: PathBuf::new(),
+            load_failed: false,
             root: Mapping::new(),
             entries: Vec::new(),
             shape: Shape::Map,
@@ -388,19 +391,35 @@ impl CaptureStore {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
                 let mut store = CaptureStore::default();
                 store.file = file;
+                store.load_failed = true;
                 return store;
             }
         };
         match Self::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(mut store) => {
+                if std::str::from_utf8(&bytes).is_err() {
+                    // Shown lossily, but saving would replace the original bytes.
+                    log::debug(&format!(
+                        "{} is not valid UTF-8; it will not be saved",
+                        file.display()
+                    ));
+                    store.load_failed = true;
+                }
                 store.file = file;
                 store
             }
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
-                let _ = std::fs::rename(&file, &bad);
                 let mut store = CaptureStore::default();
+                if let Err(rename) = std::fs::rename(&file, &bad) {
+                    log::debug(&format!(
+                        "putting {} aside as {} failed: {rename}",
+                        file.display(),
+                        bad.display()
+                    ));
+                    store.load_failed = true;
+                }
                 store.file = file;
                 store
             }
@@ -420,7 +439,14 @@ impl CaptureStore {
             .and_then(Value::as_mapping)
             .cloned()
             .unwrap_or_default();
-        Ok(CaptureStore { file: PathBuf::new(), root, entries, shape, settings })
+        Ok(CaptureStore {
+            file: PathBuf::new(),
+            load_failed: false,
+            root,
+            entries,
+            shape,
+            settings,
+        })
     }
 
     pub fn to_yaml(&self) -> Result<String, String> {
@@ -485,7 +511,20 @@ impl CaptureStore {
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn save_to(&self, file: &Path) -> io::Result<()> {
+        if self.load_failed {
+            log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -775,7 +814,9 @@ AnotherRoot:
         let _ = std::fs::remove_file(&file);
         assert!(CaptureStore::load(file.clone()).is_empty());
         std::fs::write(&file, "CaptureItemList: [").unwrap();
-        assert!(CaptureStore::load(file.clone()).is_empty());
+        let damaged = CaptureStore::load(file.clone());
+        assert!(damaged.is_empty());
+        assert!(!damaged.load_failed());
         assert!(file.with_extension("yaml.bad").exists());
         let _ = std::fs::remove_file(file.with_extension("yaml.bad"));
     }
@@ -793,5 +834,68 @@ AnotherRoot:
         assert!(again.only_clipboard());
         assert_eq!(again.max_history_count(), 50);
         let _ = std::fs::remove_file(&file);
+    }
+
+    fn guard_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-capture-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_capture_file_is_not_saved_over() {
+        let dir = guard_dir("readfail");
+        let file = dir.join(FILE_NAME);
+        std::fs::create_dir(&file).unwrap();
+        let store = CaptureStore::load(file.clone());
+        assert!(store.load_failed());
+        let err = store.save().unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert!(store.save_to(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_capture_file_is_kept_when_the_bad_rename_fails() {
+        let dir = guard_dir("badrename");
+        let file = dir.join(FILE_NAME);
+        let broken = b"CaptureItemList: [";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("yaml.bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let store = CaptureStore::load(file.clone());
+        assert!(store.load_failed());
+        assert!(store.save().unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_capture_file_can_be_saved() {
+        let dir = guard_dir("missing");
+        let file = dir.join(FILE_NAME);
+        let store = CaptureStore::load(file.clone());
+        assert!(!store.load_failed());
+        store.save().unwrap();
+        assert!(file.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_non_utf8_capture_file_is_not_saved_over() {
+        let dir = guard_dir("lossy");
+        let file = dir.join(FILE_NAME);
+        let original = b"CaptureSettingData:\n  MaxHistoryCount: 50\n# \x82\xa0\n";
+        std::fs::write(&file, original).unwrap();
+        let store = CaptureStore::load(file.clone());
+        assert!(store.load_failed());
+        assert!(store.save().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -33,6 +33,41 @@ fn sealed(bytes: &[u8]) -> Option<Vec<u8>> {
     Some([SEALED, &protect(bytes, true)?].concat())
 }
 
+/// Like `load`, and also whether this session must not write the file back.
+///
+/// A missing file is `(default, false)`. Any other read error, including a
+/// failed unseal, is `(default, true)` and nothing is copied aside. A file
+/// that cannot be parsed is renamed to `.bad`: that succeeds as
+/// `(default, false)`, and a failed rename is `(default, true)`.
+pub fn load_checked<T: DeserializeOwned + Default>(file: &Path) -> (T, bool) {
+    let bytes = match read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return (T::default(), false),
+        Err(e) => {
+            log::debug(&format!("reading {} failed: {e}", file.display()));
+            return (T::default(), true);
+        }
+    };
+    match serde_json::from_slice::<T>(&bytes) {
+        Ok(value) => (value, false),
+        Err(e) => {
+            log::debug(&format!("{} is damaged: {e}", file.display()));
+            let bad = file.with_extension("bad");
+            match std::fs::rename(file, &bad) {
+                Ok(()) => (T::default(), false),
+                Err(rename) => {
+                    log::debug(&format!(
+                        "putting {} aside as {} failed: {rename}",
+                        file.display(),
+                        bad.display()
+                    ));
+                    (T::default(), true)
+                }
+            }
+        }
+    }
+}
+
 /// What is in `file`; the default when there is none. One that can't be
 /// understood is put aside as ".bad", not written over.
 pub fn load<T: DeserializeOwned + Default>(file: &Path) -> T {

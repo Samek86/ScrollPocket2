@@ -591,6 +591,8 @@ impl StickyNoteSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StickyStore {
     file: PathBuf,
+    /// This session could not read the file, so it must not be saved.
+    load_failed: bool,
     vault: PathBuf,
     notes: Vec<StickyNote>,
     notebooks: Vec<StickyNotebook>,
@@ -609,6 +611,7 @@ impl Default for StickyStore {
     fn default() -> Self {
         let mut store = StickyStore {
             file: PathBuf::new(),
+            load_failed: false,
             vault: PathBuf::new(),
             notes: Vec::new(),
             notebooks: Vec::new(),
@@ -645,7 +648,11 @@ impl StickyStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             Err(e) => {
                 log::debug(&format!("reading {} failed: {e}", file.display()));
-                String::new()
+                let mut store = StickyStore::default();
+                store.file = file;
+                store.vault = vault;
+                store.load_failed = true;
+                return store;
             }
         };
         match Self::parse(&text) {
@@ -658,8 +665,15 @@ impl StickyStore {
             Err(e) => {
                 log::debug(&format!("{} is damaged: {e}", file.display()));
                 let bad = file.with_extension("yaml.bad");
-                let _ = std::fs::rename(&file, &bad);
                 let mut store = StickyStore::default();
+                if let Err(rename) = std::fs::rename(&file, &bad) {
+                    log::debug(&format!(
+                        "putting {} aside as {} failed: {rename}",
+                        file.display(),
+                        bad.display()
+                    ));
+                    store.load_failed = true;
+                }
                 store.file = file;
                 store.vault = vault;
                 store
@@ -1137,7 +1151,20 @@ impl StickyStore {
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
+    pub fn load_failed(&self) -> bool {
+        self.load_failed
+    }
+
     pub fn save_to(&self, file: &Path) -> io::Result<()> {
+        if self.load_failed {
+            log::debug(&format!(
+                "refusing to save {}; the file could not be read",
+                file.display()
+            ));
+            return Err(io::Error::other(
+                "refusing to save because the file could not be read",
+            ));
+        }
         if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -1495,6 +1522,56 @@ FutureTopLevel:
         let note = store.note(id).unwrap();
         assert_eq!(note.document, document.normalized());
         assert_eq!(note.plain_text, document.plain_text());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn guard_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-sticky-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_unreadable_sticky_file_is_not_saved_over() {
+        let dir = guard_dir("readfail");
+        let file = dir.join(FILE_NAME);
+        std::fs::create_dir(&file).unwrap();
+        let store = StickyStore::load(&file, dir.join(VAULT_DIR));
+        assert!(store.load_failed());
+        let err = store.save().unwrap_err();
+        assert!(err.to_string().contains("could not be read"), "{err}");
+        assert!(store.save_to(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_sticky_file_is_kept_when_the_bad_rename_fails() {
+        let dir = guard_dir("badrename");
+        let file = dir.join(FILE_NAME);
+        let broken = b"StickyNoteDataList: [";
+        std::fs::write(&file, broken).unwrap();
+        let bad = file.with_extension("yaml.bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("occupied"), b"keep").unwrap();
+        let store = StickyStore::load(&file, dir.join(VAULT_DIR));
+        assert!(store.load_failed());
+        assert!(store.save().unwrap_err().to_string().contains("could not be read"));
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_sticky_file_can_still_be_saved() {
+        let dir = guard_dir("missing");
+        let file = dir.join(FILE_NAME);
+        let store = StickyStore::load(&file, dir.join(VAULT_DIR));
+        assert!(!store.load_failed());
+        store.save().unwrap();
+        assert!(file.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
