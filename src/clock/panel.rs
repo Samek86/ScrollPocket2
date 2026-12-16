@@ -81,10 +81,13 @@ fn opacity_fraction(opacity: f32) -> f32 {
     ((opacity - MIN_DESKTOP_OPACITY) / (1.0 - MIN_DESKTOP_OPACITY)).clamp(0.0, 1.0)
 }
 
-/// Places the analog face so the circle's centre is the centre of the
-/// content area below the controls, with the digital time under it. The
-/// face shrinks when the area is short so the digital block still fits
-/// below the centred circle instead of pushing the circle up.
+const DIGITAL_GAP: f32 = 4.0;
+
+/// Places the analog face and the digital time/date below it as one
+/// group, centred in the content area below the controls. The circle
+/// therefore sits a little above the content centre, balancing the
+/// digital block underneath instead of leaving the group bottom-heavy.
+/// The face shrinks when the area is short so the whole group still fits.
 fn clock_layout(area: RectF, content_top: f32, digital_h: f32) -> (RectF, RectF) {
     let content = RectF {
         x: area.x,
@@ -92,18 +95,22 @@ fn clock_layout(area: RectF, content_top: f32, digital_h: f32) -> (RectF, RectF)
         w: area.w,
         h: (area.y + area.h - content_top).max(0.0),
     };
+    let digital_h = digital_h.max(0.0);
+    let gap = if digital_h > 0.0 { DIGITAL_GAP } else { 0.0 };
     let face_side = (area.w - 24.0)
-        .min(content.h - 2.0 * (digital_h + 4.0))
+        .min(content.h - gap - digital_h)
         .clamp(44.0, 320.0);
+    let group_h = face_side + gap + digital_h;
+    let group_y = content.y + (content.h - group_h) / 2.0;
     let face = RectF {
         x: content.x + (content.w - face_side) / 2.0,
-        y: content.y + (content.h - face_side) / 2.0,
+        y: group_y,
         w: face_side,
         h: face_side,
     };
     let digital = RectF {
         x: area.x,
-        y: face.y + face.h + 4.0,
+        y: face.y + face.h + gap,
         w: area.w,
         h: digital_h,
     };
@@ -461,9 +468,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_face_is_centred_in_the_content_area() {
-        // Tall, default and narrow windows, with the digital block at
-        // different heights (text-size steps change it).
+    fn the_clock_group_is_centred_in_the_content_area() {
+        // Tall, default, narrow and short windows, with the digital block
+        // at different heights (text-size steps change it), and with no
+        // digital block at all.
         for (area, content_top, digital_h) in [
             (
                 RectF {
@@ -505,6 +513,26 @@ mod tests {
                 68.0,
                 66.0,
             ),
+            (
+                RectF {
+                    x: 16.0,
+                    y: 48.0,
+                    w: 868.0,
+                    h: 300.0,
+                },
+                116.0,
+                66.0,
+            ),
+            (
+                RectF {
+                    x: 16.0,
+                    y: 48.0,
+                    w: 868.0,
+                    h: 436.0,
+                },
+                116.0,
+                0.0,
+            ),
         ] {
             let (face, digital) = clock_layout(area, content_top, digital_h);
             let content_cx = area.x + area.w / 2.0;
@@ -514,13 +542,27 @@ mod tests {
                 "face centre x {} != content centre x {content_cx}",
                 face.x + face.w / 2.0
             );
+            // The group (face + gap + digital block) is centred, so with a
+            // digital block the circle itself sits above the content centre.
+            let group_top = face.y;
+            let group_bottom = digital.y + digital.h;
             assert!(
-                (face.y + face.h / 2.0 - content_cy).abs() < 0.01,
-                "face centre y {} != content centre y {content_cy}",
-                face.y + face.h / 2.0
+                ((group_top + group_bottom) / 2.0 - content_cy).abs() < 0.01,
+                "group centre y {} != content centre y {content_cy}",
+                (group_top + group_bottom) / 2.0
             );
+            if digital_h > 0.0 {
+                assert!(
+                    face.y + face.h / 2.0 < content_cy,
+                    "face centre y {} should be above content centre y {content_cy}",
+                    face.y + face.h / 2.0
+                );
+            } else {
+                assert!((face.y + face.h / 2.0 - content_cy).abs() < 0.01);
+            }
             assert!(face.w <= 320.0);
-            // The digital block sits below the face and inside the area.
+            // The group sits inside the content area, digital below face.
+            assert!(face.y >= content_top - 0.01);
             assert!(digital.y >= face.y + face.h);
             assert!(digital.y + digital.h <= area.y + area.h + 0.01);
         }
