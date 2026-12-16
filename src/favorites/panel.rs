@@ -12,6 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+    SetForegroundWindow,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -764,6 +765,11 @@ impl FavoritesPanel {
                 // The safe button starts focused: Enter alone never runs it.
                 focus: LaunchFocus::Cancel,
             });
+            // The island is NOACTIVATE, so without this the modal's
+            // Tab/Enter/Esc keys would go to whatever app was in front.
+            unsafe {
+                let _ = SetForegroundWindow(ctx.hwnd);
+            }
             return;
         }
         super::launch::execute(plan);
