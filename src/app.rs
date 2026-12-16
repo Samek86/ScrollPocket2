@@ -1938,7 +1938,9 @@ impl App {
                 true
             }
             Action::OpenSettings => {
-                self.open_settings();
+                // The pocket's own button: centre Settings on the monitor
+                // this pocket window is on. Tray/hotkey keep `open_settings`.
+                crate::settings::window::open_on_pocket_monitor(&self.dev, self.hwnd());
                 false
             }
             #[allow(unreachable_patterns)]
