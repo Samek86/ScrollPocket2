@@ -710,10 +710,9 @@ impl FavoritesPanel {
         let Some(favorite) = self.tab().and_then(|tab| tab.items.get(index)) else {
             return;
         };
-        let plan = favorite.launch_plan();
-        if plan == super::launch::LaunchPlan::Nothing {
+        let Some(plan) = accepted_plan(favorite, ctx.hwnd) else {
             return;
-        }
+        };
         log::debug(&format!(
             "favourites: open {} ({:?})",
             favorite.name, favorite.kind
@@ -728,11 +727,11 @@ impl FavoritesPanel {
         };
         let mut favorite = favorite;
         favorite.double_click = double;
-        let plan = favorite.launch_plan();
-        if plan != super::launch::LaunchPlan::Nothing {
-            super::launch::execute(plan);
-            ctx.tx.send(AppEvent::CloseIsland);
-        }
+        let Some(plan) = accepted_plan(&favorite, ctx.hwnd) else {
+            return;
+        };
+        super::launch::execute(plan);
+        ctx.tx.send(AppEvent::CloseIsland);
     }
 
     fn select_or_open(&mut self, index: usize, ctx: &mut Ctx) {
@@ -765,8 +764,7 @@ impl FavoritesPanel {
             return;
         }
         let _ = std::process::Command::new("explorer.exe")
-            .arg("/select,")
-            .arg(&favorite.full_path)
+            .arg(crate::shelf::explorer_select_arg(&favorite.full_path))
             .spawn();
     }
 
@@ -1969,6 +1967,20 @@ fn draw_tab_insert_line(p: &mut Painter, x: f32, y: f32, h: f32, color: Rgba) {
         color,
     );
 }
+/// A plan that may be launched. A rejection tells the user and leaves the
+/// island open; `Nothing` launches nothing.
+fn accepted_plan(favorite: &Favorite, hwnd: HWND) -> Option<super::launch::LaunchPlan> {
+    match super::launch::checked_plan(favorite) {
+        Ok(plan) if plan == super::launch::LaunchPlan::Nothing => None,
+        Ok(plan) => Some(plan),
+        Err(rejection) => {
+            log::debug(&format!("favourites: open refused ({rejection:?})"));
+            super::launch::notify_rejected(hwnd, rejection);
+            None
+        }
+    }
+}
+
 fn confirm(hwnd: HWND, text: &str) -> bool {
     let text = HSTRING::from(text);
     let caption = HSTRING::from("ScrollPocket");

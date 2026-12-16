@@ -1432,7 +1432,7 @@ impl NotesPanel {
         if path.is_dir() {
             command.arg(&path);
         } else {
-            command.arg("/select,").arg(&path);
+            command.arg(crate::shelf::explorer_select_arg(&path.to_string_lossy()));
         }
         if let Err(e) = command.spawn() {
             log::debug(&format!("opening Explorer for the memo failed: {e}"));

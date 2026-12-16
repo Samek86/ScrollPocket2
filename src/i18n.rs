@@ -876,6 +876,21 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Enter an http or https URL.",
             "http 또는 https URL을 입력하세요.",
         ),
+        key::FAV_REJECT_SCHEME => (
+            "http と https 以外のアドレスは開けません。",
+            "Only http and https addresses can be opened.",
+            "http와 https 주소만 열 수 있습니다.",
+        ),
+        key::FAV_REJECT_CONTROL => (
+            "パスまたは引数に制御文字が含まれているため開けません。",
+            "The path or arguments contain a control character, so this item cannot be opened.",
+            "경로나 인수에 제어 문자가 있어 열 수 없습니다.",
+        ),
+        key::FAV_EXCEL_READONLY_FAILED => (
+            "Excel を読み取り専用で開けませんでした。",
+            "Excel could not be opened read-only.",
+            "Excel을 읽기 전용으로 열지 못했습니다.",
+        ),
         key::FAV_ERROR_RDP => (
             "接続先を入力してください。",
             "Enter the remote desktop server.",
@@ -2116,6 +2131,9 @@ pub mod key {
     pub const FAV_ERROR_NAME: &str = "favorites.error_name";
     pub const FAV_ERROR_PATH: &str = "favorites.error_path";
     pub const FAV_ERROR_URL: &str = "favorites.error_url";
+    pub const FAV_REJECT_SCHEME: &str = "favorites.reject_scheme";
+    pub const FAV_REJECT_CONTROL: &str = "favorites.reject_control";
+    pub const FAV_EXCEL_READONLY_FAILED: &str = "favorites.excel_readonly_failed";
     pub const FAV_ERROR_RDP: &str = "favorites.error_rdp";
     pub const FAV_ERROR_COLOR: &str = "favorites.error_color";
     pub const FAV_ERROR_NUMBER: &str = "favorites.error_number";

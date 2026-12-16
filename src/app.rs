@@ -2323,6 +2323,9 @@ impl App {
 
     /// Not at once: destroying the window frees what is running here.
     fn quit(&self) {
+        // Drop remote-desktop credentials before the wait threads are torn
+        // down with the process. A late delete from those threads is harmless.
+        crate::favorites::launch::delete_pending_credentials();
         unsafe {
             let _ = PostMessageW(Some(self.hwnd()), WM_APP_QUIT, WPARAM(0), LPARAM(0));
         }
