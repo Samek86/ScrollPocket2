@@ -127,6 +127,48 @@ pub enum AppEvent {
     /// The memo Work folder dialog finished; `path` is None when the
     /// user closed it without choosing.
     MemoWorkFolderPick { shared: bool, path: Option<String> },
+    /// A team Todo poll finished on a worker: the shared file's stamp
+    /// and lock owner then, and the reloaded copy when it changed.
+    TeamTodoRefresh {
+        root: std::path::PathBuf,
+        generation: u64,
+        stamp: crate::team_sync::WatchStamp,
+        lock_owner: Option<crate::team_sync::LockOwner>,
+        loaded: Option<Box<crate::todo::TodoSetting>>,
+    },
+    /// A team Calendar poll finished on a worker.
+    TeamCalendarRefresh {
+        root: std::path::PathBuf,
+        generation: u64,
+        stamp: crate::team_sync::WatchStamp,
+        lock_owner: Option<crate::team_sync::LockOwner>,
+        loaded: Option<Box<crate::calendar::store::CalendarSetting>>,
+    },
+    /// A team favourites poll finished on a worker: every tab as
+    /// reloaded, when the files' signature changed.
+    TeamFavoritesRefresh {
+        generation: u64,
+        signature: Vec<crate::favorites::FileStamp>,
+        stamp: crate::team_sync::RevisionStamp,
+        tabs: Option<Vec<crate::favorites::Tab>>,
+    },
+    /// A team Todo save finished on a worker.
+    TeamTodoSaved {
+        root: std::path::PathBuf,
+        generation: u64,
+        stamp: crate::team_sync::WatchStamp,
+        result: Result<Box<crate::todo::TodoSetting>, crate::team_sync::SaveFailure>,
+    },
+    /// A team Calendar save finished on a worker.
+    TeamCalendarSaved {
+        root: std::path::PathBuf,
+        generation: u64,
+        stamp: crate::team_sync::WatchStamp,
+        result: Result<
+            Box<crate::calendar::store::CalendarSetting>,
+            crate::team_sync::SaveFailure,
+        >,
+    },
     /// Memo: make a Todo from the memo's title.
     AddTodoFromMemo { title: String },
     /// Memo: make an all-day event today from the memo's title and body.

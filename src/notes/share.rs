@@ -126,12 +126,26 @@ pub fn lock_content(relative_path: &str) -> String {
 }
 
 fn lock_content_for(relative_path: &str, machine: &str, process_id: u32) -> String {
+    lock_content_named(relative_path, machine, process_id, "")
+}
+
+fn lock_content_named(
+    relative_path: &str,
+    machine: &str,
+    process_id: u32,
+    display_name: &str,
+) -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| machine.to_string());
+    let display = if display_name.trim().is_empty() {
+        user.as_str()
+    } else {
+        display_name.trim()
+    };
     format!(
         "RelativePath: {relative_path}\n\
-         DisplayName: {user}\n\
+         DisplayName: {display}\n\
          AccountName: {user}\n\
          Sid: \n\
          MachineName: {machine}\n\
@@ -201,6 +215,7 @@ pub struct MemoLock {
     /// it then would steal it back.
     machine: String,
     process_id: u32,
+    display_name: String,
 }
 
 impl MemoLock {
@@ -210,17 +225,27 @@ impl MemoLock {
 
     /// Takes the lock, or returns the text of the lock that is in the way.
     pub fn acquire(root: &Path, relative_path: &str) -> Result<MemoLock, String> {
+        Self::acquire_named(root, relative_path, "")
+    }
+
+    /// Like `acquire`, with the team display name other editors see.
+    pub fn acquire_named(
+        root: &Path,
+        relative_path: &str,
+        display_name: &str,
+    ) -> Result<MemoLock, String> {
         let dir = locks_dir(root);
         fs::create_dir_all(&dir).map_err(|e| format!("lock folder: {e}"))?;
         let path = lock_path(root, relative_path);
         let machine = machine_name();
         let process_id = std::process::id();
-        let content = lock_content_for(relative_path, &machine, process_id);
+        let content = lock_content_named(relative_path, &machine, process_id, display_name);
         let taken = |path: PathBuf| MemoLock {
             path,
             relative_path: relative_path.to_string(),
             machine: machine.clone(),
             process_id,
+            display_name: display_name.to_string(),
         };
         if create_lock(&path, &content).is_ok() {
             return Ok(taken(path));
@@ -255,7 +280,12 @@ impl MemoLock {
         if !self.is_ours() {
             return false;
         }
-        let content = lock_content_for(&self.relative_path, &self.machine, self.process_id);
+        let content = lock_content_named(
+            &self.relative_path,
+            &self.machine,
+            self.process_id,
+            &self.display_name,
+        );
         match fs::write(&self.path, content) {
             Ok(()) => true,
             Err(e) => {

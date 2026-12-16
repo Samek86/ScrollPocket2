@@ -23,11 +23,12 @@ use super::{
     load_tabs, matching_items, new_id, picker,
 };
 use crate::config::{Config, Rgba, Theme, contrast_ratio};
-use crate::events::AppEvent;
+use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::team_sync::{self, EditLock, Refresh};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
@@ -165,6 +166,8 @@ pub enum FavAction {
     LaunchRun,
     EditModeButton,
     TabSettings,
+    /// Reload the shared tabs, discarding unsaved edits.
+    ReloadTeam,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,6 +310,17 @@ pub struct FavoritesPanel {
     /// once per open/config change, never while disabled.
     team_enabled: bool,
     team_root: Option<PathBuf>,
+    team_display_name: String,
+    /// Somebody else changed a shared tab while this side is editing.
+    external_update: bool,
+    team_setting_stamp: team_sync::RevisionStamp,
+    /// The team edit lock for the tab in edit mode, as the first
+    /// generation held one per favourite tab.
+    edit_lock: Option<EditLock>,
+    poll_generation: u64,
+    poll_in_flight: bool,
+    last_poll: Instant,
+    tx: Option<EventSender>,
     open: bool,
     /// Stamps of the files the loaded tabs came from; reopening with
     /// the same signature keeps them instead of re-parsing every YAML.
@@ -355,6 +369,14 @@ impl FavoritesPanel {
             status: String::new(),
             team_enabled: false,
             team_root: None,
+            team_display_name: String::new(),
+            external_update: false,
+            team_setting_stamp: team_sync::RevisionStamp::default(),
+            edit_lock: None,
+            poll_generation: 0,
+            poll_in_flight: false,
+            last_poll: Instant::now(),
+            tx: None,
             open: false,
             loaded_signature: None,
         }
@@ -371,12 +393,17 @@ impl FavoritesPanel {
     /// After our own write, the in-memory tabs already match the
     /// files, so the next open need not re-read them.
     fn note_saved(&mut self) {
+        // A poll that started before this save may hold pre-save
+        // tabs; drop its answer instead of reloading over the save.
+        self.poll_generation += 1;
+        self.poll_in_flight = false;
         if self.loaded_signature.is_some() {
             self.loaded_signature = Some(self.signature());
         }
     }
 
     fn reload(&mut self) {
+        self.release_edit_lock();
         if self.dirty_tab.is_some() && !self.tabs.is_empty() {
             // Unsaved edit-mode changes live only in memory until Save.
             // Never let a reopen/config reload discard them.
@@ -431,8 +458,177 @@ impl FavoritesPanel {
         };
         let changed = self.team_enabled != enabled || self.team_root != root;
         self.team_enabled = enabled;
+        self.team_display_name = team_sync::display_name(&cfg.team.display_name);
+        if changed {
+            self.poll_generation += 1;
+            self.poll_in_flight = false;
+            self.external_update = false;
+            self.release_edit_lock();
+        }
         self.team_root = root;
         changed
+    }
+
+    fn release_edit_lock(&mut self) {
+        if let Some(lock) = self.edit_lock.take() {
+            lock.release();
+        }
+    }
+
+    /// The lock id of a team tab: its shared file's stem (the tab
+    /// GUID in the first generation), else the tab id.
+    fn team_lock_id(tab: &Tab) -> String {
+        if let TabOrigin::Team { shared: Some(shared), .. } = &tab.origin
+            && let Some(stem) = shared.file_stem().and_then(|stem| stem.to_str())
+        {
+            return stem.to_string();
+        }
+        tab.id.clone()
+    }
+
+    /// Takes the selected team tab's edit lock. Another editor means
+    /// this tab stays read-only, with their name in the status line.
+    fn acquire_edit_lock(&mut self) -> bool {
+        let Some(tab) = self.tab() else {
+            return true;
+        };
+        if !tab.is_team() || self.edit_lock.is_some() {
+            return true;
+        }
+        let Some(root) = tab.team_root().map(Path::to_path_buf).or_else(|| self.team_root.clone())
+        else {
+            return true;
+        };
+        let id = Self::team_lock_id(tab);
+        match EditLock::acquire(&root, "Favorite", &id, &self.team_display_name) {
+            Ok(lock) => {
+                self.edit_lock = Some(lock);
+                true
+            }
+            Err(owner) => {
+                self.status = team_sync::locked_text(&owner);
+                false
+            }
+        }
+    }
+
+    fn team_busy(&self) -> bool {
+        self.editing_tab.is_some()
+            || self.dirty_tab.is_some()
+            || self.editor.is_some()
+            || self.drag.is_some()
+            || self.tab_drag.is_some()
+            || self.pending_launch.is_some()
+    }
+
+    /// Polls the tab files on a worker when due. The signature check
+    /// and any reload happen there, so a slow share never stalls the
+    /// island; the answer comes back as `TeamFavoritesRefresh`.
+    fn poll_team_if_due(&mut self) {
+        if !self.open
+            || !self.team_enabled
+            || self.team_root.is_none()
+            || (self.poll_in_flight && self.last_poll.elapsed() < team_sync::POLL_TIMEOUT)
+            || self.last_poll.elapsed() < team_sync::POLL
+        {
+            return;
+        }
+        self.last_poll = Instant::now();
+        if let Some(lock) = self.edit_lock.as_mut()
+            && !lock.refresh()
+            && self.status.is_empty()
+        {
+            self.status = i18n::text(key::TEAM_LOCKED).to_string();
+        }
+        let Some(tx) = self.tx.clone() else {
+            return;
+        };
+        self.poll_in_flight = true;
+        self.poll_generation += 1;
+        let generation = self.poll_generation;
+        let root = self.team_root.clone();
+        let known = if self.external_update && !self.team_busy() {
+            None
+        } else {
+            self.loaded_signature.clone()
+        };
+        let spawned = std::thread::Builder::new()
+            .name("team-favorites-poll".into())
+            .spawn(move || {
+                let data_root = crate::config::data_dir();
+                let signature = super::tabs_signature(true, root.as_deref(), &data_root);
+                let tabs = (known.as_ref() != Some(&signature)).then(|| {
+                    let mut tabs = load_tabs();
+                    tabs.extend(super::load_team_tabs_from(root.as_deref(), &data_root));
+                    tabs
+                });
+                // Loading may itself write (secret migration, team
+                // cache refresh), so stamp what is on disk now.
+                let signature = super::tabs_signature(true, root.as_deref(), &data_root);
+                let stamp = root
+                    .as_deref()
+                    .map(team_sync::favorite_setting_stamp)
+                    .unwrap_or_default();
+                tx.send(AppEvent::TeamFavoritesRefresh {
+                    generation,
+                    signature,
+                    stamp,
+                    tabs,
+                });
+            });
+        if spawned.is_err() {
+            self.poll_in_flight = false;
+        }
+    }
+
+    fn team_refreshed(
+        &mut self,
+        generation: u64,
+        signature: Vec<super::FileStamp>,
+        stamp: team_sync::RevisionStamp,
+        tabs: Option<Vec<Tab>>,
+    ) -> bool {
+        if generation != self.poll_generation {
+            return false;
+        }
+        self.poll_in_flight = false;
+        self.team_setting_stamp = stamp;
+        let Some(tabs) = tabs else {
+            self.loaded_signature = Some(signature);
+            return false;
+        };
+        match team_sync::refresh_decision(true, self.team_busy()) {
+            Refresh::Reload => {
+                let was = self.tab().map(|tab| tab.file_name.clone());
+                let folder = self.selected_folder.clone();
+                self.tabs = tabs;
+                self.loaded_signature = Some(signature);
+                self.external_update = false;
+                self.status.clear();
+                self.selected = was
+                    .and_then(|file| self.tabs.iter().position(|tab| tab.file_name == file))
+                    .unwrap_or(0)
+                    .min(self.tabs.len().saturating_sub(1));
+                self.selected_item = None;
+                self.selected_folder = folder
+                    .filter(|id| self.tab().is_some_and(|tab| tab.folder(id).is_some()))
+                    .or_else(|| self.tab().and_then(Tab::first_folder_id));
+                self.hover_item = None;
+                true
+            }
+            Refresh::MarkExternal => {
+                if !self.external_update {
+                    self.external_update = true;
+                    if self.status.is_empty() {
+                        self.status =
+                            i18n::text(key::TEAM_EXTERNAL_UPDATE_EDITING).to_string();
+                    }
+                    return true;
+                }
+                false
+            }
+            Refresh::Nothing => false,
+        }
     }
 
     fn tab(&self) -> Option<&Tab> {
@@ -475,6 +671,25 @@ impl FavoritesPanel {
             .is_some_and(|key| self.editing_tab.as_deref() == Some(key.as_str()))
     }
 
+    /// Reloads every tab from disk, discarding unsaved edits after
+    /// asking. The way out of a conflict or a held-back update.
+    fn reload_team(&mut self, hwnd: HWND) {
+        if self.team_busy() && !team_sync::confirm_reload_discard(hwnd) {
+            return;
+        }
+        self.close_editor();
+        self.dirty_tab = None;
+        self.editing_tab = None;
+        self.release_edit_lock();
+        self.external_update = false;
+        self.status.clear();
+        self.loaded_signature = None;
+        self.reload();
+        if let Some(root) = &self.team_root {
+            self.team_setting_stamp = team_sync::favorite_setting_stamp(root);
+        }
+    }
+
     fn require_editing(&mut self) -> bool {
         if self.is_editing_selected() {
             true
@@ -493,6 +708,9 @@ impl FavoritesPanel {
             if self.selected != index {
                 return;
             }
+        }
+        if !self.acquire_edit_lock() {
+            return;
         }
         self.editing_tab = self.selected_key();
         self.status.clear();
@@ -516,7 +734,13 @@ impl FavoritesPanel {
                 true
             }
             Err(e) => {
-                self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
+                if self.tabs[index].is_team() {
+                    let draft = super::save_team_conflict_draft(&self.tabs[index]);
+                    self.status =
+                        team_sync::save_failure_text(e.kind(), draft.as_deref(), None);
+                } else {
+                    self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
+                }
                 log::debug(&format!("favourites: save failed: {e}"));
                 false
             }
@@ -530,6 +754,7 @@ impl FavoritesPanel {
             return false;
         }
         self.editing_tab = None;
+        self.release_edit_lock();
         self.close_editor();
         self.drag = None;
         self.drop_hover = None;
@@ -684,6 +909,20 @@ impl FavoritesPanel {
             if let Err(e) = super::save_order_to(&dir, &tabs) {
                 log::debug(&format!("favourites: team order save failed: {e}"));
             }
+            // The first generation finds the team's tabs through
+            // FavoriteSetting.yaml; keep its list and revision stamp
+            // in step with the shared folder.
+            if let Some(root) = &self.team_root
+                && dir == crate::team::favorite_dir(root)
+            {
+                let ids: Vec<String> = tabs.iter().map(Self::team_lock_id).collect();
+                if let Err(e) =
+                    team_sync::save_favorite_setting(root, &ids, &self.team_display_name)
+                {
+                    self.status = team_sync::save_failure_text(e.kind(), None, None);
+                    log::debug(&format!("favourites: team setting save failed: {e}"));
+                }
+            }
         }
         self.note_saved();
     }
@@ -827,7 +1066,9 @@ impl FavoritesPanel {
                 self.persist_order();
                 // A brand-new tab starts in edit mode so it can be named;
                 // saving locks it like every other tab.
-                self.editing_tab = self.selected_key();
+                if self.acquire_edit_lock() {
+                    self.editing_tab = self.selected_key();
+                }
                 if let Some(tab) = self.tab() {
                     let editor = Editor::edit_tab(self.selected, &tab.name);
                     self.open_editor(editor, hwnd);
@@ -886,6 +1127,7 @@ impl FavoritesPanel {
         }
         self.tabs.remove(index);
         self.editing_tab = None;
+        self.release_edit_lock();
         self.dirty_tab = None;
         self.selected = self.selected.min(self.tabs.len().saturating_sub(1));
         self.selected_folder = self.tabs.get(self.selected).and_then(Tab::first_folder_id);
@@ -2322,6 +2564,12 @@ impl FavoritesPanel {
         let dirty = self.dirty_tab.is_some();
         let (glyph, status, status_color) = if !self.status.is_empty() {
             (GLYPH_LOCK, self.status.clone(), error_color(&theme))
+        } else if self.external_update {
+            (
+                GLYPH_LOCK,
+                i18n::text(key::TEAM_EXTERNAL_UPDATE_EDITING).to_string(),
+                theme.accent,
+            )
         } else if editing && dirty {
             (
                 GLYPH_EDIT,
@@ -2337,6 +2585,14 @@ impl FavoritesPanel {
                 GLYPH_EDIT,
                 i18n::text(key::FAV_EDITING_STATUS).to_string(),
                 theme.accent,
+            )
+        } else if self.tab().is_some_and(|tab| tab.is_team())
+            && self.team_setting_stamp.revision > 0
+        {
+            (
+                GLYPH_LOCK,
+                team_sync::status_text(&self.team_setting_stamp),
+                theme.subtext,
             )
         } else {
             (
@@ -2373,8 +2629,31 @@ impl FavoritesPanel {
             w: settings_w,
             h: button_h,
         };
+        let dirty_team = self.dirty_tab.as_ref().is_some_and(|dirty| {
+            self.tabs
+                .iter()
+                .any(|tab| tab.is_team() && &Self::tab_key(tab) == dirty)
+        });
+        let reload = if self.external_update || dirty_team {
+            let button = RectF {
+                x: settings.x - GAP - 34.0,
+                y: button_y,
+                w: 34.0,
+                h: button_h,
+            };
+            p.round_rect(button, 8.0, faint(theme.text, 0x14));
+            p.icon('\u{E72C}', button, 13.0, theme.accent);
+            hits.push(HitRegion {
+                rect: button,
+                action: Action::Fav(FavAction::ReloadTeam),
+                drag: false,
+            });
+            button.x
+        } else {
+            settings.x
+        };
 
-        let status_w = (settings.x - r.x - 30.0).max(0.0);
+        let status_w = (reload - r.x - 30.0).max(0.0);
         p.icon(
             glyph,
             RectF { x: r.x + 2.0, y: r.y, w: 20.0, h: r.h },
@@ -2629,6 +2908,8 @@ impl Panel for FavoritesPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.open = true;
+        self.tx = Some(ctx.tx.clone());
+        self.last_poll = Instant::now() - team_sync::POLL;
         self.configure_team(ctx.cfg);
         self.reload();
     }
@@ -2639,6 +2920,7 @@ impl Panel for FavoritesPanel {
         // save fails, dirty_tab keeps the changes for the next open.
         let _ = self.persist_now();
         self.editing_tab = None;
+        self.release_edit_lock();
         self.pending_launch = None;
         self.search.release();
         self.close_editor();
@@ -2722,6 +3004,10 @@ impl Panel for FavoritesPanel {
                 FavAction::LaunchCancel => self.pending_launch = None,
                 _ => {}
             }
+            return true;
+        }
+        if matches!(action, FavAction::ReloadTeam) {
+            self.reload_team(ctx.hwnd);
             return true;
         }
         if let Some(editor) = &mut self.editor {
@@ -2822,6 +3108,16 @@ impl Panel for FavoritesPanel {
 
     fn on_event(&mut self, event: &AppEvent, ctx: &mut Ctx) -> bool {
         match event {
+            AppEvent::TimerTick if self.open => {
+                self.poll_team_if_due();
+                false
+            }
+            AppEvent::TeamFavoritesRefresh {
+                generation,
+                signature,
+                stamp,
+                tabs,
+            } => self.team_refreshed(*generation, signature.clone(), stamp.clone(), tabs.clone()),
             AppEvent::ConfigChanged => {
                 if !self.open {
                     return false;
@@ -3302,6 +3598,11 @@ impl Panel for FavoritesPanel {
         } else {
             self.search.caret_rect()
         }
+    }
+
+    fn background_tick_ms(&self) -> Option<u32> {
+        (self.open && self.team_enabled && self.team_root.is_some())
+            .then_some(team_sync::POLL.as_millis() as u32)
     }
 
     fn holds_open(&self) -> bool {

@@ -33,6 +33,7 @@ mod preview;
 mod render;
 mod taskmgr;
 mod team;
+mod team_sync;
 mod texttemplate;
 mod timer;
 mod todo;

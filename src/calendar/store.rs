@@ -352,6 +352,10 @@ pub struct CalendarSetting {
     /// The file as it was when loaded; a save refuses to replace a
     /// different (newer shared) copy.
     baseline: kept::Baseline,
+    /// `Some(display name)` when this is the team's shared
+    /// Calendar.yaml: saves carry the first generation's revision
+    /// stamp, and the personal view state stays out of the file.
+    team_display_name: Option<String>,
     root: Mapping,
     entries: Vec<Entry>,
     pub view_year: i32,
@@ -366,6 +370,7 @@ impl Default for CalendarSetting {
             file: PathBuf::new(),
             load_failed: false,
             baseline: kept::Baseline::Unknown,
+            team_display_name: None,
             root: Mapping::new(),
             entries: Vec::new(),
             view_year: today.year(),
@@ -437,6 +442,45 @@ impl CalendarSetting {
         }
     }
 
+    /// Loads the team's shared file. A damaged or unreadable shared
+    /// copy is never renamed or copied aside; this session simply
+    /// must not save over it.
+    pub fn load_team(file: PathBuf, display_name: String) -> CalendarSetting {
+        let mut setting = CalendarSetting {
+            file: file.clone(),
+            team_display_name: Some(display_name),
+            ..CalendarSetting::default()
+        };
+        let bytes = match std::fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                setting.baseline = kept::Baseline::Missing;
+                return setting;
+            }
+            Err(e) => {
+                log::debug(&format!("reading {} failed: {e}", file.display()));
+                setting.load_failed = true;
+                return setting;
+            }
+        };
+        match std::str::from_utf8(&bytes)
+            .map_err(|e| e.to_string())
+            .and_then(CalendarSetting::parse)
+        {
+            Ok(mut loaded) => {
+                loaded.file = file;
+                loaded.team_display_name = setting.team_display_name;
+                loaded.baseline = kept::Baseline::Present(bytes);
+                loaded
+            }
+            Err(e) => {
+                log::debug(&format!("{} is damaged: {e}", file.display()));
+                setting.load_failed = true;
+                setting
+            }
+        }
+    }
+
     pub fn parse(text: &str) -> Result<CalendarSetting, String> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         if text.trim().is_empty() {
@@ -465,6 +509,7 @@ impl CalendarSetting {
             file: PathBuf::new(),
             load_failed: false,
             baseline: kept::Baseline::Unknown,
+            team_display_name: None,
             view_year: int_of(field(&root, "CalendarViewYear"))
                 .map(|y| y as i32)
                 .unwrap_or_else(|| today.year()),
@@ -574,29 +619,83 @@ impl CalendarSetting {
                 self.entries
                     .iter()
                     .map(|entry| match entry {
+                        Entry::Event(event) if self.team_display_name.is_some() => {
+                            // The first generation clears the reminder
+                            // key in shared data; it is per-user state.
+                            let mut event = event.clone();
+                            event.last_reminder_key.clear();
+                            event.value()
+                        }
                         Entry::Event(event) => event.value(),
                         Entry::Unknown(value) => value.clone(),
                     })
                     .collect(),
             ),
         );
-        root.insert(
-            key("CalendarViewYear"),
-            Value::Number(self.view_year.into()),
-        );
-        root.insert(
-            key("CalendarViewMonth"),
-            Value::Number(self.view_month.into()),
-        );
-        root.insert(
-            key("CalendarWeekStartsOnSunday"),
-            Value::Bool(self.week_starts_sunday),
-        );
+        if self.team_display_name.is_some() {
+            // The viewed month is personal state in the first
+            // generation; navigating months must not churn the
+            // shared file or its revision.
+            for name in [
+                "CalendarViewYear",
+                "CalendarViewMonth",
+                "CalendarWeekStartsOnSunday",
+            ] {
+                root.remove(key(name));
+            }
+        } else {
+            root.insert(
+                key("CalendarViewYear"),
+                Value::Number(self.view_year.into()),
+            );
+            root.insert(
+                key("CalendarViewMonth"),
+                Value::Number(self.view_month.into()),
+            );
+            root.insert(
+                key("CalendarWeekStartsOnSunday"),
+                Value::Bool(self.week_starts_sunday),
+            );
+        }
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
     pub fn load_failed(&self) -> bool {
         self.load_failed
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+
+    /// The revision stamp of the copy that was loaded (or last saved).
+    pub fn stamp(&self) -> crate::team_sync::RevisionStamp {
+        crate::team_sync::stamp_of(&self.root)
+    }
+
+    /// Whether saving now would change the file, stamp aside.
+    pub fn is_clean(&self) -> bool {
+        !self.load_failed
+            && self
+                .to_yaml()
+                .is_ok_and(|text| crate::team_sync::is_clean(&text, &self.baseline))
+    }
+
+    /// Adopts the baseline and stamp of a copy that was just saved on
+    /// a worker, keeping this copy's (possibly newer) edits.
+    pub fn adopt_saved(&mut self, saved: &CalendarSetting) {
+        self.baseline = saved.baseline.clone();
+        for name in ["Version", "Revision", "UpdatedAt", "UpdatedBy"] {
+            match saved.root.get(key(name)) {
+                Some(value) => {
+                    self.root.insert(key(name), value.clone());
+                }
+                None => {
+                    self.root.remove(key(name));
+                }
+            }
+        }
     }
 
     pub fn save_to(&mut self, file: &Path) -> io::Result<()> {
@@ -614,6 +713,27 @@ impl CalendarSetting {
         }
         let text = self.to_yaml().map_err(io::Error::other)?;
         if file == self.file {
+            if let Some(name) = self.team_display_name.clone() {
+                let written = crate::team_sync::write_stamped_guarded(
+                    file,
+                    &text,
+                    &self.baseline,
+                    &self.stamp(),
+                    &name,
+                    &now().format("%Y-%m-%dT%H:%M:%S").to_string(),
+                )?;
+                if let Some(written) = written {
+                    self.baseline = kept::Baseline::Present(written.clone().into_bytes());
+                    if let Ok(parsed) = CalendarSetting::parse(&written) {
+                        self.adopt_saved(&CalendarSetting {
+                            baseline: self.baseline.clone(),
+                            root: parsed.root,
+                            ..CalendarSetting::default()
+                        });
+                    }
+                }
+                return Ok(());
+            }
             kept::write_guarded(file, text.as_bytes(), &self.baseline)?;
             self.baseline = kept::Baseline::Present(text.into_bytes());
             Ok(())
@@ -1145,6 +1265,45 @@ UnknownHolidayRoot: keep this too
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_team_calendar_save_stamps_revision_and_month_navigation_writes_nothing() {
+        let dir = guard_dir("team-stamp");
+        let file = dir.join("Calendar.yaml");
+        std::fs::write(
+            &file,
+            "CalendarEventList: []\nVersion: 1\nRevision: 4\nUpdatedBy: old\nFutureField: keep\n",
+        )
+        .unwrap();
+        let mut setting = CalendarSetting::load_team(file.clone(), "Me".into());
+        assert_eq!(setting.stamp().revision, 4);
+        // Month navigation is personal state: no write, no churn.
+        setting.set_view_month(2027, 1);
+        setting.save().unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("Revision: 4"));
+        setting.upsert(CalendarEvent::new(day(2026, 12, 20)));
+        setting.save().unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Revision: 5"), "{text}");
+        assert!(text.contains("UpdatedBy: Me"), "{text}");
+        assert!(text.contains("FutureField: keep"), "{text}");
+        assert!(!text.contains("CalendarViewYear"), "{text}");
+        assert_eq!(setting.stamp().revision, 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_shared_calendar_is_left_in_place_and_not_saved_over() {
+        let dir = guard_dir("team-damaged");
+        let file = dir.join("Calendar.yaml");
+        std::fs::write(&file, "CalendarEventList: [").unwrap();
+        let mut setting = CalendarSetting::load_team(file.clone(), "Me".into());
+        assert!(setting.load_failed());
+        assert!(setting.save().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "CalendarEventList: [");
+        assert!(!file.with_extension("yaml.bad").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

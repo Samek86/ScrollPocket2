@@ -197,11 +197,15 @@ pub struct TeamCfg {
     /// The team folder on the file server. Empty can use TeamSetting.yaml.
     #[serde(alias = "root", alias = "path", alias = "team_root", alias = "team_root_path")]
     pub root_path: String,
+    /// Name stamped as `UpdatedBy` on shared team files and shown as
+    /// the edit-lock owner. Empty uses the Windows account.
+    #[serde(alias = "display")]
+    pub display_name: String,
 }
 
 impl Default for TeamCfg {
     fn default() -> Self {
-        Self { enabled: false, root_path: String::new() }
+        Self { enabled: false, root_path: String::new(), display_name: String::new() }
     }
 }
 
@@ -1538,5 +1542,8 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
 
         let alias = parse("[team]\npath = \"D:/Teams/Sales\"").unwrap();
         assert_eq!(alias.team.root_path, "D:/Teams/Sales");
+
+        let named = parse("[team]\ndisplay_name = \"Tanaka\"").unwrap();
+        assert_eq!(named.team.display_name, "Tanaka");
     }
 }

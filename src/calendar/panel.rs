@@ -27,6 +27,7 @@ use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
+use crate::team_sync::{self, EditLock, LockOwner, Pack, Refresh, WatchStamp};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, effective_text_scale, label_button_width_for,
@@ -151,6 +152,8 @@ pub enum CalAction {
     RemoveLegacy(i64, String),
     /// Personal calendar or the team's shared Calendar.yaml.
     SetTeamScope(bool),
+    /// Reload the shared copy, discarding unsaved team edits.
+    ReloadTeam,
     /// Open the holiday source so a proxy sign-in can be completed.
     OpenHolidayAuth,
 }
@@ -165,6 +168,23 @@ pub struct CalendarPanel {
     team_scope: bool,
     team_enabled: bool,
     team_root: Option<std::path::PathBuf>,
+    team_display_name: String,
+    team_stamp_seen: Option<WatchStamp>,
+    external_update: bool,
+    status: String,
+    pending_save: bool,
+    save_in_flight: bool,
+    save_again: bool,
+    save_generation: u64,
+    poll_generation: u64,
+    poll_save_generation: u64,
+    reload_after_save: bool,
+    fired_reminders: std::collections::HashSet<String>,
+    poll_in_flight: bool,
+    last_poll: Instant,
+    edit_lock: Option<EditLock>,
+    foreign_lock: Option<LockOwner>,
+    tx: Option<EventSender>,
     open: bool,
     holidays: HolidaySet,
     reminders: Reminders,
@@ -203,6 +223,23 @@ impl CalendarPanel {
             team_scope: false,
             team_enabled: false,
             team_root: None,
+            team_display_name: String::new(),
+            team_stamp_seen: None,
+            external_update: false,
+            status: String::new(),
+            pending_save: false,
+            save_in_flight: false,
+            save_again: false,
+            save_generation: 0,
+            poll_generation: 0,
+            poll_save_generation: 0,
+            reload_after_save: false,
+            fired_reminders: std::collections::HashSet::new(),
+            poll_in_flight: false,
+            last_poll: Instant::now(),
+            edit_lock: None,
+            foreign_lock: None,
+            tx: None,
             open: false,
             holidays: HolidaySet::default(),
             reminders: Reminders::default(),
@@ -267,11 +304,54 @@ impl CalendarPanel {
         let root = if enabled { crate::team::active_root(&cfg.team) } else { None };
         let changed = self.team_enabled != enabled || self.team_root != root;
         self.team_enabled = enabled;
+        self.team_display_name = team_sync::display_name(&cfg.team.display_name);
+        if changed {
+            if self.pending_save {
+                self.sync_active_setting();
+                if let Some(yaml) =
+                    self.team_setting.as_ref().and_then(|s| s.to_yaml().ok())
+                {
+                    team_sync::save_conflict_draft(
+                        Pack::Calendar,
+                        self.team_root.as_deref(),
+                        &yaml,
+                    );
+                }
+            }
+            self.reload_after_save = false;
+            self.poll_generation += 1;
+            self.poll_in_flight = false;
+            self.save_generation += 1;
+            self.save_in_flight = false;
+            self.pending_save = false;
+            self.external_update = false;
+            self.status.clear();
+            self.foreign_lock = None;
+            if let Some(lock) = self.edit_lock.take() {
+                lock.release();
+            }
+        }
         self.team_root = root.clone();
         self.sync_active_setting();
-        self.team_setting = root.map(|root| {
-            CalendarSetting::load_from(crate::team::existing_calendar_file(&root))
-        });
+        // Unsaved team edits live in the cached setting; reopening
+        // must not reload over them.
+        let keep = !changed
+            && (self.pending_save || self.save_in_flight)
+            && self.team_setting.is_some();
+        if !keep {
+            let display_name = self.team_display_name.clone();
+            self.team_setting = root.map(|root| {
+                CalendarSetting::load_team(
+                    crate::team::existing_calendar_file(&root),
+                    display_name,
+                )
+            });
+            self.team_stamp_seen = self
+                .team_setting
+                .as_ref()
+                .map(|setting| team_sync::watch_stamp(setting.file()));
+            self.external_update = false;
+        }
         if !self.team_enabled || self.team_setting.is_none() {
             self.team_scope = false;
         }
@@ -292,6 +372,9 @@ impl CalendarPanel {
             return;
         }
         self.sync_active_setting();
+        if let Some(lock) = self.edit_lock.take() {
+            lock.release();
+        }
         self.team_scope = team;
         self.setting = if self.team_scope {
             self.team_setting.clone().unwrap_or_default()
@@ -343,12 +426,415 @@ impl CalendarPanel {
             }
             x += w + 6.0;
         }
+        let mut status_right = r.x + r.w;
+        if self.external_update || self.pending_save || self.foreign_lock.is_some() {
+            let button = RectF { x: r.x + r.w - r.h, y: r.y, w: r.h, h: r.h };
+            p.icon('\u{E72C}', button, 12.0, theme.accent);
+            hits.push(HitRegion {
+                rect: button,
+                action: Action::Cal(CalAction::ReloadTeam),
+                drag: false,
+            });
+            status_right = button.x;
+        }
+        let status = self.team_status_text();
+        if !status.is_empty() && status_right > x + 8.0 {
+            let color = if self.external_update || !self.status.is_empty() {
+                theme.accent
+            } else {
+                theme.subtext
+            };
+            p.text(
+                &status,
+                RectF { x: x + 8.0, y: r.y, w: status_right - x - 8.0, h: r.h },
+                &TextStyle {
+                    size: 10.5,
+                    color,
+                    align: Align::Right,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+        }
+    }
+
+    fn team_status_text(&self) -> String {
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
+        if self.external_update {
+            return i18n::text(key::TEAM_EXTERNAL_UPDATE).to_string();
+        }
+        if let Some(owner) = &self.foreign_lock {
+            return team_sync::locked_text(owner);
+        }
+        if self.team_scope {
+            return team_sync::status_text(&self.setting.stamp());
+        }
+        String::new()
+    }
+
+    fn reload_team(&mut self, hwnd: HWND) {
+        if self.team_root.is_none() {
+            return;
+        };
+        if (self.pending_save || self.team_busy())
+            && !team_sync::confirm_reload_discard(hwnd)
+        {
+            return;
+        }
+        if self.save_in_flight {
+            self.reload_after_save = true;
+            return;
+        }
+        self.reload_team_confirmed();
+    }
+
+    fn reload_team_confirmed(&mut self) {
+        let Some(root) = self.team_root.clone() else {
+            return;
+        };
+        if let Some(mut editor) = self.editor.take() {
+            editor.release();
+        }
+        if let Some(lock) = self.edit_lock.take() {
+            lock.release();
+        }
+        self.pending_save = false;
+        self.save_again = false;
+        self.external_update = false;
+        self.status.clear();
+        let (year, month, sunday) = (
+            self.setting.view_year,
+            self.setting.view_month,
+            self.setting.week_starts_sunday,
+        );
+        self.team_setting = Some(CalendarSetting::load_team(
+            crate::team::existing_calendar_file(&root),
+            self.team_display_name.clone(),
+        ));
+        self.team_stamp_seen = self
+            .team_setting
+            .as_ref()
+            .map(|setting| team_sync::watch_stamp(setting.file()));
+        if self.team_scope {
+            self.setting = self.team_setting.clone().unwrap_or_default();
+            self.setting.view_year = year;
+            self.setting.view_month = month;
+            self.setting.week_starts_sunday = sunday;
+            self.feed_range = None;
+            self.hovered = None;
+        }
+    }
+
+    fn team_busy(&self) -> bool {
+        self.pending_save || self.save_in_flight || self.editor.is_some()
+    }
+
+    fn acquire_edit_lock(&mut self) -> bool {
+        if !self.team_scope || self.edit_lock.is_some() {
+            return true;
+        }
+        let Some(root) = self.team_root.clone() else {
+            return true;
+        };
+        match EditLock::acquire(&root, "Calendar", "Calendar", &self.team_display_name) {
+            Ok(lock) => {
+                self.edit_lock = Some(lock);
+                self.foreign_lock = None;
+                true
+            }
+            Err(owner) => {
+                self.status = team_sync::locked_text(&owner);
+                self.foreign_lock = Some(owner);
+                false
+            }
+        }
+    }
+
+    fn release_edit_lock_if_idle(&mut self) {
+        if self.editor.is_none() && !self.pending_save && !self.save_in_flight {
+            if let Some(lock) = self.edit_lock.take() {
+                lock.release();
+            }
+        }
+    }
+
+    fn poll_team_if_due(&mut self) {
+        if !self.open
+            || !self.team_enabled
+            || self.team_root.is_none()
+            || (self.poll_in_flight && self.last_poll.elapsed() < team_sync::POLL_TIMEOUT)
+            || self.save_in_flight
+            || self.last_poll.elapsed() < team_sync::POLL
+        {
+            return;
+        }
+        self.last_poll = Instant::now();
+        if let Some(lock) = self.edit_lock.as_mut()
+            && !lock.refresh()
+            && self.status.is_empty()
+        {
+            self.status = i18n::text(key::TEAM_LOCKED).to_string();
+        }
+        let (Some(root), Some(tx)) = (self.team_root.clone(), self.tx.clone()) else {
+            return;
+        };
+        self.poll_in_flight = true;
+        self.poll_generation += 1;
+        self.poll_save_generation = self.save_generation;
+        let generation = self.poll_generation;
+        let known = if self.external_update && !self.team_busy() {
+            None
+        } else {
+            self.team_stamp_seen
+        };
+        let display_name = self.team_display_name.clone();
+        let own_lock = self.edit_lock.as_ref().map(|lock| lock.owner().lock_id.clone());
+        let spawned = std::thread::Builder::new()
+            .name("team-calendar-poll".into())
+            .spawn(move || {
+                let file = crate::team::existing_calendar_file(&root);
+                let stamp = team_sync::watch_stamp(&file);
+                let lock_owner = team_sync::foreign_lock_owner(
+                    &root,
+                    "Calendar",
+                    "Calendar",
+                    own_lock.as_deref(),
+                );
+                let vanished =
+                    stamp == WatchStamp::Missing && known != Some(WatchStamp::Missing);
+                let stamp = if vanished { known.unwrap_or(stamp) } else { stamp };
+                let loaded = (!vanished
+                    && known != Some(stamp)
+                    && stamp != WatchStamp::Unreadable)
+                    .then(|| Box::new(CalendarSetting::load_team(file, display_name)));
+                tx.send(AppEvent::TeamCalendarRefresh {
+                    root,
+                    generation,
+                    stamp,
+                    lock_owner,
+                    loaded,
+                });
+            });
+        if spawned.is_err() {
+            self.poll_in_flight = false;
+        }
+    }
+
+    fn team_refreshed(
+        &mut self,
+        root: &std::path::Path,
+        generation: u64,
+        stamp: WatchStamp,
+        lock_owner: Option<LockOwner>,
+        loaded: Option<Box<CalendarSetting>>,
+    ) -> bool {
+        if generation != self.poll_generation || self.team_root.as_deref() != Some(root) {
+            return false;
+        }
+        self.poll_in_flight = false;
+        if self.poll_save_generation != self.save_generation {
+            return false;
+        }
+        let lock_changed = self.foreign_lock != lock_owner;
+        self.foreign_lock = lock_owner;
+        let Some(loaded) = loaded else {
+            if stamp != WatchStamp::Unreadable {
+                self.team_stamp_seen = Some(stamp);
+            }
+            if stamp == WatchStamp::Missing {
+                self.external_update = false;
+            }
+            if lock_changed
+                && self.foreign_lock.is_none()
+                && self.pending_save
+                && !self.save_in_flight
+                && self.editor.is_none()
+            {
+                self.save_setting();
+                return true;
+            }
+            return lock_changed;
+        };
+        match team_sync::refresh_decision(true, self.team_busy()) {
+            Refresh::Reload => {
+                self.team_stamp_seen = Some(stamp);
+                self.external_update = false;
+                self.status.clear();
+                // The viewed month and picked day are this panel's,
+                // not the shared file's.
+                let (year, month, sunday) = (
+                    self.setting.view_year,
+                    self.setting.view_month,
+                    self.setting.week_starts_sunday,
+                );
+                self.team_setting = Some((*loaded).clone());
+                if self.team_scope {
+                    self.setting = *loaded;
+                    self.setting.view_year = year;
+                    self.setting.view_month = month;
+                    self.setting.week_starts_sunday = sunday;
+                    self.feed_range = None;
+                    self.hovered = None;
+                }
+                true
+            }
+            Refresh::MarkExternal => {
+                if !self.external_update {
+                    self.external_update = true;
+                    self.status =
+                        i18n::text(key::TEAM_EXTERNAL_UPDATE_EDITING).to_string();
+                    return true;
+                }
+                lock_changed
+            }
+            Refresh::Nothing => lock_changed,
+        }
+    }
+
+    fn team_saved(
+        &mut self,
+        root: &std::path::Path,
+        generation: u64,
+        stamp: WatchStamp,
+        result: Result<Box<CalendarSetting>, team_sync::SaveFailure>,
+    ) -> bool {
+        if generation != self.save_generation || self.team_root.as_deref() != Some(root) {
+            return false;
+        }
+        self.save_in_flight = false;
+        match result {
+            Ok(saved) => {
+                self.team_stamp_seen = Some(stamp);
+                self.external_update = false;
+                if self.team_scope {
+                    self.setting.adopt_saved(&saved);
+                }
+                if let Some(team_setting) = self.team_setting.as_mut() {
+                    team_setting.adopt_saved(&saved);
+                }
+                if self.save_again {
+                    self.save_again = false;
+                    self.save_setting();
+                } else {
+                    self.pending_save = false;
+                    self.status.clear();
+                }
+                self.sync_active_setting();
+                self.release_edit_lock_if_idle();
+                if self.reload_after_save && !self.save_in_flight {
+                    self.reload_after_save = false;
+                    self.reload_team_confirmed();
+                }
+                true
+            }
+            Err(failure) => {
+                let draft = if self.save_again {
+                    self.team_setting
+                        .as_ref()
+                        .and_then(|setting| setting.to_yaml().ok())
+                        .and_then(|yaml| {
+                            team_sync::save_conflict_draft(
+                                Pack::Calendar,
+                                self.team_root.as_deref(),
+                                &yaml,
+                            )
+                        })
+                        .or(failure.draft.clone())
+                } else {
+                    failure.draft.clone()
+                };
+                self.save_again = false;
+                self.pending_save = true;
+                self.status = team_sync::save_failure_text(
+                    failure.kind,
+                    draft.as_deref(),
+                    failure.lock_owner.as_ref(),
+                );
+                log::debug(&format!("keeping the team calendar failed: {}", failure.message));
+                self.sync_active_setting();
+                if self.reload_after_save {
+                    self.reload_after_save = false;
+                    self.reload_team_confirmed();
+                }
+                true
+            }
+        }
     }
 
     fn save_setting(&mut self) {
+        if self.team_scope && self.team_root.is_some() {
+            self.save_team();
+            self.sync_active_setting();
+            return;
+        }
         match self.setting.save() {
             Ok(()) => self.sync_active_setting(),
             Err(e) => log::debug(&format!("keeping the calendar failed: {e}")),
+        }
+    }
+
+    /// Saves the shared Calendar.yaml on a worker, like the Todo tab.
+    /// Month navigation alone is clean (view state is personal), so
+    /// it spawns nothing and writes nothing.
+    fn save_team(&mut self) {
+        if self.save_in_flight {
+            self.pending_save = true;
+            self.save_again = true;
+            return;
+        }
+        if self.setting.is_clean() {
+            self.pending_save = false;
+            if !self.external_update {
+                self.status.clear();
+            }
+            self.release_edit_lock_if_idle();
+            return;
+        }
+        self.pending_save = true;
+        let (Some(root), Some(tx)) = (self.team_root.clone(), self.tx.clone()) else {
+            match self.setting.save() {
+                Ok(()) => {
+                    self.pending_save = false;
+                    self.status.clear();
+                }
+                Err(e) => {
+                    self.status = team_sync::save_failure_text(e.kind(), None, None);
+                    log::debug(&format!("keeping the team calendar failed: {e}"));
+                }
+            }
+            return;
+        };
+        self.save_in_flight = true;
+        self.save_generation += 1;
+        let generation = self.save_generation;
+        let mut setting = self.setting.clone();
+        let own_lock = self.edit_lock.as_ref().map(|lock| lock.owner().lock_id.clone());
+        let spawned = std::thread::Builder::new()
+            .name("team-calendar-save".into())
+            .spawn(move || {
+                let yaml = setting.to_yaml().ok();
+                let result = team_sync::save_with_lock_check(
+                    &root,
+                    Pack::Calendar,
+                    "Calendar",
+                    own_lock.as_deref(),
+                    yaml,
+                    || setting.save(),
+                )
+                .map(|()| Box::new(setting.clone()));
+                let stamp = team_sync::watch_stamp(setting.file());
+                tx.send(AppEvent::TeamCalendarSaved {
+                    root,
+                    generation,
+                    stamp,
+                    result,
+                });
+            });
+        if spawned.is_err() {
+            self.save_in_flight = false;
+            self.status = i18n::text(key::TEAM_SAVE_FAILED).to_string();
         }
     }
 
@@ -399,6 +885,9 @@ impl CalendarPanel {
     }
 
     fn open_new_event(&mut self, date: Day, ctx: &mut Ctx) {
+        if !self.acquire_edit_lock() {
+            return;
+        }
         let mut editor = Editor::new_event(date);
         editor.focus_default(ctx.hwnd);
         self.editor = Some(editor);
@@ -407,7 +896,11 @@ impl CalendarPanel {
     }
 
     fn open_edit_event(&mut self, id: &str, ctx: &mut Ctx) {
+        if !self.acquire_edit_lock() {
+            return;
+        }
         let Some(event) = self.setting.event(id).cloned() else {
+            self.release_edit_lock_if_idle();
             return;
         };
         let mut editor = Editor::edit(&event);
@@ -458,6 +951,7 @@ impl CalendarPanel {
                 if let Some(mut editor) = self.editor.take() {
                     editor.release();
                 }
+                self.release_edit_lock_if_idle();
                 true
             }
             EditorOutcome::Save(event) => {
@@ -487,9 +981,20 @@ impl CalendarPanel {
     /// reminder key in the same file, like the first generation.
     fn check_event_reminders(&mut self) -> bool {
         let now = chrono::Local::now().naive_local();
-        let due = store::due_from(self.setting.events(), now);
+        let due: Vec<_> = store::due_from(self.setting.events(), now)
+            .into_iter()
+            .filter(|item| {
+                !self
+                    .fired_reminders
+                    .contains(&format!("{}:{}", item.event_id, item.key))
+            })
+            .collect();
         if due.is_empty() {
             return false;
+        }
+        for item in due.iter().take(5) {
+            self.fired_reminders
+                .insert(format!("{}:{}", item.event_id, item.key));
         }
         let mut previous = Vec::new();
         for item in due.iter().take(5) {
@@ -500,7 +1005,10 @@ impl CalendarPanel {
             event.last_reminder_key = item.key.clone();
             self.setting.upsert(event);
         }
-        if let Err(e) = self.setting.save() {
+        // A team file never carries the personal reminder key (it is
+        // cleared on save), and a direct save would bypass the save
+        // worker and its lock check; the session set above remembers.
+        if !self.team_scope && let Err(e) = self.setting.save() {
             // A panel built without a file is a picture or a test; there is
             // nowhere to remember the key, but the due event still shows.
             if e.kind() != std::io::ErrorKind::InvalidInput {
@@ -1504,7 +2012,12 @@ impl Panel for CalendarPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.open = true;
+        self.tx = Some(ctx.tx.clone());
+        self.last_poll = Instant::now() - team_sync::POLL;
         self.configure_team(ctx.cfg);
+        if self.editor.is_some() {
+            self.acquire_edit_lock();
+        }
         self.wheel = 0;
         self.picked = Day::today();
         self.show_stored_month();
@@ -1517,6 +2030,11 @@ impl Panel for CalendarPanel {
         self.open = false;
         if let Some(editor) = &mut self.editor {
             editor.release();
+        }
+        // The editor stays open across a close, but polling and the
+        // heartbeat stop; release now and retake on reopen.
+        if let Some(lock) = self.edit_lock.take() {
+            lock.release();
         }
         self.reminders.see();
     }
@@ -1617,6 +2135,10 @@ impl Panel for CalendarPanel {
                 self.reminders.remove(*at, what);
                 true
             }
+            CalAction::ReloadTeam => {
+                self.reload_team(ctx.hwnd);
+                true
+            }
             CalAction::SetTeamScope(team) => {
                 self.set_team_scope(*team);
                 true
@@ -1634,7 +2156,29 @@ impl Panel for CalendarPanel {
 
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
+            AppEvent::TeamCalendarRefresh {
+                root,
+                generation,
+                stamp,
+                lock_owner,
+                loaded,
+            } => {
+                return self.team_refreshed(
+                    root,
+                    *generation,
+                    *stamp,
+                    lock_owner.clone(),
+                    loaded.clone(),
+                );
+            }
+            AppEvent::TeamCalendarSaved {
+                root,
+                generation,
+                stamp,
+                result,
+            } => return self.team_saved(root, *generation, *stamp, result.clone()),
             AppEvent::TimerTick => {
+                self.poll_team_if_due();
                 let now = Instant::now();
                 if self.holiday_retry_at.is_some_and(|at| now >= at) {
                     self.holiday_retry_at = None;
@@ -1838,13 +2382,21 @@ impl Panel for CalendarPanel {
     }
 
     fn background_tick_ms(&self) -> Option<u32> {
+        let poll = (self.open && self.team_enabled && self.team_root.is_some())
+            .then_some(team_sync::POLL.as_millis() as u32);
         let now = chrono::Local::now().naive_local();
-        let target = self.setting.next_pending_target(now)?;
-        if target <= now {
-            return Some(1000);
+        let reminder = self.setting.next_pending_target(now).map(|target| {
+            if target <= now {
+                1000
+            } else {
+                let until = u64::try_from((target - now).num_milliseconds()).unwrap_or(0);
+                (until + 500).clamp(1000, u64::from(REMINDER_LOOK_MS)) as u32
+            }
+        });
+        match (poll, reminder) {
+            (Some(poll), Some(reminder)) => Some(poll.min(reminder)),
+            (poll, reminder) => poll.or(reminder),
         }
-        let until = u64::try_from((target - now).num_milliseconds()).unwrap_or(0);
-        Some((until + 500).clamp(1000, u64::from(REMINDER_LOOK_MS)) as u32)
     }
 
     fn take_popups(&mut self) -> Vec<PopupKind> {

@@ -273,6 +273,10 @@ pub struct TodoSetting {
     /// The file as it was when loaded; a save refuses to replace a
     /// different (newer shared) copy.
     baseline: kept::Baseline,
+    /// `Some(display name)` when this is the team's shared Todo.yaml:
+    /// saves carry the first generation's revision stamp, and the
+    /// personal-only fields stay out of the shared file.
+    team_display_name: Option<String>,
     root: Mapping,
     data: Vec<DataEntry>,
     data_shape: DataShape,
@@ -290,6 +294,7 @@ impl Default for TodoSetting {
             file: PathBuf::new(),
             load_failed: false,
             baseline: kept::Baseline::Unknown,
+            team_display_name: None,
             root: Mapping::new(),
             data: Vec::new(),
             data_shape: DataShape::Map,
@@ -367,6 +372,41 @@ impl TodoSetting {
         }
     }
 
+    /// Loads the team's shared file. Unlike the personal load, a
+    /// damaged or unreadable shared copy is never renamed or copied
+    /// aside: it belongs to the whole team, and this session simply
+    /// must not save over it.
+    pub fn load_team(file: PathBuf, display_name: String) -> TodoSetting {
+        let mut setting = TodoSetting::default();
+        setting.file = file.clone();
+        setting.team_display_name = Some(display_name);
+        let bytes = match std::fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                setting.baseline = kept::Baseline::Missing;
+                return setting;
+            }
+            Err(e) => {
+                log::debug(&format!("reading {} failed: {e}", file.display()));
+                setting.load_failed = true;
+                return setting;
+            }
+        };
+        match std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(Self::parse) {
+            Ok(mut loaded) => {
+                loaded.file = file;
+                loaded.team_display_name = setting.team_display_name;
+                loaded.baseline = kept::Baseline::Present(bytes);
+                loaded
+            }
+            Err(e) => {
+                log::debug(&format!("{} is damaged: {e}", file.display()));
+                setting.load_failed = true;
+                setting
+            }
+        }
+    }
+
     pub fn parse(text: &str) -> Result<TodoSetting, String> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let value: Value = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
@@ -380,6 +420,7 @@ impl TodoSetting {
             file: PathBuf::new(),
             load_failed: false,
             baseline: kept::Baseline::Unknown,
+            team_display_name: None,
             root: root.clone(),
             data,
             data_shape,
@@ -508,12 +549,53 @@ impl TodoSetting {
         };
         root.insert(key("TodoGroupOrder"), Value::Sequence(order));
         root.insert(key("SelectedTodoGroupId"), Value::String(self.selected_group.clone()));
-        root.insert(key("IsEndTaskVisible"), Value::Bool(self.show_completed));
+        if self.team_display_name.is_some() {
+            // Personal-only in the first generation; the shared file
+            // does not carry it.
+            root.remove(key("IsEndTaskVisible"));
+        } else {
+            root.insert(key("IsEndTaskVisible"), Value::Bool(self.show_completed));
+        }
         serde_yaml::to_string(&Value::Mapping(root)).map_err(|e| e.to_string())
     }
 
     pub fn load_failed(&self) -> bool {
         self.load_failed
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+
+    /// The revision stamp of the copy that was loaded (or last saved).
+    pub fn stamp(&self) -> crate::team_sync::RevisionStamp {
+        crate::team_sync::stamp_of(&self.root)
+    }
+
+    /// Whether saving now would change the file, stamp aside. A team
+    /// save that only moves personal view state writes nothing.
+    pub fn is_clean(&self) -> bool {
+        !self.load_failed
+            && self
+                .to_yaml()
+                .is_ok_and(|text| crate::team_sync::is_clean(&text, &self.baseline))
+    }
+
+    /// Adopts the baseline and stamp of a copy that was just saved on
+    /// a worker, keeping this copy's (possibly newer) edits.
+    pub fn adopt_saved(&mut self, saved: &TodoSetting) {
+        self.baseline = saved.baseline.clone();
+        for name in ["Version", "Revision", "UpdatedAt", "UpdatedBy"] {
+            match saved.root.get(key(name)) {
+                Some(value) => {
+                    self.root.insert(key(name), value.clone());
+                }
+                None => {
+                    self.root.remove(key(name));
+                }
+            }
+        }
     }
 
     pub fn save_to(&mut self, file: &Path) -> io::Result<()> {
@@ -531,6 +613,27 @@ impl TodoSetting {
         }
         let text = self.to_yaml().map_err(io::Error::other)?;
         if file == self.file {
+            if let Some(name) = self.team_display_name.clone() {
+                let written = crate::team_sync::write_stamped_guarded(
+                    file,
+                    &text,
+                    &self.baseline,
+                    &self.stamp(),
+                    &name,
+                    &now_text(),
+                )?;
+                if let Some(written) = written {
+                    self.baseline = kept::Baseline::Present(written.clone().into_bytes());
+                    if let Ok(parsed) = Self::parse(&written) {
+                        self.adopt_saved(&TodoSetting {
+                            baseline: self.baseline.clone(),
+                            root: parsed.root,
+                            ..TodoSetting::default()
+                        });
+                    }
+                }
+                return Ok(());
+            }
             kept::write_guarded(file, text.as_bytes(), &self.baseline)?;
             self.baseline = kept::Baseline::Present(text.into_bytes());
             Ok(())
@@ -1148,6 +1251,45 @@ IsEndTaskVisible: true
         assert_eq!(std::fs::read(&file).unwrap(), original);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn a_damaged_shared_todo_is_left_in_place_and_not_saved_over() {
+        let dir = guard_dir("team-damaged");
+        let file = dir.join("Todo.yaml");
+        std::fs::write(&file, "TodoDataList: [").unwrap();
+        let mut setting = TodoSetting::load_team(file.clone(), "Me".into());
+        assert!(setting.load_failed());
+        assert!(setting.save().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "TodoDataList: [");
+        assert!(!file.with_extension("yaml.bad").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_team_todo_save_stamps_revision_and_keeps_personal_fields_out() {
+        let dir = guard_dir("team-stamp");
+        let file = dir.join("Todo.yaml");
+        std::fs::write(
+            &file,
+            "TodoDataList: {}\nVersion: 1\nRevision: 2\nUpdatedBy: old\nFutureField: keep\n",
+        )
+        .unwrap();
+        let mut setting = TodoSetting::load_team(file.clone(), "Me".into());
+        assert_eq!(setting.stamp().revision, 2);
+        let group = setting.selected_group().to_string();
+        setting.add_item("Team task", &group).unwrap();
+        setting.save().unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Revision: 3"), "{text}");
+        assert!(text.contains("UpdatedBy: Me"), "{text}");
+        assert!(text.contains("FutureField: keep"), "{text}");
+        assert!(!text.contains("IsEndTaskVisible"), "{text}");
+        assert_eq!(setting.stamp().revision, 3);
+        // Saving again with no change does not churn the revision.
+        setting.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_todo_file_changed_since_load_is_not_overwritten() {
         let dir = guard_dir("conflict");

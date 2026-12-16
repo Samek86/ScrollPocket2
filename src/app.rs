@@ -2121,7 +2121,12 @@ impl App {
             | AppEvent::MemoFilesChanged { .. }
             | AppEvent::MemoScanDone { .. }
             | AppEvent::AddTodoFromMemo { .. }
-            | AppEvent::AddCalendarFromMemo { .. } => self.route_to_panels(&e),
+            | AppEvent::AddCalendarFromMemo { .. }
+            | AppEvent::TeamTodoRefresh { .. }
+            | AppEvent::TeamCalendarRefresh { .. }
+            | AppEvent::TeamFavoritesRefresh { .. }
+            | AppEvent::TeamTodoSaved { .. }
+            | AppEvent::TeamCalendarSaved { .. } => self.route_to_panels(&e),
             AppEvent::CaptureChanged | AppEvent::CaptureThumb { .. } => self.route_to_panels(&e),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)

@@ -6,10 +6,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 use chrono::{Datelike, Local, NaiveDateTime};
 
 use super::{Priority, TodoSetting};
+use crate::events::EventSender;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::team_sync::{self, EditLock, LockOwner, Pack, Refresh, WatchStamp};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
@@ -156,6 +158,8 @@ pub enum TodoAction {
     Delete(String),
     /// Personal list or the team's shared Todo.yaml.
     SetTeamScope(bool),
+    /// Reload the shared copy, discarding unsaved team edits.
+    ReloadTeam,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +187,25 @@ pub struct TodoPanel {
     team_scope: bool,
     team_enabled: bool,
     team_root: Option<std::path::PathBuf>,
+    team_display_name: String,
+    /// Stamp of the shared file as last loaded or saved here; the
+    /// poll worker compares against it off the UI thread.
+    team_stamp_seen: Option<WatchStamp>,
+    external_update: bool,
+    status: String,
+    /// Team edits not yet saved (a save is running, or one failed).
+    pending_save: bool,
+    save_in_flight: bool,
+    save_again: bool,
+    save_generation: u64,
+    poll_generation: u64,
+    poll_save_generation: u64,
+    reload_after_save: bool,
+    poll_in_flight: bool,
+    last_poll: Instant,
+    edit_lock: Option<EditLock>,
+    foreign_lock: Option<LockOwner>,
+    tx: Option<EventSender>,
     open: bool,
     loaded: bool,
     field: Field,
@@ -322,6 +345,22 @@ impl TodoPanel {
             team_scope: false,
             team_enabled: false,
             team_root: None,
+            team_display_name: String::new(),
+            team_stamp_seen: None,
+            external_update: false,
+            status: String::new(),
+            pending_save: false,
+            save_in_flight: false,
+            save_again: false,
+            save_generation: 0,
+            poll_generation: 0,
+            poll_save_generation: 0,
+            reload_after_save: false,
+            poll_in_flight: false,
+            last_poll: Instant::now(),
+            edit_lock: None,
+            foreign_lock: None,
+            tx: None,
             open: false,
             loaded: false,
             field: Field::default(),
@@ -345,12 +384,401 @@ impl TodoPanel {
     }
 
     fn save(&mut self) {
+        if self.team_scope && self.team_root.is_some() {
+            self.save_team();
+            self.sync_active();
+            return;
+        }
         if let Err(e) = self.store.save() {
             log::debug(&format!("keeping the todos failed: {e}"));
         }
         // Sync after saving so the stored clone carries the new baseline;
         // on failure it still carries the unsaved edits.
         self.sync_active();
+    }
+
+    /// Saves the shared Todo.yaml on a worker: an SMB share must not
+    /// stall the island, and edits made while a save runs are saved
+    /// by one more pass after it. The store clone carries the
+    /// baseline, so the guarded, revision-stamped write on the worker
+    /// refuses a shared copy somebody else changed.
+    fn save_team(&mut self) {
+        if self.save_in_flight {
+            // Even a change back to the loaded state must be saved
+            // after the running save, which writes the state between.
+            self.pending_save = true;
+            self.save_again = true;
+            return;
+        }
+        if self.store.is_clean() {
+            self.pending_save = false;
+            if !self.external_update {
+                self.status.clear();
+            }
+            self.release_edit_lock_if_idle();
+            return;
+        }
+        self.pending_save = true;
+        let (Some(root), Some(tx)) = (self.team_root.clone(), self.tx.clone()) else {
+            // No event route (not open): save here, as before.
+            match self.store.save() {
+                Ok(()) => {
+                    self.pending_save = false;
+                    self.status.clear();
+                }
+                Err(e) => self.note_save_failure(&e, None, None),
+            }
+            return;
+        };
+        self.save_in_flight = true;
+        self.save_generation += 1;
+        let generation = self.save_generation;
+        let mut store = self.store.clone();
+        let own_lock = self.edit_lock.as_ref().map(|lock| lock.owner().lock_id.clone());
+        let spawned = std::thread::Builder::new()
+            .name("team-todo-save".into())
+            .spawn(move || {
+                let result = save_team_store(&root, &mut store, own_lock.as_deref());
+                let stamp = team_sync::watch_stamp(store.file());
+                tx.send(crate::events::AppEvent::TeamTodoSaved {
+                    root,
+                    generation,
+                    stamp,
+                    result: result.map(Box::new),
+                });
+            });
+        if spawned.is_err() {
+            self.save_in_flight = false;
+            self.status = i18n::text(key::TEAM_SAVE_FAILED).to_string();
+        }
+    }
+
+    fn note_save_failure(
+        &mut self,
+        error: &std::io::Error,
+        draft: Option<&std::path::Path>,
+        lock_owner: Option<&LockOwner>,
+    ) {
+        self.pending_save = true;
+        self.status = save_failure_text(error.kind(), draft, lock_owner);
+        log::debug(&format!("keeping the team todos failed: {error}"));
+    }
+
+    /// A worker save answered. Returns whether to redraw.
+    fn team_saved(
+        &mut self,
+        root: &std::path::Path,
+        generation: u64,
+        stamp: WatchStamp,
+        result: Result<Box<TodoSetting>, team_sync::SaveFailure>,
+    ) -> bool {
+        if generation != self.save_generation || self.team_root.as_deref() != Some(root) {
+            return false;
+        }
+        self.save_in_flight = false;
+        match result {
+            Ok(saved) => {
+                self.team_stamp_seen = Some(stamp);
+                self.external_update = false;
+                if self.team_scope {
+                    self.store.adopt_saved(&saved);
+                }
+                if let Some(team_store) = self.team_store.as_mut() {
+                    team_store.adopt_saved(&saved);
+                }
+                if self.save_again {
+                    self.save_again = false;
+                    self.save_team();
+                } else {
+                    self.pending_save = false;
+                    self.status.clear();
+                }
+                self.sync_active();
+                self.release_edit_lock_if_idle();
+                if self.reload_after_save && !self.save_in_flight {
+                    self.reload_after_save = false;
+                    self.reload_team_confirmed();
+                }
+                true
+            }
+            Err(failure) => {
+                // Edits made while the save ran are not in the
+                // worker's draft; draft the current team store so
+                // they survive a reload too.
+                let draft = if self.save_again {
+                    self.team_store
+                        .as_ref()
+                        .and_then(|store| store.to_yaml().ok())
+                        .and_then(|yaml| {
+                            team_sync::save_conflict_draft(
+                                Pack::Todo,
+                                self.team_root.as_deref(),
+                                &yaml,
+                            )
+                        })
+                        .or(failure.draft.clone())
+                } else {
+                    failure.draft.clone()
+                };
+                self.save_again = false;
+                let error = std::io::Error::new(failure.kind, failure.message.clone());
+                self.note_save_failure(&error, draft.as_deref(), failure.lock_owner.as_ref());
+                self.sync_active();
+                if self.reload_after_save {
+                    self.reload_after_save = false;
+                    self.reload_team_confirmed();
+                }
+                true
+            }
+        }
+    }
+
+    /// Local work an auto-refresh must not overwrite.
+    fn team_busy(&self) -> bool {
+        self.pending_save
+            || self.save_in_flight
+            || self.mode != EditMode::AddItem
+            || !self.field.text.is_empty()
+            || self.group_drag.is_some()
+            || self.item_drag.is_some()
+    }
+
+    /// Polls the shared file on a worker when due; the answer comes
+    /// back as `TeamTodoRefresh`.
+    fn poll_team_if_due(&mut self) {
+        if !self.open
+            || !self.team_enabled
+            || self.team_root.is_none()
+            || (self.poll_in_flight && self.last_poll.elapsed() < team_sync::POLL_TIMEOUT)
+            || self.save_in_flight
+            || self.last_poll.elapsed() < team_sync::POLL
+        {
+            return;
+        }
+        self.last_poll = Instant::now();
+        if let Some(lock) = self.edit_lock.as_mut()
+            && !lock.refresh()
+            && self.status.is_empty()
+        {
+            // Keep the lock object: dropping it would delete the
+            // file while editing continues. The save's foreign-lock
+            // and baseline checks still protect the shared copy.
+            self.status = i18n::text(key::TEAM_LOCKED).to_string();
+        }
+        let (Some(root), Some(tx)) = (self.team_root.clone(), self.tx.clone()) else {
+            return;
+        };
+        self.poll_in_flight = true;
+        self.poll_generation += 1;
+        self.poll_save_generation = self.save_generation;
+        let generation = self.poll_generation;
+        // An external update held back while editing is reloaded as
+        // soon as the editing ends, so force that check.
+        let known = if self.external_update && !self.team_busy() {
+            None
+        } else {
+            self.team_stamp_seen
+        };
+        let display_name = self.team_display_name.clone();
+        let own_lock = self.edit_lock.as_ref().map(|lock| lock.owner().lock_id.clone());
+        let spawned = std::thread::Builder::new()
+            .name("team-todo-poll".into())
+            .spawn(move || {
+                let file = crate::team::existing_todo_file(&root);
+                let stamp = team_sync::watch_stamp(&file);
+                let lock_owner =
+                    team_sync::foreign_lock_owner(&root, "Todo", "Todo", own_lock.as_deref());
+                // A vanished shared file (deleted, or briefly missing
+                // during a replace) is not an empty pack: keep the
+                // last copy, like the first generation's watcher
+                // ignoring deletions. A later save conflicts safely.
+                let vanished =
+                    stamp == WatchStamp::Missing && known != Some(WatchStamp::Missing);
+                let stamp = if vanished { known.unwrap_or(stamp) } else { stamp };
+                let loaded = (!vanished
+                    && known != Some(stamp)
+                    && stamp != WatchStamp::Unreadable)
+                    .then(|| Box::new(TodoSetting::load_team(file, display_name)));
+                tx.send(crate::events::AppEvent::TeamTodoRefresh {
+                    root,
+                    generation,
+                    stamp,
+                    lock_owner,
+                    loaded,
+                });
+            });
+        if spawned.is_err() {
+            self.poll_in_flight = false;
+        }
+    }
+
+    /// A poll answered. Returns whether to redraw.
+    fn team_refreshed(
+        &mut self,
+        root: &std::path::Path,
+        generation: u64,
+        stamp: WatchStamp,
+        lock_owner: Option<LockOwner>,
+        loaded: Option<Box<TodoSetting>>,
+    ) -> bool {
+        if generation != self.poll_generation || self.team_root.as_deref() != Some(root) {
+            return false;
+        }
+        self.poll_in_flight = false;
+        if self.poll_save_generation != self.save_generation {
+            // A save started after this poll; its stamp may predate
+            // our own write and must not rewind the seen stamp.
+            return false;
+        }
+        let lock_changed = self.foreign_lock != lock_owner;
+        self.foreign_lock = lock_owner;
+        let Some(loaded) = loaded else {
+            if stamp != WatchStamp::Unreadable {
+                self.team_stamp_seen = Some(stamp);
+            }
+            if stamp == WatchStamp::Missing {
+                self.external_update = false;
+            }
+            // The editor who blocked our save finished: retry it.
+            if lock_changed
+                && self.foreign_lock.is_none()
+                && self.pending_save
+                && !self.save_in_flight
+                && self.mode == EditMode::AddItem
+            {
+                self.save_team();
+                self.sync_active();
+                return true;
+            }
+            return lock_changed;
+        };
+        match team_sync::refresh_decision(true, self.team_busy()) {
+            Refresh::Reload => {
+                self.team_stamp_seen = Some(stamp);
+                self.external_update = false;
+                self.status.clear();
+                let selected = self.store.selected_group().to_string();
+                self.team_store = Some((*loaded).clone());
+                if self.team_scope {
+                    self.store = *loaded;
+                    // Keep looking at the same group when it still exists.
+                    self.store.select_group(&selected);
+                    self.hovered = None;
+                }
+                true
+            }
+            Refresh::MarkExternal => {
+                if !self.external_update {
+                    self.external_update = true;
+                    self.status =
+                        i18n::text(key::TEAM_EXTERNAL_UPDATE_EDITING).to_string();
+                    return true;
+                }
+                lock_changed
+            }
+            Refresh::Nothing => lock_changed,
+        }
+    }
+
+    /// Takes the team edit lock before a rename-style edit, like the
+    /// first generation's favourite tab lock. Another editor means
+    /// read-only here, with their name in the status line.
+    fn acquire_edit_lock(&mut self) -> bool {
+        if !self.team_scope || self.edit_lock.is_some() {
+            return true;
+        }
+        let Some(root) = self.team_root.clone() else {
+            return true;
+        };
+        match EditLock::acquire(&root, "Todo", "Todo", &self.team_display_name) {
+            Ok(lock) => {
+                self.edit_lock = Some(lock);
+                self.foreign_lock = None;
+                true
+            }
+            Err(owner) => {
+                self.status = locked_text(&owner);
+                self.foreign_lock = Some(owner);
+                false
+            }
+        }
+    }
+
+    fn release_edit_lock_if_idle(&mut self) {
+        if self.mode == EditMode::AddItem && !self.pending_save && !self.save_in_flight {
+            if let Some(lock) = self.edit_lock.take() {
+                lock.release();
+            }
+        }
+    }
+
+    /// The status line at the right of the scope row.
+    fn team_status_text(&self) -> String {
+        if !self.status.is_empty() {
+            return self.status.clone();
+        }
+        if self.external_update {
+            return i18n::text(key::TEAM_EXTERNAL_UPDATE).to_string();
+        }
+        if let Some(owner) = &self.foreign_lock {
+            return locked_text(owner);
+        }
+        if self.team_scope {
+            return team_sync::status_text(&self.store.stamp());
+        }
+        String::new()
+    }
+
+    /// Reloads the shared copy, discarding unsaved team edits after
+    /// asking. This is the way out of a conflict or a held-back
+    /// external update.
+    fn reload_team(&mut self, hwnd: windows::Win32::Foundation::HWND) {
+        if self.team_root.is_none() {
+            return;
+        };
+        if (self.pending_save || self.team_busy())
+            && !team_sync::confirm_reload_discard(hwnd)
+        {
+            return;
+        }
+        if self.save_in_flight {
+            // The worker would still write the edits being discarded;
+            // reload once it answers instead.
+            self.reload_after_save = true;
+            return;
+        }
+        self.reload_team_confirmed();
+    }
+
+    fn reload_team_confirmed(&mut self) {
+        let Some(root) = self.team_root.clone() else {
+            return;
+        };
+        self.release_edit_lock_force();
+        self.pending_save = false;
+        self.save_again = false;
+        self.external_update = false;
+        self.status.clear();
+        self.mode = EditMode::AddItem;
+        self.field.text.clear();
+        self.team_store = Some(TodoSetting::load_team(
+            crate::team::existing_todo_file(&root),
+            self.team_display_name.clone(),
+        ));
+        self.team_stamp_seen = self
+            .team_store
+            .as_ref()
+            .map(|store| team_sync::watch_stamp(store.file()));
+        if self.team_scope {
+            self.store = self.team_store.clone().unwrap_or_default();
+            self.hovered = None;
+        }
+    }
+
+    fn release_edit_lock_force(&mut self) {
+        if let Some(lock) = self.edit_lock.take() {
+            lock.release();
+        }
     }
 
     fn sync_active(&mut self) {
@@ -388,14 +816,55 @@ impl TodoPanel {
         let root = if enabled { crate::team::active_root(&cfg.team) } else { None };
         let changed = self.team_enabled != enabled || self.team_root != root;
         self.team_enabled = enabled;
+        self.team_display_name = team_sync::display_name(&cfg.team.display_name);
+        if changed {
+            if self.pending_save {
+                // Unsaved edits for the old root are dropped below;
+                // keep them as a conflict draft first.
+                self.sync_active();
+                if let Some(yaml) = self.team_store.as_ref().and_then(|s| s.to_yaml().ok()) {
+                    team_sync::save_conflict_draft(
+                        Pack::Todo,
+                        self.team_root.as_deref(),
+                        &yaml,
+                    );
+                }
+            }
+            self.reload_after_save = false;
+            // In-flight polls and saves belong to the old root.
+            self.poll_generation += 1;
+            self.poll_in_flight = false;
+            self.save_generation += 1;
+            self.save_in_flight = false;
+            self.pending_save = false;
+            self.external_update = false;
+            self.status.clear();
+            self.foreign_lock = None;
+            if let Some(lock) = self.edit_lock.take() {
+                lock.release();
+            }
+        }
         self.team_root = root.clone();
         if !self.loaded {
             return changed;
         }
         self.sync_active();
-        self.team_store = root.map(|root| {
-            TodoSetting::load(crate::team::existing_todo_file(&root))
-        });
+        // Unsaved team edits live in the cached store; reopening must
+        // not reload over them. The poll marks external changes.
+        let keep = !changed
+            && (self.pending_save || self.save_in_flight)
+            && self.team_store.is_some();
+        if !keep {
+            let display_name = self.team_display_name.clone();
+            self.team_store = root.map(|root| {
+                TodoSetting::load_team(crate::team::existing_todo_file(&root), display_name)
+            });
+            self.team_stamp_seen = self
+                .team_store
+                .as_ref()
+                .map(|store| team_sync::watch_stamp(store.file()));
+            self.external_update = false;
+        }
         if !self.team_enabled || self.team_store.is_none() {
             self.team_scope = false;
         }
@@ -450,6 +919,36 @@ impl TodoPanel {
             }
             x += w + 6.0;
         }
+        let mut status_right = r.x + r.w;
+        if self.external_update || self.pending_save || self.foreign_lock.is_some() {
+            let button = RectF { x: r.x + r.w - r.h, y: r.y, w: r.h, h: r.h };
+            p.icon('\u{E72C}', button, 12.0, theme.accent);
+            hits.push(HitRegion {
+                rect: button,
+                action: Action::Todo(TodoAction::ReloadTeam),
+                drag: false,
+            });
+            status_right = button.x;
+        }
+        let status = self.team_status_text();
+        if !status.is_empty() && status_right > x + 8.0 {
+            let color = if self.external_update || !self.status.is_empty() {
+                theme.accent
+            } else {
+                theme.subtext
+            };
+            p.text(
+                &status,
+                RectF { x: x + 8.0, y: r.y, w: status_right - x - 8.0, h: r.h },
+                &TextStyle {
+                    size: 10.5,
+                    color,
+                    align: Align::Right,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+        }
     }
 
     fn group_title(&self) -> String {
@@ -464,6 +963,7 @@ impl TodoPanel {
     fn start_add_task(&mut self) {
         self.mode = EditMode::AddItem;
         self.field.text.clear();
+        self.release_edit_lock_if_idle();
     }
 
     fn submit(&mut self) {
@@ -1017,8 +1517,12 @@ impl TodoPanel {
         let Some(item) = items.get(index) else {
             return;
         };
-        self.mode = EditMode::RenameItem(item.id().to_string());
-        self.field.text = item.title().to_string();
+        let (id, title) = (item.id().to_string(), item.title().to_string());
+        if !self.acquire_edit_lock() {
+            return;
+        }
+        self.mode = EditMode::RenameItem(id);
+        self.field.text = title;
         self.field.focus(ctx.hwnd);
     }
 }
@@ -1173,6 +1677,29 @@ fn due_text(due: NaiveDateTime, has_time: bool, now: NaiveDateTime) -> String {
     }
 }
 
+/// The worker half of a team Todo save.
+fn save_team_store(
+    root: &std::path::Path,
+    store: &mut TodoSetting,
+    own_lock: Option<&str>,
+) -> Result<TodoSetting, team_sync::SaveFailure> {
+    let yaml = store.to_yaml().ok();
+    team_sync::save_with_lock_check(root, Pack::Todo, "Todo", own_lock, yaml, || store.save())?;
+    Ok(store.clone())
+}
+
+fn locked_text(owner: &LockOwner) -> String {
+    team_sync::locked_text(owner)
+}
+
+fn save_failure_text(
+    kind: std::io::ErrorKind,
+    draft: Option<&std::path::Path>,
+    lock_owner: Option<&LockOwner>,
+) -> String {
+    team_sync::save_failure_text(kind, draft, lock_owner)
+}
+
 impl Panel for TodoPanel {
     fn id(&self) -> PanelId {
         PanelId::Todo
@@ -1180,6 +1707,8 @@ impl Panel for TodoPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.open = true;
+        self.tx = Some(ctx.tx.clone());
+        self.last_poll = Instant::now() - team_sync::POLL;
         if !self.loaded {
             self.personal = TodoSetting::load(TodoSetting::file_path());
             self.store = self.personal.clone();
@@ -1191,6 +1720,10 @@ impl Panel for TodoPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        // Polling stops while closed, so the heartbeat would too;
+        // never leak the lock. Pending edits stay in memory and the
+        // save checks still protect them.
+        self.release_edit_lock_force();
         self.field.release();
         self.field.text.clear();
         self.mode = EditMode::AddItem;
@@ -1283,11 +1816,17 @@ impl Panel for TodoPanel {
                 self.save();
             }
             TodoAction::AddGroup => {
+                if !self.acquire_edit_lock() {
+                    return true;
+                }
                 self.mode = EditMode::AddGroup;
                 self.field.text.clear();
                 self.field.focus(ctx.hwnd);
             }
             TodoAction::RenameGroup => {
+                if !self.acquire_edit_lock() {
+                    return true;
+                }
                 self.mode = EditMode::RenameGroup;
                 self.field.text = self.group_title();
                 self.field.focus(ctx.hwnd);
@@ -1301,6 +1840,9 @@ impl Panel for TodoPanel {
                 }
             }
             TodoAction::Edit(id) => {
+                if !self.acquire_edit_lock() {
+                    return true;
+                }
                 if let Some(title) = self.store.item(id).map(|item| item.title().to_string()) {
                     self.mode = EditMode::RenameItem(id.clone());
                     self.field.text = title;
@@ -1318,11 +1860,14 @@ impl Panel for TodoPanel {
                     self.save();
                 }
             }
+            TodoAction::ReloadTeam => self.reload_team(ctx.hwnd),
             TodoAction::SetTeamScope(team) => {
                 if *team && self.team_store.is_none() {
                     return true;
                 }
                 self.sync_active();
+                self.release_edit_lock_force();
+                self.mode = EditMode::AddItem;
                 self.team_scope = *team;
                 self.store = if self.team_scope {
                     self.team_store.clone().unwrap_or_default()
@@ -1341,6 +1886,23 @@ impl Panel for TodoPanel {
 
     fn on_event(&mut self, event: &crate::events::AppEvent, ctx: &mut Ctx) -> bool {
         match event {
+            crate::events::AppEvent::TimerTick if self.open => {
+                self.poll_team_if_due();
+                false
+            }
+            crate::events::AppEvent::TeamTodoRefresh {
+                root,
+                generation,
+                stamp,
+                lock_owner,
+                loaded,
+            } => self.team_refreshed(root, *generation, *stamp, lock_owner.clone(), loaded.clone()),
+            crate::events::AppEvent::TeamTodoSaved {
+                root,
+                generation,
+                stamp,
+                result,
+            } => self.team_saved(root, *generation, *stamp, result.clone()),
             crate::events::AppEvent::ConfigChanged if self.open => self.configure_team(ctx.cfg),
             crate::events::AppEvent::AddTodoFromMemo { title } => {
                 if !self.loaded {
@@ -1437,6 +1999,13 @@ impl Panel for TodoPanel {
         } else {
             Some(60_000)
         }
+    }
+
+    fn background_tick_ms(&self) -> Option<u32> {
+        // The shared-file poll, only while this tab is open in team
+        // mode; a closed panel costs nothing.
+        (self.open && self.team_enabled && self.team_root.is_some())
+            .then_some(team_sync::POLL.as_millis() as u32)
     }
 }
 
