@@ -1843,7 +1843,8 @@ fn sanitize_secret_value(
 ) -> Result<(), String> {
     match value {
         serde_yaml::Value::Mapping(map) => {
-            map.remove(&value_key("Password"));
+            // shift_remove, not remove: unknown fields keep their order.
+            map.shift_remove(&value_key("Password"));
             for (key, value) in map.iter_mut() {
                 if key.as_str() == Some("RemoteDesktopPassword") {
                     let stored = value.as_str().unwrap_or_default().to_string();
@@ -2048,7 +2049,7 @@ pub fn tab_to_yaml(tab: &Tab) -> Result<String, String> {
 fn tab_to_yaml_for(tab: &Tab, destination: YamlDestination) -> Result<String, String> {
     let mut root = tab.raw.clone().unwrap_or_default();
     let new = tab.raw.is_none();
-    root.remove(&value_key("Password"));
+    root.shift_remove(&value_key("Password"));
     // Preserved fields outside the rebuilt tree/data are sanitised too.
     for (key, value) in root.iter_mut() {
         if !matches!(key.as_str(), Some("TreeList" | "DataDic")) {
