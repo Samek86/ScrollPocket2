@@ -718,6 +718,7 @@ mod tests {
                 height: 720,
                 multimon: false,
                 credential_delete_wait_seconds: 3,
+                ..Rdp::default()
             },
             ..Favorite::default()
         }

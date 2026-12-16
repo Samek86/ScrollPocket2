@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::Rgba;
 use crate::i18n::{self, key};
@@ -134,13 +134,16 @@ impl DoubleClickKind {
     ];
 }
 
-/// Remote desktop settings. The password is kept in the favourite file when
-/// it is filled in, as the first generation did; `Debug` prints it masked.
+/// Remote desktop settings. `password` is the plaintext held in memory;
+/// `sealed_password` is the DPAPI ciphertext it came from, kept so an
+/// unchanged secret is not resealed and another user's ciphertext is not
+/// silently erased. `Debug` prints both masked.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Rdp {
     pub server: String,
     pub user: String,
     pub password: String,
+    pub sealed_password: Option<String>,
     pub width: i32,
     pub height: i32,
     pub multimon: bool,
@@ -153,6 +156,7 @@ impl Default for Rdp {
             server: String::new(),
             user: String::new(),
             password: String::new(),
+            sealed_password: None,
             width: 0,
             height: 0,
             multimon: false,
@@ -169,6 +173,42 @@ impl Rdp {
     pub fn has_credential(&self) -> bool {
         !self.user.trim().is_empty() && !self.password.is_empty()
     }
+
+    /// Builds the in-memory form of a stored password. Legacy plaintext is
+    /// accepted for migration; DPAPI ciphertext is decrypted when this
+    /// Windows user can, and otherwise preserved opaquely.
+    fn from_stored(stored: String) -> Rdp {
+        if crate::clipboard::secret::is_sealed(&stored) {
+            let password = crate::clipboard::secret::unseal(&stored).unwrap_or_default();
+            Rdp {
+                password,
+                sealed_password: Some(stored),
+                ..Rdp::default()
+            }
+        } else {
+            Rdp {
+                password: stored,
+                ..Rdp::default()
+            }
+        }
+    }
+
+    /// The ciphertext to store for this password. `Ok(None)` means no
+    /// password; an error means DPAPI refused, in which case callers must
+    /// not fall back to plaintext.
+    fn sealed_for_save(&self) -> Result<Option<String>, String> {
+        if self.password.is_empty() {
+            return Ok(self.sealed_password.clone());
+        }
+        if let Some(sealed) = &self.sealed_password {
+            if crate::clipboard::secret::unseal(sealed).as_deref() == Some(self.password.as_str()) {
+                return Ok(Some(sealed.clone()));
+            }
+        }
+        crate::clipboard::secret::seal(&self.password)
+            .map(Some)
+            .ok_or_else(|| "could not encrypt the remote desktop password".to_string())
+    }
 }
 
 impl fmt::Debug for Rdp {
@@ -177,6 +217,10 @@ impl fmt::Debug for Rdp {
             .field("server", &self.server)
             .field("user", &self.user)
             .field("password", &if self.password.is_empty() { "" } else { "***" })
+            .field(
+                "sealed_password",
+                &self.sealed_password.as_ref().map(|_| "***"),
+            )
             .field("width", &self.width)
             .field("height", &self.height)
             .field("multimon", &self.multimon)
@@ -381,6 +425,30 @@ impl fmt::Debug for SharedBaseline {
     }
 }
 
+/// A remote-desktop secret found in YAML, including one on an item this
+/// version does not place in a folder. Team tabs move these into the local
+/// secret store before the shared YAML is sanitised.
+#[derive(Clone, PartialEq, Eq)]
+pub struct YamlSecret {
+    pub item_id: String,
+    pub item_key: String,
+    pub server: String,
+    pub user: String,
+    pub stored: String,
+}
+
+impl fmt::Debug for YamlSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("YamlSecret")
+            .field("item_id", &self.item_id)
+            .field("item_key", &self.item_key)
+            .field("server", &self.server)
+            .field("user", &self.user)
+            .field("stored", &"***")
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Tab {
     pub id: String,
@@ -389,7 +457,18 @@ pub struct Tab {
     pub file_name: String,
     pub roots: Vec<Folder>,
     pub items: Vec<Favorite>,
-    pub password: String,
+    /// The file still has a legacy tab password or a plaintext
+    /// remote-desktop password.
+    pub needs_secret_migration: bool,
+    /// The YAML itself carried a remote-desktop secret. Personal tabs may
+    /// keep DPAPI ciphertext there; team tabs must move it to local storage.
+    pub has_yaml_secret: bool,
+    /// Remote-desktop secrets read from YAML, for team migration.
+    pub yaml_secrets: Vec<YamlSecret>,
+    /// Local team secret store. Never inside the shared team folder.
+    pub secret_store: Option<PathBuf>,
+    /// Stable team identity used to key local secrets.
+    pub secret_scope: String,
     /// Where this tab was read from, if it came from disk.
     pub source: Option<PathBuf>,
     /// Personal data, or a team tab and its shared copy.
@@ -414,7 +493,11 @@ impl Tab {
             file_name: format!("{id}.yaml"),
             roots: Vec::new(),
             items: Vec::new(),
-            password: String::new(),
+            needs_secret_migration: false,
+            has_yaml_secret: false,
+            yaml_secrets: Vec::new(),
+            secret_store: None,
+            secret_scope: String::new(),
             source: None,
             origin: TabOrigin::Personal,
             raw: None,
@@ -626,31 +709,63 @@ impl Tab {
                 .join(&self.file_name)
         });
         self.source = Some(path.clone());
-        let shared = match &self.origin {
-            TabOrigin::Team {
-                shared: Some(shared),
-                ..
-            } => Some(shared.clone()),
-            _ => None,
-        };
-        let Some(shared) = shared else {
-            return save_tab_to(&path, self);
-        };
-        let yaml = tab_to_yaml(self).map_err(io::Error::other)?;
-        if shared == path {
-            let backup = save_shared_tab_bytes(&shared, yaml.as_bytes(), &self.shared_baseline)?;
-            self.shared_baseline = SharedBaseline::Present(yaml.into_bytes());
+        if !self.is_team() {
+            let backup = save_tab_to(&path, self)?;
+            self.needs_secret_migration = false;
+            self.has_yaml_secret = self
+                .items
+                .iter()
+                .any(|item| item.rdp.sealed_password.is_some() || !item.rdp.password.is_empty());
+            self.yaml_secrets.clear();
             return Ok(backup);
         }
-        // Hold the shared lock across the re-check and both writes, so two
-        // ScrollPocket2 clients cannot both pass the check and then race.
-        let _lock = SharedFileLock::acquire(&shared)?;
-        let already_shared = check_shared_current(&shared, &self.shared_baseline, yaml.as_bytes())?;
-        let backup = save_tab_bytes_to(&path, yaml.as_bytes())?;
-        if !already_shared {
-            save_tab_bytes_to(&shared, yaml.as_bytes())?;
-        }
-        self.shared_baseline = SharedBaseline::Present(yaml.into_bytes());
+
+        // Team YAML, local cache and shared copy alike, never carries an
+        // RDP secret. Secrets go to this user's local store instead.
+        let yaml = tab_to_yaml_for(self, YamlDestination::Team).map_err(io::Error::other)?;
+        let shared = match &self.origin {
+            TabOrigin::Team { shared, .. } => shared.clone(),
+            TabOrigin::Personal => None,
+        };
+        let backup = match shared {
+            None => {
+                sync_team_secrets(self)?;
+                save_tab_bytes_to(&path, yaml.as_bytes(), YamlDestination::Team)?
+            }
+            Some(shared) if shared == path => {
+                let _lock = SharedFileLock::acquire(&shared)?;
+                let already_shared =
+                    check_shared_current(&shared, &self.shared_baseline, yaml.as_bytes())?;
+                sync_team_secrets(self)?;
+                let backup = if already_shared {
+                    None
+                } else {
+                    save_tab_bytes_to(&shared, yaml.as_bytes(), YamlDestination::Team)?
+                };
+                self.shared_baseline = SharedBaseline::Present(yaml.clone().into_bytes());
+                backup
+            }
+            Some(shared) => {
+                // Hold the shared lock across the re-check and both writes,
+                // so two ScrollPocket2 clients cannot both pass the check
+                // and then race. The local secret store is written only
+                // after the shared copy is known to be current.
+                let _lock = SharedFileLock::acquire(&shared)?;
+                let already_shared =
+                    check_shared_current(&shared, &self.shared_baseline, yaml.as_bytes())?;
+                sync_team_secrets(self)?;
+                let backup =
+                    save_tab_bytes_to(&path, yaml.as_bytes(), YamlDestination::Team)?;
+                if !already_shared {
+                    save_tab_bytes_to(&shared, yaml.as_bytes(), YamlDestination::Team)?;
+                }
+                self.shared_baseline = SharedBaseline::Present(yaml.clone().into_bytes());
+                backup
+            }
+        };
+        self.needs_secret_migration = false;
+        self.has_yaml_secret = false;
+        self.yaml_secrets.clear();
         Ok(backup)
     }
 }
@@ -785,7 +900,27 @@ pub fn load_tabs_from(dir: &Path) -> Vec<Tab> {
     files
         .into_iter()
         .filter_map(|path| read_tab_file(&path))
+        .map(|mut tab| {
+            migrate_personal_tab(&mut tab);
+            tab
+        })
         .collect()
+}
+
+/// Rewrites a personal tab once when it still carries a legacy tab password
+/// or a plaintext RDP password. A failed write leaves the original file and
+/// the in-memory tab untouched apart from the migration flag.
+fn migrate_personal_tab(tab: &mut Tab) {
+    if !tab.needs_secret_migration {
+        return;
+    }
+    match tab.save() {
+        Ok(_) => {}
+        Err(e) => log::debug(&format!(
+            "favourites: secret migration failed for {}: {e}",
+            tab.file_name
+        )),
+    }
 }
 fn read_tab_file(path: &Path) -> Option<Tab> {
     read_tab_file_with_bytes(path).map(|(tab, _)| tab)
@@ -937,6 +1072,7 @@ pub fn load_team_tabs_from(root: Option<&Path>, data_root: &Path) -> Vec<Tab> {
                 root: root.map(Path::to_path_buf).unwrap_or_default(),
                 shared,
             };
+            prepare_team_tab(&mut tab, root, data_root);
             tabs.push(tab);
         }
     }
@@ -958,10 +1094,245 @@ pub fn load_team_tabs_from(root: Option<&Path>, data_root: &Path) -> Vec<Tab> {
                 shared: Some(path.clone()),
             };
             tab.shared_baseline = SharedBaseline::Present(bytes);
+            prepare_team_tab(&mut tab, Some(root), data_root);
             tabs.push(tab);
         }
     }
     tabs
+}
+
+fn team_secret_store_path(data_root: &Path) -> PathBuf {
+    data_root.join("FavoriteData").join("team-rdp-secrets.json")
+}
+
+fn normalized_scope(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+fn prepare_team_tab(tab: &mut Tab, root: Option<&Path>, data_root: &Path) {
+    tab.secret_store = Some(team_secret_store_path(data_root));
+    tab.secret_scope = root
+        .and_then(crate::team::team_id)
+        .or_else(|| {
+            tab.source
+                .as_deref()
+                .and_then(|path| path.file_stem())
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| stem.strip_prefix(crate::team::TEAM_FILE_PREFIX))
+                .and_then(|rest| rest.split_once('_'))
+                .map(|(team, _)| team.to_lowercase())
+        })
+        .or_else(|| root.map(normalized_scope))
+        .unwrap_or_default();
+    if let Err(e) = apply_team_secrets(tab) {
+        log::debug(&format!(
+            "favourites: cannot read local team secrets for {}: {e}",
+            tab.file_name
+        ));
+    }
+    if tab.needs_secret_migration || tab.has_yaml_secret {
+        if let Err(e) = tab.save() {
+            log::debug(&format!(
+                "favourites: team secret migration failed for {}: {e}",
+                tab.file_name
+            ));
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct TeamSecretRecord {
+    tab_id: String,
+    item_id: String,
+    item_key: String,
+    server: String,
+    user: String,
+    sealed: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct TeamSecretStore {
+    version: u32,
+    #[serde(default)]
+    records: std::collections::BTreeMap<String, TeamSecretRecord>,
+}
+
+impl Default for TeamSecretStore {
+    fn default() -> Self {
+        TeamSecretStore {
+            version: 1,
+            records: Default::default(),
+        }
+    }
+}
+
+fn secret_store_path(tab: &Tab) -> PathBuf {
+    tab.secret_store.clone().unwrap_or_else(|| {
+        crate::config::data_dir()
+            .join("FavoriteData")
+            .join("team-rdp-secrets.json")
+    })
+}
+
+fn secret_scope(tab: &Tab) -> String {
+    if !tab.secret_scope.is_empty() {
+        return tab.secret_scope.clone();
+    }
+    match &tab.origin {
+        TabOrigin::Team { root, .. } if !root.as_os_str().is_empty() => normalized_scope(root),
+        _ => tab
+            .source
+            .as_deref()
+            .and_then(Path::parent)
+            .map(normalized_scope)
+            .unwrap_or_default(),
+    }
+}
+
+fn secret_key(scope: &str, tab_id: &str, item_id: &str, item_key: &str) -> String {
+    serde_json::to_string(&(scope, tab_id, item_id, item_key))
+        .unwrap_or_else(|_| format!("{scope}\0{tab_id}\0{item_id}\0{item_key}"))
+}
+
+fn read_team_secret_store(path: &Path) -> io::Result<TeamSecretStore> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let store: TeamSecretStore = serde_json::from_slice(&bytes).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("the local team secret store cannot be read: {e}"),
+                )
+            })?;
+            if store.version != 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the local team secret store has an unsupported version",
+                ));
+            }
+            Ok(store)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(TeamSecretStore::default()),
+        Err(e) => Err(e),
+    }
+}
+
+fn write_team_secret_store(path: &Path, store: &TeamSecretStore) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(store).map_err(io::Error::other)?;
+    atomic_write(path, &json)
+}
+
+fn apply_team_secrets(tab: &mut Tab) -> io::Result<()> {
+    let store = read_team_secret_store(&secret_store_path(tab))?;
+    let scope = secret_scope(tab);
+    for item in &mut tab.items {
+        if !item.rdp.password.is_empty() || item.rdp.sealed_password.is_some() {
+            continue;
+        }
+        let key = secret_key(&scope, &tab.id, &item.id, &item.key);
+        let Some(record) = store.records.get(&key) else {
+            continue;
+        };
+        // A secret follows the item identity only while it still points at
+        // the same server and user. A shared edit to either must not inherit
+        // this user's credential.
+        if record.server != item.rdp.server || record.user != item.rdp.user {
+            continue;
+        }
+        item.rdp.password =
+            crate::clipboard::secret::unseal(&record.sealed).unwrap_or_default();
+        item.rdp.sealed_password = Some(record.sealed.clone());
+    }
+    Ok(())
+}
+
+fn sync_team_secrets(tab: &Tab) -> io::Result<()> {
+    let path = secret_store_path(tab);
+    let mut store = read_team_secret_store(&path)?;
+    let scope = secret_scope(tab);
+
+    // Secrets that arrived in YAML first, including orphan items, so
+    // sanitising the shared file cannot lose them.
+    for secret in &tab.yaml_secrets {
+        if secret.stored.is_empty() {
+            continue;
+        }
+        let sealed = if crate::clipboard::secret::is_sealed(&secret.stored) {
+            secret.stored.clone()
+        } else {
+            crate::clipboard::secret::seal(&secret.stored).ok_or_else(|| {
+                io::Error::other("could not encrypt the remote desktop password")
+            })?
+        };
+        store.records.insert(
+            secret_key(&scope, &tab.id, &secret.item_id, &secret.item_key),
+            TeamSecretRecord {
+                tab_id: tab.id.clone(),
+                item_id: secret.item_id.clone(),
+                item_key: secret.item_key.clone(),
+                server: secret.server.clone(),
+                user: secret.user.clone(),
+                sealed,
+            },
+        );
+    }
+
+    for item in &tab.items {
+        let key = secret_key(&scope, &tab.id, &item.id, &item.key);
+        match item.rdp.sealed_for_save().map_err(io::Error::other)? {
+            Some(sealed) => {
+                store.records.insert(
+                    key,
+                    TeamSecretRecord {
+                        tab_id: tab.id.clone(),
+                        item_id: item.id.clone(),
+                        item_key: item.key.clone(),
+                        server: item.rdp.server.clone(),
+                        user: item.rdp.user.clone(),
+                        sealed,
+                    },
+                );
+            }
+            None => {
+                // Only an explicit clear for the same server/user removes a
+                // record. A mismatch means the shared item changed and the
+                // local secret is left alone.
+                if store.records.get(&key).is_some_and(|record| {
+                    record.server == item.rdp.server && record.user == item.rdp.user
+                }) {
+                    store.records.remove(&key);
+                }
+            }
+        }
+    }
+    write_team_secret_store(&path, &store)
+}
+
+/// Removes this tab's local team secrets after the tab itself is deleted.
+pub fn forget_team_secrets(tab: &Tab) -> io::Result<()> {
+    if !tab.is_team() {
+        return Ok(());
+    }
+    let path = secret_store_path(tab);
+    let mut store = read_team_secret_store(&path)?;
+    let scope = secret_scope(tab);
+    let before = store.records.len();
+    store.records.retain(|key, record| {
+        if record.tab_id != tab.id {
+            return true;
+        }
+        let parsed: Option<(String, String, String, String)> =
+            serde_json::from_str(key).ok();
+        !parsed.is_some_and(|(record_scope, record_tab, _, _)| {
+            record_scope == scope && record_tab == tab.id
+        })
+    });
+    if store.records.len() != before {
+        write_team_secret_store(&path, &store)?;
+    }
+    Ok(())
 }
 
 fn local_cache_tab_key(path: &Path) -> Option<String> {
@@ -1240,14 +1611,15 @@ impl RawFavorite {
             args: self.args.unwrap_or_default(),
             memo: self.memo.unwrap_or_default(),
             exists: self.exists.unwrap_or(true),
-            rdp: Rdp {
-                server: self.rdp_server.unwrap_or_default(),
-                user: self.rdp_user.unwrap_or_default(),
-                password: self.rdp_password.unwrap_or_default(),
-                width: self.rdp_width.unwrap_or(0),
-                height: self.rdp_height.unwrap_or(0),
-                multimon: self.rdp_multimon.unwrap_or(false),
-                credential_delete_wait_seconds: self.rdp_wait.unwrap_or(10),
+            rdp: {
+                let mut rdp = Rdp::from_stored(self.rdp_password.unwrap_or_default());
+                rdp.server = self.rdp_server.unwrap_or_default();
+                rdp.user = self.rdp_user.unwrap_or_default();
+                rdp.width = self.rdp_width.unwrap_or(0);
+                rdp.height = self.rdp_height.unwrap_or(0);
+                rdp.multimon = self.rdp_multimon.unwrap_or(false);
+                rdp.credential_delete_wait_seconds = self.rdp_wait.unwrap_or(10);
+                rdp
             },
             folder_id: String::new(),
             folder_name: String::new(),
@@ -1374,7 +1746,13 @@ impl RawTab {
             file_name: file_name.to_string(),
             roots: Vec::new(),
             items: Vec::new(),
-            password: self.password.unwrap_or_default(),
+            // The legacy tab password is discarded here; its mere presence
+            // marks the file for a sanitising rewrite.
+            needs_secret_migration: self.password.is_some(),
+            has_yaml_secret: false,
+            yaml_secrets: Vec::new(),
+            secret_store: None,
+            secret_scope: String::new(),
             source: None,
             origin: TabOrigin::Personal,
             raw,
@@ -1386,6 +1764,23 @@ impl RawTab {
         let mut by_folder: HashMap<String, Vec<usize>> = HashMap::new();
         for (folder_key, items) in data_entries(self.data_dic.as_ref()) {
             for (item_key, raw, raw_map) in items {
+                if let Some(stored) = raw.rdp_password.clone().filter(|s| !s.is_empty()) {
+                    tab.has_yaml_secret = true;
+                    if !crate::clipboard::secret::is_sealed(&stored) {
+                        tab.needs_secret_migration = true;
+                    }
+                    tab.yaml_secrets.push(YamlSecret {
+                        item_id: raw
+                            .id
+                            .clone()
+                            .filter(|id| !id.is_empty())
+                            .unwrap_or_else(|| item_key.clone()),
+                        item_key: item_key.clone(),
+                        server: raw.rdp_server.clone().unwrap_or_default(),
+                        user: raw.rdp_user.clone().unwrap_or_default(),
+                        stored,
+                    });
+                }
                 let index = tab.items.len();
                 tab.items.push(raw.into_favorite(item_key, &id, raw_map));
                 by_folder.entry(folder_key.to_ascii_lowercase()).or_default().push(index);
@@ -1411,6 +1806,14 @@ impl RawTab {
 
 // --- writing --------------------------------------------------------------
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum YamlDestination {
+    /// A personal favourite file: RDP secrets are DPAPI ciphertext.
+    Personal,
+    /// A team file, shared or local cache: no RDP secret at all.
+    Team,
+}
+
 fn value_key(key: &str) -> serde_yaml::Value {
     serde_yaml::Value::String(key.to_string())
 }
@@ -1429,6 +1832,59 @@ fn put_bool(map: &mut serde_yaml::Mapping, key: &str, value: bool) {
 
 fn put_int(map: &mut serde_yaml::Mapping, key: &str, value: i64) {
     put(map, key, serde_yaml::Value::Number(value.into()));
+}
+
+/// Removes legacy tab passwords anywhere in preserved YAML and makes every
+/// preserved RDP password safe for `destination`. Unknown fields otherwise
+/// survive untouched.
+fn sanitize_secret_value(
+    value: &mut serde_yaml::Value,
+    destination: YamlDestination,
+) -> Result<(), String> {
+    match value {
+        serde_yaml::Value::Mapping(map) => {
+            map.remove(&value_key("Password"));
+            for (key, value) in map.iter_mut() {
+                if key.as_str() == Some("RemoteDesktopPassword") {
+                    let stored = value.as_str().unwrap_or_default().to_string();
+                    let safe = match destination {
+                        YamlDestination::Team => String::new(),
+                        YamlDestination::Personal
+                            if stored.is_empty()
+                                || crate::clipboard::secret::is_sealed(&stored) =>
+                        {
+                            stored
+                        }
+                        YamlDestination::Personal => {
+                            crate::clipboard::secret::seal(&stored).ok_or_else(|| {
+                                "could not encrypt the remote desktop password".to_string()
+                            })?
+                        }
+                    };
+                    *value = serde_yaml::Value::String(safe);
+                } else {
+                    sanitize_secret_value(value, destination)?;
+                }
+            }
+            Ok(())
+        }
+        serde_yaml::Value::Sequence(items) => {
+            for item in items {
+                sanitize_secret_value(item, destination)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn sanitized_mapping(
+    map: Option<serde_yaml::Mapping>,
+    destination: YamlDestination,
+) -> Result<serde_yaml::Mapping, String> {
+    let mut value = serde_yaml::Value::Mapping(map.unwrap_or_default());
+    sanitize_secret_value(&mut value, destination)?;
+    Ok(value.as_mapping().cloned().unwrap_or_default())
 }
 
 fn put_color(map: &mut serde_yaml::Mapping, key: &str, color: Option<Rgba>) {
@@ -1469,8 +1925,13 @@ fn put_color(map: &mut serde_yaml::Mapping, key: &str, color: Option<Rgba>) {
     }
 }
 
-fn write_item(item: &Favorite, folder_id: &str, key: &str) -> serde_yaml::Mapping {
-    let mut map = item.raw.clone().unwrap_or_default();
+fn write_item(
+    item: &Favorite,
+    folder_id: &str,
+    key: &str,
+    destination: YamlDestination,
+) -> Result<serde_yaml::Mapping, String> {
+    let mut map = sanitized_mapping(item.raw.clone(), destination)?;
     put_string(&mut map, "ID", if item.id.is_empty() { key } else { &item.id });
     put_string(&mut map, "TabId", folder_id);
     put_string(&mut map, "Name", &item.name);
@@ -1486,7 +1947,11 @@ fn write_item(item: &Favorite, folder_id: &str, key: &str) -> serde_yaml::Mappin
     put_bool(&mut map, "Exists", item.exists);
     put_string(&mut map, "RemoteDesktopServer", &item.rdp.server);
     put_string(&mut map, "RemoteDesktopUserName", &item.rdp.user);
-    put_string(&mut map, "RemoteDesktopPassword", &item.rdp.password);
+    let stored_password = match destination {
+        YamlDestination::Personal => item.rdp.sealed_for_save()?.unwrap_or_default(),
+        YamlDestination::Team => String::new(),
+    };
+    put_string(&mut map, "RemoteDesktopPassword", &stored_password);
     put_int(&mut map, "RemoteDesktopWidth", item.rdp.width as i64);
     put_int(&mut map, "RemoteDesktopHeight", item.rdp.height as i64);
     put_bool(&mut map, "RemoteDesktopUseMultimon", item.rdp.multimon);
@@ -1495,11 +1960,14 @@ fn write_item(item: &Favorite, folder_id: &str, key: &str) -> serde_yaml::Mappin
         "RemoteDesktopCredentialDeleteWaitSeconds",
         item.rdp.credential_delete_wait_seconds as i64,
     );
-    map
+    Ok(map)
 }
 
-fn write_folder(folder: &Folder) -> serde_yaml::Mapping {
-    let mut map = folder.raw.clone().unwrap_or_default();
+fn write_folder(
+    folder: &Folder,
+    destination: YamlDestination,
+) -> Result<serde_yaml::Mapping, String> {
+    let mut map = sanitized_mapping(folder.raw.clone(), destination)?;
     let is_new = folder.raw.is_none();
     put_string(&mut map, "ID", &folder.id);
     put_string(&mut map, "Name", &folder.name);
@@ -1514,10 +1982,13 @@ fn write_folder(folder: &Folder) -> serde_yaml::Mapping {
     let mut children = serde_yaml::Mapping::new();
     for child in &folder.children {
         let key = if child.key.is_empty() { child.id.clone() } else { child.key.clone() };
-        children.insert(value_key(&key), serde_yaml::Value::Mapping(write_folder(child)));
+        children.insert(
+            value_key(&key),
+            serde_yaml::Value::Mapping(write_folder(child, destination)?),
+        );
     }
     put(&mut map, "Children", serde_yaml::Value::Mapping(children));
-    map
+    Ok(map)
 }
 
 fn raw_data(tab: &Tab) -> serde_yaml::Mapping {
@@ -1535,7 +2006,12 @@ fn raw_items_for(data: &serde_yaml::Mapping, folder_key: &str) -> Option<serde_y
         .cloned()
 }
 
-fn write_items_in_folder(tab: &Tab, folder: &Folder, raw_items: Option<serde_yaml::Mapping>) -> serde_yaml::Mapping {
+fn write_items_in_folder(
+    tab: &Tab,
+    folder: &Folder,
+    raw_items: Option<serde_yaml::Mapping>,
+    destination: YamlDestination,
+) -> Result<serde_yaml::Mapping, String> {
     let mut out = serde_yaml::Mapping::new();
     let mut written = HashSet::new();
     for &index in &folder.items {
@@ -1543,41 +2019,57 @@ fn write_items_in_folder(tab: &Tab, folder: &Folder, raw_items: Option<serde_yam
             continue;
         };
         let key = if item.key.is_empty() { item.id.clone() } else { item.key.clone() };
-        out.insert(value_key(&key), serde_yaml::Value::Mapping(write_item(item, &folder.id, &key)));
+        out.insert(
+            value_key(&key),
+            serde_yaml::Value::Mapping(write_item(item, &folder.id, &key, destination)?),
+        );
         written.insert(key);
     }
     // Items this version does not know about (no folder, or a stale key)
-    // stay in the file.
+    // stay in the file, with any secret made safe for the destination.
     if let Some(raw_items) = raw_items {
-        for (key, value) in raw_items {
+        for (key, mut value) in raw_items {
             if key.as_str().is_some_and(|k| written.contains(k) || tab.known_items.contains(k)) {
                 continue;
             }
+            sanitize_secret_value(&mut value, destination)?;
             out.insert(key, value);
         }
     }
-    out
+    Ok(out)
 }
 
-/// The YAML for `tab`, keeping every unknown field of the parsed file.
+/// The personal YAML for `tab`, keeping every unknown field of the parsed
+/// file. Team tabs use the sanitised form in `Tab::save`.
 pub fn tab_to_yaml(tab: &Tab) -> Result<String, String> {
+    tab_to_yaml_for(tab, YamlDestination::Personal)
+}
+
+fn tab_to_yaml_for(tab: &Tab, destination: YamlDestination) -> Result<String, String> {
     let mut root = tab.raw.clone().unwrap_or_default();
     let new = tab.raw.is_none();
+    root.remove(&value_key("Password"));
+    // Preserved fields outside the rebuilt tree/data are sanitised too.
+    for (key, value) in root.iter_mut() {
+        if !matches!(key.as_str(), Some("TreeList" | "DataDic")) {
+            sanitize_secret_value(value, destination)?;
+        }
+    }
     put_string(&mut root, "ID", &tab.id);
     put_string(&mut root, "TabName", &tab.name);
     if new {
         put_string(&mut root, "Location", "");
         put_string(&mut root, "ServerLocation", "");
-        put_string(&mut root, "Password", &tab.password);
         put(&mut root, "LastWriteTime", serde_yaml::Value::Null);
-    } else if root.contains_key(&value_key("Password")) || !tab.password.is_empty() {
-        put_string(&mut root, "Password", &tab.password);
     }
 
     let mut tree = serde_yaml::Mapping::new();
     for folder in &tab.roots {
         let key = if folder.key.is_empty() { folder.id.clone() } else { folder.key.clone() };
-        tree.insert(value_key(&key), serde_yaml::Value::Mapping(write_folder(folder)));
+        tree.insert(
+            value_key(&key),
+            serde_yaml::Value::Mapping(write_folder(folder, destination)?),
+        );
     }
     put(&mut root, "TreeList", serde_yaml::Value::Mapping(tree));
 
@@ -1599,48 +2091,71 @@ pub fn tab_to_yaml(tab: &Tab) -> Result<String, String> {
         let Some(key_text) = key.as_str() else { continue };
         let Some(folder) = folders_by_id.get(&key_text.to_ascii_lowercase()) else {
             // A folder that was in the file but is gone now stays gone; a
-            // DataDic key this version never knew is kept as it was.
+            // DataDic key this version never knew is kept, sanitised.
             if !tab.known_folders.contains(&key_text.to_ascii_lowercase()) {
-                data.insert(key.clone(), raw_value.clone());
+                let mut value = raw_value.clone();
+                sanitize_secret_value(&mut value, destination)?;
+                data.insert(key.clone(), value);
             }
             continue;
         };
         let raw_items = raw_items_for(&raw_data, key_text);
         data.insert(
             key.clone(),
-            serde_yaml::Value::Mapping(write_items_in_folder(tab, folder, raw_items)),
+            serde_yaml::Value::Mapping(write_items_in_folder(
+                tab,
+                folder,
+                raw_items,
+                destination,
+            )?),
         );
     }
-    fn append_new_folders(tab: &Tab, folder: &Folder, data: &mut serde_yaml::Mapping, raw_data: &serde_yaml::Mapping) {
+    fn append_new_folders(
+        tab: &Tab,
+        folder: &Folder,
+        data: &mut serde_yaml::Mapping,
+        raw_data: &serde_yaml::Mapping,
+        destination: YamlDestination,
+    ) -> Result<(), String> {
         if !raw_data.contains_key(&value_key(&folder.id)) && (folder.raw.is_none() || folder.had_data || !folder.items.is_empty()) {
             let raw_items = raw_items_for(raw_data, &folder.id);
             data.insert(
                 value_key(&folder.id),
-                serde_yaml::Value::Mapping(write_items_in_folder(tab, folder, raw_items)),
+                serde_yaml::Value::Mapping(write_items_in_folder(
+                    tab,
+                    folder,
+                    raw_items,
+                    destination,
+                )?),
             );
         }
         for child in &folder.children {
-            append_new_folders(tab, child, data, raw_data);
+            append_new_folders(tab, child, data, raw_data, destination)?;
         }
+        Ok(())
     }
     for folder in &tab.roots {
-        append_new_folders(tab, folder, &mut data, &raw_data);
+        append_new_folders(tab, folder, &mut data, &raw_data, destination)?;
     }
     put(&mut root, "DataDic", serde_yaml::Value::Mapping(data));
 
     serde_yaml::to_string(&serde_yaml::Value::Mapping(root)).map_err(|e| e.to_string())
 }
 
-/// Writes `tab` to `path` atomically, after copying the previous file into
-/// `Backups`. Returns the backup's path when there was one.
+/// Writes a personal `tab` to `path` atomically, after putting a sanitised
+/// copy of the previous file into `Backups`.
 pub fn save_tab_to(path: &Path, tab: &Tab) -> io::Result<Option<PathBuf>> {
     let yaml = tab_to_yaml(tab).map_err(io::Error::other)?;
-    save_tab_bytes_to(path, yaml.as_bytes())
+    save_tab_bytes_to(path, yaml.as_bytes(), YamlDestination::Personal)
 }
 
-fn save_tab_bytes_to(path: &Path, bytes: &[u8]) -> io::Result<Option<PathBuf>> {
+fn save_tab_bytes_to(
+    path: &Path,
+    bytes: &[u8],
+    destination: YamlDestination,
+) -> io::Result<Option<PathBuf>> {
     let backup = if path.exists() {
-        Some(backup_tab_file(path)?)
+        Some(backup_tab_file_for(path, destination)?)
     } else {
         None
     };
@@ -1649,19 +2164,6 @@ fn save_tab_bytes_to(path: &Path, bytes: &[u8]) -> io::Result<Option<PathBuf>> {
     }
     atomic_write(path, bytes)?;
     Ok(backup)
-}
-
-/// Writes a shared team tab only if it is still the copy that was loaded.
-fn save_shared_tab_bytes(
-    path: &Path,
-    bytes: &[u8],
-    baseline: &SharedBaseline,
-) -> io::Result<Option<PathBuf>> {
-    let _lock = SharedFileLock::acquire(path)?;
-    if check_shared_current(path, baseline, bytes)? {
-        return Ok(None);
-    }
-    save_tab_bytes_to(path, bytes)
 }
 
 /// `Ok(true)` when the shared file already holds `new_bytes`. Any other
@@ -1766,13 +2268,49 @@ impl Drop for SharedFileLock {
     }
 }
 
-/// The `Backups` copy of a favourite file.
+/// The `Backups` copy of a favourite file. It is sanitised for its
+/// destination, so a migration backup never keeps a plaintext secret.
 pub fn backup_tab_file(path: &Path) -> io::Result<PathBuf> {
+    let destination = if path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .starts_with(crate::team::TEAM_FILE_PREFIX)
+    {
+        YamlDestination::Team
+    } else {
+        YamlDestination::Personal
+    };
+    backup_tab_file_for(path, destination)
+}
+
+fn backup_tab_file_for(path: &Path, destination: YamlDestination) -> io::Result<PathBuf> {
     let dir = path.parent().unwrap_or_else(|| Path::new(".")).join("Backups");
     fs::create_dir_all(&dir)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let backup = dir.join(format!("{name}.{}.{}.bak", stamp(), unique_suffix()));
-    fs::copy(path, &backup)?;
+    let bytes = fs::read(path)?;
+    let text = std::str::from_utf8(&bytes).unwrap_or_default();
+    match serde_yaml::from_str::<serde_yaml::Value>(text.strip_prefix('\u{feff}').unwrap_or(text)) {
+        Ok(mut value) => {
+            sanitize_secret_value(&mut value, destination).map_err(io::Error::other)?;
+            let yaml = serde_yaml::to_string(&value).map_err(io::Error::other)?;
+            atomic_write(&backup, yaml.as_bytes())?;
+        }
+        Err(_) => {
+            if bytes
+                .windows(b"Password".len())
+                .any(|window| window.eq_ignore_ascii_case(b"Password"))
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the previous favourite file cannot be backed up without keeping a password",
+                ));
+            }
+            atomic_write(&backup, &bytes)?;
+        }
+    }
     Ok(backup)
 }
 
@@ -1874,35 +2412,36 @@ pub fn create_team_tab_in(
     dir: &Path,
     root: &Path,
     shared_dir: Option<PathBuf>,
+    secret_store: PathBuf,
     name: &str,
 ) -> io::Result<Tab> {
     let mut tab = Tab::new(name);
     tab.file_name = format!("{}{}.yaml", crate::team::TEAM_FILE_PREFIX, tab.id);
     let shared = shared_dir.map(|dir| dir.join(&tab.file_name));
     tab.origin = TabOrigin::Team { root: root.to_path_buf(), shared };
+    tab.secret_store = Some(secret_store);
+    tab.secret_scope = crate::team::team_id(root).unwrap_or_else(|| normalized_scope(root));
     let path = dir.join(&tab.file_name);
-    tab.source = Some(path.clone());
-    save_tab_to(&path, &tab)?;
-    tab.shared_baseline = match &tab.origin {
-        TabOrigin::Team {
-            shared: Some(shared),
-            ..
-        } if *shared != path => file_state(shared).unwrap_or(SharedBaseline::Unknown),
-        TabOrigin::Team {
-            shared: Some(_), ..
-        } => fs::read(&path)
-            .map(SharedBaseline::Present)
-            .unwrap_or(SharedBaseline::Unknown),
-        _ => SharedBaseline::Unknown,
-    };
+    tab.source = Some(path);
+    tab.shared_baseline = SharedBaseline::Missing;
+    tab.save()?;
     Ok(tab)
 }
 
 pub fn delete_tab_file(path: &Path) -> io::Result<Option<PathBuf>> {
+    delete_tab_file_for(path, false)
+}
+
+pub fn delete_tab_file_for(path: &Path, team: bool) -> io::Result<Option<PathBuf>> {
     if !path.exists() {
         return Ok(None);
     }
-    let backup = backup_tab_file(path)?;
+    let destination = if team {
+        YamlDestination::Team
+    } else {
+        YamlDestination::Personal
+    };
+    let backup = backup_tab_file_for(path, destination)?;
     fs::remove_file(path)?;
     Ok(Some(backup))
 }
@@ -2188,9 +2727,9 @@ UnknownTail: keep-tail
         tab.items[0].name = "New name".into();
         tab.items[0].memo = "edited".into();
         let yaml = tab_to_yaml(&tab).unwrap();
+        assert!(tab.needs_secret_migration);
         for kept in [
             "Location: keep-location",
-            "Password: keep-password",
             "FutureFolderField: keep-folder",
             "ColorContext: keep-context",
             "FutureColorField: keep-color",
@@ -2199,8 +2738,9 @@ UnknownTail: keep-tail
         ] {
             assert!(yaml.contains(kept), "missing {kept} in:\n{yaml}");
         }
-        assert!(yaml.find("Location: keep-location").unwrap() < yaml.find("Password: keep-password").unwrap());
-        assert!(yaml.find("Password: keep-password").unwrap() < yaml.find("TreeList:").unwrap());
+        assert!(!yaml.contains("\nPassword:"));
+        assert!(!yaml.contains("keep-password"));
+        assert!(yaml.find("Location: keep-location").unwrap() < yaml.find("TreeList:").unwrap());
         assert!(yaml.find("FutureFolderField: keep-folder").unwrap() < yaml.find("FontColor:").unwrap());
         assert!(yaml.find("FutureItemField: keep-item").unwrap() < yaml.find("FullPath:").unwrap());
         assert!(yaml.find("UnknownTail: keep-tail").unwrap() > yaml.find("DataDic:").unwrap());
@@ -2209,7 +2749,7 @@ UnknownTail: keep-tail
         assert_eq!(again.roots[0].name, "New folder");
         assert_eq!(again.items[0].name, "New name");
         assert_eq!(again.items[0].memo, "edited");
-        assert_eq!(again.password, "keep-password");
+        assert!(!again.needs_secret_migration);
     }
 
     #[test]
@@ -2277,9 +2817,102 @@ UnknownTail: keep-tail
         tab.name = "Changed".into();
         let backup = save_tab_to(&path, &tab).unwrap().unwrap();
         assert!(backup.starts_with(dir.join("Backups")));
-        assert_eq!(fs::read_to_string(&backup).unwrap(), SYNTHETIC);
+        let backup_text = fs::read_to_string(&backup).unwrap();
+        assert!(!backup_text.contains("synthetic-password"));
+        assert_eq!(parse_tab(&backup_text, "tab.yaml").unwrap().name, "基本");
         assert_eq!(parse_tab(&fs::read_to_string(&path).unwrap(), "tab.yaml").unwrap().name, "Changed");
         assert!(!fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn personal_yaml_seals_rdp_password_and_team_yaml_excludes_it() {
+        let tab = synthetic();
+        let personal = tab_to_yaml(&tab).unwrap();
+        assert!(!personal.contains("synthetic-password"));
+        assert!(personal.contains("RemoteDesktopPassword: dpapi:"));
+        let again = parse_tab(&personal, &tab.file_name).unwrap();
+        let rdp = again.items.iter().find(|item| item.name == "Desktop").unwrap();
+        assert_eq!(rdp.rdp.password(), "synthetic-password");
+
+        let team = tab_to_yaml_for(&tab, YamlDestination::Team).unwrap();
+        assert!(!team.contains("synthetic-password"));
+        assert!(!team.contains("dpapi:"));
+        assert!(team.contains("RemoteDesktopPassword: ''"));
+    }
+
+    #[test]
+    fn team_rdp_secret_lives_only_in_the_local_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-favourites-team-secret-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("team_cache.yaml");
+        let store = dir.join("team-rdp-secrets.json");
+        fs::write(&cache, SYNTHETIC).unwrap();
+
+        let mut tab = synthetic();
+        tab.source = Some(cache.clone());
+        tab.origin = TabOrigin::Team {
+            root: dir.clone(),
+            shared: None,
+        };
+        tab.secret_store = Some(store.clone());
+        tab.secret_scope = "test-scope".into();
+        tab.save().unwrap();
+
+        let cache_text = fs::read_to_string(&cache).unwrap();
+        assert!(!cache_text.contains("synthetic-password"));
+        assert!(!cache_text.contains("dpapi:"));
+        let store_text = fs::read_to_string(&store).unwrap();
+        assert!(!store_text.contains("synthetic-password"));
+        assert!(store_text.contains("dpapi:"));
+
+        // A refreshed shared copy has no secret in YAML; the local record
+        // reapplies by tab/item identity while server and user match.
+        let mut refreshed = parse_tab(&cache_text, &tab.file_name).unwrap();
+        refreshed.secret_store = Some(store.clone());
+        refreshed.secret_scope = "test-scope".into();
+        apply_team_secrets(&mut refreshed).unwrap();
+        let rdp = refreshed
+            .items
+            .iter()
+            .find(|item| item.name == "Desktop")
+            .unwrap();
+        assert_eq!(rdp.rdp.password(), "synthetic-password");
+
+        // A server change must not inherit the old secret.
+        let mut changed = parse_tab(&cache_text, &tab.file_name).unwrap();
+        changed.secret_store = Some(store.clone());
+        changed.secret_scope = "test-scope".into();
+        for item in &mut changed.items {
+            if item.name == "Desktop" {
+                item.rdp.server = "other.example.com".into();
+            }
+        }
+        apply_team_secrets(&mut changed).unwrap();
+        let rdp = changed.items.iter().find(|item| item.name == "Desktop").unwrap();
+        assert!(rdp.rdp.password().is_empty());
+
+        // An externally created duplicate with a different ID gets nothing.
+        let mut duplicate = parse_tab(&cache_text, &tab.file_name).unwrap();
+        duplicate.secret_store = Some(store);
+        duplicate.secret_scope = "test-scope".into();
+        for item in &mut duplicate.items {
+            if item.name == "Desktop" {
+                item.id = "duplicate-item".into();
+                item.key = "duplicate-item".into();
+            }
+        }
+        apply_team_secrets(&mut duplicate).unwrap();
+        let rdp = duplicate
+            .items
+            .iter()
+            .find(|item| item.name == "Desktop")
+            .unwrap();
+        assert!(rdp.rdp.password().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2407,7 +3040,14 @@ UnknownTail: keep-tail
             .find(|tab| tab.source.as_ref() == Some(&local))
             .unwrap();
         assert_eq!(tab.name, "Shared newer");
-        assert_eq!(fs::read_to_string(&local).unwrap(), shared_text);
+        for path in [&local, &shared] {
+            let text = fs::read_to_string(path).unwrap();
+            assert!(text.contains("TabName: Shared newer"));
+            assert!(!text.contains("synthetic-password"));
+            assert!(!text.contains("dpapi:"));
+        }
+        let rdp = tab.items.iter().find(|item| item.name == "Desktop").unwrap();
+        assert_eq!(rdp.rdp.password(), "synthetic-password");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2452,7 +3092,10 @@ UnknownTail: keep-tail
         tab.name = "Stale local edit".into();
         assert!(tab.save().is_err());
         assert_eq!(fs::read_to_string(&shared).unwrap(), external);
-        assert_eq!(fs::read_to_string(&local).unwrap(), SYNTHETIC);
+        let local_text = fs::read_to_string(&local).unwrap();
+        assert!(!local_text.contains("Stale local edit"));
+        assert!(!local_text.contains("synthetic-password"));
+        assert!(!local_text.contains("dpapi:"));
         let _ = fs::remove_dir_all(&root);
     }
 

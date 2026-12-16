@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, VIRTUAL_KEY, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+    GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_RETURN,
+    VK_RIGHT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
@@ -114,6 +115,10 @@ const GLYPH_COMMAND: char = '\u{E756}';
 const GLYPH_URL: char = '\u{E774}';
 const GLYPH_RDP: char = '\u{E7F4}';
 const GLYPH_ADD: char = '\u{E710}';
+const GLYPH_EDIT: char = '\u{E70F}';
+const GLYPH_SAVE: char = '\u{E74E}';
+const GLYPH_SETTINGS: char = '\u{E713}';
+const GLYPH_LOCK: char = '\u{E72E}';
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FavAction {
@@ -158,6 +163,8 @@ pub enum FavAction {
     LaunchBlock,
     LaunchCancel,
     LaunchRun,
+    EditModeButton,
+    TabSettings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +235,7 @@ struct TabDrag {
 #[derive(Clone, Debug)]
 enum MenuAction {
     AddTab,
+    EnterEditMode(usize),
     RenameTab(usize),
     DeleteTab(usize),
     MoveTab(usize, isize),
@@ -288,6 +296,12 @@ pub struct FavoritesPanel {
     tab_start: f32,
     drag: Option<Drag>,
     drop_hover: Option<DropTarget>,
+    /// The one tab currently in edit mode, by stable tab key. Every tab is
+    /// edit-locked by default, as in the first generation.
+    editing_tab: Option<String>,
+    /// A tab with changes not yet written by the Save button. Kept across
+    /// pocket close if the close-time save fails.
+    dirty_tab: Option<String>,
     status: String,
     /// Team tabs are present only while this is on. `team_root` is resolved
     /// once per open/config change, never while disabled.
@@ -333,6 +347,8 @@ impl FavoritesPanel {
             tab_start: 0.0,
             drag: None,
             drop_hover: None,
+            editing_tab: None,
+            dirty_tab: None,
             status: String::new(),
             team_enabled: false,
             team_root: None,
@@ -341,6 +357,16 @@ impl FavoritesPanel {
     }
 
     fn reload(&mut self) {
+        if self.dirty_tab.is_some() && !self.tabs.is_empty() {
+            // Unsaved edit-mode changes live only in memory until Save.
+            // Never let a reopen/config reload discard them.
+            self.editing_tab = None;
+            self.pending_launch = None;
+            self.tab_drag = None;
+            return;
+        }
+        self.editing_tab = None;
+        self.dirty_tab = None;
         self.pending_launch = None;
         self.tab_drag = None;
         let was = self
@@ -386,6 +412,98 @@ impl FavoritesPanel {
 
     fn tab_mut(&mut self) -> Option<&mut Tab> {
         self.tabs.get_mut(self.selected)
+    }
+
+    fn tab_key(tab: &Tab) -> String {
+        let origin = match &tab.origin {
+            TabOrigin::Personal => "personal".to_string(),
+            TabOrigin::Team { root, shared } => format!(
+                "team|{}|{}",
+                root.display(),
+                shared.as_deref().map(|p| p.display().to_string()).unwrap_or_default()
+            ),
+        };
+        format!(
+            "{origin}|{}|{}|{}",
+            tab.source.as_deref().map(|p| p.display().to_string()).unwrap_or_default(),
+            tab.file_name,
+            tab.id
+        )
+    }
+
+    fn selected_key(&self) -> Option<String> {
+        self.tab().map(Self::tab_key)
+    }
+
+    fn is_editing_selected(&self) -> bool {
+        self.selected_key().is_some_and(|key| self.editing_tab.as_deref() == Some(key.as_str()))
+    }
+
+    fn is_editing_index(&self, index: usize) -> bool {
+        self.tabs
+            .get(index)
+            .map(Self::tab_key)
+            .is_some_and(|key| self.editing_tab.as_deref() == Some(key.as_str()))
+    }
+
+    fn require_editing(&mut self) -> bool {
+        if self.is_editing_selected() {
+            true
+        } else {
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
+            false
+        }
+    }
+
+    fn enter_edit_mode(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        if index != self.selected {
+            self.select_tab(index);
+            if self.selected != index {
+                return;
+            }
+        }
+        self.editing_tab = self.selected_key();
+        self.status.clear();
+    }
+
+    /// Writes the dirty tab, if any. On success the tab is clean; edit mode
+    /// itself is left by the caller when appropriate.
+    fn persist_now(&mut self) -> bool {
+        let Some(dirty) = self.dirty_tab.clone() else {
+            return true;
+        };
+        let Some(index) = self.tabs.iter().position(|tab| Self::tab_key(tab) == dirty) else {
+            self.dirty_tab = None;
+            return true;
+        };
+        match self.tabs[index].save() {
+            Ok(_) => {
+                self.dirty_tab = None;
+                self.status.clear();
+                true
+            }
+            Err(e) => {
+                self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
+                log::debug(&format!("favourites: save failed: {e}"));
+                false
+            }
+        }
+    }
+
+    /// The Save button: write, then leave edit mode and lock again. A failed
+    /// save stays in edit mode with the changes intact.
+    fn save_and_lock(&mut self) -> bool {
+        if !self.persist_now() {
+            return false;
+        }
+        self.editing_tab = None;
+        self.close_editor();
+        self.drag = None;
+        self.drop_hover = None;
+        true
     }
 
     fn is_expanded(&self, folder: &Folder) -> bool {
@@ -451,8 +569,15 @@ impl FavoritesPanel {
     }
 
     fn select_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() {
+        if index >= self.tabs.len() || index == self.selected {
             return;
+        }
+        // Leaving a tab saves and re-locks it, as the Save button does. If
+        // that fails, stay put in edit mode rather than losing changes.
+        if self.editing_tab.is_some() || self.dirty_tab.is_some() {
+            if !self.save_and_lock() {
+                return;
+            }
         }
         self.selected = index;
         self.selected_folder = self.tab().and_then(Tab::first_folder_id);
@@ -464,6 +589,10 @@ impl FavoritesPanel {
     }
 
     fn move_tab_to(&mut self, from: usize, to: usize) {
+        if !self.is_editing_index(from) {
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
+            return;
+        }
         if move_element(&mut self.tabs, from, to) {
             self.selected = selected_after_tab_move(self.selected, from, to, self.tabs.len());
             self.persist_order();
@@ -478,12 +607,13 @@ impl FavoritesPanel {
             .or_else(|| tab.first_folder_id())
     }
 
+    /// Edit-mode changes are staged in memory until the Save button, like
+    /// the first generation. Every mutation path calls this instead of
+    /// writing the file at once.
     fn persist(&mut self) {
-        if let Some(tab) = self.tab_mut() {
-            if let Err(e) = tab.save() {
-                self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
-                log::debug(&format!("favourites: save failed: {e}"));
-            }
+        if self.is_editing_selected() {
+            self.dirty_tab = self.selected_key();
+            self.status.clear();
         }
     }
 
@@ -528,6 +658,9 @@ impl FavoritesPanel {
     }
 
     fn open_editor(&mut self, editor: Editor, hwnd: HWND) {
+        if !self.require_editing() {
+            return;
+        }
         self.search.release();
         let mut editor = editor;
         editor.focus_first(hwnd);
@@ -543,6 +676,11 @@ impl FavoritesPanel {
     }
 
     fn commit_editor(&mut self) {
+        if !self.is_editing_selected() {
+            self.close_editor();
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
+            return;
+        }
         let Some(mut editor) = self.editor.take() else {
             return;
         };
@@ -598,10 +736,9 @@ impl FavoritesPanel {
                 }
                 _ => {}
             },
-            EditValue::Tab { name, password } => {
+            EditValue::Tab { name } => {
                 if let Some(tab) = self.tab_mut() {
                     tab.name = name;
-                    tab.password = password;
                 }
             }
         }
@@ -609,6 +746,9 @@ impl FavoritesPanel {
     }
 
     fn add_tab(&mut self, hwnd: HWND) {
+        if (self.editing_tab.is_some() || self.dirty_tab.is_some()) && !self.save_and_lock() {
+            return;
+        }
         let name = i18n::text(key::FAV_NEW_TAB).to_string();
         let team_target = self.tab().filter(|tab| tab.is_team()).map(|tab| {
             let source = tab.source.clone().unwrap_or_default();
@@ -634,7 +774,10 @@ impl FavoritesPanel {
             (dir, root, shared_dir)
         });
         let result = if let Some((dir, root, shared_dir)) = team_target {
-            super::create_team_tab_in(&dir, &root, shared_dir, &name)
+            let secret_store = crate::config::data_dir()
+                .join("FavoriteData")
+                .join("team-rdp-secrets.json");
+            super::create_team_tab_in(&dir, &root, shared_dir, secret_store, &name)
         } else {
             let dir = crate::config::data_dir().join("FavoriteData");
             super::create_tab_in(&dir, &name)
@@ -651,8 +794,11 @@ impl FavoritesPanel {
                 self.selected_folder = self.tabs.get(self.selected).and_then(Tab::first_folder_id);
                 self.selected_item = None;
                 self.persist_order();
+                // A brand-new tab starts in edit mode so it can be named;
+                // saving locks it like every other tab.
+                self.editing_tab = self.selected_key();
                 if let Some(tab) = self.tab() {
-                    let editor = Editor::edit_tab(self.selected, &tab.name, &tab.password);
+                    let editor = Editor::edit_tab(self.selected, &tab.name);
                     self.open_editor(editor, hwnd);
                 }
             }
@@ -661,8 +807,12 @@ impl FavoritesPanel {
     }
 
     fn rename_tab(&mut self, index: usize, hwnd: HWND) {
+        if !self.is_editing_index(index) {
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
+            return;
+        }
         if let Some(tab) = self.tabs.get(index) {
-            let editor = Editor::edit_tab(index, &tab.name, &tab.password);
+            let editor = Editor::edit_tab(index, &tab.name);
             self.selected = index;
             self.selected_folder = self.tabs.get(self.selected).and_then(Tab::first_folder_id);
             self.open_editor(editor, hwnd);
@@ -673,12 +823,16 @@ impl FavoritesPanel {
         if index >= self.tabs.len() {
             return;
         }
+        if !self.is_editing_index(index) {
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
+            return;
+        }
         if !confirm(hwnd, i18n::text(key::FAV_CONFIRM_DELETE_TAB)) {
             return;
         }
-        if let Some(tab) = self.tabs.get(index) {
+        if let Some(tab) = self.tabs.get(index).cloned() {
             if let Some(path) = &tab.source {
-                if let Err(e) = super::delete_tab_file(path) {
+                if let Err(e) = super::delete_tab_file_for(path, tab.is_team()) {
                     self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
                     return;
                 }
@@ -689,14 +843,19 @@ impl FavoritesPanel {
             } = &tab.origin
             {
                 if tab.source.as_ref() != Some(shared) {
-                    if let Err(e) = super::delete_tab_file(shared) {
+                    if let Err(e) = super::delete_tab_file_for(shared, true) {
                         self.status = format!("{}: {e}", i18n::text(key::FAV_ERROR_SAVE));
                         return;
                     }
                 }
             }
+            if let Err(e) = super::forget_team_secrets(&tab) {
+                log::debug(&format!("favourites: cannot forget team secrets: {e}"));
+            }
         }
         self.tabs.remove(index);
+        self.editing_tab = None;
+        self.dirty_tab = None;
         self.selected = self.selected.min(self.tabs.len().saturating_sub(1));
         self.selected_folder = self.tabs.get(self.selected).and_then(Tab::first_folder_id);
         self.selected_item = None;
@@ -705,6 +864,10 @@ impl FavoritesPanel {
 
     fn move_tab(&mut self, index: usize, delta: isize) {
         if index >= self.tabs.len() {
+            return;
+        }
+        if !self.is_editing_index(index) {
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
             return;
         }
         let to = index as isize + delta;
@@ -721,6 +884,9 @@ impl FavoritesPanel {
     }
 
     fn add_item(&mut self, folder_id: &str, item: Favorite) {
+        if !self.require_editing() {
+            return;
+        }
         if let Some(tab) = self.tab_mut() {
             if let Some(index) = tab.add_item(folder_id, item) {
                 self.selected_folder = Some(folder_id.to_string());
@@ -850,6 +1016,9 @@ impl FavoritesPanel {
     }
 
     fn duplicate_item(&mut self, index: usize) {
+        if !self.require_editing() {
+            return;
+        }
         let Some(tab) = self.tab_mut() else {
             return;
         };
@@ -882,6 +1051,9 @@ impl FavoritesPanel {
     }
 
     fn delete_item(&mut self, index: usize, hwnd: HWND) {
+        if !self.require_editing() {
+            return;
+        }
         if !confirm(hwnd, i18n::text(key::FAV_CONFIRM_DELETE_ITEM)) {
             return;
         }
@@ -893,6 +1065,9 @@ impl FavoritesPanel {
     }
 
     fn delete_folder(&mut self, id: &str, hwnd: HWND) {
+        if !self.require_editing() {
+            return;
+        }
         if !confirm(hwnd, i18n::text(key::FAV_CONFIRM_DELETE_FOLDER)) {
             return;
         }
@@ -907,6 +1082,9 @@ impl FavoritesPanel {
     }
 
     fn move_folder_relative(&mut self, id: &str, delta: isize) {
+        if !self.require_editing() {
+            return;
+        }
         let Some(tab) = self.tab_mut() else {
             return;
         };
@@ -986,6 +1164,7 @@ impl FavoritesPanel {
     fn run_menu(&mut self, action: MenuAction, ctx: &mut Ctx) {
         match action {
             MenuAction::AddTab => self.add_tab(ctx.hwnd),
+            MenuAction::EnterEditMode(index) => self.enter_edit_mode(index),
             MenuAction::RenameTab(index) => self.rename_tab(index, ctx.hwnd),
             MenuAction::DeleteTab(index) => self.delete_tab(index, ctx.hwnd),
             MenuAction::MoveTab(index, delta) => self.move_tab(index, delta),
@@ -1032,6 +1211,9 @@ impl FavoritesPanel {
             MenuAction::DuplicateItem(index) => self.duplicate_item(index),
             MenuAction::DeleteItem(index) => self.delete_item(index, ctx.hwnd),
             MenuAction::MoveItemTo(index, folder) => {
+                if !self.require_editing() {
+                    return;
+                }
                 if let Some(tab) = self.tab_mut() {
                     tab.move_item_to_folder(index, &folder, None);
                     self.selected_folder = Some(folder);
@@ -1044,6 +1226,9 @@ impl FavoritesPanel {
     }
 
     fn add_new_item(&mut self, ctx: &mut Ctx) {
+        if !self.require_editing() {
+            return;
+        }
         if let Some(folder) = self.target_folder() {
             let editor = Editor::add_item(&folder, Kind::File);
             self.open_editor(editor, ctx.hwnd);
@@ -1068,7 +1253,7 @@ impl FavoritesPanel {
                 .find(|(rect, _)| rect.contains(x, y))
                 .map(|(_, index)| *index);
             let entries = match index {
-                Some(index) => vec![
+                Some(index) if self.is_editing_index(index) => vec![
                     (i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab),
                     (
                         i18n::text(key::FAV_RENAME_TAB).to_string(),
@@ -1087,6 +1272,13 @@ impl FavoritesPanel {
                         MenuAction::MoveTab(index, 1),
                     ),
                 ],
+                Some(index) => vec![
+                    (
+                        i18n::text(key::FAV_EDIT_MODE).to_string(),
+                        MenuAction::EnterEditMode(index),
+                    ),
+                    (i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab),
+                ],
                 None => vec![(i18n::text(key::FAV_ADD_TAB).to_string(), MenuAction::AddTab)],
             };
             if let Some(action) = self.choose_menu(ctx, entries) {
@@ -1100,37 +1292,44 @@ impl FavoritesPanel {
                 .iter()
                 .find(|row| row.rect.contains(x, y))
                 .cloned();
-            let entries = match row {
-                Some(row) => vec![
-                    (
-                        i18n::text(key::FAV_ADD_CHILD_FOLDER).to_string(),
-                        MenuAction::AddChildFolder(row.id.clone()),
-                    ),
-                    (
+            let entries = if !self.is_editing_selected() {
+                vec![(
+                    i18n::text(key::FAV_EDIT_MODE).to_string(),
+                    MenuAction::EnterEditMode(self.selected),
+                )]
+            } else {
+                match row {
+                    Some(row) => vec![
+                        (
+                            i18n::text(key::FAV_ADD_CHILD_FOLDER).to_string(),
+                            MenuAction::AddChildFolder(row.id.clone()),
+                        ),
+                        (
+                            i18n::text(key::FAV_ADD_FOLDER).to_string(),
+                            MenuAction::AddRootFolder,
+                        ),
+                        (
+                            i18n::text(key::FAV_RENAME_FOLDER).to_string(),
+                            MenuAction::RenameFolder(row.id.clone()),
+                        ),
+                        (
+                            i18n::text(key::FAV_MOVE_UP).to_string(),
+                            MenuAction::MoveFolder(row.id.clone(), -1),
+                        ),
+                        (
+                            i18n::text(key::FAV_MOVE_DOWN).to_string(),
+                            MenuAction::MoveFolder(row.id.clone(), 1),
+                        ),
+                        (
+                            i18n::text(key::FAV_DELETE_FOLDER).to_string(),
+                            MenuAction::DeleteFolder(row.id),
+                        ),
+                    ],
+                    None => vec![(
                         i18n::text(key::FAV_ADD_FOLDER).to_string(),
                         MenuAction::AddRootFolder,
-                    ),
-                    (
-                        i18n::text(key::FAV_RENAME_FOLDER).to_string(),
-                        MenuAction::RenameFolder(row.id.clone()),
-                    ),
-                    (
-                        i18n::text(key::FAV_MOVE_UP).to_string(),
-                        MenuAction::MoveFolder(row.id.clone(), -1),
-                    ),
-                    (
-                        i18n::text(key::FAV_MOVE_DOWN).to_string(),
-                        MenuAction::MoveFolder(row.id.clone(), 1),
-                    ),
-                    (
-                        i18n::text(key::FAV_DELETE_FOLDER).to_string(),
-                        MenuAction::DeleteFolder(row.id),
-                    ),
-                ],
-                None => vec![(
-                    i18n::text(key::FAV_ADD_FOLDER).to_string(),
-                    MenuAction::AddRootFolder,
-                )],
+                    )],
+                }
             };
             if let Some(action) = self.choose_menu(ctx, entries) {
                 self.run_menu(action, ctx);
@@ -1180,25 +1379,27 @@ impl FavoritesPanel {
                         ));
                     }
                 }
-                entries.push((
-                    i18n::text(key::FAV_EDIT).to_string(),
-                    MenuAction::EditItem(row.index),
-                ));
-                entries.push((
-                    i18n::text(key::FAV_DUPLICATE).to_string(),
-                    MenuAction::DuplicateItem(row.index),
-                ));
-                let folders = self.all_folders();
-                for (folder_id, label) in folders {
+                if self.is_editing_selected() {
                     entries.push((
-                        format!("{}: {label}", i18n::text(key::FAV_MOVE_TO)),
-                        MenuAction::MoveItemTo(row.index, folder_id),
+                        i18n::text(key::FAV_EDIT).to_string(),
+                        MenuAction::EditItem(row.index),
+                    ));
+                    entries.push((
+                        i18n::text(key::FAV_DUPLICATE).to_string(),
+                        MenuAction::DuplicateItem(row.index),
+                    ));
+                    let folders = self.all_folders();
+                    for (folder_id, label) in folders {
+                        entries.push((
+                            format!("{}: {label}", i18n::text(key::FAV_MOVE_TO)),
+                            MenuAction::MoveItemTo(row.index, folder_id),
+                        ));
+                    }
+                    entries.push((
+                        i18n::text(key::FAV_DELETE).to_string(),
+                        MenuAction::DeleteItem(row.index),
                     ));
                 }
-                entries.push((
-                    i18n::text(key::FAV_DELETE).to_string(),
-                    MenuAction::DeleteItem(row.index),
-                ));
                 if item.is_some_and(|item| item.kind.has_path() && !item.full_path.is_empty()) {
                     entries.push((
                         i18n::text(key::FAV_PROPERTIES).to_string(),
@@ -1206,7 +1407,14 @@ impl FavoritesPanel {
                     ));
                 }
             }
-            entries.push((i18n::text(key::FAV_ADD).to_string(), MenuAction::AddItem));
+            if self.is_editing_selected() {
+                entries.push((i18n::text(key::FAV_ADD).to_string(), MenuAction::AddItem));
+            } else {
+                entries.push((
+                    i18n::text(key::FAV_EDIT_MODE).to_string(),
+                    MenuAction::EnterEditMode(self.selected),
+                ));
+            }
             if let Some(action) = self.choose_menu(ctx, entries) {
                 self.run_menu(action, ctx);
             }
@@ -1231,7 +1439,29 @@ impl FavoritesPanel {
         None
     }
 
-    fn drop_files(&mut self, files: &[String], url: Option<String>, x: f32, y: f32) {
+    fn drop_files(
+        &mut self,
+        files: &[String],
+        url: Option<String>,
+        x: f32,
+        y: f32,
+        hwnd: Option<HWND>,
+    ) {
+        if !self.is_editing_selected() {
+            // The first generation asked before entering edit mode for a
+            // drop; without a window (tests) it simply refuses.
+            let Some(hwnd) = hwnd else {
+                self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
+                return;
+            };
+            if !confirm(hwnd, i18n::text(key::FAV_DROP_EDIT_CONFIRM)) {
+                return;
+            }
+            self.enter_edit_mode(self.selected);
+            if !self.is_editing_selected() {
+                return;
+            }
+        }
         let target = self.drop_target_at(x, y);
         let mut folder_id = match &target {
             Some(DropTarget::Folder(id)) => Some(id.clone()),
@@ -1376,7 +1606,11 @@ impl FavoritesPanel {
         }
         self.tab_widths = widths;
 
-        if let Some(drag) = self.tab_drag.as_ref().filter(|drag| drag.moved) {
+        if let Some(drag) = self
+            .tab_drag
+            .as_ref()
+            .filter(|drag| drag.moved && self.is_editing_index(drag.from))
+        {
             p.push_clip(content);
             if let Some(to) = drag.to.filter(|to| *to != drag.from) {
                 let boundary = tab_insertion_boundary(drag.from, to);
@@ -1435,39 +1669,45 @@ impl FavoritesPanel {
 
     fn draw_search_and_tools(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let label = i18n::text(key::FAV_ADD);
-        let add_w = (p.text_width(
-            label,
-            &TextStyle {
-                size: 10.5,
-                ..TextStyle::default()
-            },
-        ) + 16.0)
-            .max(38.0)
-            .min(r.w);
-        let add = RectF {
-            x: r.x + r.w - add_w,
-            y: r.y,
-            w: add_w,
-            h: r.h,
+        // The Add button exists only in edit mode, as in the first
+        // generation; search takes the whole row while locked.
+        let available = if self.is_editing_selected() {
+            let label = i18n::text(key::FAV_ADD);
+            let add_w = (p.text_width(
+                label,
+                &TextStyle {
+                    size: 10.5,
+                    ..TextStyle::default()
+                },
+            ) + 16.0)
+                .max(38.0)
+                .min(r.w);
+            let add = RectF {
+                x: r.x + r.w - add_w,
+                y: r.y,
+                w: add_w,
+                h: r.h,
+            };
+            p.round_rect(add, 7.0, faint(theme.text, 0x14));
+            p.text(
+                label,
+                add,
+                &TextStyle {
+                    size: 10.5,
+                    color: theme.subtext,
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            hits.push(HitRegion {
+                rect: add,
+                action: Action::Fav(FavAction::AddItem),
+                drag: false,
+            });
+            (add.x - r.x - 4.0 - GAP).max(0.0)
+        } else {
+            r.w
         };
-        p.round_rect(add, 7.0, faint(theme.text, 0x14));
-        p.text(
-            label,
-            add,
-            &TextStyle {
-                size: 10.5,
-                color: theme.subtext,
-                align: Align::Center,
-                ..TextStyle::default()
-            },
-        );
-        hits.push(HitRegion {
-            rect: add,
-            action: Action::Fav(FavAction::AddItem),
-            drag: false,
-        });
-        let available = (add.x - r.x - 4.0 - GAP).max(0.0);
         if available >= 80.0 {
             let search = RectF {
                 x: r.x,
@@ -1583,18 +1823,20 @@ impl FavoritesPanel {
                 ..TextStyle::default()
             },
         );
-        let add = RectF {
-            x: r.x + r.w - 24.0,
-            y: r.y + 2.0,
-            w: 22.0,
-            h: 22.0,
-        };
-        p.icon(GLYPH_ADD, add, 11.0, theme.subtext);
-        hits.push(HitRegion {
-            rect: add,
-            action: Action::Fav(FavAction::AddFolder(None)),
-            drag: false,
-        });
+        if self.is_editing_selected() {
+            let add = RectF {
+                x: r.x + r.w - 24.0,
+                y: r.y + 2.0,
+                w: 22.0,
+                h: 22.0,
+            };
+            p.icon(GLYPH_ADD, add, 11.0, theme.subtext);
+            hits.push(HitRegion {
+                rect: add,
+                action: Action::Fav(FavAction::AddFolder(None)),
+                drag: false,
+            });
+        }
         let rows_rect = RectF {
             x: r.x + 2.0,
             y: r.y + 28.0,
@@ -2041,6 +2283,146 @@ fn launch_modal_rect(area: RectF) -> RectF {
 }
 
 impl FavoritesPanel {
+    /// Bottom bar, following the first generation: edit state on the left,
+    /// tab settings and the Edit mode / Save button on the right.
+    fn draw_edit_bar(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let editing = self.is_editing_selected();
+        let dirty = self.dirty_tab.is_some();
+        let (glyph, status, status_color) = if !self.status.is_empty() {
+            (GLYPH_LOCK, self.status.clone(), error_color(&theme))
+        } else if editing && dirty {
+            (
+                GLYPH_EDIT,
+                format!(
+                    "{} · {}",
+                    i18n::text(key::FAV_EDITING_STATUS),
+                    i18n::text(key::FAV_UNSAVED_STATUS)
+                ),
+                theme.accent,
+            )
+        } else if editing {
+            (
+                GLYPH_EDIT,
+                i18n::text(key::FAV_EDITING_STATUS).to_string(),
+                theme.accent,
+            )
+        } else {
+            (
+                GLYPH_LOCK,
+                i18n::text(key::FAV_EDIT_LOCKED_STATUS).to_string(),
+                theme.subtext,
+            )
+        };
+
+        let button_h = 30.0_f32.min(r.h);
+        let button_y = r.y + (r.h - button_h) / 2.0;
+        let label_style = TextStyle {
+            size: 12.0,
+            weight: 600,
+            ..TextStyle::default()
+        };
+        let main_label = if editing {
+            i18n::text(key::FAV_SAVE)
+        } else {
+            i18n::text(key::FAV_EDIT_MODE)
+        };
+        let main_w = (p.text_width(main_label, &label_style) + 44.0).clamp(92.0, 170.0);
+        let settings_label = i18n::text(key::FAV_TAB_SETTINGS);
+        let settings_w = (p.text_width(settings_label, &label_style) + 40.0).clamp(84.0, 150.0);
+        let main = RectF {
+            x: r.x + r.w - main_w,
+            y: button_y,
+            w: main_w,
+            h: button_h,
+        };
+        let settings = RectF {
+            x: main.x - GAP - settings_w,
+            y: button_y,
+            w: settings_w,
+            h: button_h,
+        };
+
+        let status_w = (settings.x - r.x - 30.0).max(0.0);
+        p.icon(
+            glyph,
+            RectF { x: r.x + 2.0, y: r.y, w: 20.0, h: r.h },
+            12.0,
+            status_color,
+        );
+        p.text(
+            &status,
+            RectF { x: r.x + 26.0, y: r.y, w: status_w, h: r.h },
+            &TextStyle {
+                size: 11.0,
+                color: status_color,
+                ..TextStyle::default()
+            },
+        );
+
+        // Tab settings are a modification, so the button is disabled while
+        // locked, exactly as the first generation greyed it out.
+        p.round_rect(settings, 8.0, faint(theme.text, if editing { 0x14 } else { 0x08 }));
+        p.icon(
+            GLYPH_SETTINGS,
+            RectF { x: settings.x + 8.0, y: settings.y, w: 20.0, h: settings.h },
+            12.0,
+            if editing { theme.text } else { faint(theme.subtext, 0x66) },
+        );
+        p.text(
+            settings_label,
+            RectF {
+                x: settings.x + 28.0,
+                y: settings.y,
+                w: (settings.w - 34.0).max(0.0),
+                h: settings.h,
+            },
+            &TextStyle {
+                size: 12.0,
+                weight: 600,
+                color: if editing { theme.text } else { faint(theme.subtext, 0x66) },
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        if editing {
+            hits.push(HitRegion {
+                rect: settings,
+                action: Action::Fav(FavAction::TabSettings),
+                drag: false,
+            });
+        }
+
+        p.round_rect(main, 8.0, if editing { theme.accent } else { faint(theme.accent, 0x38) });
+        p.icon(
+            if editing { GLYPH_SAVE } else { GLYPH_EDIT },
+            RectF { x: main.x + 10.0, y: main.y, w: 20.0, h: main.h },
+            12.0,
+            if editing { theme.on_accent() } else { theme.text },
+        );
+        p.text(
+            main_label,
+            RectF {
+                x: main.x + 30.0,
+                y: main.y,
+                w: (main.w - 38.0).max(0.0),
+                h: main.h,
+            },
+            &TextStyle {
+                size: 12.0,
+                weight: 700,
+                color: if editing { theme.on_accent() } else { theme.text },
+                align: Align::Center,
+                ..TextStyle::default()
+            },
+        );
+        hits.push(HitRegion {
+            rect: main,
+            action: Action::Fav(FavAction::EditModeButton),
+            drag: false,
+        });
+    }
+
     fn draw_launch_confirmation(&self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let Some(pending) = &self.pending_launch else {
             return;
@@ -2222,6 +2604,10 @@ impl Panel for FavoritesPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        // Closing the pocket saves staged changes and locks again. If the
+        // save fails, dirty_tab keeps the changes for the next open.
+        let _ = self.persist_now();
+        self.editing_tab = None;
         self.pending_launch = None;
         self.search.release();
         self.close_editor();
@@ -2263,12 +2649,12 @@ impl Panel for FavoritesPanel {
         };
         self.draw_search_and_tools(p, tools, hits);
 
-        let status_h = if self.status.is_empty() { 0.0 } else { 18.0 };
+        let footer_h = 38.0;
         let body = RectF {
             x: area.x,
             y: tools.y + tools.h + GAP,
             w: area.w,
-            h: (area.y + area.h - tools.y - tools.h - GAP - status_h).max(0.0),
+            h: (area.y + area.h - tools.y - tools.h - GAP - footer_h).max(0.0),
         };
         let tree_w = (body.w * 0.36).clamp(120.0, 230.0).min(body.w * 0.5);
         let tree = RectF { w: tree_w, ..body };
@@ -2279,23 +2665,16 @@ impl Panel for FavoritesPanel {
         };
         self.draw_tree(p, tree, hits);
         self.draw_items(p, list, hits);
-
-        if !self.status.is_empty() {
-            p.text(
-                &self.status,
-                RectF {
-                    x: body.x + 4.0,
-                    y: body.y + body.h + 2.0,
-                    w: body.w - 8.0,
-                    h: 14.0,
-                },
-                &TextStyle {
-                    size: 9.5,
-                    color: error_color(&p.theme),
-                    ..TextStyle::default()
-                },
-            );
-        }
+        self.draw_edit_bar(
+            p,
+            RectF {
+                x: area.x,
+                y: body.y + body.h,
+                w: area.w,
+                h: footer_h,
+            },
+            hits,
+        );
         if let Some(editor) = &mut self.editor {
             editor.draw(p, area, hits);
         }
@@ -2396,6 +2775,14 @@ impl Panel for FavoritesPanel {
                 self.open_with(*index, DoubleClickKind::CopyOpen, ctx)
             }
             FavAction::Properties(index) => self.properties(*index),
+            FavAction::EditModeButton => {
+                if self.is_editing_selected() {
+                    self.save_and_lock();
+                } else {
+                    self.enter_edit_mode(self.selected);
+                }
+            }
+            FavAction::TabSettings => self.rename_tab(self.selected, ctx.hwnd),
             FavAction::EditorBlock => {}
             _ => return false,
         }
@@ -2416,7 +2803,11 @@ impl Panel for FavoritesPanel {
                 }
             }
             AppEvent::Favorite(News::Over { x, y }) if self.pending_launch.is_none() => {
-                self.drop_hover = self.drop_target_at(*x, *y);
+                self.drop_hover = if self.is_editing_selected() {
+                    self.drop_target_at(*x, *y)
+                } else {
+                    None
+                };
                 if let Some(DropTarget::Folder(id)) = &self.drop_hover {
                     self.expanded.insert(id.clone(), true);
                 }
@@ -2430,7 +2821,7 @@ impl Panel for FavoritesPanel {
                 if self.pending_launch.is_none() =>
             {
                 self.drop_hover = None;
-                self.drop_files(files, url.clone(), *x, *y);
+                self.drop_files(files, url.clone(), *x, *y, Some(ctx.hwnd));
                 true
             }
             AppEvent::FavoritePick { target, paths } => {
@@ -2522,6 +2913,20 @@ impl Panel for FavoritesPanel {
         if key == VK_ESCAPE && self.tab_drag.is_some() {
             self.tab_drag = None;
             return true;
+        }
+        // Ctrl+E enters edit mode; Ctrl+S saves and locks again.
+        if unsafe { GetKeyState(VK_CONTROL.0.into()) < 0 } {
+            match key.0 {
+                0x45 => {
+                    self.enter_edit_mode(self.selected);
+                    return true;
+                }
+                0x53 if self.is_editing_selected() => {
+                    self.save_and_lock();
+                    return true;
+                }
+                _ => {}
+            }
         }
         if self.search.active() {
             if self.search.on_key(key) {
@@ -2625,7 +3030,11 @@ impl Panel for FavoritesPanel {
             if !drag.moved && (x - drag.start.0).hypot(y - drag.start.1) < DRAG_START {
                 return;
             }
-            let to = self.tab_drop_at(x, y);
+            let to = if self.is_editing_index(drag.from) {
+                self.tab_drop_at(x, y)
+            } else {
+                None
+            };
             if let Some(drag) = self.tab_drag.as_mut() {
                 drag.moved = true;
                 drag.x = x;
@@ -2651,7 +3060,11 @@ impl Panel for FavoritesPanel {
         if !moved {
             return;
         }
-        let target = self.drop_target_at(x, y);
+        let target = if self.is_editing_selected() {
+            self.drop_target_at(x, y)
+        } else {
+            None
+        };
         if let Some(drag) = &mut self.drag {
             drag.moved = true;
             drag.target = target;
@@ -2698,6 +3111,10 @@ impl Panel for FavoritesPanel {
                     self.selected_item = None;
                 }
             }
+            return true;
+        }
+        if !self.is_editing_selected() {
+            self.status = i18n::text(key::FAV_EDIT_REQUIRED).to_string();
             return true;
         }
         let target = self.drop_target_at(x, y);
@@ -2967,10 +3384,48 @@ DataDic:
         let tab = crate::favorites::parse_tab(PICTURE_YAML, "t.yaml").unwrap();
         panel.tabs = vec![tab];
         panel.selected_folder = Some("play".into());
-        panel.drop_files(&[], Some("https://example.com/x".into()), -10.0, -10.0);
+        panel.enter_edit_mode(0);
+        panel.drop_files(&[], Some("https://example.com/x".into()), -10.0, -10.0, None);
         let item = panel.tabs[0].items.last().unwrap();
         assert_eq!(item.kind, Kind::Url);
         assert_eq!(item.folder_id, "play");
+    }
+
+    #[test]
+    fn tabs_start_locked_and_save_relocks() {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-favourites-edit-mode-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.yaml");
+        std::fs::write(&path, PICTURE_YAML).unwrap();
+
+        let mut panel = FavoritesPanel::new();
+        let mut tab = crate::favorites::parse_tab(PICTURE_YAML, "t.yaml").unwrap();
+        tab.source = Some(path.clone());
+        panel.tabs = vec![tab];
+        panel.selected_folder = Some("work".into());
+        let before = panel.tabs[0].items.len();
+
+        assert!(!panel.is_editing_selected());
+        panel.duplicate_item(1);
+        panel.drop_files(&[], Some("https://example.com/x".into()), -10.0, -10.0, None);
+        assert_eq!(panel.tabs[0].items.len(), before);
+
+        panel.enter_edit_mode(0);
+        assert!(panel.is_editing_selected());
+        panel.duplicate_item(1);
+        assert_eq!(panel.tabs[0].items.len(), before + 1);
+        assert!(panel.dirty_tab.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PICTURE_YAML);
+
+        assert!(panel.save_and_lock());
+        assert!(!panel.is_editing_selected());
+        assert!(panel.dirty_tab.is_none());
+        assert_ne!(std::fs::read_to_string(&path).unwrap(), PICTURE_YAML);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn chip(x: f32, w: f32, index: usize) -> (RectF, usize) {

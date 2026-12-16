@@ -799,11 +799,41 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::FAV_CANCEL => ("キャンセル", "Cancel", "취소"),
         key::FAV_DEFAULT_COLOR => ("既定", "Default", "기본"),
         key::FAV_TAB_NAME => ("タブ名", "Tab name", "탭 이름"),
-        key::FAV_TAB_PASSWORD => ("パスワード", "Password", "암호"),
         key::FAV_PASSWORD_NOTE => (
-            "パスワードはお気に入りファイルに保存されます。",
-            "The password is stored in the favourite file.",
-            "암호는 즐겨찾기 파일에 저장됩니다.",
+            "パスワードはこのPCのユーザー用に暗号化して保存されます。チーム共有ファイルには保存されません。",
+            "The password is encrypted for this PC's user. It is not stored in the shared team file.",
+            "암호는 이 PC 사용자용으로 암호화해 저장됩니다. 팀 공유 파일에는 저장되지 않습니다.",
+        ),
+        key::FAV_EDIT_MODE => ("編集モード", "Edit mode", "편집 모드"),
+        key::FAV_EDIT_LOCKED_STATUS => (
+            "編集ロック中・項目は使用できます",
+            "Edit locked · items can still be used",
+            "편집 잠금 중 · 항목 사용 가능",
+        ),
+        key::FAV_EDITING_STATUS => (
+            "編集中・保存すると再びロックされます",
+            "Editing · saving locks it again",
+            "편집 중 · 저장하면 다시 잠김",
+        ),
+        key::FAV_UNSAVED_STATUS => (
+            "未保存の変更があります",
+            "Unsaved changes",
+            "미저장 변경 있음",
+        ),
+        key::FAV_EDIT_REQUIRED => (
+            "変更するには「編集モード」を押してください。",
+            "Press Edit mode to make changes.",
+            "변경하려면 편집 모드를 눌러주세요.",
+        ),
+        key::FAV_TAB_SETTINGS_NOTE => (
+            "タブ名の変更は編集モードで保存すると確定し、再びロックされます。",
+            "Saving in edit mode applies the tab name and locks editing again.",
+            "편집 모드에서 저장하면 탭 이름이 확정되고 다시 잠깁니다.",
+        ),
+        key::FAV_DROP_EDIT_CONFIRM => (
+            "追加するには編集モードが必要です。編集モードに入りますか？",
+            "Adding requires edit mode. Enter edit mode?",
+            "추가하려면 편집 모드가 필요합니다. 편집 모드로 들어갈까요?",
         ),
         key::FAV_KIND_DIR => ("フォルダー", "Folder", "폴더"),
         key::FAV_KIND_FILE => ("ファイル", "File", "파일"),
@@ -2104,8 +2134,14 @@ pub mod key {
     pub const FAV_CANCEL: &str = "favorites.cancel";
     pub const FAV_DEFAULT_COLOR: &str = "favorites.default_color";
     pub const FAV_TAB_NAME: &str = "favorites.tab_name";
-    pub const FAV_TAB_PASSWORD: &str = "favorites.tab_password";
     pub const FAV_PASSWORD_NOTE: &str = "favorites.password_note";
+    pub const FAV_EDIT_MODE: &str = "favorites.edit_mode";
+    pub const FAV_EDIT_LOCKED_STATUS: &str = "favorites.edit_locked_status";
+    pub const FAV_EDITING_STATUS: &str = "favorites.editing_status";
+    pub const FAV_UNSAVED_STATUS: &str = "favorites.unsaved_status";
+    pub const FAV_EDIT_REQUIRED: &str = "favorites.edit_required";
+    pub const FAV_TAB_SETTINGS_NOTE: &str = "favorites.tab_settings_note";
+    pub const FAV_DROP_EDIT_CONFIRM: &str = "favorites.drop_edit_confirm";
     pub const FAV_KIND_DIR: &str = "favorites.kind_dir";
     pub const FAV_KIND_FILE: &str = "favorites.kind_file";
     pub const FAV_KIND_COMMAND: &str = "favorites.kind_command";
@@ -2600,6 +2636,14 @@ mod tests {
                 key::FAV_TEAM_LAUNCH_ARGS,
                 key::FAV_TEAM_LAUNCH_NO_ARGS,
                 key::FAV_TEAM_LAUNCH_RUN,
+                key::FAV_EDIT_MODE,
+                key::FAV_EDIT_LOCKED_STATUS,
+                key::FAV_EDITING_STATUS,
+                key::FAV_UNSAVED_STATUS,
+                key::FAV_EDIT_REQUIRED,
+                key::FAV_TAB_SETTINGS_NOTE,
+                key::FAV_DROP_EDIT_CONFIRM,
+                key::FAV_PASSWORD_NOTE,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

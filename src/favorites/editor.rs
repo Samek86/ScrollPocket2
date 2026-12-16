@@ -62,7 +62,6 @@ pub enum FieldId {
     Height,
     Wait,
     TabName,
-    TabPassword,
 }
 
 #[derive(Clone, Debug)]
@@ -87,7 +86,7 @@ pub enum Outcome {
 pub enum EditValue {
     Item(Favorite),
     Folder { name: String, color: Option<Rgba>, icon: String },
-    Tab { name: String, password: String },
+    Tab { name: String },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RdpScreen {
@@ -135,7 +134,6 @@ pub struct Editor {
     folder_color: Option<Rgba>,
     folder_icon: String,
     tab_name: String,
-    tab_password: String,
     kind: Kind,
     double: DoubleClickKind,
     is_excel: bool,
@@ -193,7 +191,6 @@ fn field_label(id: FieldId, kind: Kind) -> &'static str {
         FieldId::Height => i18n::text(key::FAV_RDP_HEIGHT),
         FieldId::Wait => i18n::text(key::FAV_RDP_WAIT),
         FieldId::TabName => i18n::text(key::FAV_TAB_NAME),
-        FieldId::TabPassword => i18n::text(key::FAV_TAB_PASSWORD),
     }
 }
 
@@ -217,7 +214,7 @@ fn item_field_focusable(
         FieldId::Width | FieldId::Height => {
             kind == Kind::RemoteDesktop && screen == RdpScreen::Custom
         }
-        FieldId::TabName | FieldId::TabPassword => false,
+        FieldId::TabName => false,
     }
 }
 
@@ -304,7 +301,6 @@ impl Editor {
             folder_color: None,
             folder_icon: String::new(),
             tab_name: String::new(),
-            tab_password: String::new(),
             slots,
             focus: 0,
             scroll: 0.0,
@@ -324,7 +320,6 @@ impl Editor {
             folder_color: Some(Rgba(255, 255, 255, 255)),
             folder_icon: "RegularFolder".to_string(),
             tab_name: String::new(),
-            tab_password: String::new(),
             kind: Kind::Dir,
             double: DoubleClickKind::Open,
             is_excel: false,
@@ -363,7 +358,7 @@ impl Editor {
         editor
     }
 
-    pub fn edit_tab(index: usize, name: &str, password: &str) -> Editor {
+    pub fn edit_tab(index: usize, name: &str) -> Editor {
         Editor {
             subject: Subject::Tab { index },
             item: Favorite::default(),
@@ -371,7 +366,6 @@ impl Editor {
             folder_color: None,
             folder_icon: String::new(),
             tab_name: name.to_string(),
-            tab_password: password.to_string(),
             kind: Kind::Dir,
             double: DoubleClickKind::Open,
             is_excel: false,
@@ -381,10 +375,7 @@ impl Editor {
             color_open: false,
             double_open: false,
             rdp_screen_open: false,
-            slots: vec![
-                slot(FieldId::TabName, name, false),
-                slot(FieldId::TabPassword, password, true),
-            ],
+            slots: vec![slot(FieldId::TabName, name, false)],
             focus: 0,
             scroll: 0.0,
             error: String::new(),
@@ -710,10 +701,7 @@ impl Editor {
                 if name.is_empty() {
                     return Err(i18n::text(key::FAV_ERROR_NAME).to_string());
                 }
-                Ok(EditValue::Tab {
-                    name,
-                    password: self.text(FieldId::TabPassword).to_string(),
-                })
+                Ok(EditValue::Tab { name })
             }
         }
     }
@@ -747,7 +735,14 @@ impl Editor {
         item.memo = self.text(FieldId::Memo).to_string();
         item.rdp.server = self.text(FieldId::Server).trim().to_string();
         item.rdp.user = self.text(FieldId::User).to_string();
-        item.rdp.password = self.text(FieldId::Password).to_string();
+        let password = self.text(FieldId::Password).to_string();
+        if password != self.item.rdp.password {
+            // A changed or cleared password must not keep the old ciphertext.
+            // An unchanged empty field preserves another user's opaque
+            // ciphertext instead of erasing it.
+            item.rdp.sealed_password = None;
+        }
+        item.rdp.password = password;
         item.rdp.multimon = self.screen == RdpScreen::Multi;
 
         let mut name = self.text(FieldId::Name).trim().to_string();
@@ -891,9 +886,8 @@ impl Editor {
             }
             Subject::Tab { .. } => {
                 self.field_row(p, body, hits, &mut y, FieldId::TabName, label_w);
-                self.field_row(p, body, hits, &mut y, FieldId::TabPassword, label_w);
                 p.text(
-                    i18n::text(key::FAV_PASSWORD_NOTE),
+                    i18n::text(key::FAV_TAB_SETTINGS_NOTE),
                     RectF { x: body.x, y, w: body.w, h: 30.0 },
                     &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
                 );
