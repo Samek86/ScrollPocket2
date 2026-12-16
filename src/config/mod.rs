@@ -292,7 +292,7 @@ impl Default for IslandCfg {
             collapse_delay_ms: 350,
             hover_delay_ms: 250,
             open_on_hover: false,
-            hide_in_fullscreen: true,
+            hide_in_fullscreen: false,
             show_pill: true,
             dodge: Dodge::Slim,
             idle: Idle::Clock,
@@ -1386,6 +1386,17 @@ mod tests {
         assert_eq!((i.slim_w, i.slim_h), (120.0, 6.0));
         assert_eq!(parse("[island]
 dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
+    }
+
+    #[test]
+    fn fullscreen_shows_the_island_by_default_and_an_explicit_hide_is_kept() {
+        assert!(!parse("").unwrap().island.hide_in_fullscreen);
+        assert!(
+            parse("[island]\nhide_in_fullscreen = true")
+                .unwrap()
+                .island
+                .hide_in_fullscreen
+        );
     }
 
     #[test]
