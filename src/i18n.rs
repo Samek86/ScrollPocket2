@@ -663,9 +663,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Yahoo! 날씨를 기본으로 하고 실패하면 Open-Meteo를 사용합니다",
         ),
         key::DESC_WEATHER_PLACES => (
-            "天気タブの ＋ で場所を追加し、編集・削除もそこでできます",
-            "Add places with + in the Weather tab; edit or remove them there too",
-            "날씨 탭의 +로 장소를 추가하고 편집·삭제도 할 수 있습니다",
+            "オンで天気タブを表示します。場所の追加・編集・削除はタブ内の ＋ でできます",
+            "When on, the Weather tab is shown. Add, edit or remove places with + in the tab",
+            "켜면 날씨 탭을 표시합니다. 장소 추가·편집·삭제는 탭 안의 +로 할 수 있습니다",
         ),
         key::WEATHER_SOURCE_YAHOO => ("Yahoo!天気", "Yahoo! Weather", "Yahoo! 날씨"),
         key::WEATHER_SOURCE_OPENMETEO => ("Open-Meteo", "Open-Meteo", "Open-Meteo"),
@@ -709,9 +709,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "위에 표시된 순서로 나타납니다. 화살표로 순서를 바꿀 수 있습니다",
         ),
         key::DESC_TRAIN_LINES => (
-            "電車タブで JR西日本と阪急の路線を選び、表示順を決められます",
-            "Choose JR West and Hankyu lines and their order in the Train tab",
-            "열차 탭에서 JR 서일본과 한큐 노선을 고르고 표시 순서를 정할 수 있습니다",
+            "オンで電車タブを表示します。JR西日本と阪急の路線と表示順はタブ内で選べます",
+            "When on, the Train tab is shown. Choose JR West and Hankyu lines and their order in the tab",
+            "켜면 열차 탭을 표시합니다. JR 서일본과 한큐 노선과 표시 순서는 탭 안에서 고를 수 있습니다",
         ),
         key::TRAIN_NO_DATA => (
             "運行情報はまだありません",
@@ -1151,9 +1151,19 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "전체 화면에서 숨기기",
         ),
         key::DESC_HIDE_IN_FULLSCREEN => (
-            "ゲームや動画を画面いっぱいに表示します",
-            "Games and videos get the whole screen",
-            "게임과 동영상을 전체 화면으로 표시합니다",
+            "オンにすると、ゲームや動画の全画面表示中はアイランドを隠します",
+            "When on, the island stays hidden while a game or video is fullscreen",
+            "켜면 게임이나 동영상이 전체 화면일 때 아일랜드를 숨깁니다",
+        ),
+        key::DESC_POPUP_TOGGLE => (
+            "オンで変化したときにアイランドへポップアップ表示します。オフでは表示しません",
+            "When on, changes pop up on the island. Off shows nothing",
+            "켜면 바뀔 때 아일랜드에 팝업으로 표시합니다. 끄면 표시하지 않습니다",
+        ),
+        key::DESC_TAB_TOGGLE => (
+            "オンでこのタブを表示し、オフで隠します",
+            "When on, this tab is shown; off hides it",
+            "켜면 이 탭을 표시하고, 끄면 숨깁니다",
         ),
         key::SHOW_PILL => (
             "上端のピルを表示",
@@ -1161,9 +1171,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "상단 알약 표시",
         ),
         key::DESC_SHOW_PILL => (
-            "非表示は形状「なし」と同じ。上端ホイールと Ctrl+Alt+S で開けます",
-            "Hiding it is the same as shape None; open with the top-edge wheel or Ctrl+Alt+S",
-            "숨김은 모양 '없음'과 같습니다. 상단 휠과 Ctrl+Alt+S로 열 수 있습니다",
+            "オンで閉じたピルを表示します。オフは形状「なし」と同じで、上端ホイールと Ctrl+Alt+S で開けます",
+            "When on, the closed pill is shown. Off is the same as shape None; open with the top-edge wheel or Ctrl+Alt+S",
+            "켜면 닫힌 알약을 표시합니다. 끄면 모양 '없음'과 같으며 상단 휠과 Ctrl+Alt+S로 열 수 있습니다",
         ),
         key::OVER_MAXIMISED => (
             "最大化ウィンドウ上では",
@@ -1171,9 +1181,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "최대화된 창 위에서",
         ),
         key::DESC_OVER_MAXIMISED => (
-            "細い線にしてタブに重ならないようにします",
-            "Shrink to a thin line so it never covers tabs",
-            "얇은 선으로 줄여 탭을 가리지 않습니다",
+            "「細い線」はタブに重ならないよう縮め、「ピルを維持」はそのまま表示します",
+            "Thin line shrinks it so it never covers tabs; Keep pill leaves it as it is",
+            "'얇은 선'은 탭을 가리지 않게 줄이고, '알약 유지'는 그대로 표시합니다",
         ),
         key::OPT_THIN_LINE => ("細い線", "Thin line", "얇은 선"),
         key::OPT_KEEP_PILL => ("ピルを維持", "Keep pill", "알약 유지"),
@@ -1229,9 +1239,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
 
         key::OPEN_ON_HOVER => ("ホバーで開く", "Open on hover", "가리켜서 열기"),
         key::DESC_OPEN_ON_HOVER => (
-            "オフのときは上端ホイール・クリック・Ctrl+Alt+S で開きます",
-            "When off, open with the top-edge wheel, a click, or Ctrl+Alt+S",
-            "꺼져 있으면 상단 휠, 클릭 또는 Ctrl+Alt+S로 엽니다",
+            "オンでポインターを合わせると開きます。オフのときは上端ホイール・クリック・Ctrl+Alt+S で開きます",
+            "When on, resting the pointer on it opens it. When off, open with the top-edge wheel, a click, or Ctrl+Alt+S",
+            "켜면 포인터를 올렸을 때 열립니다. 꺼져 있으면 상단 휠, 클릭 또는 Ctrl+Alt+S로 엽니다",
         ),
         key::OPEN_AFTER_HOVERING => ("ホバー後に開く", "Open after hovering", "가리킨 후 열기"),
         key::DESC_OPEN_AFTER_HOVERING => (
@@ -1505,21 +1515,21 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::HOLIDAYS_JAPAN => ("日本の祝日", "Japanese holidays", "일본 공휴일"),
         key::DESC_HOLIDAYS_JAPAN => (
-            "起動時に内閣府のデータで更新し、日付を赤く表示します",
-            "Updated from the Cabinet Office at startup; holiday dates are red",
-            "시작할 때 내각부 자료로 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
+            "オンで日本の祝日を表示します。起動時に内閣府のデータで更新し、日付を赤くします",
+            "When on, Japanese holidays are shown, updated from the Cabinet Office at startup; holiday dates are red",
+            "켜면 일본 공휴일을 표시합니다. 시작할 때 내각부 자료로 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
         ),
         key::HOLIDAYS_KOREA => ("韓国の祝日", "Korean holidays", "한국 공휴일"),
         key::DESC_HOLIDAYS_KOREA => (
-            "起動時に Nager.Date から更新し、日付を赤く表示します",
-            "Updated from Nager.Date at startup; holiday dates are red",
-            "시작할 때 Nager.Date에서 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
+            "オンで祝日を表示します。起動時に Nager.Date から更新し、日付を赤くします",
+            "When on, holidays are shown, updated from Nager.Date at startup; holiday dates are red",
+            "켜면 공휴일을 표시합니다. 시작할 때 Nager.Date에서 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
         ),
         key::HOLIDAYS_USA => ("アメリカの祝日", "US holidays", "미국 공휴일"),
         key::DESC_HOLIDAYS_USA => (
-            "起動時に Nager.Date から更新し、日付を赤く表示します",
-            "Updated from Nager.Date at startup; holiday dates are red",
-            "시작할 때 Nager.Date에서 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
+            "オンで祝日を表示します。起動時に Nager.Date から更新し、日付を赤くします",
+            "When on, holidays are shown, updated from Nager.Date at startup; holiday dates are red",
+            "켜면 공휴일을 표시합니다. 시작할 때 Nager.Date에서 갱신하고 공휴일 날짜를 빨간색으로 표시합니다",
         ),
         key::CALENDAR_ADD_EVENT => ("予定を追加", "Add event", "일정 추가"),
         key::CALENDAR_EDIT_EVENT => ("予定を編集", "Edit event", "일정 편집"),
@@ -1597,9 +1607,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
 
         key::CLIPBOARD_HISTORY => ("クリップボード履歴", "Clipboard history", "클립보드 기록"),
         key::DESC_CLIPBOARD_HISTORY => (
-            "コピーした内容を保存します",
-            "Keep what you copy",
-            "복사한 내용을 보관합니다",
+            "オンでコピーした内容を履歴に保存します。オフでは保存しません",
+            "When on, what you copy is kept in history. Off keeps nothing",
+            "켜면 복사한 내용을 기록에 보관합니다. 끄면 보관하지 않습니다",
         ),
         key::PASTE_ON_CLICK => ("クリックで貼り付け", "Paste on click", "클릭하여 붙여넣기"),
         key::DESC_PASTE_ON_CLICK => (
@@ -1613,9 +1623,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "암호 복사본 보관",
         ),
         key::DESC_KEEP_PASSWORD_COPIES => (
-            "画面上では隠し、Windows アカウント用に暗号化します",
-            "Hidden on screen and encrypted for your Windows account",
-            "화면에서 숨기고 Windows 계정용으로 암호화합니다",
+            "オンでパスワード等のコピーも保存します（画面上では隠し、Windows アカウント用に暗号化）。オフでは保存しません",
+            "When on, password copies are kept too, hidden on screen and encrypted for your Windows account. Off discards them",
+            "켜면 암호 등의 복사본도 보관합니다(화면에서 숨기고 Windows 계정용으로 암호화). 끄면 보관하지 않습니다",
         ),
         key::ITEMS_TO_KEEP => ("保存する項目数", "Items to keep", "보관할 항목 수"),
         key::DESC_ITEMS_TO_KEEP => (
@@ -2550,6 +2560,8 @@ pub mod key {
     pub const OPT_MAIN_SCREEN: &str = "settings.main_screen";
     pub const HIDE_IN_FULLSCREEN: &str = "settings.hide_in_fullscreen";
     pub const DESC_HIDE_IN_FULLSCREEN: &str = "settings.hide_in_fullscreen.desc";
+    pub const DESC_POPUP_TOGGLE: &str = "settings.popup_toggle.desc";
+    pub const DESC_TAB_TOGGLE: &str = "settings.tab_toggle.desc";
     pub const SHOW_PILL: &str = "settings.show_pill";
     pub const DESC_SHOW_PILL: &str = "settings.show_pill.desc";
     pub const OVER_MAXIMISED: &str = "settings.over_maximised";

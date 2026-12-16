@@ -105,7 +105,7 @@ fn tab_rows(cfg: &Config) -> Vec<Row> {
                 let desc = match id {
                     PanelId::Weather => i18n::text_in(cfg.language, key::DESC_WEATHER_PLACES),
                     PanelId::Train => i18n::text_in(cfg.language, key::DESC_TRAIN_LINES),
-                    _ => "",
+                    _ => i18n::text_in(cfg.language, key::DESC_TAB_TOGGLE),
                 };
                 row(id.title_in(cfg.language), desc, Control::Panel(id.config_name()))
             })
@@ -390,11 +390,11 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             title: t(key::PAGE_POPUPS),
             glyph: '\u{E7E7}',
             rows: vec![
-                row(t(key::VOLUME), "", toggle("popups", "volume", |c| c.popups.volume)),
-                row(t(key::MICROPHONE_MUTE), "", toggle("popups", "mic", |c| c.popups.mic)),
-                row(t(key::CAPS_LOCK), "", toggle("popups", "caps_lock", |c| c.popups.caps_lock)),
-                row(t(key::BRIGHTNESS), "", toggle("popups", "brightness", |c| c.popups.brightness)),
-                row(t(key::BLUETOOTH_DEVICES), "", toggle("popups", "bluetooth", |c| c.popups.bluetooth)),
+                row(t(key::VOLUME), t(key::DESC_POPUP_TOGGLE), toggle("popups", "volume", |c| c.popups.volume)),
+                row(t(key::MICROPHONE_MUTE), t(key::DESC_POPUP_TOGGLE), toggle("popups", "mic", |c| c.popups.mic)),
+                row(t(key::CAPS_LOCK), t(key::DESC_POPUP_TOGGLE), toggle("popups", "caps_lock", |c| c.popups.caps_lock)),
+                row(t(key::BRIGHTNESS), t(key::DESC_POPUP_TOGGLE), toggle("popups", "brightness", |c| c.popups.brightness)),
+                row(t(key::BLUETOOTH_DEVICES), t(key::DESC_POPUP_TOGGLE), toggle("popups", "bluetooth", |c| c.popups.bluetooth)),
             ],
         },
         Page {
@@ -647,6 +647,26 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn every_toggle_row_explains_itself_in_every_language() {
+        // A toggle whose label is a noun ("Volume", "Japanese holidays")
+        // or a negation ("Hide in fullscreen") must say what ON does;
+        // an empty or untranslated description is how label and
+        // description ended up contradicting each other.
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            let mut c = Config::default();
+            c.language = language;
+            for page in pages_for(&c) {
+                for r in page.rows {
+                    if matches!(r.control, Control::Toggle { .. } | Control::Panel(_)) {
+                        assert!(!r.desc.is_empty(), "{language:?} {} has no description", r.label);
+                        assert!(!r.desc.starts_with("settings."), "{language:?} {} description is an untranslated key", r.label);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn choice_options_are_valid_values() {
