@@ -525,11 +525,21 @@ fn draw_update_prompt(
     let notes: String = release.notes.chars().take(800).collect();
     let notes = notes.trim();
     if !notes.is_empty() && buttons_y - 12.0 > y {
+        let notes_style = TextStyle {
+            size: 11.5,
+            color: theme.text,
+            ellipsis: false,
+            ..TextStyle::default()
+        };
+        let notes_h = p
+            .wrapped_size(notes, (inner.w - 20.0).max(0.0), &notes_style)
+            .1
+            .clamp(16.0, (buttons_y - 24.0 - y).max(16.0));
         let box_rect = RectF {
             x: inner.x,
             y,
             w: inner.w,
-            h: (buttons_y - 12.0 - y).max(0.0),
+            h: notes_h + 12.0,
         };
         p.round_rect(box_rect, 8.0, faint(theme.text, 0x12));
         p.push_clip(box_rect);
@@ -539,14 +549,9 @@ fn draw_update_prompt(
                 x: box_rect.x + 10.0,
                 y: box_rect.y + 6.0,
                 w: (box_rect.w - 20.0).max(0.0),
-                h: (box_rect.h - 12.0).max(0.0),
+                h: notes_h,
             },
-            &TextStyle {
-                size: 11.5,
-                color: theme.text,
-                ellipsis: false,
-                ..TextStyle::default()
-            },
+            &notes_style,
         );
         p.pop_clip();
     }
