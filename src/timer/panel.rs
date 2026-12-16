@@ -33,6 +33,21 @@ const TICK_MS: u32 = 250;
 const RING_W: f32 = 8.0;
 /// The closed island only needs to notice the end, not every second.
 const BACKGROUND_TICK_MS: u32 = 500;
+/// An alarm further away than this sleeps in one stretch, waking this
+/// long before it to poll at `BACKGROUND_TICK_MS` as before. The cap
+/// also bounds how stale the wait can be after the clock is changed.
+const ALARM_SLEEP_CAP_MS: u64 = 30 * 60 * 1000;
+const ALARM_NEAR_MS: u64 = 60 * 1000;
+
+/// How long to sleep before the next alarm poll, given the milliseconds
+/// until it (negative when it is already due).
+fn alarm_tick_ms(until_ms: i64) -> u32 {
+    if until_ms <= ALARM_NEAR_MS as i64 {
+        return BACKGROUND_TICK_MS;
+    }
+    let sleep = (until_ms as u64 - ALARM_NEAR_MS).min(ALARM_SLEEP_CAP_MS);
+    u32::try_from(sleep).unwrap_or(u32::MAX)
+}
 const WARNING: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
 const WARNING_ON_LIGHT: Rgba = Rgba(0xC4, 0x2B, 0x23, 0xFF);
 const PAUSED: Rgba = Rgba(0xE4, 0xE4, 0x00, 0xFF);
@@ -1061,10 +1076,15 @@ impl Panel for TimerPanel {
 
     fn background_tick_ms(&self) -> Option<u32> {
         let now = now_ms();
-        (self.state.is_running()
-            || self.state.flashing(now)
-            || (self.store.alarm_enabled && self.alarm_clock.next.is_some()))
-        .then_some(BACKGROUND_TICK_MS)
+        if self.state.is_running() || self.state.flashing(now) {
+            return Some(BACKGROUND_TICK_MS);
+        }
+        if !self.store.alarm_enabled {
+            return None;
+        }
+        let next = self.alarm_clock.next?;
+        let until = (next - Local::now().naive_local()).num_milliseconds();
+        Some(alarm_tick_ms(until))
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
@@ -1154,10 +1174,36 @@ mod tests {
             .unwrap();
         panel.rearm_alarm(morning);
         assert_eq!(panel.alarm_clock.next, Some(morning + chrono::Duration::hours(1)));
-        assert_eq!(panel.background_tick_ms(), Some(BACKGROUND_TICK_MS));
+        // Two hours from the real clock the island sleeps instead of
+        // waking twice a second.
+        let now = Local::now().naive_local();
+        panel.store.alarm_time = (now + chrono::Duration::hours(2)).format("%H:%M").to_string();
+        panel.rearm_alarm(now);
+        assert!(panel.background_tick_ms().is_some_and(|ms| ms > BACKGROUND_TICK_MS));
         panel.store.alarm_enabled = false;
         panel.rearm_alarm(morning);
         assert_eq!(panel.background_tick_ms(), None);
+    }
+
+    #[test]
+    fn a_distant_alarm_sleeps_and_a_near_one_polls() {
+        let hour = 60 * 60 * 1000;
+        assert_eq!(alarm_tick_ms(-1), BACKGROUND_TICK_MS, "already due");
+        assert_eq!(alarm_tick_ms(0), BACKGROUND_TICK_MS);
+        assert_eq!(alarm_tick_ms(ALARM_NEAR_MS as i64), BACKGROUND_TICK_MS);
+        assert_eq!(
+            alarm_tick_ms(ALARM_NEAR_MS as i64 + 5_000),
+            5_000,
+            "wakes one near-window before the alarm"
+        );
+        assert_eq!(
+            alarm_tick_ms(8 * hour),
+            ALARM_SLEEP_CAP_MS as u32,
+            "overnight is capped, not 57,600 half-second wakes"
+        );
+        // Waking from the long sleep still leaves the near window of
+        // 500 ms polling before the alarm itself.
+        assert_eq!(alarm_tick_ms(hour), ALARM_SLEEP_CAP_MS as u32);
     }
 
     #[test]

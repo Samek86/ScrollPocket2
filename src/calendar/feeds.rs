@@ -3,7 +3,7 @@
 //! `calendars.json` へ保存する（`clipboard::secret` 参照）。予定は 30 分ごとに
 //! 取得し、メモリ上にだけ保持する。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -23,8 +23,9 @@ use crate::{kept, log};
 
 /// How often the events are fetched again.
 const EVERY: Duration = Duration::from_secs(30 * 60);
-/// How often the clock is looked at for the notes before events.
-const LOOK: Duration = Duration::from_secs(20);
+/// The thread sleeps until the next fetch or the next note is due
+/// (see `next_wait`); it used to wake every 20 seconds regardless,
+/// even with no calendars followed at all.
 /// The note comes this long before an event (minutes).
 pub const NOTE_BEFORE: i64 = 10;
 /// The days kept, around today.
@@ -124,11 +125,24 @@ static STATE: Mutex<State> = Mutex::new(State {
 static NOTES: AtomicBool = AtomicBool::new(true);
 
 pub fn set_notes(on: bool) {
-    NOTES.store(on, Ordering::Relaxed);
+    if NOTES.swap(on, Ordering::Relaxed) != on {
+        // The thread may be sleeping until the next fetch; a note that
+        // comes due sooner must not wait for it.
+        wake(Wake::Recheck);
+    }
+}
+
+/// Why the fetching thread was woken.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    /// A calendar was added or removed: fetch now.
+    Fetch,
+    /// Only the note timing changed: look again, fetch nothing.
+    Recheck,
 }
 
 /// Tells the fetching thread to fetch now.
-static WAKE: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+static WAKE: OnceLock<Mutex<Sender<Wake>>> = OnceLock::new();
 
 /// The calendars, read from disk the first time.
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -198,51 +212,106 @@ fn save(feeds: &[Feed]) {
     }
 }
 
-fn wake() {
+fn wake(why: Wake) {
     if let Some(w) = WAKE.get() {
-        let _ = w.lock().unwrap_or_else(|e| e.into_inner()).send(());
+        let _ = w.lock().unwrap_or_else(|e| e.into_inner()).send(why);
     }
 }
 
-fn run(tx: &EventSender, woken: &Receiver<()>) {
+/// How long the thread may sleep: until the next fetch, or until the
+/// next note comes due when that is sooner. With nothing followed, or
+/// notes off, only the fetch matters (adding a calendar wakes it).
+fn next_wait(fetch_in: Duration, has_feeds: bool, notes_on: bool, note_in: Option<Duration>) -> Duration {
+    if !has_feeds {
+        return EVERY;
+    }
+    match (notes_on, note_in) {
+        (true, Some(note_in)) => fetch_in.min(note_in),
+        _ => fetch_in,
+    }
+}
+
+/// Seconds from `second` into the current minute until the minute
+/// `minutes` ahead begins.
+fn seconds_to_minute(minutes: i64, second: u32) -> u64 {
+    if minutes <= 0 {
+        return 0;
+    }
+    ((minutes as u64 - 1) * 60 + u64::from(60 - second.min(59))).max(1)
+}
+
+fn run(tx: &EventSender, woken: &Receiver<Wake>) {
     let mut fetched: Option<Instant> = None;
-    let mut noted: HashSet<(i64, String)> = HashSet::new();
+    // Start minute -> titles already noted. Pruned as events pass, so
+    // a long-running process does not accumulate them.
+    let mut noted: HashMap<i64, HashSet<String>> = HashMap::new();
     loop {
         if fetched.is_none_or(|t| t.elapsed() >= EVERY) {
-            fetch_all();
-            fetched = Some(Instant::now());
-            tx.send(AppEvent::CalendarsChanged);
-        }
-        if NOTES.load(Ordering::Relaxed) {
-            let events: Vec<Event> = state().events.iter().map(|(_, e)| e.clone()).collect();
-            for e in due(&events, remind::now(), &noted) {
-                noted.insert((e.start, e.title.clone()));
-                tx.send(AppEvent::EventSoon {
-                    what: e.title.clone(),
-                    at: e.start,
-                });
+            if state().feeds.is_empty() {
+                // Nothing followed: no fetch, no changed event. Adding
+                // a calendar wakes the thread to fetch at once.
+                fetched = Some(Instant::now());
+            } else {
+                fetch_all();
+                fetched = Some(Instant::now());
+                tx.send(AppEvent::CalendarsChanged);
             }
         }
-        match woken.recv_timeout(LOOK) {
-            Ok(()) => fetched = None,
+        let now = remind::now();
+        noted.retain(|start, _| *start > now);
+        let notes_on = NOTES.load(Ordering::Relaxed);
+        let (has_feeds, note_in, soon) = {
+            let s = state();
+            let (soon, next_note) = if notes_on {
+                due_and_next(s.events.iter().map(|(_, e)| e), now, &noted)
+            } else {
+                (Vec::new(), None)
+            };
+            let note_in = next_note.map(|start| {
+                use chrono::Timelike as _;
+                let second = chrono::Local::now().second();
+                Duration::from_secs(seconds_to_minute(start - NOTE_BEFORE - now, second))
+            });
+            (!s.feeds.is_empty(), note_in, soon)
+        };
+        for (start, title) in soon {
+            noted.entry(start).or_default().insert(title.clone());
+            tx.send(AppEvent::EventSoon { what: title, at: start });
+        }
+        let fetch_in = fetched.map_or(EVERY, |t| EVERY.saturating_sub(t.elapsed()));
+        match woken.recv_timeout(next_wait(fetch_in, has_feeds, notes_on, note_in)) {
+            Ok(Wake::Fetch) => fetched = None,
+            Ok(Wake::Recheck) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
     }
 }
 
-/// Events that start within the next `NOTE_BEFORE` minutes and were not
-/// noted yet (all-day ones never are).
-fn due<'a>(events: &'a [Event], now: i64, noted: &HashSet<(i64, String)>) -> Vec<&'a Event> {
-    events
-        .iter()
-        .filter(|e| {
-            !e.all_day
-                && e.start > now
-                && e.start - now <= NOTE_BEFORE
-                && !noted.contains(&(e.start, e.title.clone()))
-        })
-        .collect()
+/// Events due a note now (starting within `NOTE_BEFORE` minutes, not
+/// noted yet, never all-day ones), and the start of the next event
+/// that will come due after them.
+fn due_and_next<'a>(
+    events: impl Iterator<Item = &'a Event>,
+    now: i64,
+    noted: &HashMap<i64, HashSet<String>>,
+) -> (Vec<(i64, String)>, Option<i64>) {
+    let mut soon = Vec::new();
+    let mut next: Option<i64> = None;
+    for e in events {
+        if e.all_day
+            || e.start <= now
+            || noted.get(&e.start).is_some_and(|t| t.contains(&e.title))
+        {
+            continue;
+        }
+        if e.start - now <= NOTE_BEFORE {
+            soon.push((e.start, e.title.clone()));
+        } else {
+            next = Some(next.map_or(e.start, |n| n.min(e.start)));
+        }
+    }
+    (soon, next)
 }
 
 /// The window of events kept: local minutes around today.
@@ -416,7 +485,7 @@ pub fn add(text: &str) {
             Err(why) => why,
         };
         drop(s);
-        wake();
+        wake(Wake::Fetch);
     });
 }
 
@@ -430,7 +499,7 @@ pub fn remove(i: usize) {
     s.check = Check::Idle;
     drop(s);
     // So the calendar shows it gone.
-    wake();
+    wake(Wake::Fetch);
 }
 
 pub fn feeds() -> Vec<Feed> {
@@ -620,17 +689,46 @@ mod tests {
             ev(990, false),
             ev(1003, true),
         ];
-        let mut noted = HashSet::new();
-        let first: Vec<i64> = due(&events, 1000, &noted).iter().map(|e| e.start).collect();
+        let mut noted: HashMap<i64, HashSet<String>> = HashMap::new();
+        let (first, next) = due_and_next(events.iter(), 1000, &noted);
         assert_eq!(
-            first,
+            first.iter().map(|(start, _)| *start).collect::<Vec<_>>(),
             [1005],
             "not one already begun, too far off or all day"
         );
-        noted.insert((1005, "e1005".to_string()));
-        assert!(due(&events, 1000, &noted).is_empty(), "noted once");
-        let later: Vec<i64> = due(&events, 1001, &noted).iter().map(|e| e.start).collect();
-        assert_eq!(later, [1011], "now 10 minutes away");
+        assert_eq!(next, Some(1011), "the next note after these");
+        noted.entry(1005).or_default().insert("e1005".to_string());
+        assert!(due_and_next(events.iter(), 1000, &noted).0.is_empty(), "noted once");
+        let later = due_and_next(events.iter(), 1001, &noted).0;
+        assert_eq!(
+            later.iter().map(|(start, _)| *start).collect::<Vec<_>>(),
+            [1011],
+            "now 10 minutes away"
+        );
+    }
+
+    #[test]
+    fn the_thread_sleeps_until_the_next_fetch_or_note() {
+        let fetch = Duration::from_secs(30 * 60);
+        // Nothing followed: no 20-second wake-ups (adding wakes it).
+        assert_eq!(next_wait(fetch, false, true, Some(Duration::from_secs(5))), EVERY);
+        // Notes off or none coming: only the fetch.
+        assert_eq!(next_wait(fetch, true, false, Some(Duration::from_secs(5))), fetch);
+        assert_eq!(next_wait(fetch, true, true, None), fetch);
+        // A note due sooner wins; a later one does not delay the fetch.
+        assert_eq!(
+            next_wait(fetch, true, true, Some(Duration::from_secs(600))),
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            next_wait(fetch, true, true, Some(Duration::from_secs(7200))),
+            fetch
+        );
+        // The note wake lands at the start of its minute.
+        assert_eq!(seconds_to_minute(1, 0), 60);
+        assert_eq!(seconds_to_minute(1, 45), 15);
+        assert_eq!(seconds_to_minute(11, 30), 630);
+        assert_eq!(seconds_to_minute(0, 30), 0);
     }
 
     #[test]

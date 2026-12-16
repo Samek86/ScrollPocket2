@@ -497,13 +497,25 @@ pub fn toggle_desktop() {
     });
 }
 
-/// The open desktop clock moves; the app's background timer drives it.
+/// How often the open desktop clock redraws: a smooth second hand
+/// needs 50 ms, a jumping one only has to land near each second, and
+/// without a second hand the minute hand moves once a second.
+fn desktop_tick_ms(second_hand: bool, smooth: bool) -> u32 {
+    match (second_hand, smooth) {
+        (true, true) => 50,
+        (true, false) => 200,
+        (false, _) => 1000,
+    }
+}
+
+/// The open desktop clock moves; its own app timer drives it, so the
+/// panels are not ticked along with the second hand.
 pub fn background_tick_ms() -> Option<u32> {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         let settings = state.settings();
-        let fast = settings.smooth && settings.second_hand;
-        state.desktop.as_ref().map(|_| if fast { 50 } else { 200 })
+        let ms = desktop_tick_ms(settings.second_hand, settings.smooth);
+        state.desktop.as_ref().map(|_| ms)
     })
 }
 
@@ -607,6 +619,14 @@ mod tests {
         assert_eq!(settings.desktop_opacity, 1.0);
         assert!(settings.desktop_open);
         assert!(!settings.second_hand);
+    }
+
+    #[test]
+    fn only_a_smooth_second_hand_redraws_twenty_times_a_second() {
+        assert_eq!(desktop_tick_ms(true, true), 50);
+        assert_eq!(desktop_tick_ms(true, false), 200);
+        assert_eq!(desktop_tick_ms(false, true), 1000);
+        assert_eq!(desktop_tick_ms(false, false), 1000);
     }
 
     #[test]

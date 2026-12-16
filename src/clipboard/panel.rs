@@ -23,8 +23,8 @@ use super::dragout::{self, DragPayload};
 use super::imaging;
 use super::preview::{self, ImageInfo};
 use super::store::{
-    ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, accept_text,
-    classify_text, plain_text, prune_images,
+    ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, MAX_PINNED_TEXT_BYTES,
+    accept_text, classify_text, plain_text, prune_images,
 };
 use super::watch::{self, Captured, Payload};
 use crate::config::Rgba;
@@ -627,8 +627,38 @@ impl ClipPanel {
     }
 
     fn set_pin(&mut self, id: u64, on: bool) {
-        let dropped = self.store.pin(id, on);
-        self.delete_files(dropped);
+        // Pinned images have their own byte cap; measure the files.
+        let images = dir().join("images");
+        let size_of = |item: &ClipItem| {
+            item.image_file
+                .as_deref()
+                .and_then(|name| image_path_under(&images, name))
+                .and_then(|path| std::fs::metadata(path).ok())
+                .map_or(0, |m| m.len())
+        };
+        let image_bytes = self
+            .store
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .map_or(0, size_of);
+        let pinned_image_bytes: u64 = if on {
+            self.store
+                .items
+                .iter()
+                .filter(|i| i.pinned)
+                .map(size_of)
+                .sum()
+        } else {
+            0
+        };
+        let outcome = self.store.pin(id, on, image_bytes, pinned_image_bytes);
+        if !outcome.accepted {
+            // Past the pinned caps: the item simply stays unpinned.
+            log::debug("clipboard: pin refused, pinned cap reached");
+            return;
+        }
+        self.delete_files(outcome.dropped);
         self.thumbs
             .retain(|tid, _| self.store.items.iter().any(|i| i.id == *tid));
         self.image_info
@@ -668,11 +698,22 @@ impl ClipPanel {
         };
         edit.text.keys.release();
         let text = edit.text.text().to_string();
+        // An edit must not grow a pinned item past the pinned byte
+        // cap; the old text stays instead.
+        let pinned_bytes = self.store.pinned_totals().1;
         if let Some(item) = self.store.items.iter_mut().find(|i| i.id == edit.id) {
             if matches!(item.kind, ClipKind::Text | ClipKind::Link) {
-                item.kind = classify_text(&text);
-                item.text = Some(text);
-                self.dirty = true;
+                let old = item.text.as_ref().map_or(0, |t| t.len());
+                if item.pinned
+                    && pinned_bytes - old + text.len() > MAX_PINNED_TEXT_BYTES
+                    && text.len() > old
+                {
+                    log::debug("clipboard: edit refused, pinned cap reached");
+                } else {
+                    item.kind = classify_text(&text);
+                    item.text = Some(text);
+                    self.dirty = true;
+                }
             }
         }
         if self.dirty {

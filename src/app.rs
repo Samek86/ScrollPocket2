@@ -68,6 +68,11 @@ const TIMER_POPUP: usize = 3;
 const TIMER_TICK: usize = 4;
 /// Panels with a running countdown, even while the island is closed.
 const TIMER_BACKGROUND: usize = 12;
+/// The desktop clock alone: its smooth second hand must not tick every
+/// panel 20 times a second.
+const TIMER_CLOCK: usize = 13;
+/// Ends the Explorer OSD hook once the level popup is gone.
+const TIMER_OSD: usize = 14;
 /// Waits after a clipboard change before reading it, so the copying app
 /// can finish writing (reading at once makes its write fail).
 const TIMER_CLIP: usize = 5;
@@ -169,6 +174,24 @@ impl WheelLatch {
     }
 }
 
+/// Whether the 100 ms cursor poll has anything to do. Closed, single
+/// monitor and hover-open off is the common idle state: nothing there
+/// needs the cursor, so the UI thread stays asleep.
+fn poll_needed(
+    visible: bool,
+    expanded_or_popup: bool,
+    hover_open: bool,
+    pill_hidden: bool,
+    follow_multi_monitor: bool,
+    waiting_popup: bool,
+) -> bool {
+    visible
+        && (expanded_or_popup
+            || waiting_popup
+            || (hover_open && !pill_hidden)
+            || follow_multi_monitor)
+}
+
 /// Dragging the foreground window fires location changes far faster than the
 /// island's presence can usefully change; enumerating every window for each
 /// one keeps the UI thread busy even while the island is closed. Location
@@ -223,6 +246,8 @@ pub struct App {
     polling: bool,
     /// The interval of the background timer now set, if any.
     background_tick_ms: Option<u32>,
+    /// The interval of the desktop-clock timer now set, if any.
+    clock_tick_ms: Option<u32>,
     tracking_leave: bool,
     collapse_pending: bool,
     /// 閉じたサイズへ縮小している最中。ピル非表示でも縮み終わるまで見せる。
@@ -490,6 +515,7 @@ impl App {
             paused: false,
             polling: false,
             background_tick_ms: None,
+            clock_tick_ms: None,
             tracking_leave: false,
             collapse_pending: false,
             shrinking: false,
@@ -533,7 +559,6 @@ impl App {
         app.redraw();
         app.apply_visibility();
         app.update_sources();
-        popup::osd::watch();
         app.tell_tabs();
         let desktop_theme = app.cfg.current.active_theme().clone();
         crate::sticky::init(&app.dev, &desktop_theme, hwnd);
@@ -752,12 +777,24 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             if k.can_wait() {
                 self.waiting.push(k);
+                self.update_polling();
             }
             return;
         }
         let dur = self.cfg.current.popups.duration_ms as u64;
         if k.doubles_windows() {
-            popup::osd::keep_away(dur.max(OSD_AWAY_MS));
+            // The Explorer hook lives only for this window; the timer
+            // takes it down again (a later level popup re-arms both).
+            let away = dur.max(OSD_AWAY_MS);
+            popup::osd::keep_away(away);
+            unsafe {
+                SetTimer(
+                    Some(self.hwnd()),
+                    TIMER_OSD,
+                    u32::try_from(away).unwrap_or(u32::MAX),
+                    None,
+                );
+            }
         }
         self.popups.push(k, Self::now_ms(), dur);
         self.show_current_popup();
@@ -971,6 +1008,7 @@ impl App {
             // once the animation has settled.
             overlay::set_click_through(self.hwnd(), true);
         }
+        self.update_polling();
         Ok(())
     }
 
@@ -1311,28 +1349,16 @@ impl App {
         } else {
             None
         };
-        let background = self
-            .panels
-            .iter()
-            .filter_map(|p| p.background_tick_ms())
-            .chain(crate::clock::background_tick_ms())
-            .min();
         unsafe {
             if let Some(ms) = want {
                 SetTimer(Some(self.hwnd()), TIMER_TICK, ms, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
             }
-            // Only touch it when the interval changes: setting it again on
-            // every redraw would keep postponing it.
-            if background != self.background_tick_ms {
-                self.background_tick_ms = background;
-                if let Some(ms) = background {
-                    SetTimer(Some(self.hwnd()), TIMER_BACKGROUND, ms, None);
-                } else {
-                    let _ = KillTimer(Some(self.hwnd()), TIMER_BACKGROUND);
-                }
-            }
+        }
+        self.update_background_tick();
+        self.update_clock_tick();
+        unsafe {
             if self.size == SizeClass::Idle && !self.pill_hidden() {
                 let counting = self.panels.iter().any(|p| p.countdown().is_some());
                 SetTimer(
@@ -1345,6 +1371,64 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_IDLE);
             }
         }
+    }
+
+    /// Re-arms the panels' background timer at the soonest interval any
+    /// panel asks for. Called after every background tick too: a panel
+    /// sleeping until its alarm or reminder is near asks for a shorter
+    /// interval as that moment approaches, and no redraw may happen in
+    /// between to notice. Only touches the timer when the interval
+    /// changes, so a steady interval is never postponed.
+    fn update_background_tick(&mut self) {
+        let background = self
+            .panels
+            .iter()
+            .filter_map(|p| p.background_tick_ms())
+            .min();
+        if background == self.background_tick_ms {
+            return;
+        }
+        self.background_tick_ms = background;
+        unsafe {
+            if let Some(ms) = background {
+                SetTimer(Some(self.hwnd()), TIMER_BACKGROUND, ms, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_BACKGROUND);
+            }
+        }
+    }
+
+    /// The desktop clock's own timer, apart from the panels': a smooth
+    /// second hand redraws the clock face only.
+    fn update_clock_tick(&mut self) {
+        let clock = crate::clock::background_tick_ms();
+        if clock == self.clock_tick_ms {
+            return;
+        }
+        self.clock_tick_ms = clock;
+        unsafe {
+            if let Some(ms) = clock {
+                SetTimer(Some(self.hwnd()), TIMER_CLOCK, ms, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_CLOCK);
+            }
+        }
+    }
+
+    /// Runs the cursor poll only while something reads the cursor: the
+    /// open island's leave watch, hover-open, following the pointer to
+    /// another monitor, or a popup waiting to be shown.
+    fn update_polling(&mut self) {
+        let visible = !self.paused && self.presence != Presence::Hidden;
+        let on = poll_needed(
+            visible,
+            self.size == SizeClass::Expanded || self.size.is_popup(),
+            self.cfg.current.island.open_on_hover,
+            self.pill_hidden(),
+            self.cfg.current.general.follow == FollowMode::Follow && self.monitor_count > 1,
+            !self.waiting.is_empty(),
+        );
+        self.set_polling(on);
     }
 
     /// Equaliser bars on the closed pill while something plays.
@@ -1406,6 +1490,9 @@ impl App {
         for k in popups {
             self.push_popup(k);
         }
+        // An event may have armed a panel's background work (a deferred
+        // memo scan, say) without any redraw to notice it.
+        self.update_background_tick();
     }
 
     /// 上端ホイール。開いていなければ下で開き、開いていれば上で閉じる。
@@ -2031,6 +2118,7 @@ impl App {
             | AppEvent::AudioMeter(_)
             | AppEvent::AudioTest(_)
             | AppEvent::MemoFilesChanged { .. }
+            | AppEvent::MemoScanDone { .. }
             | AppEvent::AddTodoFromMemo { .. }
             | AppEvent::AddCalendarFromMemo { .. } => self.route_to_panels(&e),
             AppEvent::CaptureChanged | AppEvent::CaptureThumb { .. } => self.route_to_panels(&e),
@@ -2170,7 +2258,7 @@ impl App {
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
-        self.set_polling(show);
+        self.update_polling();
         for p in self.panels.iter_mut() {
             p.on_visibility(show);
         }
@@ -2309,6 +2397,7 @@ impl App {
         }
         if !self.waiting.is_empty() {
             self.show_waiting();
+            self.update_polling();
         }
         let follow = self.cfg.current.general.follow == FollowMode::Follow;
         if follow && self.monitor_count > 1 && !inside {
@@ -2838,8 +2927,21 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_BACKGROUND => {
-                crate::clock::tick();
                 self.route_to_panels(&AppEvent::TimerTick);
+                // A panel sleeping until its moment is near now asks for
+                // a shorter interval; nothing else may redraw to notice.
+                self.update_background_tick();
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_CLOCK => {
+                crate::clock::tick();
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_OSD => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd()), TIMER_OSD);
+                }
+                popup::osd::expire();
                 Some(LRESULT(0))
             }
             WM_APP_STICKY => {
@@ -2883,7 +2985,8 @@ impl App {
             }
             m if m == self.shell_restart && m != 0 => {
                 self.tray.readd();
-                popup::osd::watch();
+                // Only re-hook Explorer if a level popup is still up.
+                popup::osd::shell_restarted();
                 Some(LRESULT(0))
             }
             _ => None,
@@ -2986,6 +3089,20 @@ mod tests {
         assert!(!throttle.allows(start + FG_LOCATION_MIN_MS + 1, false));
         assert!(throttle.allows(start + FG_LOCATION_MIN_MS + 1, true), "foreground changes look at once");
         assert!(!throttle.allows(start + FG_LOCATION_MIN_MS + 2, false), "and restart the window");
+    }
+
+    #[test]
+    fn the_cursor_poll_runs_only_when_something_reads_the_cursor() {
+        // Closed, hover-open off, one monitor: the idle default sleeps.
+        assert!(!poll_needed(true, false, false, false, false, false));
+        // Each real reader turns it on.
+        assert!(poll_needed(true, true, false, false, false, false), "open leave watch");
+        assert!(poll_needed(true, false, true, false, false, false), "hover-open");
+        assert!(!poll_needed(true, false, true, true, false, false), "hidden pill cannot hover");
+        assert!(poll_needed(true, false, false, true, true, false), "monitor follow");
+        assert!(poll_needed(true, false, false, false, false, true), "waiting popup");
+        // Paused or fullscreen-hidden never polls.
+        assert!(!poll_needed(false, true, true, false, true, true));
     }
 
     #[test]
