@@ -2,8 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 use chrono::{Datelike, Local, NaiveDateTime};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 
 use super::{Priority, TodoSetting};
 use crate::events::EventSender;
@@ -11,6 +11,7 @@ use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::popups::PopupKind;
 use crate::team_sync::{self, EditLock, LockOwner, Pack, Refresh, WatchStamp};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
@@ -178,7 +179,6 @@ enum PressEnd {
     Changed,
 }
 
-
 pub struct TodoPanel {
     store: TodoSetting,
     personal: TodoSetting,
@@ -228,6 +228,12 @@ pub struct TodoPanel {
     item_drag: Option<ReorderDrag>,
     /// Checkbox and inline action rectangles, where a press stays a click.
     row_icon_rects: Vec<RectF>,
+    /// Due alarms waiting for the app to say them.
+    popups: Vec<PopupKind>,
+    /// Alarm keys already said this session (personal save failures
+    /// and team alarms, whose said-state is local, not shared).
+    fired_alarms: std::collections::HashSet<String>,
+    last_alarm_check: Option<Instant>,
 }
 
 impl TodoPanel {
@@ -306,7 +312,9 @@ impl TodoPanel {
                     .group_rects
                     .iter()
                     .find(|(_, rect)| rect.contains(x, y))
-                    .map_or(PressEnd::Handled, |&(index, _)| PressEnd::SelectGroup(index));
+                    .map_or(PressEnd::Handled, |&(index, _)| {
+                        PressEnd::SelectGroup(index)
+                    });
             }
             if let Some(to) = self.group_drop_index_at(x, y)
                 && self.store.reorder_groups(drag.from, to)
@@ -334,7 +342,6 @@ impl TodoPanel {
         }
         PressEnd::Nothing
     }
-
 
     pub fn new() -> Self {
         TodoPanel {
@@ -379,7 +386,136 @@ impl TodoPanel {
             item_drag: None,
             row_icon_rects: Vec::new(),
             delete_group_armed: None,
+            popups: Vec::new(),
+            fired_alarms: load_team_alarm_state(),
+            last_alarm_check: None,
         }
+    }
+
+    fn ensure_loaded(&mut self) {
+        if !self.loaded {
+            self.personal = TodoSetting::load(TodoSetting::file_path());
+            self.store = self.personal.clone();
+            self.loaded = true;
+            self.mode = EditMode::AddItem;
+        }
+    }
+
+    /// Notes the team configuration without the open-tab reset, so
+    /// team Todo alarms also fire while the tab is closed.
+    fn note_team_config(&mut self, cfg: &crate::config::Config) {
+        let enabled = cfg.team.enabled;
+        let root = if enabled {
+            crate::team::active_root(&cfg.team)
+        } else {
+            None
+        };
+        self.team_display_name = team_sync::display_name(&cfg.team.display_name);
+        if self.team_enabled == enabled && self.team_root == root {
+            return;
+        }
+        if self.pending_save || self.save_in_flight {
+            return;
+        }
+        self.team_enabled = enabled;
+        self.team_root = root.clone();
+        let display_name = self.team_display_name.clone();
+        self.team_store = root.map(|root| {
+            TodoSetting::load_team(crate::team::existing_todo_file(&root), display_name)
+        });
+        if !self.team_enabled || self.team_store.is_none() {
+            self.team_scope = false;
+            if self.loaded {
+                self.store = self.personal.clone();
+            }
+        }
+    }
+
+    /// Says due Todo alarms once, personal and team, like the first
+    /// generation's 30-second reminder service.
+    fn check_alarms(&mut self, cfg: &crate::config::Config) -> bool {
+        self.ensure_loaded();
+        self.note_team_config(cfg);
+        let now = Local::now().naive_local();
+        let mut said = false;
+        let personal_due: Vec<_> = self
+            .personal
+            .due_alarms(now)
+            .into_iter()
+            .filter(|a| !self.fired_alarms.contains(&format!("personal:{}", a.key)))
+            .collect();
+        if !personal_due.is_empty() {
+            let mut personal = self.personal.clone();
+            for alarm in &personal_due {
+                personal.mark_alarm_said(&alarm.id, &alarm.key);
+                self.fired_alarms.insert(format!("personal:{}", alarm.key));
+            }
+            match personal.save() {
+                Ok(()) => {
+                    self.personal = personal;
+                    if !self.team_scope {
+                        self.store = self.personal.clone();
+                    }
+                }
+                Err(e) => {
+                    log::debug(&format!("keeping the Todo alarm key failed: {e}"));
+                }
+            }
+            for alarm in personal_due {
+                self.popups.push(PopupKind::Todo {
+                    title: alarm.title,
+                    when: format!(
+                        "{} {}",
+                        i18n::text(key::TODO_DUE),
+                        due_text(alarm.due, true, now)
+                    ),
+                });
+                said = true;
+            }
+        }
+        if self.team_enabled
+            && let Some(root) = self.team_root.clone()
+            && !self.pending_save
+            && !self.save_in_flight
+        {
+            let team = TodoSetting::load_team(
+                crate::team::existing_todo_file(&root),
+                self.team_display_name.clone(),
+            );
+            let team_due: Vec<_> = team
+                .due_alarms(now)
+                .into_iter()
+                .filter(|a| !self.fired_alarms.contains(&format!("team:{}", a.key)))
+                .collect();
+            if !team_due.is_empty() {
+                for alarm in &team_due {
+                    self.fired_alarms.insert(format!("team:{}", alarm.key));
+                }
+                save_team_alarm_state(&self.fired_alarms);
+                for alarm in team_due {
+                    self.popups.push(PopupKind::Todo {
+                        title: alarm.title,
+                        when: format!(
+                            "{} {}",
+                            i18n::text(key::TODO_DUE),
+                            due_text(alarm.due, true, now)
+                        ),
+                    });
+                    said = true;
+                }
+            }
+            if self.team_store.is_none() {
+                self.team_store = Some(team);
+            }
+        }
+        if said {
+            unsafe {
+                let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(
+                    windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
+                );
+            }
+        }
+        said
     }
 
     fn save(&mut self) {
@@ -822,11 +958,7 @@ impl TodoPanel {
                 // keep them as a conflict draft first.
                 self.sync_active();
                 if let Some(yaml) = self.team_store.as_ref().and_then(|s| s.to_yaml().ok()) {
-                    team_sync::save_conflict_draft(
-                        Pack::Todo,
-                        self.team_root.as_deref(),
-                        &yaml,
-                    );
+                    team_sync::save_conflict_draft(Pack::Todo, self.team_root.as_deref(), &yaml);
                 }
             }
             self.reload_after_save = false;
@@ -902,11 +1034,21 @@ impl TodoPanel {
                 ..TextStyle::default()
             };
             let w = chip_width_for(p, label, &style);
-            let chip = RectF { x, y: r.y, w, h: r.h };
+            let chip = RectF {
+                x,
+                y: r.y,
+                w,
+                h: r.h,
+            };
             p.round_rect(
                 chip,
                 chip.h / 2.0,
-                crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if on { 0x28 } else { 0x10 }),
+                crate::config::Rgba(
+                    theme.text.0,
+                    theme.text.1,
+                    theme.text.2,
+                    if on { 0x28 } else { 0x10 },
+                ),
             );
             draw_label_button(p, chip_label_rect(chip), label, &style);
             if enabled {
@@ -920,7 +1062,12 @@ impl TodoPanel {
         }
         let mut status_right = r.x + r.w;
         if self.external_update || self.pending_save || self.foreign_lock.is_some() {
-            let button = RectF { x: r.x + r.w - r.h, y: r.y, w: r.h, h: r.h };
+            let button = RectF {
+                x: r.x + r.w - r.h,
+                y: r.y,
+                w: r.h,
+                h: r.h,
+            };
             p.icon('\u{E72C}', button, 12.0, theme.accent);
             hits.push(HitRegion {
                 rect: button,
@@ -938,7 +1085,12 @@ impl TodoPanel {
             };
             p.text(
                 &status,
-                RectF { x: x + 8.0, y: r.y, w: status_right - x - 8.0, h: r.h },
+                RectF {
+                    x: x + 8.0,
+                    y: r.y,
+                    w: status_right - x - 8.0,
+                    h: r.h,
+                },
                 &TextStyle {
                     size: 10.5,
                     color,
@@ -1079,24 +1231,56 @@ impl TodoPanel {
         self.group_first = self.group_first.min(groups.len() - 1);
 
         let arrow = |at: f32, glyph: char, on: bool, p: &mut Painter| {
-            let cell = RectF { x: at, y: r.y, w: sizes.arrow_w, h: r.h };
-            p.icon(glyph, cell, sizes.arrow_icon, if on { theme.text } else { crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55) });
+            let cell = RectF {
+                x: at,
+                y: r.y,
+                w: sizes.arrow_w,
+                h: r.h,
+            };
+            p.icon(
+                glyph,
+                cell,
+                sizes.arrow_icon,
+                if on {
+                    theme.text
+                } else {
+                    crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x55)
+                },
+            );
             cell
         };
         if groups.len() > 1 {
             let left = arrow(r.x, GLYPH_BACK, selected > 0, p);
             if selected > 0 {
-                hits.push(HitRegion { rect: left, action: Action::Todo(TodoAction::GroupStep(-1)), drag: false });
+                hits.push(HitRegion {
+                    rect: left,
+                    action: Action::Todo(TodoAction::GroupStep(-1)),
+                    drag: false,
+                });
             }
-            let right = arrow(r.x + sizes.arrow_w + room + 2.0, GLYPH_FORWARD, selected + 1 < groups.len(), p);
+            let right = arrow(
+                r.x + sizes.arrow_w + room + 2.0,
+                GLYPH_FORWARD,
+                selected + 1 < groups.len(),
+                p,
+            );
             if selected + 1 < groups.len() {
-                hits.push(HitRegion { rect: right, action: Action::Todo(TodoAction::GroupStep(1)), drag: false });
+                hits.push(HitRegion {
+                    rect: right,
+                    action: Action::Todo(TodoAction::GroupStep(1)),
+                    drag: false,
+                });
             }
         }
 
         let mut x = r.x + sizes.arrow_w;
         for (i, group) in groups.iter().enumerate().skip(self.group_first).take(count) {
-            let chip = RectF { x, y: r.y + 1.0, w: widths[i], h: r.h - 2.0 };
+            let chip = RectF {
+                x,
+                y: r.y + 1.0,
+                w: widths[i],
+                h: r.h - 2.0,
+            };
             let on = i == selected;
             let dragged = self
                 .group_drag
@@ -1127,7 +1311,11 @@ impl TodoPanel {
                     ..label
                 },
             );
-            hits.push(HitRegion { rect: chip, action: Action::Todo(TodoAction::SelectGroup(group.id().to_string())), drag: false });
+            hits.push(HitRegion {
+                rect: chip,
+                action: Action::Todo(TodoAction::SelectGroup(group.id().to_string())),
+                drag: false,
+            });
             self.group_rects.push((i, chip));
             x += chip.w + 3.0;
         }
@@ -1167,8 +1355,17 @@ impl TodoPanel {
         }
 
         let mut x = r.x + r.w;
-        let done = RectF { x: x - done_w, y: r.y, w: done_w, h: r.h };
-        let check = RectF { x: done.x, w: sizes.done_check_w, ..done };
+        let done = RectF {
+            x: x - done_w,
+            y: r.y,
+            w: done_w,
+            h: r.h,
+        };
+        let check = RectF {
+            x: done.x,
+            w: sizes.done_check_w,
+            ..done
+        };
         p.icon(
             if self.store.show_completed() { GLYPH_CHECKED } else { GLYPH_BOX },
             check,
@@ -1181,7 +1378,11 @@ impl TodoPanel {
             RectF { x: done_text_x, w: (done.x + done.w - done_text_x).max(0.0), ..done },
             &done_style,
         );
-        hits.push(HitRegion { rect: done, action: Action::Todo(TodoAction::ToggleDoneVisible), drag: false });
+        hits.push(HitRegion {
+            rect: done,
+            action: Action::Todo(TodoAction::ToggleDoneVisible),
+            drag: false,
+        });
         x -= done_w;
 
         let buttons = [
@@ -1191,7 +1392,12 @@ impl TodoPanel {
         ];
         for (glyph, action) in buttons {
             x -= sizes.button_w;
-            let cell = RectF { x, y: r.y, w: sizes.button_w, h: r.h };
+            let cell = RectF {
+                x,
+                y: r.y,
+                w: sizes.button_w,
+                h: r.h,
+            };
             let dangerous = action == TodoAction::DeleteGroup && self.delete_group_armed.is_some();
             let danger = overdue_color(&theme);
             if dangerous {
@@ -1211,7 +1417,11 @@ impl TodoPanel {
             };
             p.icon(glyph, cell, sizes.button_icon, color);
             if enabled {
-                hits.push(HitRegion { rect: cell, action: Action::Todo(action), drag: false });
+                hits.push(HitRegion {
+                    rect: cell,
+                    action: Action::Todo(action),
+                    drag: false,
+                });
             }
         }
     }
@@ -1222,7 +1432,12 @@ impl TodoPanel {
         p.round_rect(
             r,
             r.h / 2.0,
-            crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, if self.field.active() { 0x22 } else { 0x12 }),
+            crate::config::Rgba(
+                theme.text.0,
+                theme.text.1,
+                theme.text.2,
+                if self.field.active() { 0x22 } else { 0x12 },
+            ),
         );
         p.icon(
             if self.mode == EditMode::AddItem { GLYPH_ADD } else { GLYPH_EDIT },
@@ -1236,18 +1451,50 @@ impl TodoPanel {
             EditMode::AddGroup => key::TODO_ADD_GROUP_HINT,
             EditMode::RenameGroup => key::TODO_RENAME_GROUP_HINT,
         };
-        self.field.draw(p, RectF { x: r.x + 30.0, w: r.w - 66.0, ..r }, i18n::text(hint), 12.0);
+        self.field.draw(
+            p,
+            RectF {
+                x: r.x + 30.0,
+                w: r.w - 66.0,
+                ..r
+            },
+            i18n::text(hint),
+            12.0,
+        );
         hits.push(HitRegion {
             rect: RectF { x: r.x, w: r.w - 36.0, ..r },
             action: Action::Todo(TodoAction::Write),
             drag: false,
         });
-        let submit = RectF { x: r.x + r.w - 32.0, w: 26.0, ..r };
-        p.icon(if self.mode == EditMode::AddItem { GLYPH_ADD } else { GLYPH_DONE }, submit, 12.0, theme.accent);
-        hits.push(HitRegion { rect: submit, action: Action::Todo(TodoAction::Submit), drag: false });
+        let submit = RectF {
+            x: r.x + r.w - 32.0,
+            w: 26.0,
+            ..r
+        };
+        p.icon(
+            if self.mode == EditMode::AddItem {
+                GLYPH_ADD
+            } else {
+                GLYPH_DONE
+            },
+            submit,
+            12.0,
+            theme.accent,
+        );
+        hits.push(HitRegion {
+            rect: submit,
+            action: Action::Todo(TodoAction::Submit),
+            drag: false,
+        });
     }
 
-    fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>, now: NaiveDateTime) {
+    fn draw_list(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        hits: &mut Vec<HitRegion>,
+        now: NaiveDateTime,
+    ) {
         self.item_rects.clear();
         self.row_icon_rects.clear();
         self.item_area = r;
@@ -1280,9 +1527,17 @@ impl TodoPanel {
             let overdue = item.is_overdue_at(now);
             let editing = matches!(&self.mode, EditMode::RenameItem(id) if id == item.id());
             if overdue {
-                p.round_rect(row, 7.0, crate::config::Rgba(overdue_tint.0, overdue_tint.1, overdue_tint.2, 0x12));
+                p.round_rect(
+                    row,
+                    7.0,
+                    crate::config::Rgba(overdue_tint.0, overdue_tint.1, overdue_tint.2, 0x12),
+                );
             } else if editing {
-                p.round_rect(row, 7.0, crate::config::Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x18));
+                p.round_rect(
+                    row,
+                    7.0,
+                    crate::config::Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x18),
+                );
             }
             if dragged {
                 p.round_rect(
@@ -1344,7 +1599,12 @@ impl TodoPanel {
             };
             // The checkbox shares the row's vertical centre.
             let box_rect = checkbox_rect(row);
-            p.icon(if done { GLYPH_CHECKED } else { GLYPH_BOX }, box_rect, 13.0, if done { theme.accent } else { theme.subtext });
+            p.icon(
+                if done { GLYPH_CHECKED } else { GLYPH_BOX },
+                box_rect,
+                13.0,
+                if done { theme.accent } else { theme.subtext },
+            );
             if let Some(visible) = clip_rect(box_rect, r) {
                 self.row_icon_rects.push(visible);
                 hits.push(HitRegion {
@@ -1393,14 +1653,26 @@ impl TodoPanel {
             }
 
             if !meta_text.is_empty() {
-                p.text(&meta_text, meta_line(row, meta_measured, hovered), &meta_style);
+                p.text(
+                    &meta_text,
+                    meta_line(row, meta_measured, hovered),
+                    &meta_style,
+                );
             }
 
             if let Some(x) = icons_x {
                 let edit = action_face(row, x);
                 let delete = action_face(row, x + ACTION_STEP);
-                p.round_rect(edit, 6.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
-                p.round_rect(delete, 6.0, crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10));
+                p.round_rect(
+                    edit,
+                    6.0,
+                    crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+                );
+                p.round_rect(
+                    delete,
+                    6.0,
+                    crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+                );
                 p.icon(GLYPH_EDIT, edit, ACTION_ICON, theme.subtext);
                 p.icon(GLYPH_DELETE, delete, ACTION_ICON, theme.subtext);
                 if let Some(visible) = clip_rect(edit, r) {
@@ -1586,12 +1858,7 @@ fn title_line_for(row: RectF, scale: f32) -> RectF {
 }
 
 /// The title line narrowed for the metadata and, while hovered, the icons.
-fn title_line_fitted_for(
-    row: RectF,
-    scale: f32,
-    meta_measured: f32,
-    hovered: bool,
-) -> RectF {
+fn title_line_fitted_for(row: RectF, scale: f32, meta_measured: f32, hovered: bool) -> RectF {
     RectF {
         w: title_room_with_meta_for(row.w, meta_measured, hovered),
         ..title_line_for(row, scale)
@@ -1616,7 +1883,12 @@ fn meta_line_for(row: RectF, scale: f32, meta_measured: f32, hovered: bool) -> R
 }
 
 fn meta_line(row: RectF, meta_measured: f32, hovered: bool) -> RectF {
-    meta_line_for(row, crate::ui::painter::text_scale(), meta_measured, hovered)
+    meta_line_for(
+        row,
+        crate::ui::painter::text_scale(),
+        meta_measured,
+        hovered,
+    )
 }
 
 /// A one-DIP line through the vertical centre of `title`, no wider than the
@@ -1660,7 +1932,12 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     let right = (r.x + r.w).min(clip.x + clip.w);
     let top = r.y.max(clip.y);
     let bottom = (r.y + r.h).min(clip.y + clip.h);
-    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
+    (right > left && bottom > top).then_some(RectF {
+        x: left,
+        y: top,
+        w: right - left,
+        h: bottom - top,
+    })
 }
 
 fn due_text(due: NaiveDateTime, has_time: bool, now: NaiveDateTime) -> String {
@@ -1737,14 +2014,7 @@ impl Panel for TodoPanel {
         }
         let now = Local::now().naive_local();
         let area = if self.team_enabled {
-            self.draw_scope(
-                p,
-                RectF {
-                    h: SCOPE_H,
-                    ..area
-                },
-                hits,
-            );
+            self.draw_scope(p, RectF { h: SCOPE_H, ..area }, hits);
             RectF {
                 y: area.y + SCOPE_H + GAP,
                 h: (area.h - SCOPE_H - GAP).max(0.0),
@@ -1792,7 +2062,6 @@ impl Panel for TodoPanel {
             }
         }
     }
-
 
     fn on_action(&mut self, action: &Action, ctx: &mut Ctx) -> bool {
         let Action::Todo(action) = action else {
@@ -1885,9 +2154,19 @@ impl Panel for TodoPanel {
 
     fn on_event(&mut self, event: &crate::events::AppEvent, ctx: &mut Ctx) -> bool {
         match event {
-            crate::events::AppEvent::TimerTick if self.open => {
+            crate::events::AppEvent::TimerTick => {
+                if self.open {
                 self.poll_team_if_due();
-                false
+                }
+                let now = Instant::now();
+                if self
+                    .last_alarm_check
+                    .is_some_and(|at| now.duration_since(at) < Duration::from_secs(30))
+                {
+                    return false;
+                }
+                self.last_alarm_check = Some(now);
+                self.check_alarms(ctx.cfg)
             }
             crate::events::AppEvent::TeamTodoRefresh {
                 root,
@@ -1895,7 +2174,13 @@ impl Panel for TodoPanel {
                 stamp,
                 lock_owner,
                 loaded,
-            } => self.team_refreshed(root, *generation, *stamp, lock_owner.clone(), loaded.clone()),
+            } => self.team_refreshed(
+                root,
+                *generation,
+                *stamp,
+                lock_owner.clone(),
+                loaded.clone(),
+            ),
             crate::events::AppEvent::TeamTodoSaved {
                 root,
                 generation,
@@ -1956,7 +2241,6 @@ impl Panel for TodoPanel {
         self.field.active() && self.field.on_key(key)
     }
 
-
     fn on_press_move(&mut self, x: f32, y: f32) {
         self.move_field(x, y);
     }
@@ -2001,10 +2285,47 @@ impl Panel for TodoPanel {
     }
 
     fn background_tick_ms(&self) -> Option<u32> {
-        // The shared-file poll, only while this tab is open in team
-        // mode; a closed panel costs nothing.
-        (self.open && self.team_enabled && self.team_root.is_some())
-            .then_some(team_sync::POLL.as_millis() as u32)
+        // The shared-file poll while open in team mode, and the
+        // 30-second Todo alarm check (the first generation's
+        // interval) whether the tab is open or not.
+        let poll = (self.open && self.team_enabled && self.team_root.is_some())
+            .then_some(team_sync::POLL.as_millis() as u32);
+        match poll {
+            Some(ms) => Some(ms.min(30_000)),
+            None => Some(30_000),
+        }
+    }
+
+    fn take_popups(&mut self) -> Vec<PopupKind> {
+        std::mem::take(&mut self.popups)
+    }
+}
+
+/// Local said-state for team Todo alarms. The shared file never
+/// carries it; this is one user's "already told me".
+fn team_alarm_state_file() -> std::path::PathBuf {
+    crate::config::data_dir()
+        .join("Config")
+        .join("TodoAlarmState.json")
+}
+
+fn load_team_alarm_state() -> std::collections::HashSet<String> {
+    let keys: Vec<String> = crate::kept::load(&team_alarm_state_file());
+    keys.into_iter().collect()
+}
+
+fn save_team_alarm_state(fired: &std::collections::HashSet<String>) {
+    let mut keys: Vec<String> = fired
+        .iter()
+        .filter(|k| k.starts_with("team:"))
+        .cloned()
+        .collect();
+    keys.sort();
+    if keys.len() > 200 {
+        keys.drain(..keys.len() - 200);
+    }
+    if let Err(e) = crate::kept::save(&team_alarm_state_file(), &keys) {
+        log::debug(&format!("keeping the team Todo alarm state failed: {e}"));
     }
 }
 
@@ -2016,7 +2337,12 @@ mod tests {
     fn checkbox_and_item_text_have_the_same_vertical_centre() {
         for scale in [0.9, 1.0, 1.3] {
             for y in [0.0, 33.0, 100.5] {
-                let row = RectF { x: 10.0, y, w: 500.0, h: row_h_for(scale) };
+                let row = RectF {
+                    x: 10.0,
+                    y,
+                    w: 500.0,
+                    h: row_h_for(scale),
+                };
                 let title = title_line_for(row, scale);
                 let checkbox = checkbox_rect_for(row, scale);
                 let action = action_face_for(row, 200.0, scale);
@@ -2045,7 +2371,12 @@ mod tests {
     #[test]
     fn title_and_meta_share_one_line_without_overlapping() {
         for scale in [0.9, 1.0, 1.3] {
-            let row = RectF { x: 10.0, y: 20.0, w: 500.0, h: row_h_for(scale) };
+            let row = RectF {
+                x: 10.0,
+                y: 20.0,
+                w: 500.0,
+                h: row_h_for(scale),
+            };
             let meta = meta_line_for(row, scale, 80.0, false);
             let title = title_line_fitted_for(row, scale, 80.0, false);
             assert_eq!(title.y, row.y);
@@ -2066,7 +2397,12 @@ mod tests {
         assert_eq!(chip_width_for_text(20.0), 46.0);
         let wide = chip_width_for_text(1_000.0);
         assert_eq!(wide, crate::ui::painter::TAB_CHIP_MAX_W);
-        let chip = RectF { x: 5.0, y: 0.0, w: wide, h: GROUP_H };
+        let chip = RectF {
+            x: 5.0,
+            y: 0.0,
+            w: wide,
+            h: GROUP_H,
+        };
         let label = chip_label_rect(chip);
         assert_eq!(label.x - chip.x, CHIP_PAD_X);
         assert!((chip.x + chip.w - label.x - label.w - CHIP_PAD_X).abs() < 0.001);
@@ -2111,7 +2447,12 @@ mod tests {
 
     #[test]
     fn a_completed_title_strike_stops_at_the_visible_text_width() {
-        let title = RectF { x: 30.0, y: 1.0, w: 80.0, h: 18.0 };
+        let title = RectF {
+            x: 30.0,
+            y: 1.0,
+            w: 80.0,
+            h: 18.0,
+        };
         let line = strikethrough_rect(title, 500.0).unwrap();
         assert_eq!(line.x, title.x);
         assert_eq!(line.w, title.w);
@@ -2122,7 +2463,12 @@ mod tests {
 
     #[test]
     fn inline_actions_follow_a_short_title_and_cap_at_the_row_edge() {
-        let row = RectF { x: 10.0, y: 0.0, w: 400.0, h: row_h() };
+        let row = RectF {
+            x: 10.0,
+            y: 0.0,
+            w: 400.0,
+            h: row_h(),
+        };
         let title = title_line(row);
         let available = title_room_with_actions_for(row.w, 0.0);
         let short = inline_icon_x(title.x, 70.0, available, ACTION_GAP);

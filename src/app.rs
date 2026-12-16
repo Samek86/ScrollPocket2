@@ -31,8 +31,9 @@ use windows::core::{HSTRING, Result, w};
 
 use crate::config::{self, Config, ConfigHolder, FollowMode};
 use crate::events::{
-    AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_CAPTURE, WM_APP_CLOCK, WM_APP_EVENT,
-    WM_APP_FOREGROUND, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_STICKY, WM_APP_TRAY,
+    AppEvent, EventSender, WM_APP_ALERT, WM_APP_ANIM_DONE, WM_APP_CAPTURE, WM_APP_CLOCK,
+    WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_STICKY,
+    WM_APP_TRAY,
 };
 use crate::layout::{
     RectF, RectI, SizeClass, corner_radius, dragged_open_size, frame_rect, island_rect,
@@ -42,6 +43,7 @@ use crate::log;
 use crate::monitors::{self, MonitorInfo};
 
 use crate::calendar::dates::{clock_text, day_text, delay_now};
+use crate::i18n::{self, key};
 use crate::panels::{Ctx, Panel, PanelId, first_tab, step_tab, tab_order};
 use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
@@ -55,12 +57,12 @@ use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
 use crate::ui::cursor::{self, CursorKind};
 use crate::ui::field::joined_char;
-use crate::i18n::{self, key};
 use crate::ui::hit::{Action, HitRegion, UpdateAction, clip_hits, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{self, StripHover, draw_tabs};
 use crate::ui::tooltip::{ANCHOR_GAP, MeasuredTooltip, place_anchored, place_at_cursor};
-use crate::window::hotkeys::{Hotkeys, Job, JOBS};
+use crate::window::alert::{AlertAction, AlertQueue, AlertWindow};
+use crate::window::hotkeys::{Hotkeys, JOBS, Job};
 use crate::window::mousehook::{MouseHook, WheelDir};
 use crate::window::tooltip::TooltipWindow;
 use crate::window::tray::{Tray, TrayCommand};
@@ -78,6 +80,8 @@ const TIMER_BACKGROUND: usize = 12;
 const TIMER_CLOCK: usize = 13;
 /// Ends the Explorer OSD hook once the level popup is gone.
 const TIMER_OSD: usize = 14;
+/// A snoozed centre alarm comes back.
+const TIMER_ALERT: usize = 15;
 /// Waits after a clipboard change before reading it, so the copying app
 /// can finish writing (reading at once makes its write fail).
 const TIMER_CLIP: usize = 5;
@@ -283,6 +287,9 @@ pub struct App {
     /// The IME is composing: its keys must not reach the panel.
     ime_composing: bool,
     popups: PopupQueue,
+    /// Alarm-like notifications in the centre-screen window.
+    alerts: AlertQueue,
+    alert_window: Option<AlertWindow>,
     /// Popups that wait until the island can show them.
     waiting: Vec<PopupKind>,
     audio: Option<AudioWatch>,
@@ -699,6 +706,12 @@ impl App {
                 right: 1920,
                 bottom: 1080,
             },
+            work_rect: RectI {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            },
             scale: 1.0,
             primary: true,
         });
@@ -748,6 +761,8 @@ impl App {
             half_char: None,
             ime_composing: false,
             popups: PopupQueue::default(),
+            alerts: AlertQueue::default(),
+            alert_window: None,
             waiting: Vec::new(),
             audio: None,
             bluetooth: None,
@@ -992,6 +1007,15 @@ impl App {
 
     /// Queues a popup and shows it unless the island is open, hidden or paused.
     fn push_popup(&mut self, k: PopupKind) {
+        // Alarms go to the centre window, whatever the island is
+        // doing (open, hidden, paused, pill off, fullscreen app).
+        if self.cfg.current.popups.center_alerts
+            && let Some(alert) = k.alert()
+        {
+            self.alerts.push(alert);
+            self.show_alert();
+            return;
+        }
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             if k.can_wait() {
                 self.waiting.push(k);
@@ -1016,6 +1040,121 @@ impl App {
         }
         self.popups.push(k, Self::now_ms(), dur);
         self.show_current_popup();
+    }
+
+    /// Shows the current centre alarm, or hides the window when the
+    /// queue is empty. Arms the snooze timer either way.
+    fn show_alert(&mut self) {
+        self.arm_alert_timer();
+        let Some(alert) = self.alerts.current().cloned() else {
+            if let Some(window) = &mut self.alert_window {
+                window.hide();
+            }
+            return;
+        };
+        if self.alert_window.is_none() {
+            match AlertWindow::new(&self.dev, self.hwnd()) {
+                Ok(window) => self.alert_window = Some(window),
+                Err(e) => {
+                    log::debug(&format!("centre alarm window failed: {e}"));
+                    return;
+                }
+            }
+        }
+        // The monitor the user is looking at: cursor first, then the
+        // island's own.
+        let monitor = monitors::cursor_monitor().unwrap_or_else(|| self.monitor.clone());
+        let theme = self.cfg.current.active_theme().clone();
+        let waiting = self.alerts.waiting_count();
+        if let Some(window) = &mut self.alert_window
+            && let Err(e) = window.show(
+                &self.dev,
+                &theme,
+                monitor.work_rect,
+                monitor.scale,
+                &alert,
+                waiting,
+            )
+        {
+            log::debug(&format!("centre alarm show failed: {e}"));
+        }
+    }
+
+    fn arm_alert_timer(&self) {
+        unsafe {
+            match self.alerts.next_snooze_ms() {
+                Some(at) => {
+                    let wait = at.saturating_sub(Self::now_ms()).max(1);
+                    SetTimer(
+                        Some(self.hwnd()),
+                        TIMER_ALERT,
+                        u32::try_from(wait).unwrap_or(u32::MAX),
+                        None,
+                    );
+                }
+                None => {
+                    let _ = KillTimer(Some(self.hwnd()), TIMER_ALERT);
+                }
+            }
+        }
+    }
+
+    fn on_alert_action(&mut self, action: AlertAction) {
+        let Some(alert) = self.alerts.current().cloned() else {
+            return;
+        };
+        match action {
+            AlertAction::Dismiss => {
+                self.alerts.advance();
+            }
+            AlertAction::Snooze => {
+                self.alerts.snooze_current(Self::now_ms());
+            }
+            AlertAction::Open => {
+                self.alerts.advance();
+                self.show_alert();
+                if !self.show_tab(alert.kind.panel()) {
+                    // The tab is switched off in settings; open the
+                    // island as it is rather than doing nothing.
+                    self.expand();
+                }
+                return;
+            }
+        }
+        self.show_alert();
+    }
+
+    /// Mouse from the centre alarm window: code 10 is a click, 11 is
+    /// hover (lParam -1 means the pointer left).
+    fn on_alert_mouse(&mut self, code: usize, lparam: LPARAM) {
+        let theme = self.cfg.current.active_theme().clone();
+        if code == 11 {
+            if lparam.0 == -1 {
+                if let Some(window) = &mut self.alert_window {
+                    window.clear_hover(&self.dev, &theme);
+                }
+            } else {
+                let (x, y) = (
+                    (lparam.0 & 0xFFFF) as i16 as i32,
+                    ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+                );
+                if let Some(window) = &mut self.alert_window {
+                    window.hover_at(&self.dev, &theme, x, y);
+                }
+            }
+            return;
+        }
+        let (x, y) = (
+            (lparam.0 & 0xFFFF) as i16 as i32,
+            ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        );
+        let action = self
+            .alert_window
+            .as_ref()
+            .and_then(|window| window.action_at(x, y));
+        if let Some(action) = action {
+            self.on_alert_action(action);
+        }
     }
 
     /// The island can be seen again, closed: what has waited for that.
@@ -2463,6 +2602,9 @@ impl App {
         }
         self.update_foreground_watch();
         self.tell_tabs();
+        if self.alerts.current().is_some() {
+            self.show_alert();
+        }
         self.presence = self.compute_presence();
         if self.size != SizeClass::Expanded {
             self.size = self.rest_size();
@@ -2583,6 +2725,9 @@ impl App {
     }
 
     fn on_foreground(&mut self) {
+        if let Some(window) = &self.alert_window {
+            window.reassert_topmost();
+        }
         let new = self.compute_presence();
         if new == self.presence {
             // Presence did not change, but the window that just came to
@@ -3373,6 +3518,22 @@ impl App {
             WM_APP_CLOCK => {
                 crate::clock::on_window_message(wparam.0, lparam.0 as isize);
                 self.update_tick();
+                Some(LRESULT(0))
+            }
+            WM_APP_ALERT => {
+                match wparam.0 {
+                    10 | 11 => self.on_alert_mouse(wparam.0, lparam),
+                    raw => {
+                        if let Some(action) = AlertAction::from_raw(raw) {
+                            self.on_alert_action(action);
+                        }
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_ALERT => {
+                self.alerts.promote_due(Self::now_ms());
+                self.show_alert();
                 Some(LRESULT(0))
             }
             WM_APP_CAPTURE => {

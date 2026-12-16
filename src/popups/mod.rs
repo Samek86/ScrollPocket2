@@ -16,20 +16,43 @@ use crate::ui::painter::{Align, Painter, TextStyle};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PopupKind {
-    Volume { level: f32, muted: bool },
+    Volume {
+        level: f32,
+        muted: bool,
+    },
     Mic(bool),
     Caps(bool),
     Brightness(u8),
-    Bluetooth { name: String, battery: Option<u8> },
+    Bluetooth {
+        name: String,
+        battery: Option<u8>,
+    },
     Error(String),
     /// A timer ran out.
-    Timer { minutes: u32 },
+    Timer {
+        minutes: u32,
+    },
     /// A wall-clock alarm set in the Timer tab.
-    TimerAlarm { label: String, time: String },
+    TimerAlarm {
+        label: String,
+        time: String,
+    },
     /// A reminder from the Calendar tab.
-    Reminder { what: String, when: String },
+    Reminder {
+        what: String,
+        when: String,
+    },
+    /// A Todo item whose due time has come.
+    Todo {
+        title: String,
+        when: String,
+    },
     /// Something the Tools tab has done (or couldn't do).
-    Note { glyph: char, title: String, detail: String },
+    Note {
+        glyph: char,
+        title: String,
+        detail: String,
+    },
 }
 
 const ERROR_MS: u64 = 5000;
@@ -40,9 +63,12 @@ const ERROR_ACCENT: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
 const ERROR_ACCENT_ON_LIGHT: Rgba = Rgba(0xB3, 0x26, 0x1E, 0xFF);
 
 fn error_accent(theme: &crate::config::Theme) -> Rgba {
-    if theme.is_light() { ERROR_ACCENT_ON_LIGHT } else { ERROR_ACCENT }
+    if theme.is_light() {
+        ERROR_ACCENT_ON_LIGHT
+    } else {
+        ERROR_ACCENT
 }
-
+}
 
 impl PopupKind {
     /// How long this kind shows; `configured` is `popups.duration_ms`.
@@ -50,7 +76,7 @@ impl PopupKind {
         match self {
             PopupKind::Error(_) => ERROR_MS,
             PopupKind::Timer { .. } | PopupKind::TimerAlarm { .. } => TIMER_MS,
-            PopupKind::Reminder { .. } => REMINDER_MS,
+            PopupKind::Reminder { .. } | PopupKind::Todo { .. } => REMINDER_MS,
             PopupKind::Bluetooth { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
         }
@@ -59,10 +85,17 @@ impl PopupKind {
     /// The island's size for it.
     pub fn size(&self) -> SizeClass {
         match self {
-            PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::TimerAlarm { .. } | PopupKind::Reminder { .. } | PopupKind::Note { .. } => {
-                SizeClass::Popup
-            },
+            PopupKind::Volume { .. }
+            | PopupKind::Brightness(_)
+            | PopupKind::Mic(_)
+            | PopupKind::Caps(_) => SizeClass::Level,
+            PopupKind::Bluetooth { .. }
+            | PopupKind::Error(_)
+            | PopupKind::Timer { .. }
+            | PopupKind::TimerAlarm { .. }
+            | PopupKind::Reminder { .. }
+            | PopupKind::Todo { .. }
+            | PopupKind::Note { .. } => SizeClass::Popup,
         }
     }
 
@@ -73,7 +106,50 @@ impl PopupKind {
 
     /// Waits until it can be seen, when the island is hidden or open.
     pub fn can_wait(&self) -> bool {
-        matches!(self, PopupKind::Reminder { .. } | PopupKind::TimerAlarm { .. })
+        matches!(
+            self,
+            PopupKind::Reminder { .. }
+                | PopupKind::Todo { .. }
+                | PopupKind::Timer { .. }
+                | PopupKind::TimerAlarm { .. }
+        )
+    }
+
+    /// The centre-screen alarm for this popup, when it is alarm-like.
+    /// State popups (volume, caps lock, …) stay in the notch.
+    pub fn alert(&self) -> Option<crate::window::alert::Alert> {
+        use crate::window::alert::{Alert, AlertKind};
+        match self {
+            PopupKind::Reminder { what, when } => Some(Alert {
+                kind: AlertKind::Calendar,
+                title: what.clone(),
+                when: when.clone(),
+                detail: String::new(),
+            }),
+            PopupKind::Todo { title, when } => Some(Alert {
+                kind: AlertKind::Todo,
+                title: title.clone(),
+                when: when.clone(),
+                detail: String::new(),
+            }),
+            PopupKind::Timer { minutes } => Some(Alert {
+                kind: AlertKind::Timer,
+                title: i18n::text(key::TIMER_DONE).to_string(),
+                when: i18n::fill(key::TIMER_DONE_DETAIL, &[("minutes", &minutes.to_string())]),
+                detail: String::new(),
+            }),
+            PopupKind::TimerAlarm { label, time } => Some(Alert {
+                kind: AlertKind::Timer,
+                title: if label.trim().is_empty() {
+                    i18n::text(key::TIMER_ALARM_NOTIFY).to_string()
+                } else {
+                    label.clone()
+                },
+                when: time.clone(),
+                detail: String::new(),
+            }),
+            _ => None,
+        }
     }
 
     /// `other` takes its place; two reminders both show.
@@ -163,10 +239,20 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         }
         PopupKind::Mic(muted) => {
             let glyph = if *muted { '\u{EC54}' } else { '\u{E720}' };
-            (glyph, "Microphone".into(), if *muted { "Muted".into() } else { "On".into() }, None)
+            (
+                glyph,
+                "Microphone".into(),
+                if *muted { "Muted".into() } else { "On".into() },
+                None,
+            )
         }
         PopupKind::Caps(on) => ('\u{E765}', "Caps Lock".into(), on_off(*on), None),
-        PopupKind::Brightness(b) => ('\u{E706}', "Brightness".into(), format!("{b}%"), Some(*b as f32 / 100.0)),
+        PopupKind::Brightness(b) => (
+            '\u{E706}',
+            "Brightness".into(),
+            format!("{b}%"),
+            Some(*b as f32 / 100.0),
+        ),
         PopupKind::Bluetooth { name, battery } => {
             let detail = match battery {
                 Some(b) => format!("Connected · {b}%"),
@@ -175,33 +261,95 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
             ('\u{E702}', name.clone(), detail, None)
         }
         PopupKind::Error(msg) => ('\u{E783}', "Settings error".into(), msg.clone(), None),
-        PopupKind::Timer { minutes } => ('\u{E916}', "Time's up".into(), format!("Your {minutes} minute timer"), None),
+        PopupKind::Timer { minutes } => (
+            '\u{E916}',
+            i18n::text(key::TIMER_DONE).to_string(),
+            i18n::fill(key::TIMER_DONE_DETAIL, &[("minutes", &minutes.to_string())]),
+            None,
+        ),
         PopupKind::TimerAlarm { label, time } => {
-            let detail = if label.is_empty() { time.clone() } else { format!("{label} · {time}") };
-            ('\u{E916}', i18n::text(key::TIMER_ALARM_NOTIFY).to_string(), detail, None)
+            let detail = if label.is_empty() {
+                time.clone()
+            } else {
+                format!("{label} · {time}")
+            };
+            (
+                '\u{E916}',
+                i18n::text(key::TIMER_ALARM_NOTIFY).to_string(),
+                detail,
+                None,
+            )
         }
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
-        PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
+        PopupKind::Todo { title, when } => ('\u{E73A}', title.clone(), when.clone(), None),
+        PopupKind::Note {
+            glyph,
+            title,
+            detail,
+        } => (*glyph, title.clone(), detail.clone(), None),
     };
-    PopupContent { glyph, title, detail, level }
+    PopupContent {
+        glyph,
+        title,
+        detail,
+        level,
+    }
 }
 
 /// The small pill: an icon, then a bar and its number, or a name and a word.
 fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
     let theme = p.theme.clone();
-    let icon = RectF { x: r.x + 12.0, y: r.y, w: 20.0, h: r.h };
+    let icon = RectF {
+        x: r.x + 12.0,
+        y: r.y,
+        w: 20.0,
+        h: r.h,
+    };
     p.icon(c.glyph, icon, 15.0, theme.text);
     let word = TextStyle { size: 12.5, weight: 600, color: theme.text, align: Align::Right, ..TextStyle::default() };
     let (left, right) = (icon.x + icon.w + 10.0, r.x + r.w - 16.0);
     let word_w = 46.0;
-    p.text(&c.detail, RectF { x: right - word_w, y: r.y, w: word_w, h: r.h }, &word);
-    let rest = RectF { x: left, y: r.y, w: right - word_w - 8.0 - left, h: r.h };
+    p.text(
+        &c.detail,
+        RectF {
+            x: right - word_w,
+            y: r.y,
+            w: word_w,
+            h: r.h,
+        },
+        &word,
+    );
+    let rest = RectF {
+        x: left,
+        y: r.y,
+        w: right - word_w - 8.0 - left,
+        h: r.h,
+    };
     match c.level {
         Some(level) => {
-            let color = if c.detail == "Muted" { theme.subtext } else { theme.accent };
-            p.progress(RectF { y: r.y + (r.h - 5.0) / 2.0, h: 5.0, ..rest }, level, color);
+            let color = if c.detail == "Muted" {
+                theme.subtext
+            } else {
+                theme.accent
+            };
+            p.progress(
+                RectF {
+                    y: r.y + (r.h - 5.0) / 2.0,
+                    h: 5.0,
+                    ..rest
+                },
+                level,
+                color,
+            );
         }
-        None => p.text(&c.title, rest, &TextStyle { align: Align::Left, ..word }),
+        None => p.text(
+            &c.title,
+            rest,
+            &TextStyle {
+                align: Align::Left,
+                ..word
+            },
+        ),
     }
 }
 
@@ -212,17 +360,54 @@ pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
         return draw_small(p, r, &c);
     }
     let theme = p.theme.clone();
-    let accent = if matches!(k, PopupKind::Error(_)) { error_accent(&theme) } else { theme.accent };
-    let tile = RectF { x: r.x + 12.0, y: r.y + (r.h - 40.0) / 2.0, w: 40.0, h: 40.0 };
+    let accent = if matches!(k, PopupKind::Error(_)) {
+        error_accent(&theme)
+    } else {
+        theme.accent
+    };
+    let tile = RectF {
+        x: r.x + 12.0,
+        y: r.y + (r.h - 40.0) / 2.0,
+        w: 40.0,
+        h: 40.0,
+    };
     p.round_rect(tile, 12.0, Rgba(accent.0, accent.1, accent.2, 0x2E));
     p.icon(c.glyph, tile, 18.0, accent);
 
     let text_x = tile.x + tile.w + 12.0;
     let text_w = r.x + r.w - 16.0 - text_x;
-    let title = TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() };
-    let sub = TextStyle { size: 12.0, weight: 400, color: theme.subtext, ..TextStyle::default() };
-    p.text(&c.title, RectF { x: text_x, y: r.y + 10.0, w: text_w, h: 20.0 }, &title);
-    p.text(&c.detail, RectF { x: text_x, y: r.y + 30.0, w: text_w, h: 18.0 }, &sub);
+    let title = TextStyle {
+        size: 13.0,
+        weight: 600,
+        color: theme.text,
+        ..TextStyle::default()
+    };
+    let sub = TextStyle {
+        size: 12.0,
+        weight: 400,
+        color: theme.subtext,
+        ..TextStyle::default()
+    };
+    p.text(
+        &c.title,
+        RectF {
+            x: text_x,
+            y: r.y + 10.0,
+            w: text_w,
+            h: 20.0,
+        },
+        &title,
+    );
+    p.text(
+        &c.detail,
+        RectF {
+            x: text_x,
+            y: r.y + 30.0,
+            w: text_w,
+            h: 18.0,
+        },
+        &sub,
+    );
 }
 
 #[cfg(test)]
@@ -231,17 +416,35 @@ mod tests {
 
     #[test]
     fn volume_content_shows_percent_and_mute_glyph() {
-        let c = popup_content(&PopupKind::Volume { level: 0.42, muted: false });
-        assert_eq!((c.title.as_str(), c.detail.as_str(), c.level), ("Volume", "42%", Some(0.42)));
-        let m = popup_content(&PopupKind::Volume { level: 0.42, muted: true });
+        let c = popup_content(&PopupKind::Volume {
+            level: 0.42,
+            muted: false,
+        });
+        assert_eq!(
+            (c.title.as_str(), c.detail.as_str(), c.level),
+            ("Volume", "42%", Some(0.42))
+        );
+        let m = popup_content(&PopupKind::Volume {
+            level: 0.42,
+            muted: true,
+        });
         assert_eq!((m.glyph, m.detail.as_str()), ('\u{E74F}', "Muted"));
     }
 
     #[test]
     fn bluetooth_content_shows_battery_when_known() {
-        let c = popup_content(&PopupKind::Bluetooth { name: "Buds".into(), battery: Some(80) });
-        assert_eq!((c.title.as_str(), c.detail.as_str(), c.level), ("Buds", "Connected · 80%", None));
-        let n = popup_content(&PopupKind::Bluetooth { name: "Mouse".into(), battery: None });
+        let c = popup_content(&PopupKind::Bluetooth {
+            name: "Buds".into(),
+            battery: Some(80),
+        });
+        assert_eq!(
+            (c.title.as_str(), c.detail.as_str(), c.level),
+            ("Buds", "Connected · 80%", None)
+        );
+        let n = popup_content(&PopupKind::Bluetooth {
+            name: "Mouse".into(),
+            battery: None,
+        });
         assert_eq!(n.detail, "Connected");
     }
 
@@ -254,21 +457,84 @@ mod tests {
 
     #[test]
     fn alarm_popup_can_wait_and_shows_label_and_time() {
-        let alarm = PopupKind::TimerAlarm { label: "Tea".into(), time: "09:00".into() };
+        let alarm = PopupKind::TimerAlarm {
+            label: "Tea".into(),
+            time: "09:00".into(),
+        };
         assert!(alarm.can_wait());
         let c = popup_content(&alarm);
         assert_eq!(c.title, i18n::text(key::TIMER_ALARM_NOTIFY));
         assert_eq!(c.detail, "Tea · 09:00");
-        let bare = popup_content(&PopupKind::TimerAlarm { label: String::new(), time: "07:30".into() });
+        let bare = popup_content(&PopupKind::TimerAlarm {
+            label: String::new(),
+            time: "07:30".into(),
+        });
         assert_eq!(bare.detail, "07:30");
+    }
+
+    #[test]
+    fn alarm_kinds_become_centre_alerts_and_state_popups_do_not() {
+        use crate::window::alert::AlertKind;
+        let cal = PopupKind::Reminder {
+            what: "회의".into(),
+            when: "09:00".into(),
+        };
+        assert_eq!(cal.alert().unwrap().kind, AlertKind::Calendar);
+        let todo = PopupKind::Todo {
+            title: "보고서".into(),
+            when: "기한 09:00".into(),
+        };
+        assert_eq!(todo.alert().unwrap().kind, AlertKind::Todo);
+        assert!(todo.can_wait());
+        let timer = PopupKind::Timer { minutes: 5 };
+        assert_eq!(timer.alert().unwrap().kind, AlertKind::Timer);
+        assert!(timer.can_wait());
+        assert!(
+            PopupKind::Volume {
+                level: 0.5,
+                muted: false
+            }
+            .alert()
+            .is_none()
+        );
+        assert!(PopupKind::Caps(true).alert().is_none());
+        assert!(
+            PopupKind::Note {
+                glyph: 'x',
+                title: "t".into(),
+                detail: "d".into()
+            }
+            .alert()
+            .is_none()
+        );
     }
 
     #[test]
     fn same_kind_replaces_and_extends() {
         let mut q = PopupQueue::default();
-        q.push(PopupKind::Volume { level: 0.2, muted: false }, 0, 1500);
-        q.push(PopupKind::Volume { level: 0.4, muted: false }, 1000, 1500);
-        assert_eq!(q.current(2400), Some(&PopupKind::Volume { level: 0.4, muted: false }));
+        q.push(
+            PopupKind::Volume {
+                level: 0.2,
+                muted: false,
+            },
+            0,
+            1500,
+        );
+        q.push(
+            PopupKind::Volume {
+                level: 0.4,
+                muted: false,
+            },
+            1000,
+            1500,
+        );
+        assert_eq!(
+            q.current(2400),
+            Some(&PopupKind::Volume {
+                level: 0.4,
+                muted: false
+            })
+        );
         assert_eq!(q.current(2600), None);
     }
 
@@ -284,7 +550,10 @@ mod tests {
 
     #[test]
     fn two_reminders_for_the_same_time_both_show() {
-        let r = |what: &str| PopupKind::Reminder { what: what.into(), when: "Today, 18:00".into() };
+        let r = |what: &str| PopupKind::Reminder {
+            what: what.into(),
+            when: "Today, 18:00".into(),
+        };
         let mut q = PopupQueue::default();
         q.push(r("a"), 0, 1000);
         q.push(r("b"), 0, 1000);
@@ -296,12 +565,15 @@ mod tests {
 
     #[test]
     fn opening_the_island_keeps_the_reminders_not_shown_yet() {
-        let r = |what: &str| PopupKind::Reminder { what: what.into(), when: "Today, 18:00".into() };
+        let r = |what: &str| PopupKind::Reminder {
+            what: what.into(),
+            when: "Today, 18:00".into(),
+        };
         let mut q = PopupQueue::default();
         q.push(r("seen"), 0, 1000);
         q.push(PopupKind::Timer { minutes: 5 }, 0, 1000);
         q.push(r("next"), 0, 1000);
-        assert_eq!(q.clear(), [r("next")]);
+        assert_eq!(q.clear(), [PopupKind::Timer { minutes: 5 }, r("next")]);
         assert_eq!(q.current(0), None);
     }
 
@@ -325,7 +597,14 @@ mod tests {
     #[test]
     fn bluetooth_uses_3000ms() {
         let mut q = PopupQueue::default();
-        q.push(PopupKind::Bluetooth { name: "Buds".into(), battery: Some(80) }, 0, 1500);
+        q.push(
+            PopupKind::Bluetooth {
+                name: "Buds".into(),
+                battery: Some(80),
+            },
+            0,
+            1500,
+        );
         assert!(q.current(2999).is_some());
         assert!(q.current(3001).is_none());
     }
@@ -334,8 +613,28 @@ mod tests {
     fn same_kind_waiting_in_queue_is_updated_in_place() {
         let mut q = PopupQueue::default();
         q.push(PopupKind::Caps(true), 0, 1000);
-        q.push(PopupKind::Volume { level: 0.1, muted: false }, 0, 1000);
-        q.push(PopupKind::Volume { level: 0.9, muted: false }, 10, 1000);
-        assert_eq!(q.current(1001), Some(&PopupKind::Volume { level: 0.9, muted: false }));
+        q.push(
+            PopupKind::Volume {
+                level: 0.1,
+                muted: false,
+            },
+            0,
+            1000,
+        );
+        q.push(
+            PopupKind::Volume {
+                level: 0.9,
+                muted: false,
+            },
+            10,
+            1000,
+        );
+        assert_eq!(
+            q.current(1001),
+            Some(&PopupKind::Volume {
+                level: 0.9,
+                muted: false
+            })
+        );
     }
 }

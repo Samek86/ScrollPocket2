@@ -537,11 +537,22 @@ pub struct PopupsCfg {
     pub brightness: bool,
     pub bluetooth: bool,
     pub duration_ms: u32,
+    /// Alarms (calendar, Todo, timer) in a centre-screen window
+    /// instead of only in the notch.
+    pub center_alerts: bool,
 }
 
 impl Default for PopupsCfg {
     fn default() -> Self {
-        Self { volume: true, mic: true, caps_lock: true, brightness: true, bluetooth: true, duration_ms: 1500 }
+        Self {
+            volume: true,
+            mic: true,
+            caps_lock: true,
+            brightness: true,
+            bluetooth: true,
+            duration_ms: 1500,
+            center_alerts: true,
+        }
     }
 }
 
