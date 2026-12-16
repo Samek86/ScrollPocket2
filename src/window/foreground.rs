@@ -21,9 +21,9 @@ use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorF
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GetClassNameW,
-    GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, GW_OWNER, GWL_EXSTYLE, IsIconic,
-    IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
+    IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_THICKFRAME,
 };
 use windows::core::{BOOL, w};
 
@@ -61,6 +61,7 @@ struct WindowFacts {
     tool: bool,
     app_window: bool,
     no_activate: bool,
+    framed: bool,
     deleted: bool,
     class: String,
 }
@@ -76,6 +77,7 @@ fn facts(hwnd: HWND) -> WindowFacts {
         let mut cloaked = 0u32;
         let cloaked_ok = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), size_of::<u32>() as u32);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         WindowFacts {
             visible: IsWindowVisible(hwnd).as_bool(),
             cloaked: cloaked_ok.is_ok() && cloaked != 0,
@@ -83,6 +85,7 @@ fn facts(hwnd: HWND) -> WindowFacts {
             tool: ex & WS_EX_TOOLWINDOW.0 != 0,
             app_window: ex & WS_EX_APPWINDOW.0 != 0,
             no_activate: ex & WS_EX_NOACTIVATE.0 != 0,
+            framed: style & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0,
             deleted: !GetPropW(hwnd, w!("ITaskList_Deleted")).is_invalid(),
             class: class_of(hwnd),
         }
@@ -104,6 +107,9 @@ pub struct AppWindow {
     pub rect: RectI,
     pub class: String,
     pub zoomed: bool,
+    /// Has a caption or resize frame: a normal app window, even when a
+    /// borderless/maximised state makes it cover the whole monitor.
+    pub framed: bool,
 }
 
 /// (fullscreen, maximized) for a screen showing `windows`, front one first.
@@ -111,11 +117,15 @@ pub struct AppWindow {
 /// come and go over a maximised window without uncovering it.
 pub fn screen_state(windows: &[AppWindow], screen: RectI) -> (bool, bool) {
     // A maximized window can cover the whole monitor when no shell bar
-    // reserves any of it; that is "maximized", not "fullscreen".
-    let fills = |w: &AppWindow| !w.zoomed && is_fullscreen(w.rect, screen, &w.class);
+    // reserves any of it; that is "maximized", not "fullscreen". The same
+    // holds for a framed window covering the monitor without IsZoomed
+    // (seen with Windows 10 maximised/borderless apps): only an unframed
+    // window covering the monitor counts as fullscreen.
+    let covers = |w: &AppWindow| is_fullscreen(w.rect, screen, &w.class);
+    let fills = |w: &AppWindow| !w.zoomed && !w.framed && covers(w);
     // What is behind the desktop can't be seen.
     let windows = windows.split(|w| is_desktop(&w.class)).next().unwrap_or_default();
-    (windows.first().is_some_and(fills), windows.iter().any(|w| w.zoomed || fills(w)))
+    (windows.first().is_some_and(fills), windows.iter().any(|w| w.zoomed || covers(w)))
 }
 
 /// The app windows on the screen at `screen` that can matter to
@@ -150,7 +160,7 @@ pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
             let f = facts(hwnd);
             let desktop = is_desktop(&f.class) && is_fullscreen(rect, walk.screen, "");
             if desktop || counts_as_app_window(&f) {
-                walk.found.push(AppWindow { rect, class: f.class, zoomed });
+                walk.found.push(AppWindow { rect, class: f.class, zoomed, framed: f.framed });
             }
         }
         BOOL(1)
@@ -268,7 +278,7 @@ mod tests {
     const SCREEN: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
 
     fn app(rect: RectI, zoomed: bool) -> AppWindow {
-        AppWindow { rect, class: "App".into(), zoomed }
+        AppWindow { rect, class: "App".into(), zoomed, framed: false }
     }
 
     #[test]
@@ -279,6 +289,20 @@ mod tests {
         assert_eq!(screen_state(&[small.clone(), max], SCREEN), (false, true));
         assert_eq!(screen_state(&[small], SCREEN), (false, false));
         assert_eq!(screen_state(&[], SCREEN), (false, false));
+    }
+
+    #[test]
+    fn a_framed_window_covering_the_monitor_is_maximised_not_fullscreen() {
+        // Windows 10: a maximised/borderless framed app can cover the
+        // whole monitor without IsZoomed reporting it.
+        let framed = AppWindow { framed: true, ..app(SCREEN, false) };
+        assert_eq!(screen_state(&[framed], SCREEN), (false, true));
+        // The same on a negative-coordinate secondary monitor.
+        let left = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let framed_left = AppWindow { framed: true, ..app(left, false) };
+        assert_eq!(screen_state(&[framed_left], left), (false, true));
+        let full_left = app(left, false);
+        assert_eq!(screen_state(&[full_left], left), (true, true));
     }
 
     #[test]

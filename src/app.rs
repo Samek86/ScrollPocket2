@@ -19,7 +19,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
+    SetWindowPos, ShowWindow,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
@@ -28,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, Result, w};
 
-use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode};
+use crate::config::{self, Config, ConfigHolder, FollowMode};
 use crate::events::{
     AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_CAPTURE, WM_APP_CLOCK, WM_APP_EVENT,
     WM_APP_FOREGROUND, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_STICKY, WM_APP_TRAY,
@@ -45,7 +46,9 @@ use crate::panels::{Ctx, Panel, PanelId, first_tab, step_tab, tab_order};
 use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
 use crate::popups::{self as popup, PopupKind, PopupQueue};
-use crate::presence::{HoverDwell, LeaveGuard, Presence, hover_zone, presence, rest_size};
+use crate::presence::{
+    HoverDwell, LeaveGuard, Presence, hover_zone, presence, rest_size, should_reassert_topmost,
+};
 use crate::preview::{Preview, Signal};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
@@ -2264,6 +2267,9 @@ impl App {
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
+        if show {
+            self.reassert_topmost();
+        }
         self.update_polling();
         for p in self.panels.iter_mut() {
             p.on_visibility(show);
@@ -2310,14 +2316,34 @@ impl App {
         );
     }
 
-    /// Foreground hooks run only when something depends on them.
-    fn update_foreground_watch(&self) {
-        let i = &self.cfg.current.island;
-        if i.hide_in_fullscreen || i.dodge != Dodge::Off {
-            foreground::start(self.hwnd());
-        } else {
-            foreground::stop();
+    /// Puts the island back in the topmost band without activating it.
+    ///
+    /// The window is created topmost, but maximising another app can
+    /// still leave it behind that app (notably on Windows 10), so every
+    /// foreground change re-asserts the band while the island is meant
+    /// to be visible.
+    fn reassert_topmost(&self) {
+        if !should_reassert_topmost(self.paused, self.presence, self.pill_hidden()) {
+            return;
         }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd(),
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// Foreground hooks always run: besides fullscreen/dodge presence,
+    /// they are what puts the island back on top after another app is
+    /// maximised or brought to the front.
+    fn update_foreground_watch(&self) {
+        foreground::start(self.hwnd());
     }
 
     fn compute_presence(&self) -> Presence {
@@ -2331,6 +2357,9 @@ impl App {
     fn on_foreground(&mut self) {
         let new = self.compute_presence();
         if new == self.presence {
+            // Presence did not change, but the window that just came to
+            // the front may still have covered the island.
+            self.reassert_topmost();
             return;
         }
         let was_hidden = self.presence == Presence::Hidden;
