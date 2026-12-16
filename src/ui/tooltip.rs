@@ -36,6 +36,22 @@ fn label_style() -> TextStyle {
     }
 }
 
+fn wrapped_style() -> TextStyle {
+    TextStyle {
+        size: 11.5,
+        ellipsis: false,
+        ..TextStyle::default()
+    }
+}
+
+/// The text width a wrapped tooltip uses: its natural one-line width,
+/// capped so the whole card (text plus padding) stays within `max_w`.
+fn wrapped_text_width(natural: f32, max_w: f32) -> f32 {
+    natural
+        .max(0.0)
+        .min((max_w.max(0.0) - 2.0 * PAD_X).max(1.0))
+}
+
 /// The kind of line in a calendar tooltip, for measuring it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
@@ -193,6 +209,9 @@ pub enum Tooltip {
     Label(String),
     Calendar(CalendarTip),
     Lines(LinesTip),
+    /// A paragraph that wraps instead of ellipsising: the full text of a
+    /// settings description that was truncated in its row.
+    Wrapped(String),
 }
 
 impl Tooltip {
@@ -201,6 +220,7 @@ impl Tooltip {
             Tooltip::Label(label) => label.is_empty(),
             Tooltip::Calendar(tip) => tip.is_empty(),
             Tooltip::Lines(tip) => tip.is_empty(),
+            Tooltip::Wrapped(text) => text.is_empty(),
         }
     }
 
@@ -214,6 +234,15 @@ impl Tooltip {
             ),
             Tooltip::Calendar(tip) => tip.measure(p, max_w),
             Tooltip::Lines(tip) => tip.measure(p, max_w),
+            Tooltip::Wrapped(text) => {
+                let style = wrapped_style();
+                let wrap_w = wrapped_text_width(p.text_width(text, &style), max_w);
+                let (text_w, text_h) = p.wrapped_size(text, wrap_w, &style);
+                (
+                    (text_w.ceil() + 2.0 * PAD_X).min(max_w),
+                    text_h.ceil() + 14.0,
+                )
+            }
         };
         MeasuredTooltip {
             content: self.clone(),
@@ -241,6 +270,7 @@ impl MeasuredTooltip {
             Tooltip::Label(label) => self.draw_label(p, label),
             Tooltip::Calendar(tip) => self.draw_calendar(p, tip),
             Tooltip::Lines(tip) => self.draw_lines(p, tip),
+            Tooltip::Wrapped(text) => self.draw_wrapped(p, text),
         }
     }
 
@@ -265,6 +295,38 @@ impl MeasuredTooltip {
             Rgba(accent.0, accent.1, accent.2, 0xCC),
         );
         p.text(label, r, &label_style());
+    }
+
+    fn draw_wrapped(&self, p: &mut Painter, text: &str) {
+        let theme = p.theme.clone();
+        let r = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: self.w,
+            h: self.h,
+        };
+        p.round_rect(
+            r,
+            RADIUS,
+            Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF4),
+        );
+        p.round_rect(
+            RectF { h: 1.0, ..r },
+            0.5,
+            Rgba(theme.text.0, theme.text.1, theme.text.2, 0x28),
+        );
+        let mut style = wrapped_style();
+        style.color = theme.text;
+        p.text(
+            text,
+            RectF {
+                x: r.x + PAD_X,
+                y: r.y + 7.0,
+                w: (r.w - 2.0 * PAD_X).max(0.0),
+                h: (r.h - 14.0).max(0.0),
+            },
+            &style,
+        );
     }
 
     fn draw_lines(&self, p: &mut Painter, tip: &LinesTip) {
@@ -515,5 +577,13 @@ mod tests {
         assert_eq!(tip.width_with(|s, _| s.chars().count() as f32, 20.0), 20.0);
         assert_eq!(tip.height(), 7.0 + 18.0 + 2.0 * 16.0 + 7.0);
         assert!(Tooltip::Lines(LinesTip::default()).is_empty());
+    }
+
+    #[test]
+    fn a_wrapped_tooltip_caps_its_text_width_inside_the_card() {
+        assert_eq!(wrapped_text_width(120.0, 420.0), 120.0);
+        assert_eq!(wrapped_text_width(900.0, 420.0), 420.0 - 2.0 * PAD_X);
+        assert_eq!(wrapped_text_width(900.0, 10.0), 1.0);
+        assert!(Tooltip::Wrapped(String::new()).is_empty());
     }
 }
