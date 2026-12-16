@@ -64,7 +64,11 @@ jobs:
           $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { "${{ github.ref_name }}" }
           $isPrerelease = $tag -match '-'
           $notesFile = "docs/release-notes/$tag.md"
-          $ghArgs = @('release', 'create', $tag, $exe.FullName, '--title', "ScrollPocket2 $tag")
+          # 自動更新が必須とする SHA-256 サイドカー（PoitoMark 方式）。
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksum = Join-Path $exe.DirectoryName 'scrollpocket2.exe.sha256'
+          Set-Content -Path $checksum -Value "$hash  scrollpocket2.exe" -Encoding ascii -NoNewline
+          $ghArgs = @('release', 'create', $tag, $exe.FullName, $checksum, '--title', "ScrollPocket2 $tag")
           if ($isPrerelease) { $ghArgs += '--prerelease' }
           if ($env:INPUT_NOTES) {
             $ghArgs += @('--notes', $env:INPUT_NOTES)

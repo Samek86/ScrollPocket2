@@ -173,6 +173,15 @@ pub enum AppEvent {
     AddTodoFromMemo { title: String },
     /// Memo: make an all-day event today from the memo's title and body.
     AddCalendarFromMemo { title: String, memo: String },
+    /// A GitHub update check finished. `manual` checks always report.
+    UpdateChecked { manual: bool, outcome: crate::update::CheckOutcome },
+    /// The user approved installing this release (prompt or Settings).
+    UpdateInstall(Box<crate::update::ReleaseInfo>),
+    /// An approved update finished downloading and verifying.
+    UpdateDownloaded {
+        release: Box<crate::update::ReleaseInfo>,
+        result: Result<std::path::PathBuf, String>,
+    },
 }
 
 /// Cloneable, thread-safe handle for sending events to the UI thread.

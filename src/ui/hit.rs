@@ -27,6 +27,18 @@ pub enum Action {
     Shelf(crate::shelf::panel::ShelfAction),
     Fav(crate::favorites::panel::FavAction),
     Capture(crate::capture::panel::CaptureAction),
+    Update(UpdateAction),
+}
+
+/// The update prompt card's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateAction {
+    Install,
+    Later,
+    Skip,
+    ReleaseNotes,
+    /// Clicks outside the card: swallowed, nothing happens.
+    Block,
 }
 
 /// A clickable rectangle (DIPs, relative to the island content) and what it does.

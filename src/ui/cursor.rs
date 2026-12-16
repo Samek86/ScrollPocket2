@@ -84,6 +84,7 @@ pub fn for_action(action: &Action) -> CursorKind {
         Action::Timer(TimerAction::FocusAlarmTime | TimerAction::FocusAlarmLabel) => Text,
         Action::Fav(FavAction::FocusSearch | FavAction::EditorFocus(_)) => Text,
         Action::Fav(FavAction::EditorBlock | FavAction::LaunchBlock) => Arrow,
+        Action::Update(crate::ui::hit::UpdateAction::Block) => Arrow,
         Action::Ctl(CtlAction::Slider(_) | CtlAction::Slide(..)) => Hand,
         _ => Hand,
     }
