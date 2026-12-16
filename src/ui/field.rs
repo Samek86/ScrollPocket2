@@ -20,6 +20,21 @@ use crate::layout::RectF;
 use crate::log;
 use crate::ui::painter::{Painter, TextStyle, effective_text_scale, layout_metrics, text_scale};
 
+/// The character a `WM_CHAR` completes: some (emoji, rare kanji in a
+/// folder path) arrive as a surrogate pair, two messages. `half` keeps
+/// the first unit until the second completes it; a unit that completes
+/// nothing is dropped, so a stray half never leaks into the text.
+pub fn joined_char(half: &mut Option<u16>, unit: u16) -> Option<char> {
+    let first = half.take();
+    if (0xD800..0xDC00).contains(&unit) {
+        *half = Some(unit);
+        return None;
+    }
+    char::decode_utf16(first.into_iter().chain([unit]))
+        .last()?
+        .ok()
+}
+
 pub const MAX_TEXT: usize = 64;
 const CARET_H: f32 = 14.0;
 const CARET_W: f32 = 1.5;
@@ -522,6 +537,23 @@ impl Field {
 mod tests {
     use super::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
+
+    #[test]
+    fn characters_that_come_in_two_are_put_together() {
+        let mut half = None;
+        assert_eq!(joined_char(&mut half, u16::from(b'a')), Some('a'));
+        // U+1F44D and a kanji outside the BMP (U+20BB7), as WM_CHAR pairs.
+        assert_eq!(joined_char(&mut half, 0xD83D), None);
+        assert_eq!(joined_char(&mut half, 0xDC4D), Some('👍'));
+        assert_eq!(joined_char(&mut half, 0xD842), None);
+        assert_eq!(joined_char(&mut half, 0xDFB7), Some('\u{20BB7}'));
+        // A high half followed by plain text drops the half, keeps the text.
+        assert_eq!(joined_char(&mut half, 0xD83D), None);
+        assert_eq!(joined_char(&mut half, u16::from(b'b')), Some('b'));
+        // A lone low half completes nothing.
+        assert_eq!(joined_char(&mut half, 0xDC4D), None);
+        assert_eq!(half, None);
+    }
 
     #[test]
     fn fit_height_grows_a_short_box_around_its_middle() {

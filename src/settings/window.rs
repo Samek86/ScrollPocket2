@@ -64,7 +64,7 @@ use crate::ui::painter::{
     label_button_width_for,
 };
 use crate::team::{self, Connection};
-use crate::ui::field::Field;
+use crate::ui::field::{Field, joined_char};
 use crate::ui::cursor::CursorKind;
 
 const CLASS: PCWSTR = w!("ScrollPocket2Settings");
@@ -155,6 +155,8 @@ struct Win {
     import_status: Option<String>,
     /// Root path being typed; committed with Apply or Enter.
     team_root: Field,
+    /// First half of a surrogate pair typed into the team folder field.
+    team_half_char: Option<u16>,
     team_drag: bool,
     /// The IME is composing: its keys must not reach the field.
     ime_composing: bool,
@@ -453,6 +455,7 @@ impl Win {
             import_running: false,
             import_status: None,
             team_root: Field::default().with_max(512),
+            team_half_char: None,
             team_drag: false,
             ime_composing: false,
             team_status: Connection::Disabled,
@@ -486,6 +489,7 @@ impl Win {
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
                 self.capturing = None;
+                self.team_half_char = None;
                 self.cfg = read_config();
                 self.pages = pages_for(&self.cfg);
                 self.apply_titlebar();
@@ -530,7 +534,10 @@ impl Win {
                 }
             }
             WM_CHAR if self.team_root.active() => {
-                match char::from_u32(wparam.0 as u32) {
+                // A character outside the BMP (a rare kanji in the path)
+                // arrives as two WM_CHARs; join them like the island does
+                // instead of dropping both halves.
+                match joined_char(&mut self.team_half_char, wparam.0 as u16) {
                     Some('\r') => self.apply_team_root(),
                     Some('\u{1b}') => {
                         self.team_root.text = self.cfg.team.root_path.clone();

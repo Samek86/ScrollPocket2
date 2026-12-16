@@ -198,6 +198,138 @@ pub fn order_paths(folders: &[WorkFolder]) -> Vec<String> {
         .collect()
 }
 
+/// Whether `path` is a UNC network path (`\\server\share`). Extended
+/// (`\\?\`) and device (`\\.\`) paths are local. A mapped network drive
+/// does not look like one; the caller ORs in the drive type.
+pub fn is_network_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('/', "\\");
+    text.starts_with("\\\\")
+        && !text.starts_with("\\\\?\\")
+        && !text.starts_with("\\\\.\\")
+}
+
+/// Why a folder cannot be added as a Work folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddWorkFolderError {
+    /// Already in the list (primary, local, shared or team).
+    Duplicate,
+    /// Not there, or not a folder.
+    Missing,
+    /// There, but its contents cannot be read.
+    NotReadable,
+    /// A network folder added as local (the original kept them apart:
+    /// local folders get a watcher, shared ones locks and polling).
+    NetworkAsLocal,
+    /// A local folder added as shared.
+    LocalAsShared,
+}
+
+/// Checks a folder the user picked, without changing anything: on error
+/// the settings and the folder itself stay exactly as they were.
+/// `network` is `is_network_path` or a mapped network drive.
+pub fn validate_add(
+    existing: &[WorkFolder],
+    path: &Path,
+    shared: bool,
+    network: bool,
+) -> Result<(), AddWorkFolderError> {
+    if existing
+        .iter()
+        .any(|folder| same_work_path(&folder.path, path))
+    {
+        return Err(AddWorkFolderError::Duplicate);
+    }
+    if !shared && network {
+        return Err(AddWorkFolderError::NetworkAsLocal);
+    }
+    if !path.is_dir() {
+        return Err(AddWorkFolderError::Missing);
+    }
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => {
+            if matches!(entries.next(), Some(Err(_))) {
+                return Err(AddWorkFolderError::NotReadable);
+            }
+        }
+        Err(_) => return Err(AddWorkFolderError::NotReadable),
+    }
+    if shared && !network {
+        return Err(AddWorkFolderError::LocalAsShared);
+    }
+    Ok(())
+}
+
+/// Registers `path` in the settings and puts it last in the tab order,
+/// seeding the order from `current` first when none was saved (the
+/// original's append). The folder itself is not touched.
+pub fn register_work_folder(
+    settings: &mut MemoSettings,
+    data_root: &Path,
+    path: &Path,
+    shared: bool,
+    current: &[WorkFolder],
+) {
+    let stored = path.to_string_lossy().to_string();
+    let list = if shared {
+        &mut settings.shared_work_folder_paths
+    } else {
+        &mut settings.local_work_folder_paths
+    };
+    if !list
+        .iter()
+        .any(|entry| same_work_path(&resolve_path_from(data_root, entry), path))
+    {
+        list.push(stored.clone());
+    }
+    if settings.work_folder_order_paths.is_empty() {
+        settings.work_folder_order_paths = order_paths(current);
+    }
+    settings
+        .work_folder_order_paths
+        .retain(|entry| !same_work_path(&resolve_path_from(data_root, entry), path));
+    settings.work_folder_order_paths.push(stored);
+}
+
+/// Whether the user may take this folder out of the list: the primary
+/// vault and the team's folder (which follows team membership) stay.
+pub fn removable(folder: &WorkFolder) -> bool {
+    !folder.primary && !folder.is_team()
+}
+
+/// Takes `path` out of the local, shared and order lists. Only the
+/// lists change: the folder and its memos are never deleted, and the
+/// remembered expanded groups stay, so re-adding restores the view.
+/// Returns whether anything was removed.
+pub fn unregister_work_folder(
+    settings: &mut MemoSettings,
+    data_root: &Path,
+    path: &Path,
+) -> bool {
+    let mut removed = false;
+    for list in [
+        &mut settings.local_work_folder_paths,
+        &mut settings.shared_work_folder_paths,
+        &mut settings.work_folder_order_paths,
+    ] {
+        let before = list.len();
+        list.retain(|entry| !same_work_path(&resolve_path_from(data_root, entry), path));
+        removed |= list.len() != before;
+    }
+    removed
+}
+
+/// The folder to show after `removed` leaves the list: the next one, or
+/// the previous when it was last (the original's choice).
+pub fn next_after_removal(folders: &[WorkFolder], removed: &Path) -> Option<PathBuf> {
+    let at = folders
+        .iter()
+        .position(|folder| same_work_path(&folder.path, removed))?;
+    folders
+        .get(at + 1)
+        .or_else(|| at.checked_sub(1).and_then(|prev| folders.get(prev)))
+        .map(|folder| folder.path.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +393,116 @@ mod tests {
             order_paths(&folders)[0],
             dir.join("C").to_string_lossy().to_string()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "scrollpocket2-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn adding_a_work_folder_rejects_duplicates_missing_and_wrong_side() {
+        let dir = temp_dir("workadd");
+        let vault = dir.join("MemoVault");
+        let extra = dir.join("Extra");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::write(dir.join("a-file"), "x").unwrap();
+        let setting = settings(&format!("MemoVaultPath: {}\n", vault.display()));
+        let folders = build(&setting, &dir, None);
+
+        assert_eq!(validate_add(&folders, &extra, false, false), Ok(()));
+        // The primary vault again, in another case, is a duplicate.
+        let same = PathBuf::from(vault.to_string_lossy().to_uppercase());
+        assert_eq!(
+            validate_add(&folders, &same, false, false),
+            Err(AddWorkFolderError::Duplicate)
+        );
+        assert_eq!(
+            validate_add(&folders, &dir.join("Missing"), false, false),
+            Err(AddWorkFolderError::Missing)
+        );
+        assert_eq!(
+            validate_add(&folders, &dir.join("a-file"), false, false),
+            Err(AddWorkFolderError::Missing)
+        );
+        // Local and shared stay apart, as in the original.
+        assert_eq!(
+            validate_add(&folders, &extra, true, false),
+            Err(AddWorkFolderError::LocalAsShared)
+        );
+        assert_eq!(
+            validate_add(&folders, Path::new(r"\\server\share\Notes"), false, true),
+            Err(AddWorkFolderError::NetworkAsLocal)
+        );
+        assert!(is_network_path(Path::new(r"\\server\share\Notes")));
+        assert!(is_network_path(Path::new("//server/share/Notes")));
+        assert!(!is_network_path(Path::new(r"\\?\D:\Notes")));
+        assert!(!is_network_path(Path::new(r"D:\Notes")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn registering_and_unregistering_only_change_the_lists() {
+        let dir = temp_dir("workregister");
+        let vault = dir.join("MemoVault");
+        let extra = dir.join("Extra");
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::write(extra.join("memo.md"), "keep me").unwrap();
+        let mut setting = settings(&format!("MemoVaultPath: {}\n", vault.display()));
+        let folders = build(&setting, &dir, None);
+
+        register_work_folder(&mut setting, &dir, &extra, false, &folders);
+        assert_eq!(setting.local_work_folder_paths.len(), 1);
+        // The order is seeded from the current tabs, new folder last.
+        assert_eq!(setting.work_folder_order_paths.len(), 2);
+        assert!(same_work_path(
+            Path::new(&setting.work_folder_order_paths[1]),
+            &extra
+        ));
+        // Registering again does not duplicate the entry.
+        let folders = build(&setting, &dir, None);
+        register_work_folder(&mut setting, &dir, &extra, false, &folders);
+        assert_eq!(setting.local_work_folder_paths.len(), 1);
+
+        assert!(unregister_work_folder(&mut setting, &dir, &extra));
+        assert!(setting.local_work_folder_paths.is_empty());
+        assert_eq!(setting.work_folder_order_paths.len(), 1);
+        assert!(!unregister_work_folder(&mut setting, &dir, &extra));
+        // The folder and its memo are untouched.
+        assert_eq!(
+            std::fs::read_to_string(extra.join("memo.md")).unwrap(),
+            "keep me"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removal_moves_to_the_next_folder_or_the_previous() {
+        let dir = temp_dir("worknext");
+        let setting = settings(&format!(
+            "MemoVaultPath: {}\nLocalMemoWorkFolderPaths:\n  - A\n  - B\n",
+            dir.join("MemoVault").display()
+        ));
+        let folders = build(&setting, &dir, None);
+        assert!(removable(&folders[1]));
+        assert!(!removable(&folders[0]));
+        assert_eq!(
+            next_after_removal(&folders, &folders[1].path),
+            Some(folders[2].path.clone())
+        );
+        assert_eq!(
+            next_after_removal(&folders, &folders[2].path),
+            Some(folders[1].path.clone())
+        );
+        assert_eq!(next_after_removal(&folders, &dir.join("Nope")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

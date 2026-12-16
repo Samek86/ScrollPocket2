@@ -1,3 +1,4 @@
+pub mod explorer_new_file;
 pub mod foreground;
 pub mod overlay;
 pub mod tray;

@@ -7,14 +7,25 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
+use windows::Win32::UI::Shell::{
+    FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+};
+use windows::core::{HSTRING, PCWSTR};
 
 use super::markdown::{self, Block};
 use super::settings::MemoSettings;
 use super::share::{self, FileStamp, MemoLock};
 use super::vault::{self, MemoNode, SearchHit};
 use super::watch::Watcher;
-use super::workfolder::{self, WorkFolder};
+use super::workfolder::{self, AddWorkFolderError, WorkFolder};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
@@ -116,6 +127,8 @@ pub enum NoteAction {
     MoveWorkFolder { from: usize, delta: i32 },
     /// Pick a Work folder that did not fit on the tab bar.
     WorkFolderMenu,
+    /// Add a Work folder (local or shared) to the list.
+    AddWorkFolder,
     /// Show a memo or folder in Explorer.
     OpenExplorer(String),
     /// Make a Todo / Calendar event from a memo.
@@ -277,6 +290,8 @@ pub struct NotesPanel {
     prompt_pressed: bool,
     prompt: Option<Prompt>,
     menu_open: bool,
+    /// The Work folder picker dialog is up; the island stays open.
+    picking_work_folder: bool,
 }
 
 impl Default for NotesPanel {
@@ -348,6 +363,7 @@ impl Default for NotesPanel {
             prompt_pressed: false,
             prompt: None,
             menu_open: false,
+            picking_work_folder: false,
         }
     }
 }
@@ -357,10 +373,16 @@ impl NotesPanel {
         Self::default()
     }
 
-    fn save_settings(&mut self) {
-        if let Err(e) = self.settings.save() {
-            log::debug(&format!("saving MemoSetting.yaml failed: {e}"));
-            self.status_note = Some(i18n::text(key::MEMO_SAVE_FAILED).to_string());
+    /// Saves the settings; false (with the failure shown) when the file
+    /// could not be written, e.g. it could not be read at load.
+    fn save_settings(&mut self) -> bool {
+        match self.settings.save() {
+            Ok(()) => true,
+            Err(e) => {
+                log::debug(&format!("saving MemoSetting.yaml failed: {e}"));
+                self.status_note = Some(i18n::text(key::MEMO_SAVE_FAILED).to_string());
+                false
+            }
         }
     }
 
@@ -1521,6 +1543,175 @@ impl NotesPanel {
         self.save_settings();
     }
 
+    /// The + chip: choose local or shared, then pick the folder. The
+    /// dialog runs on its own thread (like the favourites picker) and
+    /// answers with `AppEvent::MemoWorkFolderPick`.
+    fn add_work_folder_menu(&mut self, ctx: &Ctx) {
+        if self.picking_work_folder {
+            return;
+        }
+        self.flush_save();
+        if self.dirty {
+            self.status_note = Some(i18n::text(key::MEMO_SAVE_FAILED).to_string());
+            return;
+        }
+        let entries = [
+            (1, i18n::text(key::MEMO_WORK_FOLDER_ADD_LOCAL).to_string()),
+            (2, i18n::text(key::MEMO_WORK_FOLDER_ADD_SHARED).to_string()),
+        ];
+        self.menu_open = true;
+        let chosen = show_menu(ctx, &entries);
+        self.menu_open = false;
+        let shared = match chosen {
+            Some(1) => false,
+            Some(2) => true,
+            _ => return,
+        };
+        let Some(tx) = self.tx.clone() else {
+            return;
+        };
+        self.picking_work_folder = true;
+        let hwnd = ctx.hwnd.0 as isize;
+        let spawned = std::thread::Builder::new()
+            .name("memo-work-folder-picker".into())
+            .spawn(move || {
+                let path = pick_work_folder(HWND(hwnd as *mut _));
+                tx.send(crate::events::AppEvent::MemoWorkFolderPick { shared, path });
+            });
+        if let Err(e) = spawned {
+            log::debug(&format!("memo work folder picker thread failed: {e}"));
+            self.picking_work_folder = false;
+        }
+    }
+
+    /// Registers a picked folder and switches to it (the original did).
+    /// On any refusal nothing changes: not the settings, not the folder.
+    fn add_work_folder(&mut self, shared: bool, picked: Option<String>) {
+        self.picking_work_folder = false;
+        let Some(picked) = picked else {
+            return;
+        };
+        self.ensure_loaded();
+        self.flush_save();
+        if self.dirty {
+            self.status_note = Some(i18n::text(key::MEMO_SAVE_FAILED).to_string());
+            return;
+        }
+        let path = PathBuf::from(picked.trim());
+        let network = workfolder::is_network_path(&path) || is_network_drive(&path);
+        if let Err(error) = workfolder::validate_add(&self.work_folders, &path, shared, network) {
+            self.status_note = Some(
+                i18n::text(match error {
+                    AddWorkFolderError::Duplicate => key::MEMO_WORK_FOLDER_DUPLICATE,
+                    AddWorkFolderError::Missing => key::MEMO_WORK_FOLDER_MISSING,
+                    AddWorkFolderError::NotReadable => key::MEMO_WORK_FOLDER_UNREADABLE,
+                    AddWorkFolderError::NetworkAsLocal => {
+                        key::MEMO_WORK_FOLDER_NETWORK_AS_LOCAL
+                    }
+                    AddWorkFolderError::LocalAsShared => key::MEMO_WORK_FOLDER_LOCAL_AS_SHARED,
+                })
+                .to_string(),
+            );
+            return;
+        }
+        workfolder::register_work_folder(
+            &mut self.settings,
+            &crate::config::data_dir(),
+            &path,
+            shared,
+            &self.work_folders,
+        );
+        self.settings
+            .set_selected_work_folder_path(&path.to_string_lossy());
+        let saved = self.save_settings();
+        self.rebuild_work_folders();
+        if let Some(index) = self
+            .work_folders
+            .iter()
+            .position(|folder| workfolder::same_work_path(&folder.path, &path))
+        {
+            self.work_index = index;
+        }
+        self.use_scope_root();
+        self.status_note = Some(
+            i18n::text(if saved {
+                key::MEMO_WORK_FOLDER_ADDED
+            } else {
+                key::MEMO_SAVE_FAILED
+            })
+            .to_string(),
+        );
+    }
+
+    /// Takes a folder out of the list after confirmation. The folder
+    /// and its memos are never deleted; removing the shown folder
+    /// switches to the next one (or the previous).
+    fn remove_work_folder(&mut self, index: usize, hwnd: HWND) {
+        let Some(folder) = self.work_folders.get(index).cloned() else {
+            return;
+        };
+        if folder.primary {
+            self.status_note =
+                Some(i18n::text(key::MEMO_WORK_FOLDER_PRIMARY_KEEP).to_string());
+            return;
+        }
+        if folder.is_team() {
+            self.status_note = Some(i18n::text(key::MEMO_WORK_FOLDER_TEAM_KEEP).to_string());
+            return;
+        }
+        let text = format!(
+            "{}\n{}",
+            i18n::text(key::MEMO_WORK_FOLDER_REMOVE_CONFIRM),
+            folder.path.display()
+        );
+        if !confirm_remove(hwnd, &text) {
+            return;
+        }
+        self.flush_save();
+        if self.dirty {
+            self.status_note = Some(i18n::text(key::MEMO_SAVE_FAILED).to_string());
+            return;
+        }
+        let was_current = self
+            .current_folder()
+            .is_some_and(|current| workfolder::same_work_path(&current.path, &folder.path));
+        let next = workfolder::next_after_removal(&self.work_folders, &folder.path);
+        workfolder::unregister_work_folder(
+            &mut self.settings,
+            &crate::config::data_dir(),
+            &folder.path,
+        );
+        if was_current {
+            self.settings.set_selected_work_folder_path(
+                next.as_deref()
+                    .map(|path| path.to_string_lossy())
+                    .as_deref()
+                    .unwrap_or_default(),
+            );
+        }
+        let saved = self.save_settings();
+        self.rebuild_work_folders();
+        if was_current {
+            if let Some(next) = &next
+                && let Some(index) = self
+                    .work_folders
+                    .iter()
+                    .position(|folder| workfolder::same_work_path(&folder.path, next))
+            {
+                self.work_index = index;
+            }
+            self.use_scope_root();
+        }
+        self.status_note = Some(
+            i18n::text(if saved {
+                key::MEMO_WORK_FOLDER_REMOVED
+            } else {
+                key::MEMO_SAVE_FAILED
+            })
+            .to_string(),
+        );
+    }
+
     fn open_in_explorer(&mut self, relative: &str) {
         let Ok(path) = vault::resolve_path(&self.vault_root, relative) else {
             return;
@@ -1785,6 +1976,7 @@ impl NotesPanel {
             (1, i18n::text(key::MEMO_MOVE_LEFT).to_string()),
             (2, i18n::text(key::MEMO_MOVE_RIGHT).to_string()),
             (3, i18n::text(key::MEMO_WORK_FOLDER_OPEN).to_string()),
+            (4, i18n::text(key::MEMO_WORK_FOLDER_REMOVE).to_string()),
         ];
         self.menu_open = true;
         let chosen = show_menu(ctx, &entries);
@@ -1796,6 +1988,7 @@ impl NotesPanel {
                 self.select_work_folder(index);
                 self.open_in_explorer("");
             }
+            Some(4) => self.remove_work_folder(index, ctx.hwnd),
             _ => {}
         }
         true
@@ -1807,19 +2000,36 @@ impl NotesPanel {
             .iter()
             .map(|folder| self.work_folder_label(folder))
             .collect();
-        let entries: Vec<(u32, String)> = labels
-            .into_iter()
+        // 1..=n selects; 1001.. removes that folder from the list, so a
+        // folder hidden in the overflow can still be taken out.
+        let mut entries: Vec<(u32, String)> = labels
+            .iter()
             .enumerate()
-            .map(|(index, label)| (index as u32 + 1, label))
+            .map(|(index, label)| (index as u32 + 1, label.clone()))
             .collect();
+        for (index, folder) in self.work_folders.iter().enumerate() {
+            if workfolder::removable(folder) {
+                entries.push((
+                    1001 + index as u32,
+                    format!(
+                        "{}: {}",
+                        i18n::text(key::MEMO_WORK_FOLDER_REMOVE),
+                        labels[index]
+                    ),
+                ));
+            }
+        }
         self.menu_open = true;
         let chosen = show_menu(ctx, &entries);
         self.menu_open = false;
-        if let Some(id) = chosen
-            && id > 0
-            && (id as usize) <= self.work_folders.len()
-        {
-            self.select_work_folder(id as usize - 1);
+        match chosen {
+            Some(id) if id > 1000 && (id as usize - 1001) < self.work_folders.len() => {
+                self.remove_work_folder(id as usize - 1001, ctx.hwnd);
+            }
+            Some(id) if id > 0 && (id as usize) <= self.work_folders.len() => {
+                self.select_work_folder(id as usize - 1);
+            }
+            _ => {}
         }
     }
 
@@ -1952,11 +2162,14 @@ impl NotesPanel {
                 ..TextStyle::default()
             };
             let w = (p.text_width(&label, &style) + 20.0).min(170.0);
-            let reserve = if index + 1 < self.work_folders.len() {
-                34.0
-            } else {
-                0.0
-            };
+            // Room for the + chip, and for the … chip when more folders
+            // follow this one.
+            let reserve = 34.0
+                + if index + 1 < self.work_folders.len() {
+                    34.0
+                } else {
+                    0.0
+                };
             if x + w + reserve > r.x + r.w {
                 overflow = true;
                 break;
@@ -1987,7 +2200,7 @@ impl NotesPanel {
             self.scope_rects.push((index, chip));
             x += w + 6.0;
         }
-        if overflow && x + 28.0 <= r.x + r.w {
+        if overflow && x + 28.0 + 34.0 <= r.x + r.w {
             let more = RectF {
                 x,
                 y: r.y,
@@ -2008,6 +2221,22 @@ impl NotesPanel {
             hits.push(HitRegion {
                 rect: more,
                 action: Action::Note(NoteAction::WorkFolderMenu),
+                drag: false,
+            });
+            x += 34.0;
+        }
+        if x + 28.0 <= r.x + r.w {
+            let add = RectF {
+                x,
+                y: r.y,
+                w: 28.0,
+                h: r.h,
+            };
+            p.round_rect(add, add.h / 2.0, faint(theme.text, 0x10));
+            p.icon(GLYPH_NEW, add, 11.0, theme.accent);
+            hits.push(HitRegion {
+                rect: add,
+                action: Action::Note(NoteAction::AddWorkFolder),
                 drag: false,
             });
             x += 34.0;
@@ -2785,6 +3014,52 @@ fn clip_rect(r: RectF, clip: RectF) -> Option<RectF> {
     })
 }
 
+/// Whether `path` sits on a mapped network drive (`Z:\...`).
+fn is_network_drive(path: &std::path::Path) -> bool {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return false;
+    }
+    let root = HSTRING::from(format!("{}:\\", bytes[0] as char));
+    // DRIVE_REMOTE, which lives in a feature this crate does not enable.
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == 4 }
+}
+
+/// Windows' folder dialog, on the picker's own thread. None when the
+/// user closes it without choosing.
+fn pick_work_folder(owner: HWND) -> Option<String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+            .ok()?;
+        let title = HSTRING::from(i18n::text(key::MEMO_WORK_FOLDER_ADD));
+        dialog.SetTitle(&title).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(path.0 as *const _));
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+fn confirm_remove(hwnd: HWND, text: &str) -> bool {
+    let text = HSTRING::from(text);
+    let caption = HSTRING::from("ScrollPocket2");
+    unsafe {
+        MessageBoxW(
+            Some(hwnd),
+            PCWSTR(text.as_ptr()),
+            PCWSTR(caption.as_ptr()),
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
 fn show_menu(ctx: &Ctx, entries: &[(u32, String)]) -> Option<u32> {
     let refs: Vec<(u32, &str)> = entries
         .iter()
@@ -2842,7 +3117,9 @@ impl Panel for NotesPanel {
         self.save_if_due();
         self.poll_shared_if_due();
         let full_area = area;
-        let area = if self.work_folders.len() > 1 && area.h >= 180.0 {
+        // The Work folder row is always there, even with only the
+        // primary folder: its + chip is how another folder is added.
+        let area = if !self.work_folders.is_empty() && area.h >= 180.0 {
             self.draw_scope(
                 p,
                 RectF {
@@ -3059,6 +3336,7 @@ impl Panel for NotesPanel {
                 self.move_work_folder(*from, *delta)
             }
             NoteAction::WorkFolderMenu => self.choose_work_folder_menu(ctx),
+            NoteAction::AddWorkFolder => self.add_work_folder_menu(ctx),
             NoteAction::OpenExplorer(path) => self.open_in_explorer(path),
             NoteAction::SendToTodo(path) => self.send_to_todo(path, ctx),
             NoteAction::SendToCalendar(path) => self.send_to_calendar(path, ctx),
@@ -3098,6 +3376,10 @@ impl Panel for NotesPanel {
                 if self.open =>
             {
                 self.scan_done(root, *generation, nodes.clone(), stamp.clone())
+            }
+            crate::events::AppEvent::MemoWorkFolderPick { shared, path } => {
+                self.add_work_folder(*shared, path.clone());
+                true
             }
             crate::events::AppEvent::TimerTick if self.open => {
                 let mut changed = false;
@@ -3481,6 +3763,7 @@ impl Panel for NotesPanel {
 
     fn holds_open(&self) -> bool {
         self.menu_open
+            || self.picking_work_folder
             || self.prompt.is_some()
             || self.text.keys.has_keyboard()
             || self.search.has_keyboard()

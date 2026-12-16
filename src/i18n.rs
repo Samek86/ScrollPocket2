@@ -336,6 +336,76 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::MEMO_MOVE_RIGHT => ("右へ移動", "Move right", "오른쪽으로 이동"),
         key::MEMO_SHARED => ("共有", "Shared", "공유"),
         key::MEMO_WORK_FOLDER_OPEN => ("フォルダーを開く", "Open folder", "폴더 열기"),
+        key::MEMO_WORK_FOLDER_ADD => (
+            "Work フォルダーを追加",
+            "Add a work folder",
+            "작업 폴더 추가",
+        ),
+        key::MEMO_WORK_FOLDER_ADD_LOCAL => (
+            "ローカルフォルダーを追加…",
+            "Add a local folder…",
+            "로컬 폴더 추가…",
+        ),
+        key::MEMO_WORK_FOLDER_ADD_SHARED => (
+            "共有（サーバー）フォルダーを追加…",
+            "Add a shared (server) folder…",
+            "공유(서버) 폴더 추가…",
+        ),
+        key::MEMO_WORK_FOLDER_REMOVE => (
+            "一覧から削除…",
+            "Remove from list…",
+            "목록에서 삭제…",
+        ),
+        key::MEMO_WORK_FOLDER_REMOVE_CONFIRM => (
+            "この Work フォルダーを一覧から削除します。フォルダーとメモ自体は削除されません。",
+            "Remove this work folder from the list? The folder and its memos are not deleted.",
+            "이 작업 폴더를 목록에서 삭제할까요? 폴더와 메모 자체는 삭제되지 않습니다.",
+        ),
+        key::MEMO_WORK_FOLDER_PRIMARY_KEEP => (
+            "標準の Work フォルダーは削除できません",
+            "The standard work folder cannot be removed",
+            "기본 작업 폴더는 삭제할 수 없습니다",
+        ),
+        key::MEMO_WORK_FOLDER_TEAM_KEEP => (
+            "チームの Work フォルダーはチーム設定で管理されます",
+            "The team work folder follows your team settings",
+            "팀 작업 폴더는 팀 설정에서 관리됩니다",
+        ),
+        key::MEMO_WORK_FOLDER_DUPLICATE => (
+            "すでに登録されている Work フォルダーです",
+            "That work folder is already registered",
+            "이미 등록된 작업 폴더입니다",
+        ),
+        key::MEMO_WORK_FOLDER_MISSING => (
+            "フォルダーが見つかりません",
+            "That folder was not found",
+            "폴더를 찾을 수 없습니다",
+        ),
+        key::MEMO_WORK_FOLDER_UNREADABLE => (
+            "フォルダーを読み取れません",
+            "That folder cannot be read",
+            "폴더를 읽을 수 없습니다",
+        ),
+        key::MEMO_WORK_FOLDER_NETWORK_AS_LOCAL => (
+            "ネットワークフォルダーは共有として追加してください",
+            "Add a network folder as shared",
+            "네트워크 폴더는 공유로 추가하세요",
+        ),
+        key::MEMO_WORK_FOLDER_LOCAL_AS_SHARED => (
+            "共有にはネットワークフォルダーを指定してください",
+            "Choose a network folder for shared",
+            "공유에는 네트워크 폴더를 지정하세요",
+        ),
+        key::MEMO_WORK_FOLDER_ADDED => (
+            "Work フォルダーを追加しました",
+            "Work folder added",
+            "작업 폴더를 추가했습니다",
+        ),
+        key::MEMO_WORK_FOLDER_REMOVED => (
+            "一覧から削除しました",
+            "Removed from the list",
+            "목록에서 삭제했습니다",
+        ),
         key::TAB_TEXT_TEMPLATE => ("テンプレート", "Templates", "템플릿"),
         key::TAB_CAPTURE => ("キャプチャ", "Capture", "캡처"),
         key::TEXT_TEMPLATE_SEARCH => (
@@ -1740,10 +1810,11 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Explorer에 새 파일",
         ),
         key::SHORTCUT_EXPLORER_NEW_FILE_DESC => (
-            "前面の Explorer フォルダーに空のテキストファイルを作ります（未実装）",
-            "Creates an empty text file in the front Explorer folder (not implemented)",
-            "앞쪽 Explorer 폴더에 빈 텍스트 파일을 만듭니다 (미구현)",
+            "前面の Explorer フォルダーに空のテキストファイルを作り、名前変更を始めます",
+            "Creates an empty text file in the front Explorer folder and starts renaming it",
+            "앞쪽 Explorer 폴더에 빈 텍스트 파일을 만들고 이름 변경을 시작합니다",
         ),
+        key::EXPLORER_NEW_FILE_NAME => ("新しいファイル", "New file", "새 파일"),
 
         key::UP => ("上へ", "Up", "위로"),
         key::DOWN => ("下へ", "Down", "아래로"),
@@ -2056,6 +2127,20 @@ pub mod key {
     pub const MEMO_MOVE_RIGHT: &str = "memo.move_right";
     pub const MEMO_SHARED: &str = "memo.shared";
     pub const MEMO_WORK_FOLDER_OPEN: &str = "memo.work_folder_open";
+    pub const MEMO_WORK_FOLDER_ADD: &str = "memo.work_folder_add";
+    pub const MEMO_WORK_FOLDER_ADD_LOCAL: &str = "memo.work_folder_add_local";
+    pub const MEMO_WORK_FOLDER_ADD_SHARED: &str = "memo.work_folder_add_shared";
+    pub const MEMO_WORK_FOLDER_REMOVE: &str = "memo.work_folder_remove";
+    pub const MEMO_WORK_FOLDER_REMOVE_CONFIRM: &str = "memo.work_folder_remove_confirm";
+    pub const MEMO_WORK_FOLDER_PRIMARY_KEEP: &str = "memo.work_folder_primary_keep";
+    pub const MEMO_WORK_FOLDER_TEAM_KEEP: &str = "memo.work_folder_team_keep";
+    pub const MEMO_WORK_FOLDER_DUPLICATE: &str = "memo.work_folder_duplicate";
+    pub const MEMO_WORK_FOLDER_MISSING: &str = "memo.work_folder_missing";
+    pub const MEMO_WORK_FOLDER_UNREADABLE: &str = "memo.work_folder_unreadable";
+    pub const MEMO_WORK_FOLDER_NETWORK_AS_LOCAL: &str = "memo.work_folder_network_as_local";
+    pub const MEMO_WORK_FOLDER_LOCAL_AS_SHARED: &str = "memo.work_folder_local_as_shared";
+    pub const MEMO_WORK_FOLDER_ADDED: &str = "memo.work_folder_added";
+    pub const MEMO_WORK_FOLDER_REMOVED: &str = "memo.work_folder_removed";
     pub const TAB_TEXT_TEMPLATE: &str = "panel.texttemplate";
     pub const TAB_CAPTURE: &str = "panel.capture";
     pub const TEXT_TEMPLATE_SEARCH: &str = "texttemplate.search";
@@ -2668,6 +2753,7 @@ pub mod key {
     pub const SHORTCUT_SETTINGS_OPEN_DESC: &str = "shortcuts.settings_open.desc";
     pub const SHORTCUT_EXPLORER_NEW_FILE: &str = "shortcuts.explorer_new_file";
     pub const SHORTCUT_EXPLORER_NEW_FILE_DESC: &str = "shortcuts.explorer_new_file.desc";
+    pub const EXPLORER_NEW_FILE_NAME: &str = "explorer.new_file_name";
     pub const UP: &str = "settings.up";
     pub const DOWN: &str = "settings.down";
 
@@ -3172,6 +3258,20 @@ mod tests {
                 key::MEMO_MOVE_RIGHT,
                 key::MEMO_SHARED,
                 key::MEMO_WORK_FOLDER_OPEN,
+                key::MEMO_WORK_FOLDER_ADD,
+                key::MEMO_WORK_FOLDER_ADD_LOCAL,
+                key::MEMO_WORK_FOLDER_ADD_SHARED,
+                key::MEMO_WORK_FOLDER_REMOVE,
+                key::MEMO_WORK_FOLDER_REMOVE_CONFIRM,
+                key::MEMO_WORK_FOLDER_PRIMARY_KEEP,
+                key::MEMO_WORK_FOLDER_TEAM_KEEP,
+                key::MEMO_WORK_FOLDER_DUPLICATE,
+                key::MEMO_WORK_FOLDER_MISSING,
+                key::MEMO_WORK_FOLDER_UNREADABLE,
+                key::MEMO_WORK_FOLDER_NETWORK_AS_LOCAL,
+                key::MEMO_WORK_FOLDER_LOCAL_AS_SHARED,
+                key::MEMO_WORK_FOLDER_ADDED,
+                key::MEMO_WORK_FOLDER_REMOVED,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
@@ -3555,6 +3655,21 @@ mod tests {
         assert_eq!(text_in(Language::Ja, key::PAGE_SHORTCUTS), "ショートカット");
         assert_eq!(text_in(Language::En, key::PAGE_SHORTCUTS), "Shortcuts");
         assert_eq!(text_in(Language::Ko, key::PAGE_SHORTCUTS), "단축키");
+        assert_eq!(
+            text_in(Language::Ja, key::SHORTCUT_EXPLORER_NEW_FILE_DESC),
+            "前面の Explorer フォルダーに空のテキストファイルを作り、名前変更を始めます",
+        );
+        assert_eq!(
+            text_in(Language::En, key::SHORTCUT_EXPLORER_NEW_FILE_DESC),
+            "Creates an empty text file in the front Explorer folder and starts renaming it",
+        );
+        assert_eq!(
+            text_in(Language::Ko, key::SHORTCUT_EXPLORER_NEW_FILE_DESC),
+            "앞쪽 Explorer 폴더에 빈 텍스트 파일을 만들고 이름 변경을 시작합니다",
+        );
+        assert_eq!(text_in(Language::Ja, key::EXPLORER_NEW_FILE_NAME), "新しいファイル");
+        assert_eq!(text_in(Language::En, key::EXPLORER_NEW_FILE_NAME), "New file");
+        assert_eq!(text_in(Language::Ko, key::EXPLORER_NEW_FILE_NAME), "새 파일");
         for language in [Language::Ja, Language::En, Language::Ko] {
             for key in [
                 key::SHORTCUT_HINT,
@@ -3593,6 +3708,7 @@ mod tests {
                 key::SHORTCUT_SETTINGS_OPEN_DESC,
                 key::SHORTCUT_EXPLORER_NEW_FILE,
                 key::SHORTCUT_EXPLORER_NEW_FILE_DESC,
+                key::EXPLORER_NEW_FILE_NAME,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

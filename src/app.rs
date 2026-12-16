@@ -51,6 +51,7 @@ use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::tools::{self, News};
 use crate::ui::cursor::{self, CursorKind};
+use crate::ui::field::joined_char;
 use crate::ui::hit::{Action, HitRegion, clip_hits, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
 use crate::ui::tabs::{self, StripHover, draw_tabs};
@@ -667,8 +668,7 @@ impl App {
             }
             Job::ClockToggleDesktop => crate::clock::toggle_desktop(),
             Job::SettingsOpen => self.open_settings(),
-            // 既存の部品だけで安全に作れる実装がないため、既定は off。
-            Job::ExplorerNewFile => log::debug("Explorer.NewFile is not implemented"),
+            Job::ExplorerNewFile => crate::window::explorer_new_file::run(),
         }
     }
 
@@ -2072,6 +2072,7 @@ impl App {
             }
             AppEvent::Favorite(n) => self.on_favorite(n),
             AppEvent::FavoritePick { .. } => self.route_to_panels(&e),
+            AppEvent::MemoWorkFolderPick { .. } => self.route_to_panels(&e),
             AppEvent::Preview(n) => {
                 if let Some(p) = &mut self.preview {
                     p.on_news(n, &self.dev, self.cfg.current.active_theme());
@@ -2663,7 +2664,7 @@ impl App {
                 None
             }
             WM_CHAR if self.size == SizeClass::Expanded => {
-                let c = joined(&mut self.half_char, wparam.0 as u16);
+                let c = joined_char(&mut self.half_char, wparam.0 as u16);
                 if c.is_some_and(|c| self.with_active(|p, ctx| p.on_char(c, ctx))) {
                     self.redraw();
                 }
@@ -3013,18 +3014,6 @@ impl Drop for App {
     }
 }
 
-/// The character a `WM_CHAR` completes: some (emoji) come as two.
-fn joined(half: &mut Option<u16>, unit: u16) -> Option<char> {
-    let first = half.take();
-    if (0xD800..0xDC00).contains(&unit) {
-        *half = Some(unit);
-        return None;
-    }
-    char::decode_utf16(first.into_iter().chain([unit]))
-        .last()?
-        .ok()
-}
-
 fn choose_monitor(cfg: &Config) -> Option<MonitorInfo> {
     let list = monitors::enumerate();
     let cursor = monitors::cursor_monitor().map(|m| m.id);
@@ -3166,17 +3155,6 @@ mod tests {
         let mut just_before = wheel;
         assert!(!just_before.allows(last + WHEEL_QUIET_MS - 1));
         assert!(wheel.allows(last + WHEEL_QUIET_MS));
-    }
-
-    #[test]
-    fn characters_that_come_in_two_are_put_together() {
-        let mut half = None;
-        assert_eq!(joined(&mut half, u16::from(b'a')), Some('a'));
-        assert_eq!(joined(&mut half, 0xD83D), None);
-        assert_eq!(joined(&mut half, 0xDC4D), Some('👍'));
-        assert_eq!(joined(&mut half, 0xD83D), None);
-        assert_eq!(joined(&mut half, u16::from(b'b')), Some('b'));
-        assert_eq!(joined(&mut half, 0xDC4D), None);
     }
 
     #[test]

@@ -124,6 +124,9 @@ pub enum AppEvent {
         nodes: Option<Vec<crate::notes::vault::MemoNode>>,
         stamp: Option<crate::notes::share::FileStamp>,
     },
+    /// The memo Work folder dialog finished; `path` is None when the
+    /// user closed it without choosing.
+    MemoWorkFolderPick { shared: bool, path: Option<String> },
     /// Memo: make a Todo from the memo's title.
     AddTodoFromMemo { title: String },
     /// Memo: make an all-day event today from the memo's title and body.

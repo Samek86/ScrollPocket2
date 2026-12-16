@@ -1,6 +1,6 @@
 //! The file selected in an Explorer window or on the desktop.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree, IDispatch, IServiceProvider};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
@@ -8,7 +8,7 @@ use windows::Win32::UI::Shell::{
     SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
-use windows::core::{Interface, Result, w};
+use windows::core::{Error, Interface, Result, w};
 
 /// The first selected file or folder in `explorer`, if it has a path.
 pub fn selected(explorer: HWND) -> Option<String> {
@@ -28,9 +28,18 @@ fn top_browser(window: &IDispatch) -> Result<IShellBrowser> {
     unsafe { window.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser) }
 }
 
-fn browser_of(explorer: HWND) -> Result<IShellBrowser> {
+/// Active Explorer tab for `explorer`. No desktop fallback.
+pub(crate) fn explorer_browser(explorer: HWND) -> Result<IShellBrowser> {
     unsafe {
         let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        active_tab(&all, explorer)?.ok_or_else(|| Error::from_hresult(E_FAIL))
+    }
+}
+
+/// `Ok(None)` means this HWND is not an Explorer tab. A failed service
+/// query stays `Err`, so the preview does not treat that as "use the desktop".
+fn active_tab(all: &IShellWindows, explorer: HWND) -> Result<Option<IShellBrowser>> {
+    unsafe {
         // An Explorer window has one entry per tab; the tab in front comes
         // first among its children.
         let tab = FindWindowExW(Some(explorer), None, w!("ShellTabWindowClass"), None).ok();
@@ -42,8 +51,20 @@ fn browser_of(explorer: HWND) -> Result<IShellBrowser> {
             }
             let browser = top_browser(&window)?;
             if tab.is_none() || browser.GetWindow().ok() == tab {
-                return Ok(browser);
+                return Ok(Some(browser));
             }
+        }
+        Ok(None)
+    }
+}
+
+fn browser_of(explorer: HWND) -> Result<IShellBrowser> {
+    unsafe {
+        let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        // Same Explorer search as `explorer_browser`; the desktop is only
+        // the preview's fallback when this window is not in the list.
+        if let Some(browser) = active_tab(&all, explorer)? {
+            return Ok(browser);
         }
         let mut hwnd = 0;
         let desktop = all.FindWindowSW(&VARIANT::from(CSIDL_DESKTOP as i32), &VARIANT::default(), SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;

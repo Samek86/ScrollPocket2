@@ -335,6 +335,9 @@ pub fn inline_icon_x(text_x: f32, measured: f32, available: f32, gap: f32) -> f3
 enum Family {
     Text,
     Icon,
+    /// The other icon font (MDL2 when Fluent is primary), for a glyph the
+    /// primary font does not have.
+    IconAlt,
     Mono,
 }
 
@@ -342,6 +345,7 @@ enum Family {
 struct FontFamilies {
     text: &'static str,
     icon: &'static str,
+    icon_alt: &'static str,
 }
 
 /// Text formats are cached by (size, weight, family, align, single line).
@@ -356,6 +360,9 @@ pub struct TextCache {
         HashMap<(String, u32, u16, Family, Align, bool, u32, u32), IDWriteTextLayout>,
     >,
     families: RefCell<Option<FontFamilies>>,
+    /// Icon glyphs resolved against the installed icon fonts: the glyph
+    /// and family to actually draw (see `choose_icon`).
+    icons: RefCell<HashMap<char, (char, Family)>>,
 }
 
 /// Longest string whose layout is cached, and how many are kept before
@@ -375,15 +382,32 @@ impl TextCache {
         let preferred = FontFamilies {
             text: "Segoe UI Variable Text",
             icon: "Segoe Fluent Icons",
+            icon_alt: "Segoe MDL2 Assets",
         };
         let families = unsafe {
             let mut collection = None;
             match dwrite.GetSystemFontCollection(&mut collection, false) {
                 Ok(()) => match collection {
-                    Some(collection) => FontFamilies {
-                        text: installed_family(&collection, preferred.text, "Segoe UI"),
-                        icon: installed_family(&collection, preferred.icon, "Segoe MDL2 Assets"),
-                    },
+                    Some(collection) => {
+                        let fluent = family_installed(&collection, preferred.icon);
+                        let mdl2 = family_installed(&collection, preferred.icon_alt);
+                        // Fluent first where it exists, MDL2 on a PC
+                        // without it; the other stays as the per-glyph
+                        // fallback when both are installed.
+                        let (icon, icon_alt) = if fluent {
+                            (
+                                preferred.icon,
+                                if mdl2 { preferred.icon_alt } else { preferred.icon },
+                            )
+                        } else {
+                            (preferred.icon_alt, preferred.icon_alt)
+                        };
+                        FontFamilies {
+                            text: installed_family(&collection, preferred.text, "Segoe UI"),
+                            icon,
+                            icon_alt,
+                        }
+                    }
                     None => preferred,
                 },
                 Err(_) => preferred,
@@ -391,6 +415,105 @@ impl TextCache {
         };
         *self.families.borrow_mut() = Some(families);
         families
+    }
+
+    /// The glyph and icon family to draw for `glyph` on this PC, cached:
+    /// a glyph the primary icon font lacks (the folder E8B7 on an
+    /// MDL2-only PC drew as □ in captures) falls back to the other icon
+    /// font, then to a substitute glyph both fonts carry.
+    fn resolve_icon(&self, dwrite: &IDWriteFactory, glyph: char) -> (char, Family) {
+        if let Some(found) = self.icons.borrow().get(&glyph) {
+            return *found;
+        }
+        let families = self.families(dwrite);
+        let chosen = choose_icon(glyph, |ch, alt| {
+            family_has_char(
+                dwrite,
+                if alt { families.icon_alt } else { families.icon },
+                ch,
+            )
+        });
+        self.icons.borrow_mut().insert(glyph, chosen);
+        chosen
+    }
+}
+
+/// A substitute for a glyph some icon fonts do not carry, in the same
+/// icon set: Folder (E8B7) is missing from the MDL2 Assets on PCs
+/// without Segoe Fluent Icons, while FolderOpen (E838) is in both.
+fn substitute_glyph(glyph: char) -> Option<char> {
+    match glyph {
+        '\u{E8B7}' => Some('\u{E838}'),
+        _ => None,
+    }
+}
+
+/// Which glyph and family to draw: the glyph in the primary icon font,
+/// else the same glyph in the alternate font, else the substitute in
+/// either. When nothing has it, the original in the primary font, as
+/// before. `has(ch, alt)` says whether that font carries `ch`.
+fn choose_icon(glyph: char, has: impl Fn(char, bool) -> bool) -> (char, Family) {
+    if has(glyph, false) {
+        return (glyph, Family::Icon);
+    }
+    if has(glyph, true) {
+        return (glyph, Family::IconAlt);
+    }
+    if let Some(substitute) = substitute_glyph(glyph) {
+        if has(substitute, false) {
+            return (substitute, Family::Icon);
+        }
+        if has(substitute, true) {
+            return (substitute, Family::IconAlt);
+        }
+    }
+    (glyph, Family::Icon)
+}
+
+/// Whether the installed `family` carries `ch`. Any failure reads as
+/// "no", so `choose_icon` keeps the original glyph in the primary font.
+fn family_has_char(dwrite: &IDWriteFactory, family: &str, ch: char) -> bool {
+    unsafe {
+        let mut collection = None;
+        if dwrite.GetSystemFontCollection(&mut collection, false).is_err() {
+            return false;
+        }
+        let Some(collection) = collection else {
+            return false;
+        };
+        let name = HSTRING::from(family);
+        let (mut index, mut exists) = (0, BOOL(0));
+        if collection
+            .FindFamilyName(&name, &mut index, &mut exists)
+            .is_err()
+            || !exists.as_bool()
+        {
+            return false;
+        }
+        let Ok(family) = collection.GetFontFamily(index) else {
+            return false;
+        };
+        let Ok(font) = family.GetFirstMatchingFont(
+            DWRITE_FONT_WEIGHT(400),
+            DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+        ) else {
+            return false;
+        };
+        font.HasCharacter(ch as u32)
+            .is_ok_and(|has| has.as_bool())
+    }
+}
+
+fn family_installed(collection: &IDWriteFontCollection, name: &str) -> bool {
+    let name = HSTRING::from(name);
+    let mut index = 0;
+    let mut exists = BOOL(0);
+    unsafe {
+        collection
+            .FindFamilyName(&name, &mut index, &mut exists)
+            .is_ok()
+            && exists.as_bool()
     }
 }
 
@@ -400,19 +523,10 @@ fn installed_family(
     preferred: &'static str,
     fallback: &'static str,
 ) -> &'static str {
-    let name = HSTRING::from(preferred);
-    let mut index = 0;
-    let mut exists = BOOL(0);
-    unsafe {
-        if collection
-            .FindFamilyName(&name, &mut index, &mut exists)
-            .is_ok()
-            && exists.as_bool()
-        {
-            preferred
-        } else {
-            fallback
-        }
+    if family_installed(collection, preferred) {
+        preferred
+    } else {
+        fallback
     }
 }
 
@@ -615,6 +729,7 @@ impl Painter<'_> {
             ),
             Family::Text => (HSTRING::from(families.text), None, weight),
             Family::Icon => (HSTRING::from(families.icon), None, weight),
+            Family::IconAlt => (HSTRING::from(families.icon_alt), None, weight),
             Family::Mono => (HSTRING::from("Consolas"), None, weight),
         };
         unsafe {
@@ -944,15 +1059,18 @@ impl Painter<'_> {
         }
     }
 
-    /// A Segoe Fluent Icons glyph centred in `r`.
+    /// A Segoe Fluent Icons glyph centred in `r`. A glyph this PC's icon
+    /// font does not carry is drawn from the fallback font or as its
+    /// substitute (see `TextCache::resolve_icon`), never as □.
     pub fn icon(&mut self, glyph: char, r: RectF, size: f32, c: Rgba) {
+        let (glyph, family) = self.cache.resolve_icon(self.dwrite, glyph);
         let mut buf = [0u8; 4];
         self.draw_string(
             glyph.encode_utf8(&mut buf),
             r,
             size,
             400,
-            Family::Icon,
+            family,
             Align::Center,
             true,
             c,
@@ -1719,6 +1837,35 @@ mod tests {
 
     const W: u32 = 700;
     const H: u32 = 40;
+
+    #[test]
+    fn a_folder_glyph_the_icon_font_lacks_falls_back_instead_of_tofu() {
+        let folder = '\u{E8B7}';
+        let folder_open = '\u{E838}';
+        // Fluent carries it: drawn as-is, as before.
+        assert_eq!(choose_icon(folder, |_, _| true), (folder, Family::Icon));
+        // Only the alternate font carries it.
+        assert_eq!(
+            choose_icon(folder, |ch, alt| alt && ch == folder),
+            (folder, Family::IconAlt)
+        );
+        // An MDL2-only PC without E8B7 (the □ in captures): FolderOpen.
+        assert_eq!(
+            choose_icon(folder, |ch, _| ch == folder_open),
+            (folder_open, Family::Icon)
+        );
+        assert_eq!(
+            choose_icon(folder, |ch, alt| alt && ch == folder_open),
+            (folder_open, Family::IconAlt)
+        );
+        // Nothing carries either: the original glyph, no worse than before.
+        assert_eq!(choose_icon(folder, |_, _| false), (folder, Family::Icon));
+        // A glyph with no substitute never changes.
+        assert_eq!(
+            choose_icon('\u{E713}', |_, _| false),
+            ('\u{E713}', Family::Icon)
+        );
+    }
 
     #[test]
     fn only_short_text_layouts_are_cached() {
