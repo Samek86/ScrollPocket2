@@ -169,6 +169,31 @@ impl WheelLatch {
     }
 }
 
+/// Dragging the foreground window fires location changes far faster than the
+/// island's presence can usefully change; enumerating every window for each
+/// one keeps the UI thread busy even while the island is closed. Location
+/// looks are throttled to this interval; the settle timer armed on every
+/// event still runs one final look after the burst ends.
+const FG_LOCATION_MIN_MS: u64 = 100;
+
+/// When the foreground windows were last enumerated for a hook event.
+#[derive(Clone, Copy, Debug, Default)]
+struct ForegroundThrottle {
+    last_ms: Option<u64>,
+}
+
+impl ForegroundThrottle {
+    /// Foreground/minimise changes always look at once; location changes
+    /// look at most once per `FG_LOCATION_MIN_MS`.
+    fn allows(&mut self, now_ms: u64, immediate: bool) -> bool {
+        if !immediate && self.last_ms.is_some_and(|last| now_ms.saturating_sub(last) < FG_LOCATION_MIN_MS) {
+            return false;
+        }
+        self.last_ms = Some(now_ms);
+        true
+    }
+}
+
 /// キーが押されているか。Ctrl+Tab などのタブ切替に使う。
 fn key_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(i32::from(key.0)) < 0 }
@@ -249,6 +274,8 @@ pub struct App {
     /// and extend it, so the tail of a long burst cannot undo what the user
     /// just did.
     wheel_latch: WheelLatch,
+    /// Coalesces foreground location-change floods (see `ForegroundThrottle`).
+    foreground_throttle: ForegroundThrottle,
     preview: Option<Preview>,
     /// The tab/calendar hover tooltip, in its own click-through window.
     tooltip: Option<TooltipWindow>,
@@ -491,6 +518,7 @@ impl App {
             hotkeys: Hotkeys::default(),
             wheel_hook,
             wheel_latch: WheelLatch::default(),
+            foreground_throttle: ForegroundThrottle::default(),
             preview: None,
             tooltip: None,
             tray,
@@ -1994,14 +2022,16 @@ impl App {
             | AppEvent::HolidaysUpdated
             | AppEvent::EventSoon { .. }
             | AppEvent::TaskSample(_)
+            | AppEvent::TaskIcon { .. }
             | AppEvent::ClipboardChanged
+            | AppEvent::ClipboardCaptured(_)
             | AppEvent::Controls(_)
             | AppEvent::AudioMeter(_)
             | AppEvent::AudioTest(_)
             | AppEvent::MemoFilesChanged { .. }
             | AppEvent::AddTodoFromMemo { .. }
             | AppEvent::AddCalendarFromMemo { .. } => self.route_to_panels(&e),
-            AppEvent::CaptureChanged => self.route_to_panels(&e),
+            AppEvent::CaptureChanged | AppEvent::CaptureThumb { .. } => self.route_to_panels(&e),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)
             | AppEvent::CapsLock(_)
@@ -2415,10 +2445,14 @@ impl App {
             }
             WM_APP_FOREGROUND => {
                 // Once more in a moment: some change after they have said so.
+                // Arming it on every event also gives a throttled drag its
+                // final look once the window stops moving.
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SETTLE, SETTLE_MS, None);
                 }
-                self.on_foreground();
+                if self.foreground_throttle.allows(Self::now_ms(), wparam.0 == 1) {
+                    self.on_foreground();
+                }
                 Some(LRESULT(0))
             }
             WM_SETCURSOR => {
@@ -2939,6 +2973,18 @@ fn held_open(until: Option<u64>, now: u64) -> bool {
 mod tests {
     use super::*;
     use crate::config::{Language, Rgba, TextSize};
+
+    #[test]
+    fn location_changes_are_coalesced_but_foreground_changes_are_not() {
+        let mut throttle = ForegroundThrottle::default();
+        let start = 10_000;
+        assert!(throttle.allows(start, false), "the first look runs");
+        assert!(!throttle.allows(start + FG_LOCATION_MIN_MS - 1, false), "a drag burst is coalesced");
+        assert!(throttle.allows(start + FG_LOCATION_MIN_MS, false), "then it may look again");
+        assert!(!throttle.allows(start + FG_LOCATION_MIN_MS + 1, false));
+        assert!(throttle.allows(start + FG_LOCATION_MIN_MS + 1, true), "foreground changes look at once");
+        assert!(!throttle.allows(start + FG_LOCATION_MIN_MS + 2, false), "and restart the window");
+    }
 
     #[test]
     fn settings_rereads_when_language_or_text_size_changes() {

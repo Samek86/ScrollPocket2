@@ -3,9 +3,10 @@
 //! when offered). A third view lists startup apps and can enable/disable the
 //! per-user ones.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VIRTUAL_KEY};
 
@@ -14,11 +15,11 @@ use super::endtask::{self, EndEvent, EndState, FORCE_AFTER_MS, end_step};
 use super::sampler::{Sampler, SystemSample};
 use super::startup::{self, StartupEntry};
 use crate::config::{Rgba, SortBy, Theme};
-use crate::events::AppEvent;
+use crate::events::{AppEvent, EventSender};
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
-use crate::render::image::exe_icon;
+use crate::render::image::{exe_icon_pixels, upload_pbgra};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
@@ -151,7 +152,14 @@ pub struct TaskPanel {
     sample: Option<SystemSample>,
     hist: Histories,
     sort: Option<SortBy>,
+    /// Icons of rows that have been on screen; `None` is a path the shell
+    /// had no icon for. Cleared with the sample when the tab closes.
     icons: HashMap<String, Option<ID2D1Bitmap1>>,
+    /// Paths a worker is already extracting, so redraws don't ask again.
+    pending: HashSet<String>,
+    /// Bumped on close; worker answers from before are dropped.
+    generation: u64,
+    tx: Option<EventSender>,
     end: EndState,
     end_procs: Vec<ProcId>,
     search: Field,
@@ -174,6 +182,9 @@ impl TaskPanel {
             hist: Histories::default(),
             sort: None,
             icons: HashMap::new(),
+            pending: HashSet::new(),
+            generation: 0,
+            tx: None,
             end: EndState::Idle,
             end_procs: Vec::new(),
             search: Field::default(),
@@ -189,20 +200,51 @@ impl TaskPanel {
         }
     }
 
-    fn take_sample(&mut self, s: &SystemSample, ctx: &Ctx) {
+    fn take_sample(&mut self, s: &SystemSample) {
         self.hist.cpu.push(s.cpu);
         let mem = if s.mem_total > 0 { s.mem_used as f32 * 100.0 / s.mem_total as f32 } else { 0.0 };
         self.hist.mem.push(mem);
         self.hist.gpu.push(s.gpu.unwrap_or(0.0));
         self.hist.disk.push(s.disk_bps as f32);
         self.hist.net.push(s.net_bps as f32);
-        for path in s.apps.iter().chain(s.processes.iter()).filter_map(|r| r.exe_path.as_ref()) {
-            if !self.icons.contains_key(path) {
-                self.icons.insert(path.clone(), exe_icon(ctx.dev, path).ok());
-            }
-        }
+        // Icons are not extracted here: every process path through the
+        // shell on the UI thread froze the island on the first sample.
+        // Visible rows ask for theirs in `draw`, off-thread.
         self.sample = Some(s.clone());
         self.advance_end();
+    }
+
+    /// Queues a visible row's icon when it has none yet.
+    fn want_icon(&self, row: &AppRow, requests: &mut Vec<String>) {
+        if let Some(path) = &row.exe_path {
+            if !self.icons.contains_key(path) && !self.pending.contains(path) && !requests.contains(path) {
+                requests.push(path.clone());
+            }
+        }
+    }
+
+    /// Extracts the queued icons off the UI thread (a network or missing
+    /// exe can stall a shell call); answers arrive as `TaskIcon` events.
+    fn request_icons(&mut self, requests: Vec<String>) {
+        let Some(tx) = self.tx.clone() else { return };
+        if requests.is_empty() {
+            return;
+        }
+        let generation = self.generation;
+        let paths = requests.clone();
+        let spawned = std::thread::Builder::new().name("taskmgr-icons".into()).spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            for path in requests {
+                let pixels = exe_icon_pixels(&path).ok();
+                tx.send(AppEvent::TaskIcon { generation, path, pixels });
+            }
+        });
+        match spawned {
+            Ok(_) => self.pending.extend(paths),
+            Err(e) => crate::log::debug(&format!("task manager icon thread failed: {e}")),
+        }
     }
 
     /// Moves End task along once per sample: finished, or time to offer force.
@@ -554,6 +596,7 @@ impl Panel for TaskPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.tx = Some(ctx.tx.clone());
         let cfg = &ctx.cfg.taskmgr;
         self.rows = cfg.rows.max(1);
         let sort = *self.sort.get_or_insert(cfg.sort);
@@ -567,6 +610,12 @@ impl Panel for TaskPanel {
         if let Some(s) = self.sampler.take() {
             s.stop();
         }
+        // Nothing of the last look stays in idle memory: icons and the
+        // whole process list are rebuilt on the next open.
+        self.icons.clear();
+        self.pending.clear();
+        self.sample = None;
+        self.generation = self.generation.wrapping_add(1);
         self.search.release();
         if !matches!(self.end, EndState::Closing { .. }) {
             self.end = EndState::Idle;
@@ -598,6 +647,7 @@ impl Panel for TaskPanel {
             w: area.w,
             h: height.max(0.0),
         };
+        let mut icon_requests = Vec::new();
         let empty = match self.view {
             TaskView::Apps => {
                 let filtered = filter_rows(&s.apps, &self.search.text);
@@ -608,6 +658,7 @@ impl Panel for TaskPanel {
                 let skip = self.scroll.round() as usize;
                 for (i, row) in filtered.into_iter().skip(skip).take(n).enumerate() {
                     let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
+                    self.want_icon(row, &mut icon_requests);
                     self.draw_row(p, r, row, hits);
                 }
                 n == 0
@@ -620,6 +671,7 @@ impl Panel for TaskPanel {
                 let skip = self.scroll.round() as usize;
                 for (i, row) in filtered.into_iter().skip(skip).take(n).enumerate() {
                     let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
+                    self.want_icon(row, &mut icon_requests);
                     self.draw_row(p, r, row, hits);
                 }
                 n == 0
@@ -647,6 +699,7 @@ impl Panel for TaskPanel {
                 n == 0
             }
         };
+        self.request_icons(icon_requests);
         if empty {
             let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
             let msg = if self.search.text.trim().is_empty() {
@@ -674,7 +727,16 @@ impl Panel for TaskPanel {
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
             AppEvent::TaskSample(s) if self.sampler.is_some() => {
-                self.take_sample(s, ctx);
+                self.take_sample(s);
+                true
+            }
+            AppEvent::TaskIcon { generation, path, pixels } => {
+                if *generation != self.generation {
+                    return false;
+                }
+                self.pending.remove(path);
+                let bitmap = pixels.as_ref().and_then(|(w, h, px)| upload_pbgra(ctx.dev, *w, *h, px).ok());
+                self.icons.insert(path.clone(), bitmap);
                 true
             }
             AppEvent::ConfigChanged => {

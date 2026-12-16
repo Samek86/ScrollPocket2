@@ -9,6 +9,9 @@
 //!   process only (a system-wide one would fire on every mouse move).
 //!
 //! Each relevant event posts `WM_APP_FOREGROUND`; the app re-evaluates then.
+//! Foreground and minimise changes carry wParam 1 (look at once); location
+//! changes carry 0, so the app can coalesce a drag's flood into a few looks
+//! plus one final settle instead of enumerating windows per event.
 
 use std::cell::Cell;
 
@@ -160,11 +163,11 @@ pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
     walk.found
 }
 
-fn post() {
+fn post(immediate: bool) {
     let h = TARGET.with(|t| t.get());
     if h != 0 {
         unsafe {
-            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APP_FOREGROUND, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APP_FOREGROUND, WPARAM(immediate as usize), LPARAM(0));
         }
     }
 }
@@ -209,16 +212,16 @@ unsafe extern "system" fn on_event(
 ) {
     if event == EVENT_SYSTEM_FOREGROUND {
         rehook_location();
-        post();
+        post(true);
         return;
     }
     if event == EVENT_SYSTEM_MINIMIZESTART || event == EVENT_SYSTEM_MINIMIZEEND {
-        post();
+        post(true);
         return;
     }
     // Location: only the foreground window itself, not carets/cursors/children.
     if id_object == OBJID_WINDOW.0 && id_child == 0 && hwnd == unsafe { GetForegroundWindow() } {
-        post();
+        post(false);
     }
 }
 

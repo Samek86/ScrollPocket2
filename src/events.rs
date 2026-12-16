@@ -75,8 +75,15 @@ pub enum AppEvent {
     EventSoon { what: String, at: i64 },
     /// A task manager sample (only while the task manager panel is open).
     TaskSample(crate::taskmgr::sampler::SystemSample),
+    /// One visible task manager row's icon, extracted off the UI thread;
+    /// `None` pixels mean the shell had none. `generation` drops answers
+    /// asked for before the tab was last closed.
+    TaskIcon { generation: u64, path: String, pixels: Option<(u32, u32, Vec<u8>)> },
     /// The Windows clipboard changed (read it on the UI thread).
     ClipboardChanged,
+    /// A clipboard copy was encoded and stored by the capture worker;
+    /// `None` means it was rejected (too large, unwritable) and is dropped.
+    ClipboardCaptured(Option<Box<crate::clipboard::panel::ClipDone>>),
     /// Quick Controls state (only while that tab is open).
     Controls(crate::controls::service::ControlsState),
     /// The sound page's microphone meter (0..=100); None when unavailable.
@@ -101,6 +108,10 @@ pub enum AppEvent {
     CloseIsland,
     /// A capture was added, pinned, archived or removed.
     CaptureChanged,
+    /// One visible capture card's thumbnail, decoded off the UI thread;
+    /// `None` pixels mean neither file could be read. `generation` drops
+    /// answers asked for before the tab was last closed or refreshed.
+    CaptureThumb { generation: u64, id: String, pixels: Option<(u32, u32, Vec<u8>)> },
     /// Files in the open local memo Work folder changed on disk.
     MemoFilesChanged { root: std::path::PathBuf },
     /// Memo: make a Todo from the memo's title.
