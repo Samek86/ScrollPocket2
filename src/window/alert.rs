@@ -818,7 +818,7 @@ mod tests {
             right: 0,
             bottom: 1040,
         };
-        assert_eq!(centred_in(work, 600, 300), (-1560, 370));
+        assert_eq!(centred_in(work, 600, 300), (-1260, 370));
         let work = RectI {
             left: 0,
             top: 0,
