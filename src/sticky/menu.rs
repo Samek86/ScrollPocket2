@@ -279,7 +279,10 @@ impl MenuColors {
         // The Settings palette already knows the opaque surface colour and
         // keeps subtext readable on it, so menus share those rules.
         let palette = Palette::from_theme(theme);
-        let shadow_alpha = if palette.light { 0x28 } else { 0x40 };
+        // Half the original strength (light 0x28, dark 0x40); the spread
+        // and offset in `draw_menu` are unchanged. Every context menu in
+        // the app goes through this one engine, so all of them match.
+        let shadow_alpha = if palette.light { 0x14 } else { 0x20 };
             MenuColors {
             bg: palette.bg,
             border: palette.faint(0x33),
@@ -2048,6 +2051,11 @@ mod tests {
 
         let ocean = MenuColors::for_theme(&cfg.themes["ocean"]);
         assert_eq!(ocean.hover, cfg.themes["ocean"].accent);
+
+        // Shadow strength is half the original alpha on both kinds.
+        assert_eq!(light.shadow, Rgba(0x00, 0x00, 0x00, 0x14));
+        let graphite = MenuColors::for_theme(&cfg.themes["graphite"]);
+        assert_eq!(graphite.shadow, Rgba(0x00, 0x00, 0x00, 0x20));
     }
 
     #[test]
