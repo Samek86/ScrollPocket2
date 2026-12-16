@@ -24,6 +24,17 @@ pub fn presence(fullscreen: bool, maximized: bool, cfg: &IslandCfg) -> Presence 
     Presence::Normal
 }
 
+/// Whether the island window should be put back in the topmost band.
+///
+/// Maximising another app (notably on Windows 10) can leave a topmost
+/// window behind the newly maximised one even though its extended style
+/// still says topmost, so foreground changes re-assert it. A paused or
+/// fullscreen-hidden island, and a closed pill the user chose not to
+/// draw, stay out of the way.
+pub fn should_reassert_topmost(paused: bool, presence: Presence, pill_hidden: bool) -> bool {
+    !paused && presence != Presence::Hidden && !pill_hidden
+}
+
 /// The size the island takes while closed; `live` is whether something
 /// (music) is going on.
 pub fn rest_size(presence: Presence, live: bool, idle: Idle) -> SizeClass {
@@ -137,6 +148,15 @@ mod tests {
         assert_eq!(presence(false, true, &cfg(true, Dodge::Slim)), Presence::Slim);
         assert_eq!(presence(false, true, &cfg(true, Dodge::Off)), Presence::Normal);
         assert_eq!(presence(false, false, &cfg(true, Dodge::Slim)), Presence::Normal);
+    }
+
+    #[test]
+    fn topmost_is_reasserted_only_for_a_visible_island() {
+        assert!(should_reassert_topmost(false, Presence::Normal, false));
+        assert!(should_reassert_topmost(false, Presence::Slim, false));
+        assert!(!should_reassert_topmost(true, Presence::Normal, false));
+        assert!(!should_reassert_topmost(false, Presence::Hidden, false));
+        assert!(!should_reassert_topmost(false, Presence::Normal, true));
     }
 
     #[test]
