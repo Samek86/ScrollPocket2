@@ -225,6 +225,82 @@ pub fn checked_plan(favorite: &Favorite) -> Result<LaunchPlan, LaunchRejection> 
     })
 }
 
+/// What a team-item confirmation must show before anything runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TeamLaunchConfirmation {
+    pub target: String,
+    pub args: String,
+}
+
+/// Team items that can run something need one explicit confirmation showing
+/// the exact target and arguments. Folders and URLs open immediately, as
+/// before, and personal items are never confirmed. A folder with arguments
+/// is confirmed because the arguments are the risky part.
+pub fn team_confirmation(
+    is_team: bool,
+    favorite: &Favorite,
+    plan: &LaunchPlan,
+) -> Option<TeamLaunchConfirmation> {
+    if !is_team {
+        return None;
+    }
+    let (target, args) = match plan {
+        LaunchPlan::Shell(shell) => (&shell.target, &shell.args),
+        LaunchPlan::Copy(copy) => (&copy.source, &copy.args),
+        LaunchPlan::Nothing | LaunchPlan::Browser { .. } | LaunchPlan::Rdp(_) => return None,
+    };
+    if args.trim().is_empty()
+        && favorite.kind != Kind::Command
+        && !executable_target(target, favorite.kind)
+    {
+        return None;
+    }
+    Some(TeamLaunchConfirmation {
+        target: target.clone(),
+        args: args.clone(),
+    })
+}
+
+const EXECUTABLE_EXTENSIONS: &[&str] = &[
+    "exe", "com", "bat", "cmd", "ps1", "msi", "msp", "scr", "cpl", "jar", "vbs", "vbe",
+    "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "reg", "inf", "pif", "application",
+];
+
+const COMMAND_NAMES: &[&str] = &[
+    "cmd", "powershell", "pwsh", "rundll32", "mshta", "wscript", "cscript", "regsvr32",
+    "msiexec", "explorer", "conhost", "wt",
+];
+
+fn executable_target(target: &str, kind: Kind) -> bool {
+    let target = target.trim().trim_matches('"').trim();
+    if target.is_empty() {
+        return false;
+    }
+    // Check the whole target (a path with spaces) and its first token (a
+    // command line stored in FullPath).
+    let first = target.split_whitespace().next().unwrap_or(target);
+    [target, first].into_iter().any(|candidate| {
+        let candidate = candidate.trim_matches('"').trim_end_matches([' ', '.']);
+        let base = candidate
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(candidate)
+            .trim_end_matches([' ', '.']);
+        // An alternate data stream can hide the real extension.
+        let base = base.rsplit(':').next().unwrap_or(base);
+        let lower = base.to_ascii_lowercase();
+        if COMMAND_NAMES.contains(&lower.as_str()) {
+            return true;
+        }
+        match lower.rsplit_once('.') {
+            Some((_, ext)) => EXECUTABLE_EXTENSIONS.contains(&ext),
+            // An extensionless file/command can still be resolved to an
+            // executable by the shell; a folder cannot.
+            None => matches!(kind, Kind::File | Kind::Null | Kind::Command),
+        }
+    })
+}
+
 /// Performs a plan. Shell opens are quick; copying, Excel, and the credential
 /// hand-off run on their own thread so the UI never waits for them.
 pub fn execute(plan: LaunchPlan) {
@@ -939,6 +1015,84 @@ mod tests {
         assert!(shell_allowed(r"C:\Work\a.txt", "/flag"));
         assert!(shell_allowed(r"\\server\share\a.txt", ""));
         assert!(shell_allowed(r"docs\file.txt", ""));
+    }
+
+    #[test]
+    fn team_executables_and_arguments_need_confirmation() {
+        let confirm = |item: &Favorite| {
+            let plan = item.launch_plan();
+            team_confirmation(true, item, &plan)
+        };
+        // Executable, command kind, and arguments on a document.
+        for (kind, path, args) in [
+            (Kind::File, r"C:\Windows\System32\cmd.exe", "/c echo hi"),
+            (Kind::File, r"C:\Tools\SETUP.EXE", ""),
+            (Kind::Command, "powershell", "-File x.ps1"),
+            (Kind::File, r"C:\Work\report.docx", "/flag"),
+            (Kind::Dir, r"C:\Work", "/flag"),
+            (Kind::File, r"\\server\share\tool.bat", ""),
+            (Kind::File, "\"C:\\Program Files\\tool.exe\"", ""),
+        ] {
+            let item = Favorite {
+                full_path: path.into(),
+                args: args.into(),
+                kind,
+                double_click: DoubleClickKind::Open,
+                ..Favorite::default()
+            };
+            let shown = confirm(&item).unwrap_or_else(|| panic!("{path} {args}"));
+            assert_eq!(shown.target, path);
+            assert_eq!(shown.args, args);
+        }
+        // Copy-open of an executable is confirmed too.
+        let copy = Favorite {
+            full_path: r"C:\Tools\tool.exe".into(),
+            args: String::new(),
+            kind: Kind::File,
+            double_click: DoubleClickKind::CopyOpen,
+            ..Favorite::default()
+        };
+        assert!(confirm(&copy).is_some());
+    }
+
+    #[test]
+    fn team_folders_urls_documents_and_personal_items_open_immediately() {
+        for (kind, path) in [
+            (Kind::Dir, r"C:\Work"),
+            (Kind::File, r"C:\Work\report.docx"),
+            (Kind::Url, "https://example.com/"),
+        ] {
+            let item = Favorite {
+                full_path: path.into(),
+                args: String::new(),
+                kind,
+                double_click: DoubleClickKind::Open,
+                ..Favorite::default()
+            };
+            let plan = item.launch_plan();
+            assert_eq!(team_confirmation(true, &item, &plan), None, "{path}");
+        }
+        // The same executable in a personal tab is not confirmed.
+        let personal = Favorite {
+            full_path: r"C:\Tools\tool.exe".into(),
+            args: "/flag".into(),
+            kind: Kind::File,
+            double_click: DoubleClickKind::Open,
+            ..Favorite::default()
+        };
+        let plan = personal.launch_plan();
+        assert_eq!(team_confirmation(false, &personal, &plan), None);
+        // Read-only Excel (no forwarded arguments) is not confirmed.
+        let mut excel = Favorite {
+            full_path: r"C:\Work\book.xlsx".into(),
+            args: "/flag".into(),
+            kind: Kind::File,
+            double_click: DoubleClickKind::ReadOnlyOpen,
+            ..Favorite::default()
+        };
+        excel.is_excel = true;
+        let plan = excel.launch_plan();
+        assert_eq!(team_confirmation(true, &excel, &plan), None);
     }
 
     #[test]
