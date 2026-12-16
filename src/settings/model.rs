@@ -392,6 +392,11 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             title: t(key::PAGE_POPUPS),
             glyph: '\u{E7E7}',
             rows: vec![
+                row(
+                    t(key::CENTER_ALERTS),
+                    t(key::DESC_CENTER_ALERTS),
+                    toggle("popups", "center_alerts", |c| c.popups.center_alerts),
+                ),
                 row(t(key::VOLUME), t(key::DESC_POPUP_TOGGLE), toggle("popups", "volume", |c| c.popups.volume)),
                 row(t(key::MICROPHONE_MUTE), t(key::DESC_POPUP_TOGGLE), toggle("popups", "mic", |c| c.popups.mic)),
                 row(t(key::CAPS_LOCK), t(key::DESC_POPUP_TOGGLE), toggle("popups", "caps_lock", |c| c.popups.caps_lock)),

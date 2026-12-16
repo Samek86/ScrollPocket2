@@ -47,7 +47,7 @@ Markdown files in `MemoVault`, organized in nested groups. Editing and in-app pr
 
 ### 4. Calendar
 
-Month view with per-day events, Japanese, Korean and US holidays, and reminders. Choose holiday countries under **Settings → Calendar** (Japan: Cabinet Office; Korea and the US: Nager.Date). Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only.
+Month view with per-day events, Japanese, Korean and US holidays, and reminders. Choose holiday countries under **Settings → Calendar** (Japan: Cabinet Office; Korea and the US: Nager.Date). Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only. Calendar, Todo and timer alarms appear in a topmost window in the centre of the screen (switch back to the island under **Settings → Popups**).
 
 <p align="center"><img src="docs/screenshots-20261217-en/calendar.png" alt="Calendar" width="760"></p>
 

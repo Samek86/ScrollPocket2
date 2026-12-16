@@ -1160,6 +1160,25 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "When on, changes pop up on the island. Off shows nothing",
             "켜면 바뀔 때 아일랜드에 팝업으로 표시합니다. 끄면 표시하지 않습니다",
         ),
+        key::CENTER_ALERTS => (
+            "アラームを画面中央に表示",
+            "Show alarms in the centre of the screen",
+            "알람을 화면 중앙에 표시",
+        ),
+        key::DESC_CENTER_ALERTS => (
+            "オンでカレンダー・Todo・タイマーのアラームを画面中央の最前面ウィンドウで知らせます。オフではアイランドだけに表示します",
+            "When on, calendar, Todo and timer alarms appear in a topmost window in the centre of the screen. Off shows them only on the island",
+            "켜면 캘린더·Todo·타이머 알람을 화면 중앙의 최상위 창으로 알려줍니다. 끄면 아일랜드에만 표시합니다",
+        ),
+        key::ALERT_CALENDAR => ("カレンダーのリマインダー", "Calendar reminder", "캘린더 알림"),
+        key::ALERT_TODO => ("Todo の期限", "Todo due", "Todo 기한"),
+        key::ALERT_TIMER => ("タイマー", "Timer", "타이머"),
+        key::ALERT_DISMISS => ("確認", "Dismiss", "확인"),
+        key::ALERT_OPEN => ("タブを開く", "Open tab", "탭 열기"),
+        key::ALERT_SNOOZE => ("{minutes}分後にもう一度", "Snooze {minutes} min", "{minutes}분 뒤 다시 알림"),
+        key::ALERT_WAITING => ("ほか {count} 件", "{count} more waiting", "외 {count}건 대기 중"),
+        key::TIMER_DONE => ("時間になりました", "Time's up", "시간이 됐습니다"),
+        key::TIMER_DONE_DETAIL => ("{minutes}分のタイマー", "Your {minutes} minute timer", "{minutes}분 타이머"),
         key::DESC_TAB_TOGGLE => (
             "オンでこのタブを表示し、オフで隠します",
             "When on, this tab is shown; off hides it",
@@ -2626,6 +2645,17 @@ pub mod key {
     pub const HIDE_IN_FULLSCREEN: &str = "settings.hide_in_fullscreen";
     pub const DESC_HIDE_IN_FULLSCREEN: &str = "settings.hide_in_fullscreen.desc";
     pub const DESC_POPUP_TOGGLE: &str = "settings.popup_toggle.desc";
+    pub const CENTER_ALERTS: &str = "settings.center_alerts";
+    pub const DESC_CENTER_ALERTS: &str = "settings.center_alerts.desc";
+    pub const ALERT_CALENDAR: &str = "alert.calendar";
+    pub const ALERT_TODO: &str = "alert.todo";
+    pub const ALERT_TIMER: &str = "alert.timer";
+    pub const ALERT_DISMISS: &str = "alert.dismiss";
+    pub const ALERT_OPEN: &str = "alert.open";
+    pub const ALERT_SNOOZE: &str = "alert.snooze";
+    pub const ALERT_WAITING: &str = "alert.waiting";
+    pub const TIMER_DONE: &str = "timer.done";
+    pub const TIMER_DONE_DETAIL: &str = "timer.done_detail";
     pub const DESC_TAB_TOGGLE: &str = "settings.tab_toggle.desc";
     pub const SHOW_PILL: &str = "settings.show_pill";
     pub const DESC_SHOW_PILL: &str = "settings.show_pill.desc";

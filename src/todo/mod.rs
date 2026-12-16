@@ -27,7 +27,6 @@ fn field<'a>(map: &'a Mapping, name: &str) -> Option<&'a Value> {
     map.get(&key(name))
 }
 
-
 fn text_of(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str)
 }
@@ -60,7 +59,6 @@ impl Priority {
             _ => Priority::Normal,
         }
     }
-
 }
 
 fn parse_datetime(value: Option<&Value>) -> Option<NaiveDateTime> {
@@ -173,6 +171,16 @@ impl TodoItem {
         text_of(field(&self.fields, "LastAlarmKey")).unwrap_or("")
     }
 
+    fn set_last_alarm_key(&mut self, alarm_key: &str) {
+        self.fields
+            .insert(key("LastAlarmKey"), Value::String(alarm_key.to_string()));
+    }
+
+    /// The first generation's alarm identity for this due time.
+    fn alarm_key(&self, due: NaiveDateTime) -> String {
+        format!("{}_{}", self.id.replace('-', ""), due.format("%Y%m%d%H%M"))
+    }
+
     /// 完了の切り替え。初代と同じく `UpdateTime` は変えない。
     pub fn set_done(&mut self, done: bool) {
         self.fields.insert(key("Status"), Value::Bool(done));
@@ -238,6 +246,17 @@ impl TodoGroup {
             _ => {}
         }
     }
+}
+
+/// A Todo alarm whose due time has come, as the first generation
+/// decided it: enabled, unfinished, timed, within the last 24 hours,
+/// and not already said for this due time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueTodoAlarm {
+    pub id: String,
+    pub title: String,
+    pub due: NaiveDateTime,
+    pub key: String,
 }
 
 #[derive(Clone, Debug)]
@@ -548,7 +567,10 @@ impl TodoSetting {
             self.groups().into_iter().map(|g| Value::String(g.id)).collect()
         };
         root.insert(key("TodoGroupOrder"), Value::Sequence(order));
-        root.insert(key("SelectedTodoGroupId"), Value::String(self.selected_group.clone()));
+        root.insert(
+            key("SelectedTodoGroupId"),
+            Value::String(self.selected_group.clone()),
+        );
         if self.team_display_name.is_some() {
             // Personal-only in the first generation; the shared file
             // does not carry it.
@@ -566,7 +588,6 @@ impl TodoSetting {
     pub fn file(&self) -> &Path {
         &self.file
     }
-
 
     /// The revision stamp of the copy that was loaded (or last saved).
     pub fn stamp(&self) -> crate::team_sync::RevisionStamp {
@@ -733,14 +754,18 @@ impl TodoSetting {
             return false;
         }
         let (source_id, target_id) = (source.id().to_string(), target.id().to_string());
-        let Some(from_data) = self.data.iter().position(
-            |entry| matches!(entry, DataEntry::Item(item) if item.id() == source_id),
-        ) else {
+        let Some(from_data) = self
+            .data
+            .iter()
+            .position(|entry| matches!(entry, DataEntry::Item(item) if item.id() == source_id))
+        else {
             return false;
         };
-        let Some(to_data) = self.data.iter().position(
-            |entry| matches!(entry, DataEntry::Item(item) if item.id() == target_id),
-        ) else {
+        let Some(to_data) = self
+            .data
+            .iter()
+            .position(|entry| matches!(entry, DataEntry::Item(item) if item.id() == target_id))
+        else {
             return false;
         };
         crate::ui::reorder::move_element(&mut self.data, from_data, to_data)
@@ -769,7 +794,11 @@ impl TodoSetting {
                 Value::Mapping(map)
             }
         };
-        self.groups.push(GroupEntry::Group(TodoGroup { id: id.clone(), title: title.to_string(), raw }));
+        self.groups.push(GroupEntry::Group(TodoGroup {
+            id: id.clone(),
+            title: title.to_string(),
+            raw,
+        }));
         self.materialize_group_order();
         self.group_order.push(Value::String(id.clone()));
         self.selected_group = id.clone();
@@ -844,7 +873,11 @@ impl TodoSetting {
         fields.insert(key("GroupId"), Value::String(group.to_string()));
         fields.insert(key("AlarmEnabled"), Value::Bool(false));
         fields.insert(key("LastAlarmKey"), Value::String(String::new()));
-        self.data.push(DataEntry::Item(TodoItem { key: Value::String(id.clone()), id: id.clone(), fields }));
+        self.data.push(DataEntry::Item(TodoItem {
+            key: Value::String(id.clone()),
+            id: id.clone(),
+            fields,
+        }));
         Some(id)
     }
 
@@ -911,6 +944,62 @@ impl TodoSetting {
             .collect()
     }
 
+    /// Due Todo alarms at `now`, oldest first, at most five at once
+    /// like the first generation.
+    pub fn due_alarms(&self, now: NaiveDateTime) -> Vec<DueTodoAlarm> {
+        let mut due: Vec<DueTodoAlarm> = self
+            .data
+            .iter()
+            .filter_map(|entry| match entry {
+                DataEntry::Item(item) => Some(item),
+                DataEntry::Unknown(_, _) => None,
+            })
+            .filter(|item| !item.status() && item.alarm_enabled() && item.has_due_time())
+            .filter_map(|item| {
+                let due = item.due()?;
+                if due > now || due < now - chrono::Duration::hours(24) {
+                    return None;
+                }
+                let key = item.alarm_key(due);
+                if item.last_alarm_key() == key {
+                    return None;
+                }
+                Some(DueTodoAlarm {
+                    id: item.id.clone(),
+                    title: item.title().to_string(),
+                    due,
+                    key,
+                })
+            })
+            .collect();
+        due.sort_by_key(|a| a.due);
+        due.truncate(5);
+        due
+    }
+
+    /// The next future Todo alarm time, for sleeping until it is near.
+    pub fn next_alarm_at(&self, now: NaiveDateTime) -> Option<NaiveDateTime> {
+        self.data
+            .iter()
+            .filter_map(|entry| match entry {
+                DataEntry::Item(item) => Some(item),
+                DataEntry::Unknown(_, _) => None,
+            })
+            .filter(|item| !item.status() && item.alarm_enabled() && item.has_due_time())
+            .filter_map(|item| item.due())
+            .filter(|due| *due > now)
+            .min()
+    }
+
+    /// Remembers that this alarm was said, so it fires once.
+    pub fn mark_alarm_said(&mut self, id: &str, key: &str) -> bool {
+        let Some(item) = self.item_mut(id) else {
+            return false;
+        };
+        item.set_last_alarm_key(key);
+        true
+    }
+
     pub fn item_count(&self) -> usize {
         self.data.iter().filter(|e| matches!(e, DataEntry::Item(_))).count()
     }
@@ -922,10 +1011,12 @@ fn parse_data(value: Option<&Value>) -> (DataShape, Vec<DataEntry>) {
             DataShape::Map,
             map.iter()
                 .map(|(k, v)| match v {
-                    Value::Mapping(fields) => match TodoItem::from_mapping(k.clone(), fields.clone()) {
+                    Value::Mapping(fields) => {
+                        match TodoItem::from_mapping(k.clone(), fields.clone()) {
                         Some(item) => DataEntry::Item(item),
                         None => DataEntry::Unknown(k.clone(), v.clone()),
-                    },
+                        }
+                    }
                     _ => DataEntry::Unknown(k.clone(), v.clone()),
                 })
                 .collect(),
@@ -934,10 +1025,12 @@ fn parse_data(value: Option<&Value>) -> (DataShape, Vec<DataEntry>) {
             DataShape::Sequence,
             seq.iter()
                 .map(|v| match v {
-                    Value::Mapping(fields) => match TodoItem::from_mapping(Value::Null, fields.clone()) {
+                    Value::Mapping(fields) => {
+                        match TodoItem::from_mapping(Value::Null, fields.clone()) {
                         Some(item) => DataEntry::Item(item),
                         None => DataEntry::Unknown(Value::Null, v.clone()),
-                    },
+                        }
+                    }
                     _ => DataEntry::Unknown(Value::Null, v.clone()),
                 })
                 .collect(),
@@ -953,14 +1046,22 @@ fn group_from_map(id: &Value, value: &Value) -> Option<TodoGroup> {
         Value::Mapping(map) => text_of(field(map, "Title"))?.to_string(),
         _ => return None,
     };
-    Some(TodoGroup { id, title, raw: value.clone() })
+    Some(TodoGroup {
+        id,
+        title,
+        raw: value.clone(),
+    })
 }
 
 fn group_from_sequence(value: &Value) -> Option<TodoGroup> {
     let map = value.as_mapping()?;
     let id = text_of(field(map, "ID"))?.to_string();
     let title = text_of(field(map, "Title"))?.to_string();
-    Some(TodoGroup { id, title, raw: value.clone() })
+    Some(TodoGroup {
+        id,
+        title,
+        raw: value.clone(),
+    })
 }
 
 #[cfg(test)]
@@ -1154,6 +1255,59 @@ IsEndTaskVisible: true
     }
 
     #[test]
+    fn due_todo_alarms_follow_the_first_generation_rules() {
+        let yaml = r#"
+TodoDataList:
+  aaaa0000-0000-4000-8000-000000000001:
+    ID: aaaa0000-0000-4000-8000-000000000001
+    Title: Due now
+    Status: false
+    DueDate: 2026-12-17T09:00:00
+    HasDueTime: true
+    GroupId: g1
+    AlarmEnabled: true
+    LastAlarmKey: ""
+  aaaa0000-0000-4000-8000-000000000002:
+    ID: aaaa0000-0000-4000-8000-000000000002
+    Title: Already said
+    Status: false
+    DueDate: 2026-12-17T09:00:00
+    HasDueTime: true
+    GroupId: g1
+    AlarmEnabled: true
+    LastAlarmKey: aaaa0000000040008000000000000002_202612170900
+  aaaa0000-0000-4000-8000-000000000003:
+    ID: aaaa0000-0000-4000-8000-000000000003
+    Title: Too old
+    Status: false
+    DueDate: 2026-12-15T09:00:00
+    HasDueTime: true
+    GroupId: g1
+    AlarmEnabled: true
+    LastAlarmKey: ""
+  aaaa0000-0000-4000-8000-000000000004:
+    ID: aaaa0000-0000-4000-8000-000000000004
+    Title: No time
+    Status: false
+    DueDate: 2026-12-17T00:00:00
+    HasDueTime: false
+    GroupId: g1
+    AlarmEnabled: true
+    LastAlarmKey: ""
+TodoGroupList:
+  g1: Todo
+"#;
+        let mut setting = TodoSetting::parse(yaml).unwrap();
+        let now =
+            NaiveDateTime::parse_from_str("2026-12-17T09:01:00", "%Y-%m-%dT%H:%M:%S").unwrap();
+        let due = setting.due_alarms(now);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].title, "Due now");
+        assert!(setting.mark_alarm_said(&due[0].id, &due[0].key));
+        assert!(setting.due_alarms(now).is_empty());
+    }
+
+    #[test]
     fn dates_use_the_first_generations_overdue_rule() {
         let mut setting = TodoSetting::parse(SYNTHETIC).unwrap();
         let now = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap().and_hms_opt(12, 0, 0).unwrap();
@@ -1310,5 +1464,4 @@ IsEndTaskVisible: true
         assert_eq!(std::fs::read_to_string(&file).unwrap(), external);
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

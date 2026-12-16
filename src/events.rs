@@ -29,6 +29,8 @@ pub const WM_APP_STICKY: u32 = WM_APP + 12;
 pub const WM_APP_CLOCK: u32 = WM_APP + 13;
 /// A pinned capture window's `capture::desktop::WindowMsg`.
 pub const WM_APP_CAPTURE: u32 = WM_APP + 14;
+/// The centre alarm window: an action or mouse code in wParam.
+pub const WM_APP_ALERT: u32 = WM_APP + 15;
 
 /// End the app (once nothing of it is running any more).
 pub const WM_APP_QUIT: u32 = WM_APP + 11;

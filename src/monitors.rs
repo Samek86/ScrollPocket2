@@ -34,10 +34,12 @@ pub fn info_for(h: HMONITOR) -> Option<MonitorInfo> {
         let (mut dx, mut dy) = (96u32, 96u32);
         let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let r = mi.monitorInfo.rcMonitor;
+        let work = mi.monitorInfo.rcWork;
         let name_len = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(mi.szDevice.len());
         Some(MonitorInfo {
             id: String::from_utf16_lossy(&mi.szDevice[..name_len]),
             rect: RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            work_rect: RectI { left: work.left, top: work.top, right: work.right, bottom: work.bottom },
             scale: dx as f32 / 96.0,
             primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
         })
@@ -50,6 +52,8 @@ pub struct MonitorInfo {
     pub id: String,
     /// Full monitor rectangle (not the work area) in physical pixels.
     pub rect: RectI,
+    /// Work area (taskbar excluded) in physical pixels.
+    pub work_rect: RectI,
     /// DPI / 96.
     pub scale: f32,
     pub primary: bool,
@@ -114,8 +118,8 @@ mod tests {
 
     fn mons() -> Vec<MonitorInfo> {
         vec![
-            MonitorInfo { id: r"\.\DISPLAY1".into(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0, primary: true },
-            MonitorInfo { id: r"\.\DISPLAY2".into(), rect: RectI { left: 1920, top: 0, right: 4480, bottom: 1440 }, scale: 1.25, primary: false },
+            MonitorInfo { id: r"\.\DISPLAY1".into(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, work_rect: RectI { left: 0, top: 0, right: 1920, bottom: 1040 }, scale: 1.0, primary: true },
+            MonitorInfo { id: r"\.\DISPLAY2".into(), rect: RectI { left: 1920, top: 0, right: 4480, bottom: 1440 }, work_rect: RectI { left: 1920, top: 0, right: 4480, bottom: 1400 }, scale: 1.25, primary: false },
         ]
     }
 
