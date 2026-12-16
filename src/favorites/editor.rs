@@ -14,12 +14,34 @@ use crate::layout::RectF;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for, text_scale,
 };
 
 const ROW_H: f32 = 27.0;
 const GAP: f32 = 6.0;
 const LABEL_W: f32 = 94.0;
+const FOLDER_MODAL_W: f32 = 620.0;
+const FOLDER_MODAL_H: f32 = 480.0;
+const TAB_MODAL_W: f32 = 460.0;
+
+fn tab_note_h(text_scale: f32) -> f32 {
+    if text_scale > 1.15 { 42.0 } else { 30.0 }
+}
+
+fn non_item_modal_size(is_tab: bool, area: RectF, text_scale: f32) -> (f32, f32) {
+    let (desired_w, desired_h) = if is_tab {
+        (TAB_MODAL_W, 138.0 + tab_note_h(text_scale))
+    } else {
+        (FOLDER_MODAL_W, FOLDER_MODAL_H)
+    };
+    let available_w = (area.w - 16.0).max(0.0);
+    let available_h = (area.h - 16.0).max(0.0);
+    (
+        desired_w.min(available_w).max(120.0_f32.min(available_w)),
+        desired_h.min(available_h).max(120.0_f32.min(available_h)),
+    )
+}
+
 const ITEM_FIELD_ORDER: [FieldId; 12] = [
     FieldId::Name,
     FieldId::Color,
@@ -846,8 +868,11 @@ impl Editor {
             drag: false,
         });
         p.round_rect(area, 0.0, Rgba(0, 0, 0, 0x99));
-        let w = (area.w - 16.0).clamp(120.0, 620.0);
-        let h = (area.h - 16.0).clamp(120.0, 480.0);
+        let (w, h) = non_item_modal_size(
+            matches!(self.subject, Subject::Tab { .. }),
+            area,
+            text_scale(),
+        );
         let r = RectF {
             x: area.x + (area.w - w) / 2.0,
             y: area.y + (area.h - h) / 2.0,
@@ -886,12 +911,13 @@ impl Editor {
             }
             Subject::Tab { .. } => {
                 self.field_row(p, body, hits, &mut y, FieldId::TabName, label_w);
+                let note_h = tab_note_h(text_scale());
                 p.text(
                     i18n::text(key::FAV_TAB_SETTINGS_NOTE),
-                    RectF { x: body.x, y, w: body.w, h: 30.0 },
+                    RectF { x: body.x, y, w: body.w, h: note_h },
                     &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
                 );
-                y += 30.0;
+                y += note_h;
             }
             _ => {}
         }
@@ -1083,6 +1109,27 @@ fn clip(r: RectF, c: RectF) -> Option<RectF> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_settings_modal_is_compact_and_folder_modal_is_unchanged() {
+        let area = RectF { x: 0.0, y: 0.0, w: 1040.0, h: 640.0 };
+        assert_eq!(non_item_modal_size(true, area, 1.15), (460.0, 168.0));
+        assert_eq!(non_item_modal_size(true, area, 1.3), (460.0, 180.0));
+        assert_eq!(non_item_modal_size(false, area, 1.3), (620.0, 480.0));
+
+        let (w, h) = non_item_modal_size(true, area, 1.3);
+        assert!(w < FOLDER_MODAL_W && h < FOLDER_MODAL_H);
+        assert!(h >= 138.0 + tab_note_h(1.3));
+    }
+
+    #[test]
+    fn tab_settings_modal_clamps_inside_a_small_pocket() {
+        let small = RectF { x: 0.0, y: 0.0, w: 520.0, h: 200.0 };
+        assert_eq!(non_item_modal_size(true, small, 1.3), (460.0, 180.0));
+
+        let tiny = RectF { x: 0.0, y: 0.0, w: 360.0, h: 160.0 };
+        assert_eq!(non_item_modal_size(true, tiny, 1.3), (344.0, 144.0));
+    }
 
     #[test]
     fn tab_order_follows_the_new_rows_and_skips_hidden_fields() {
