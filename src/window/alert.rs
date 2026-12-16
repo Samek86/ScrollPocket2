@@ -348,18 +348,16 @@ fn draw(p: &mut Painter, alert: &Alert, waiting: usize, hover: Option<AlertActio
     }
     p.round_rect(card, RADIUS, card_bg(&theme));
     p.round_rect_stroke(card, RADIUS, 1.0, faint(accent, 0x8C));
-    p.push_clip(card);
     p.round_rect(
         RectF {
-            x: card.x,
-            y: card.y,
-            w: card.w,
-            h: 6.0,
+            x: card.x + 24.0,
+            y: card.y + 12.0,
+            w: card.w - 48.0,
+            h: 5.0,
         },
-        3.0,
+        2.5,
         accent,
     );
-    p.pop_clip();
 
     let pad = 24.0;
     let tile = RectF {
