@@ -345,10 +345,26 @@ struct FontFamilies {
 }
 
 /// Text formats are cached by (size, weight, family, align, single line).
+/// Short strings' layouts are cached too: the desktop clock's numerals
+/// and date, tab labels and list rows redraw the same text many times a
+/// second, and `DrawText` would shape it again every time. Long text
+/// (memo bodies, clipboard previews) is never kept.
 #[derive(Default)]
 pub struct TextCache {
     formats: RefCell<HashMap<(u32, u16, Family, Align, bool), IDWriteTextFormat>>,
+    layouts: RefCell<
+        HashMap<(String, u32, u16, Family, Align, bool, u32, u32), IDWriteTextLayout>,
+    >,
     families: RefCell<Option<FontFamilies>>,
+}
+
+/// Longest string whose layout is cached, and how many are kept before
+/// the cache is emptied (bounded, like every other cache here).
+const LAYOUT_CACHE_TEXT_MAX: usize = 128;
+const LAYOUT_CACHE_MAX: usize = 512;
+
+fn layout_cacheable(s: &str) -> bool {
+    !s.is_empty() && s.len() <= LAYOUT_CACHE_TEXT_MAX
 }
 
 impl TextCache {
@@ -961,6 +977,49 @@ impl Painter<'_> {
         let at = snap_text_origin(&self.ctx, r.x, r.y);
         let r = RectF { x: at.x, y: at.y, ..r };
         self.set(c);
+        if layout_cacheable(s) {
+            let key = (
+                s.to_string(),
+                size.to_bits(),
+                weight,
+                fam,
+                align,
+                single,
+                r.w.to_bits(),
+                r.h.to_bits(),
+            );
+            let cached = self.cache.layouts.borrow().get(&key).cloned();
+            let layout = match cached {
+                Some(layout) => Some(layout),
+                None => {
+                    let wide: Vec<u16> = s.encode_utf16().collect();
+                    let made = unsafe {
+                        self.dwrite
+                            .CreateTextLayout(&wide, &f, r.w.max(0.0), r.h.max(0.0))
+                            .ok()
+                    };
+                    if let Some(layout) = &made {
+                        let mut layouts = self.cache.layouts.borrow_mut();
+                        if layouts.len() >= LAYOUT_CACHE_MAX {
+                            layouts.clear();
+                        }
+                        layouts.insert(key, layout.clone());
+                    }
+                    made
+                }
+            };
+            if let Some(layout) = layout {
+                unsafe {
+                    self.ctx.DrawTextLayout(
+                        at,
+                        &layout,
+                        &self.brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    );
+                }
+                return;
+            }
+        }
         let wide = HSTRING::from(s);
         unsafe {
             self.ctx.DrawText(
@@ -1660,6 +1719,14 @@ mod tests {
 
     const W: u32 = 700;
     const H: u32 = 40;
+
+    #[test]
+    fn only_short_text_layouts_are_cached() {
+        assert!(layout_cacheable("12"));
+        assert!(layout_cacheable(&"a".repeat(LAYOUT_CACHE_TEXT_MAX)));
+        assert!(!layout_cacheable(""));
+        assert!(!layout_cacheable(&"a".repeat(LAYOUT_CACHE_TEXT_MAX + 1)));
+    }
 
     fn drawn(
         dev: &ID2D1Device,

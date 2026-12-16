@@ -114,6 +114,16 @@ pub enum AppEvent {
     CaptureThumb { generation: u64, id: String, pixels: Option<(u32, u32, Vec<u8>)> },
     /// Files in the open local memo Work folder changed on disk.
     MemoFilesChanged { root: std::path::PathBuf },
+    /// A memo tree scan finished on a worker thread (the shared-folder
+    /// poll and external changes never scan on the UI thread, where a
+    /// slow share would freeze the island). `nodes` is `None` when the
+    /// scan failed; `stamp` is the selected memo's file stamp then.
+    MemoScanDone {
+        root: std::path::PathBuf,
+        generation: u64,
+        nodes: Option<Vec<crate::notes::vault::MemoNode>>,
+        stamp: Option<crate::notes::share::FileStamp>,
+    },
     /// Memo: make a Todo from the memo's title.
     AddTodoFromMemo { title: String },
     /// Memo: make an all-day event today from the memo's title and body.

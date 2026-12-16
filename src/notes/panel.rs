@@ -38,6 +38,37 @@ const WHEEL_STEP: f32 = 54.0;
 const SCOPE_H: f32 = 26.0;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(180);
 const MIN_TREE_W: f32 = 132.0;
+/// How often the shared Work folder is polled for other editors.
+const SHARED_POLL: Duration = Duration::from_secs(45);
+/// A watcher event this soon after our own save is that save echoing
+/// back (the watcher debounces 350 ms); the tree is not re-read for
+/// it. A deferred scan still runs later, so an external change that
+/// happened to land in the same moment is picked up then.
+const OWN_SAVE_ECHO: Duration = Duration::from_millis(1500);
+const DEFERRED_SCAN_AFTER: Duration = Duration::from_secs(10);
+
+/// The redraw tick while a save is pending: sleep until it is due
+/// instead of redrawing the whole island every 100 ms. No tick when
+/// nothing will retry (a failed save with no edit time).
+fn save_tick_ms(dirty: bool, edited_elapsed_ms: Option<u64>, save_delay_ms: u32) -> Option<u32> {
+    if !dirty {
+        return None;
+    }
+    let elapsed = edited_elapsed_ms?;
+    Some(
+        u64::from(save_delay_ms)
+            .saturating_sub(elapsed)
+            .clamp(1, u64::from(u32::MAX)) as u32,
+    )
+}
+
+/// Milliseconds until a periodic job is due, for the background tick.
+fn due_in_ms(period: Duration, elapsed: Duration) -> u32 {
+    period
+        .saturating_sub(elapsed)
+        .as_millis()
+        .clamp(50, u128::from(u32::MAX)) as u32
+}
 
 const GLYPH_NEW: char = '\u{E710}';
 const GLYPH_SEARCH: char = '\u{E721}';
@@ -190,6 +221,15 @@ pub struct NotesPanel {
     status_note: Option<String>,
     last_shared_refresh: Instant,
     last_edit_input: Option<Instant>,
+    /// When this panel last wrote the open memo itself.
+    own_save_at: Option<Instant>,
+    /// A scan deferred past an own-save echo (see `OWN_SAVE_ECHO`).
+    deferred_scan_at: Option<Instant>,
+    /// Worker tree scans: the current request, whether one is running,
+    /// and whether another was asked for while it ran.
+    scan_generation: u64,
+    scan_in_flight: bool,
+    scan_again: bool,
     watcher: Option<Watcher>,
     tx: Option<crate::events::EventSender>,
     work_selections: HashMap<PathBuf, String>,
@@ -257,6 +297,11 @@ impl Default for NotesPanel {
             status_note: None,
             last_shared_refresh: Instant::now(),
             last_edit_input: None,
+            own_save_at: None,
+            deferred_scan_at: None,
+            scan_generation: 0,
+            scan_in_flight: false,
+            scan_again: false,
             watcher: None,
             tx: None,
             work_selections: HashMap::new(),
@@ -458,6 +503,7 @@ impl NotesPanel {
         if self.dirty {
             return;
         }
+        self.invalidate_scan();
         self.release_lock();
         if !self.vault_root.as_os_str().is_empty()
             && let Some(selected) = self.selected.clone()
@@ -580,14 +626,27 @@ impl NotesPanel {
         } else {
             vault::scan_vault(&self.vault_root)
         };
-        let scanned_ok = scanned.is_ok();
+        self.apply_scanned(scanned.ok());
+    }
+
+    /// Takes in a scanned tree (`None` when the scan failed), from
+    /// `reload_tree` or from a worker scan. Returns whether anything
+    /// the user sees changed, so an unchanged external scan redraws
+    /// nothing.
+    fn apply_scanned(&mut self, scanned: Option<Vec<MemoNode>>) -> bool {
+        let scanned_ok = scanned.is_some();
+        let mut changed;
         match scanned {
-            Ok(mut nodes) => {
+            Some(mut nodes) => {
                 apply_group_order(&mut nodes, &self.settings.memo_group_order);
-                self.nodes = nodes;
+                changed = nodes != self.nodes;
+                if changed {
+                    self.nodes = nodes;
+                }
             }
-            Err(e) => {
-                log::debug(&format!("reading the memo vault failed: {e}"));
+            None => {
+                log::debug("reading the memo vault failed");
+                changed = !self.nodes.is_empty();
                 self.nodes.clear();
             }
         }
@@ -616,8 +675,9 @@ impl NotesPanel {
                 // Keep an unsaved editor when a scan fails or a share is
                 // briefly unreachable; the next refresh can recover it.
                 if self.dirty {
-                    return;
+                    return changed;
                 }
+                changed = true;
                 self.selected = None;
                 self.current_group = None;
                 self.text.set("");
@@ -632,12 +692,22 @@ impl NotesPanel {
                 }
             }
         }
-        if !self.search.text.trim().is_empty() {
+        if changed && !self.search.text.trim().is_empty() {
             self.search_hits.clear();
             self.searching = true;
             self.search_dirty = true;
             self.search_due = Some(Instant::now() + SEARCH_DEBOUNCE);
         }
+        changed
+    }
+
+    /// Drops any worker scan still running (scope change, close): its
+    /// answer no longer describes what is on screen.
+    fn invalidate_scan(&mut self) {
+        self.scan_generation += 1;
+        self.scan_in_flight = false;
+        self.scan_again = false;
+        self.deferred_scan_at = None;
     }
 
     fn load_selected(&mut self, path: String) {
@@ -1026,6 +1096,7 @@ impl NotesPanel {
                 self.save_failed = false;
                 self.status_note = None;
                 self.saved_at = Some(Instant::now());
+                self.own_save_at = Some(Instant::now());
                 self.loaded_stamp = share::file_stamp(
                     &vault::resolve_path(&self.vault_root, &path).unwrap_or_default(),
                 );
@@ -1072,6 +1143,7 @@ impl NotesPanel {
                 self.save_failed = false;
                 self.status_note = None;
                 self.saved_at = Some(Instant::now());
+                self.own_save_at = Some(Instant::now());
                 self.loaded_stamp = share::file_stamp(
                     &vault::resolve_path(&self.vault_root, path).unwrap_or_default(),
                 );
@@ -1527,33 +1599,111 @@ impl NotesPanel {
         self.status_note = Some(i18n::text(key::MEMO_SENT_CALENDAR).to_string());
     }
 
+    /// Re-reads the tree for an external change, on a worker thread:
+    /// a slow or dropped share must not freeze the island while
+    /// `read_dir` waits. The answer comes back as `MemoScanDone` and
+    /// redraws only if something actually changed. Requests while a
+    /// scan runs coalesce into one more scan after it.
     fn external_refresh(&mut self) {
-        let selected = self.selected.clone();
-        self.reload_tree();
-        let Some(path) = selected else {
-            return;
-        };
-        let Some(found) = self.canonical_memo_path(&path) else {
-            return;
-        };
-        if self.dirty || self.text.keys.has_keyboard() {
+        if self.scan_in_flight {
+            self.scan_again = true;
             return;
         }
-        let stamp = share::file_stamp(
-            &vault::resolve_path(&self.vault_root, &found).unwrap_or_default(),
-        );
-        if stamp != self.loaded_stamp {
-            self.load_selected_with_lock(found, self.lock.is_none(), false);
+        let Some(tx) = self.tx.clone() else {
+            // No event route (not open): scan here, as before.
+            self.reload_tree();
+            self.reload_selected_if_changed(None);
+            return;
+        };
+        self.scan_generation += 1;
+        let generation = self.scan_generation;
+        self.scan_in_flight = true;
+        let root = self.vault_root.clone();
+        let shared = self.is_shared();
+        let selected = self.selected.clone();
+        let spawned = std::thread::Builder::new()
+            .name("memo-scan".into())
+            .spawn(move || {
+                let nodes = if shared {
+                    vault::scan_existing(&root)
+                } else {
+                    vault::scan_vault(&root)
+                }
+                .ok();
+                let stamp = selected.as_deref().and_then(|path| {
+                    share::file_stamp(
+                        &vault::resolve_path(&root, path).unwrap_or_default(),
+                    )
+                });
+                tx.send(crate::events::AppEvent::MemoScanDone {
+                    root,
+                    generation,
+                    nodes,
+                    stamp,
+                });
+            });
+        if spawned.is_err() {
+            self.scan_in_flight = false;
+            self.reload_tree();
+            self.reload_selected_if_changed(None);
         }
     }
 
-    fn poll_shared_if_due(&mut self) {
-        if !self.is_shared()
-            || self.last_shared_refresh.elapsed() < Duration::from_secs(45)
+    /// Reloads the open memo when its file changed under us. `stamp`
+    /// is the worker's reading; `None` reads it here (local fallback).
+    fn reload_selected_if_changed(&mut self, stamp: Option<FileStamp>) -> bool {
+        let Some(path) = self.selected.clone() else {
+            return false;
+        };
+        let Some(found) = self.canonical_memo_path(&path) else {
+            return false;
+        };
+        if self.dirty || self.text.keys.has_keyboard() {
+            return false;
+        }
+        let stamp = stamp.or_else(|| {
+            share::file_stamp(
+                &vault::resolve_path(&self.vault_root, &found).unwrap_or_default(),
+            )
+        });
+        if stamp != self.loaded_stamp {
+            self.load_selected_with_lock(found, self.lock.is_none(), false);
+            return true;
+        }
+        false
+    }
+
+    /// A worker scan answered. Returns whether to redraw.
+    fn scan_done(
+        &mut self,
+        root: &std::path::Path,
+        generation: u64,
+        nodes: Option<Vec<MemoNode>>,
+        stamp: Option<FileStamp>,
+    ) -> bool {
+        if generation != self.scan_generation
+            || !super::workfolder::same_work_path(root, &self.vault_root)
         {
-            return;
+            return false;
+        }
+        self.scan_in_flight = false;
+        let mut changed = self.apply_scanned(nodes);
+        changed |= self.reload_selected_if_changed(stamp);
+        if self.scan_again {
+            self.scan_again = false;
+            self.external_refresh();
+        }
+        changed
+    }
+
+    /// Polls the shared folder when due; the tree scan itself runs on
+    /// the worker. Returns whether the status line changed.
+    fn poll_shared_if_due(&mut self) -> bool {
+        if !self.is_shared() || self.last_shared_refresh.elapsed() < SHARED_POLL {
+            return false;
         }
         self.last_shared_refresh = Instant::now();
+        let before = (self.work_read_only, self.work_status.clone());
         if self.lock.as_mut().is_some_and(|lock| !lock.refresh()) {
             // Taken over (or gone): stop claiming it. The file is not
             // deleted; acquire_lock below re-takes it if it is free, or
@@ -1571,12 +1721,13 @@ impl NotesPanel {
                 .last_edit_input
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
         if editing {
-            return;
+            return before != (self.work_read_only, self.work_status.clone());
         }
         if self.lock.is_none() && !self.work_read_only {
             self.acquire_lock();
         }
         self.external_refresh();
+        before != (self.work_read_only, self.work_status.clone())
     }
 
     fn choose_group_menu(&mut self, ctx: &Ctx, path: &str) {
@@ -2669,6 +2820,7 @@ impl Panel for NotesPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        self.invalidate_scan();
         self.flush_save();
         self.save_settings();
         self.release_lock();
@@ -2924,23 +3076,72 @@ impl Panel for NotesPanel {
                     && !self.is_shared()
                     && super::workfolder::same_work_path(root, &self.vault_root) =>
             {
-                self.external_refresh();
-                true
+                // Our own save echoes back through the watcher; the
+                // tree already matches it. Defer one scan instead, so
+                // a coincident external change is still picked up.
+                let own_echo = self
+                    .own_save_at
+                    .is_some_and(|at| at.elapsed() < OWN_SAVE_ECHO)
+                    && self.selected.as_deref().is_some_and(|path| {
+                        share::file_stamp(
+                            &vault::resolve_path(&self.vault_root, path).unwrap_or_default(),
+                        ) == self.loaded_stamp
+                    });
+                if own_echo {
+                    self.deferred_scan_at = Some(Instant::now() + DEFERRED_SCAN_AFTER);
+                } else {
+                    self.external_refresh();
+                }
+                false
+            }
+            crate::events::AppEvent::MemoScanDone { root, generation, nodes, stamp }
+                if self.open =>
+            {
+                self.scan_done(root, *generation, nodes.clone(), stamp.clone())
+            }
+            crate::events::AppEvent::TimerTick if self.open => {
+                let mut changed = false;
+                if self
+                    .deferred_scan_at
+                    .is_some_and(|at| Instant::now() >= at)
+                {
+                    self.deferred_scan_at = None;
+                    self.external_refresh();
+                }
+                changed |= self.poll_shared_if_due();
+                changed
             }
             _ => false,
         }
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        let mut ms = if self.search_dirty || self.search_rx.is_some() {
-            Some(50)
-        } else if self.dirty {
-            Some(100)
-        } else {
-            None
-        };
-        if self.open && self.is_shared() {
-            ms = Some(ms.map_or(5000, |ms| ms.min(5000)));
+        if self.search_dirty || self.search_rx.is_some() {
+            return Some(50);
+        }
+        // Sleep until the pending save is due; the shared-folder poll
+        // runs on the background tick, not a 5-second redraw.
+        save_tick_ms(
+            self.dirty,
+            self.edited_at.map(|at| at.elapsed().as_millis() as u64),
+            self.settings.save_delay_ms,
+        )
+    }
+
+    fn background_tick_ms(&self) -> Option<u32> {
+        if !self.open {
+            return None;
+        }
+        let mut ms: Option<u32> = None;
+        if let Some(at) = self.deferred_scan_at {
+            ms = Some(due_in_ms(
+                at.saturating_duration_since(Instant::now()),
+                Duration::ZERO,
+            ));
+        }
+        if self.is_shared() {
+            let poll = due_in_ms(SHARED_POLL, self.last_shared_refresh.elapsed());
+            ms = Some(ms.map_or(poll, |ms| ms.min(poll)));
         }
         ms
     }
@@ -3316,6 +3517,22 @@ impl Drop for NotesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_save_sleeps_until_it_is_due() {
+        // 800 ms save delay: one wake at the due time, not eight
+        // 100 ms whole-island redraws.
+        assert_eq!(save_tick_ms(true, Some(0), 800), Some(800));
+        assert_eq!(save_tick_ms(true, Some(300), 800), Some(500));
+        assert_eq!(save_tick_ms(true, Some(900), 800), Some(1), "overdue saves now");
+        assert_eq!(save_tick_ms(false, Some(0), 800), None);
+        assert_eq!(save_tick_ms(true, None, 800), None, "nothing will retry");
+        // The shared poll wakes on the background tick at 45 s, not
+        // with a redraw every 5 s.
+        assert_eq!(due_in_ms(SHARED_POLL, Duration::ZERO), 45_000);
+        assert_eq!(due_in_ms(SHARED_POLL, Duration::from_secs(44)), 1_000);
+        assert_eq!(due_in_ms(SHARED_POLL, Duration::from_secs(90)), 50);
+    }
 
     #[test]
     fn replacing_a_renamed_group_prefix_keeps_children_inside() {

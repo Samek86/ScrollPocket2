@@ -1347,6 +1347,62 @@ pub fn load_tabs() -> Vec<Tab> {
     load_tabs_from(&crate::config::data_dir().join("FavoriteData"))
 }
 
+/// One file's identity for change detection: path, length, modified.
+pub type FileStamp = (PathBuf, u64, Option<SystemTime>);
+
+fn stamp_of(path: &Path) -> FileStamp {
+    match fs::metadata(path) {
+        Ok(meta) => (path.to_path_buf(), meta.len(), meta.modified().ok()),
+        Err(_) => (path.to_path_buf(), 0, None),
+    }
+}
+
+/// The stamps of every file `load_tabs` + `load_team_tabs_from` would
+/// read: personal YAML and order, and in team mode the local caches,
+/// their shared copies, the shared files, the team order and the
+/// secret store. Comparing signatures is a directory listing plus
+/// stats, so reopening the tab need not re-read and re-parse every
+/// YAML file; any external change (new, removed, resized or
+/// rewritten file) changes the signature and reloads as before.
+pub fn tabs_signature(
+    team_enabled: bool,
+    team_root: Option<&Path>,
+    data_root: &Path,
+) -> Vec<FileStamp> {
+    let personal = data_root.join("FavoriteData");
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&personal) {
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let lower = name.to_ascii_lowercase();
+            if path.is_file()
+                && !lower.starts_with("team_")
+                && (lower.ends_with(".yaml") || lower.ends_with(".yml"))
+            {
+                paths.push(path);
+            }
+        }
+    }
+    paths.push(personal.join("order.json"));
+    if team_enabled {
+        paths.push(personal.join("team-rdp-secrets.json"));
+        let local = crate::team::discover_local_favorite_caches(data_root);
+        if let Some(root) = team_root {
+            for cache in &local {
+                if let Some(shared) = crate::team::shared_path_for_local_cache(root, cache) {
+                    paths.push(shared);
+                }
+            }
+            paths.extend(crate::team::discover_favorite_files(root));
+        }
+        paths.extend(local);
+        paths.push(crate::team::local_favorite_cache_dir(data_root).join("order.json"));
+    }
+    paths.sort();
+    paths.dedup();
+    paths.iter().map(|path| stamp_of(path)).collect()
+}
+
 /// Every item whose fields contain all words, in folder order.
 pub fn matching_items(tab: &Tab, query: &str) -> Vec<usize> {
     tab.items
@@ -2673,6 +2729,33 @@ DataDic:
         let names: Vec<&str> = tabs.iter().map(|tab| tab.name.as_str()).collect();
         assert_eq!(names, ["First", "Second"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tabs_signature_changes_only_when_a_file_does() {
+        let root = std::env::temp_dir().join(format!("scrollpocket2-favourites-sig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("FavoriteData");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.yaml"), SYNTHETIC).unwrap();
+        let before = tabs_signature(false, None, &root);
+        assert_eq!(before, tabs_signature(false, None, &root), "unchanged on disk");
+        // A rewritten file (different size) is an external change.
+        fs::write(dir.join("a.yaml"), format!("{SYNTHETIC}\n# edited\n")).unwrap();
+        assert_ne!(before, tabs_signature(false, None, &root));
+        // So are a new tab file and a new order.
+        let edited = tabs_signature(false, None, &root);
+        fs::write(dir.join("b.yaml"), SYNTHETIC).unwrap();
+        assert_ne!(edited, tabs_signature(false, None, &root));
+        let added = tabs_signature(false, None, &root);
+        fs::write(dir.join("order.json"), "[\"b.yaml\",\"a.yaml\"]").unwrap();
+        assert_ne!(added, tabs_signature(false, None, &root));
+        // Team files do not count while team mode is off.
+        let ordered = tabs_signature(false, None, &root);
+        fs::write(dir.join("team_abc_def.yaml"), SYNTHETIC).unwrap();
+        assert_eq!(ordered, tabs_signature(false, None, &root));
+        assert_ne!(ordered, tabs_signature(true, None, &root));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

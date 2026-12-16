@@ -308,6 +308,9 @@ pub struct FavoritesPanel {
     team_enabled: bool,
     team_root: Option<PathBuf>,
     open: bool,
+    /// Stamps of the files the loaded tabs came from; reopening with
+    /// the same signature keeps them instead of re-parsing every YAML.
+    loaded_signature: Option<Vec<super::FileStamp>>,
 }
 
 impl FavoritesPanel {
@@ -353,6 +356,23 @@ impl FavoritesPanel {
             team_enabled: false,
             team_root: None,
             open: false,
+            loaded_signature: None,
+        }
+    }
+
+    fn signature(&self) -> Vec<super::FileStamp> {
+        super::tabs_signature(
+            self.team_enabled,
+            self.team_root.as_deref(),
+            &crate::config::data_dir(),
+        )
+    }
+
+    /// After our own write, the in-memory tabs already match the
+    /// files, so the next open need not re-read them.
+    fn note_saved(&mut self) {
+        if self.loaded_signature.is_some() {
+            self.loaded_signature = Some(self.signature());
         }
     }
 
@@ -369,6 +389,12 @@ impl FavoritesPanel {
         self.dirty_tab = None;
         self.pending_launch = None;
         self.tab_drag = None;
+        let signature = self.signature();
+        if self.loaded_signature.as_ref() == Some(&signature) {
+            // Nothing on disk changed: keep the parsed tabs (and the
+            // selection and scroll that go with them).
+            return;
+        }
         let was = self
             .tabs
             .get(self.selected)
@@ -380,6 +406,9 @@ impl FavoritesPanel {
                 &crate::config::data_dir(),
             ));
         }
+        // Loading may itself write (secret migration, team cache
+        // refresh), so stamp what is on disk now.
+        self.loaded_signature = Some(self.signature());
         self.selected = was
             .and_then(|file| self.tabs.iter().position(|tab| tab.file_name == file))
             .unwrap_or(0)
@@ -483,6 +512,7 @@ impl FavoritesPanel {
             Ok(_) => {
                 self.dirty_tab = None;
                 self.status.clear();
+                self.note_saved();
                 true
             }
             Err(e) => {
@@ -655,6 +685,7 @@ impl FavoritesPanel {
                 log::debug(&format!("favourites: team order save failed: {e}"));
             }
         }
+        self.note_saved();
     }
 
     fn open_editor(&mut self, editor: Editor, hwnd: HWND) {
