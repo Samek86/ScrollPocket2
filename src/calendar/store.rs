@@ -641,7 +641,7 @@ impl CalendarSetting {
                 "CalendarViewMonth",
                 "CalendarWeekStartsOnSunday",
             ] {
-                root.remove(key(name));
+                root.shift_remove(key(name));
             }
         } else {
             root.insert(
@@ -692,7 +692,7 @@ impl CalendarSetting {
                     self.root.insert(key(name), value.clone());
                 }
                 None => {
-                    self.root.remove(key(name));
+                    self.root.shift_remove(key(name));
                 }
             }
         }

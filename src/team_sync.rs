@@ -149,7 +149,7 @@ fn parse_root(text: &str) -> Option<Mapping> {
 pub fn unstamped_yaml(text: &str) -> Option<String> {
     let mut root = parse_root(text)?;
     for name in ["Revision", "UpdatedAt", "UpdatedBy"] {
-        root.remove(key(name));
+        root.shift_remove(key(name));
     }
     serde_yaml::to_string(&Value::Mapping(root)).ok()
 }
@@ -913,6 +913,9 @@ mod tests {
         assert!(lock.refresh(), "our heartbeat goes through");
 
         // Taken over while we slept: heartbeat and release leave it.
+        // The held handle's read-only sharing prevents another writer,
+        // so simulate the handle being lost before the takeover.
+        lock.file = None;
         let theirs = "LockId: theirs\nDisplayName: Other\n";
         fs::write(lock.path(), theirs).unwrap();
         assert!(!lock.is_ours());

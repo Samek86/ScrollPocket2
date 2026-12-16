@@ -552,7 +552,7 @@ impl TodoSetting {
         if self.team_display_name.is_some() {
             // Personal-only in the first generation; the shared file
             // does not carry it.
-            root.remove(key("IsEndTaskVisible"));
+            root.shift_remove(key("IsEndTaskVisible"));
         } else {
             root.insert(key("IsEndTaskVisible"), Value::Bool(self.show_completed));
         }
@@ -592,7 +592,7 @@ impl TodoSetting {
                     self.root.insert(key(name), value.clone());
                 }
                 None => {
-                    self.root.remove(key(name));
+                    self.root.shift_remove(key(name));
                 }
             }
         }
