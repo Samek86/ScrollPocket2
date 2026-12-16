@@ -19,7 +19,7 @@
 
 <p align="center"><a href="README.md">日本語</a> | <strong>English</strong> | <a href="README.ko.md">한국어</a></p>
 
-<p align="center"><img src="docs/screenshots-20261216-en/hero.png" alt="ScrollPocket2" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/hero.png" alt="ScrollPocket2" width="760"></p>
 
 ScrollPocket2 lives at the top of your screen as a small pill. Scroll the wheel at the top edge and a pocket opens: 16 tabs — favorites, memo, calendar, Todo, clipboard, weather, train info and more. It recreates the original ScrollPocket's features on PixelPerch's glass UI.
 
@@ -31,71 +31,71 @@ One portable executable, no installer, no admin rights. Settings and data live i
 
 Closed, only a small pill with the time and date remains. Scroll the wheel toward you at the very top edge (about 30 px), click the pill, or press **Ctrl+Alt+S** to open; scroll away at the top edge to close. Wheel and shortcut keep working when the pill is hidden, and hover-to-open is optional. It hides for fullscreen apps and shrinks to a thin line over maximised windows.
 
-<p align="center"><img src="docs/screenshots-20261216-en/island.png" alt="Open with a scroll at the top edge" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/island.png" alt="Open with a scroll at the top edge" width="760"></p>
 
 ### 2. Favorites
 
 Organize folders, files, URLs and remote desktops in tabs and a folder tree, and open them with a click. It reads and writes the original ScrollPocket `FavoriteData` format, so your old data carries over. In team mode, shared `team_*.yaml` favorites appear alongside.
 
-<p align="center"><img src="docs/screenshots-20261216-en/favorites.png" alt="Favorites" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/favorites.png" alt="Favorites" width="760"></p>
 
 ### 3. Memo
 
 Markdown files in `MemoVault`, organized in nested groups. Editing and in-app preview (no WebView2), filtering, drag-and-drop ordering, and sending items to Todo or Calendar. Deleted items go to `.trash`.
 
-<p align="center"><img src="docs/screenshots-20261216-en/memo.png" alt="Memo" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/memo.png" alt="Memo" width="760"></p>
 
 ### 4. Calendar
 
 Month view with per-day events, Japanese, Korean and US holidays, and reminders. Choose holiday countries under **Settings → Calendar** (Japan: Cabinet Office; Korea and the US: Nager.Date). Today is a circle on the number, the selected day a thin outline, events category-colored dots and chips. Secret iCal links from Google Calendar, Outlook or Todoist can be overlaid read-only.
 
-<p align="center"><img src="docs/screenshots-20261216-en/calendar.png" alt="Calendar" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/calendar.png" alt="Calendar" width="760"></p>
 
 ### 5. Todo
 
 Groups, priorities, deadlines and completion, with deadline notifications. Switch between personal and team-shared lists; the original `TodoSetting.yaml` format is used as-is.
 
-<p align="center"><img src="docs/screenshots-20261216-en/todo.png" alt="Todo" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/todo.png" alt="Todo" width="760"></p>
 
 ### 6. Clipboard
 
 History of copied text and images with pinning, filtering, plain-text paste and drag-out. History size and recording can be configured; items copied from password managers are stored encrypted.
 
-<p align="center"><img src="docs/screenshots-20261216-en/clipboard.png" alt="Clipboard" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/clipboard.png" alt="Clipboard" width="760"></p>
 
 ### 7. Text templates
 
 General and mail templates, organized with tags and search. Copy a single field or the whole template, or insert it into the app you were using. Date tags such as `{TODAY:yyyy/MM/dd}`, `{NOW:yyyy/MM/dd HH:mm}` and keyless `{yyyy/MM/dd}` are replaced with the current date and time when copied or inserted. Data from the old Snippets tab is imported automatically when templates are first opened.
 
-<p align="center"><img src="docs/screenshots-20261216-en/template.png" alt="Text templates" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/template.png" alt="Text templates" width="760"></p>
 
 ### 8. Weather and trains (Japan-focused)
 
 Weather defaults to **Yahoo!天気** (Open-Meteo fallback, JMA optional): current, hourly and 7-day. Train info shows JR West (Kinki area) and Hankyu service status with auto-refresh while the tab is open. Both fetch public pages directly over HTTP — no WebView2. **Weather and train info are Japan-focused features** (trains cover Kinki lines only).
 
-<p align="center"><img src="docs/screenshots-20261216-en/weather.png" alt="Weather and trains (Japan-focused)" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/weather.png" alt="Weather and trains (Japan-focused)" width="760"></p>
 
-<p align="center"><img src="docs/screenshots-20261216-en/train.png" alt="Train" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/train.png" alt="Train" width="760"></p>
 
 ### 9. Quick settings and detailed audio
 
 Volume, output devices, microphone, brightness, Wi-Fi, Bluetooth and more from the pocket. The detailed sound screen covers per-role default devices (console / multimedia / communications), per-app output assignment, mic privacy and level, test tones and diagnostics — for the Teams speaker/mic problems Windows quick settings cannot fix.
 
-<p align="center"><img src="docs/screenshots-20261216-en/controls.png" alt="Quick settings and detailed audio" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/controls.png" alt="Quick settings and detailed audio" width="760"></p>
 
 ### 10. Sticky notes and clock
 
 Colored sticky notes pinned to the desktop, restored with position, size, color and opacity on next launch. The analog clock with a second hand can also sit on the desktop as a round widget.
 
-<p align="center"><img src="docs/screenshots-20261216-en/clock.png" alt="Sticky notes and clock" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/clock.png" alt="Sticky notes and clock" width="760"></p>
 
-<p align="center"><img src="docs/screenshots-20261216-en/sticky.png" alt="Sticky notes" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/sticky.png" alt="Sticky notes" width="760"></p>
 
 ### 11. Capture and file pocket
 
 Capture a region, window or the full screen; keep history, draw with a pen, pin to the desktop. The file pocket (shelf) holds dropped files for dragging elsewhere later — it records locations, not copies.
 
-<p align="center"><img src="docs/screenshots-20261216-en/capture.png" alt="Capture and file pocket" width="760"></p>
+<p align="center"><img src="docs/screenshots-20261217-en/capture.png" alt="Capture and file pocket" width="760"></p>
 
 ### 12. Team mode (optional)
 
