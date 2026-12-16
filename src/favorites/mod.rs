@@ -770,6 +770,18 @@ impl Tab {
     }
 }
 
+/// Drafts a team tab's local edits after a refused save, sanitised
+/// exactly like the shared YAML (no RDP secret), in the first
+/// generation's conflict-draft folder.
+pub fn save_team_conflict_draft(tab: &Tab) -> Option<PathBuf> {
+    let yaml = tab_to_yaml_for(tab, YamlDestination::Team).ok()?;
+    crate::team_sync::save_conflict_draft(
+        crate::team_sync::Pack::Favorite,
+        tab.team_root(),
+        &yaml,
+    )
+}
+
 fn find_folder<'a>(roots: &'a [Folder], id: &str) -> Option<&'a Folder> {
     for folder in roots {
         if folder.id == id {
@@ -1005,6 +1017,29 @@ fn load_local_team_tab(local: &Path, shared: Option<&Path>) -> Option<Tab> {
     let same = local_bytes.as_deref() == Some(shared_bytes.as_slice());
     if let Some(mut tab) = shared_tab {
         if local_tab.is_none() || (shared_newer && !same) {
+            // A save may have raced this load (the poll worker loads
+            // while the UI saves): never copy bytes read before that
+            // save over the cache it just wrote, and never copy a
+            // shared copy that has already moved on.
+            let local_now = fs::read(local).ok();
+            if local_now != local_bytes {
+                let baseline = fs::read(shared)
+                    .map(SharedBaseline::Present)
+                    .unwrap_or(SharedBaseline::Unknown);
+                return local_now
+                    .as_deref()
+                    .and_then(|bytes| parse_tab_bytes(bytes, local).ok())
+                    .map(|mut tab| {
+                        tab.shared_baseline = baseline;
+                        tab
+                    });
+            }
+            if fs::read(shared).ok().as_deref() != Some(shared_bytes.as_slice()) {
+                return local_tab.map(|mut tab| {
+                    tab.shared_baseline = SharedBaseline::Unknown;
+                    tab
+                });
+            }
             if let Err(e) = atomic_write(local, &shared_bytes) {
                 log::debug(&format!(
                     "favourites: cannot refresh team cache {}: {e}",
@@ -1394,6 +1429,8 @@ pub fn tabs_signature(
                 }
             }
             paths.extend(crate::team::discover_favorite_files(root));
+            paths.push(crate::team_sync::favorite_setting_file(root));
+            paths.push(crate::team::favorite_dir(root).join("order.json"));
         }
         paths.extend(local);
         paths.push(crate::team::local_favorite_cache_dir(data_root).join("order.json"));

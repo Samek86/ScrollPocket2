@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn a_disabled_team_never_resolves_a_path() {
-        let cfg = TeamCfg { enabled: false, root_path: "\\\\server\\share\\team".into() };
+        let cfg = TeamCfg { enabled: false, root_path: "\\\\server\\share\\team".into(), display_name: String::new() };
         assert_eq!(active_root_in(Path::new("unused"), &cfg), None);
         assert_eq!(connection_in(Path::new("unused"), &cfg), Connection::Disabled);
     }
@@ -550,7 +550,7 @@ mod tests {
             "TeamRootPath: ''\nJoinedTeams:\n  - TeamRootPath: '\\\\server\\share\\old'\n    IsEnabled: true\n",
         )
         .unwrap();
-        let cfg = TeamCfg { enabled: true, root_path: String::new() };
+        let cfg = TeamCfg { enabled: true, root_path: String::new(), display_name: String::new() };
         assert_eq!(
             legacy_root_from(&data),
             Some(PathBuf::from(r"\\server\share\old"))

@@ -209,6 +209,7 @@ pub struct NotesPanel {
     settings: MemoSettings,
     vault_root: PathBuf,
     team_enabled: bool,
+    team_display_name: String,
     team_vault_root: Option<PathBuf>,
     work_folders: Vec<WorkFolder>,
     work_index: usize,
@@ -218,6 +219,8 @@ pub struct NotesPanel {
     lock_blocked: bool,
     lock_message: String,
     loaded_stamp: Option<FileStamp>,
+    /// The open shared memo changed elsewhere while editing here.
+    external_update: bool,
     status_note: Option<String>,
     last_shared_refresh: Instant,
     last_edit_input: Option<Instant>,
@@ -285,6 +288,7 @@ impl Default for NotesPanel {
             settings: MemoSettings::default(),
             vault_root: PathBuf::new(),
             team_enabled: false,
+            team_display_name: String::new(),
             team_vault_root: None,
             work_folders: Vec::new(),
             work_index: 0,
@@ -294,6 +298,7 @@ impl Default for NotesPanel {
             lock_blocked: false,
             lock_message: String::new(),
             loaded_stamp: None,
+            external_update: false,
             status_note: None,
             last_shared_refresh: Instant::now(),
             last_edit_input: None,
@@ -479,6 +484,7 @@ impl NotesPanel {
         };
         let changed = self.team_enabled != enabled || self.team_vault_root != root;
         self.team_enabled = enabled;
+        self.team_display_name = crate::team_sync::display_name(&cfg.team.display_name);
         self.team_vault_root = root;
         if !self.loaded {
             return changed;
@@ -645,9 +651,11 @@ impl NotesPanel {
                 }
             }
             None => {
+                // A failed scan (unreachable share) keeps the last
+                // tree, selection and lock; only a successful scan
+                // may say the vault is empty.
                 log::debug("reading the memo vault failed");
-                changed = !self.nodes.is_empty();
-                self.nodes.clear();
+                return false;
             }
         }
         if scanned_ok {
@@ -730,12 +738,16 @@ impl NotesPanel {
         self.current_group = parent_of(&path);
         let (body, lossy) = match vault::read_memo_checked(&self.vault_root, &path) {
             Ok(read) => read,
-            Err(_) => (String::new(), false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
+            // Unreadable is not empty: read-only, so a later edit
+            // cannot overwrite the shared memo unchecked.
+            Err(_) => (String::new(), true),
         };
         self.selected_lossy_utf8 = lossy;
         self.saved_text = body.clone();
         self.text.set(&body);
         self.dirty = false;
+        self.external_update = false;
         self.edited_at = None;
         self.save_failed = false;
         self.saved_at = None;
@@ -769,7 +781,7 @@ impl NotesPanel {
             self.lock_message = i18n::text(key::MEMO_READ_ONLY).to_string();
             return;
         }
-        match MemoLock::acquire(&self.vault_root, &path) {
+        match MemoLock::acquire_named(&self.vault_root, &path, &self.team_display_name) {
             Ok(lock) => {
                 self.lock = Some(lock);
                 self.lock_blocked = false;
@@ -1139,6 +1151,7 @@ impl NotesPanel {
         ) {
             Ok(share::SharedSave::Saved) => {
                 self.saved_text = text;
+                self.external_update = false;
                 self.dirty = false;
                 self.save_failed = false;
                 self.status_note = None;
@@ -1658,14 +1671,23 @@ impl NotesPanel {
         let Some(found) = self.canonical_memo_path(&path) else {
             return false;
         };
-        if self.dirty || self.text.keys.has_keyboard() {
-            return false;
-        }
         let stamp = stamp.or_else(|| {
             share::file_stamp(
                 &vault::resolve_path(&self.vault_root, &found).unwrap_or_default(),
             )
         });
+        if self.dirty || self.text.keys.has_keyboard() {
+            // Never reload over local edits; say the shared copy
+            // moved on, like the other team packs. The save then
+            // keeps both versions as a conflict file.
+            if self.is_shared() && stamp != self.loaded_stamp && !self.external_update {
+                self.external_update = true;
+                self.status_note =
+                    Some(i18n::text(key::TEAM_EXTERNAL_UPDATE_EDITING).to_string());
+                return true;
+            }
+            return false;
+        }
         if stamp != self.loaded_stamp {
             self.load_selected_with_lock(found, self.lock.is_none(), false);
             return true;
@@ -1721,6 +1743,10 @@ impl NotesPanel {
                 .last_edit_input
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
         if editing {
+            // Still scan on the worker: the tree stays current and
+            // an external change to the open memo is marked, never
+            // loaded over the edits.
+            self.external_refresh();
             return before != (self.work_read_only, self.work_status.clone());
         }
         if self.lock.is_none() && !self.work_read_only {
@@ -2508,7 +2534,16 @@ impl NotesPanel {
         };
         if self.selected.is_some() {
             let (status, color) = if let Some(note) = &self.status_note {
-                (note.as_str(), if self.save_failed { danger_color(&theme) } else { theme.subtext })
+                (
+                    note.as_str(),
+                    if self.save_failed {
+                        danger_color(&theme)
+                    } else if self.external_update {
+                        theme.accent
+                    } else {
+                        theme.subtext
+                    },
+                )
             } else if self.save_failed {
                 (i18n::text(key::MEMO_SAVE_FAILED), danger_color(&theme))
             } else if self.dirty {

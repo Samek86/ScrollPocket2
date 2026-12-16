@@ -168,6 +168,52 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Team work folder",
             "팀 작업 폴더",
         ),
+        key::TEAM_EXTERNAL_UPDATE => (
+            "外部更新あり",
+            "External update",
+            "외부 업데이트 있음",
+        ),
+        key::TEAM_EXTERNAL_UPDATE_EDITING => (
+            "外部更新あり・編集中のため自動更新を保留しました",
+            "External update · auto-refresh held while editing",
+            "외부 업데이트 있음 · 편집 중이라 자동 새로고침을 보류했습니다",
+        ),
+        key::TEAM_CONFLICT => (
+            "他のユーザーが更新したため保存できませんでした。再読み込みしてください",
+            "Another user updated this; reload before saving",
+            "다른 사용자가 업데이트하여 저장하지 못했습니다. 다시 불러오세요",
+        ),
+        key::TEAM_LOCKED_BY => (
+            "{name} が編集中です",
+            "{name} is editing this",
+            "{name} 님이 편집 중입니다",
+        ),
+        key::TEAM_LOCKED => (
+            "他ユーザーが編集中です",
+            "Another user is editing this",
+            "다른 사용자가 편집 중입니다",
+        ),
+        key::TEAM_SAVE_FAILED => (
+            "チーム共有ファイルへ保存できませんでした。変更は保持しています",
+            "Could not save to the shared team file; your changes are kept",
+            "팀 공유 파일에 저장하지 못했습니다. 변경 내용은 유지됩니다",
+        ),
+        key::TEAM_DRAFT_SAVED => (
+            "競合下書きを退避しました: {path}",
+            "Conflict draft saved: {path}",
+            "충돌 초안을 저장했습니다: {path}",
+        ),
+        key::TEAM_READ_ONLY => (
+            "読み取り専用です",
+            "Read-only",
+            "읽기 전용입니다",
+        ),
+        key::TEAM_RELOAD => ("再読み込み", "Reload", "다시 불러오기"),
+        key::TEAM_RELOAD_DISCARD => (
+            "共有ファイルの最新版を読み込みますか？未保存の変更は破棄されます。",
+            "Reload the latest shared copy? Unsaved changes will be discarded.",
+            "공유 파일의 최신본을 불러올까요? 저장되지 않은 변경은 버려집니다.",
+        ),
         key::PAGE_DATA_ABOUT => ("データとアプリ情報", "Data & about", "데이터 및 정보"),
 
         key::TAB_CALENDAR => ("カレンダー", "Calendar", "캘린더"),
@@ -1953,6 +1999,16 @@ pub mod key {
     pub const PERSONAL: &str = "team.personal";
     pub const TEAM_SCOPE: &str = "team.scope";
     pub const TEAM_WORK_FOLDER: &str = "team.work_folder";
+    pub const TEAM_EXTERNAL_UPDATE: &str = "team.external_update";
+    pub const TEAM_EXTERNAL_UPDATE_EDITING: &str = "team.external_update_editing";
+    pub const TEAM_CONFLICT: &str = "team.conflict";
+    pub const TEAM_LOCKED_BY: &str = "team.locked_by";
+    pub const TEAM_LOCKED: &str = "team.locked";
+    pub const TEAM_SAVE_FAILED: &str = "team.save_failed";
+    pub const TEAM_DRAFT_SAVED: &str = "team.draft_saved";
+    pub const TEAM_READ_ONLY: &str = "team.read_only";
+    pub const TEAM_RELOAD: &str = "team.reload";
+    pub const TEAM_RELOAD_DISCARD: &str = "team.reload_discard";
 
     pub const TAB_CALENDAR: &str = "panel.calendar";
     pub const TAB_NOTES: &str = "panel.notes";
@@ -3357,6 +3413,16 @@ mod tests {
                 key::PERSONAL,
                 key::TEAM_SCOPE,
                 key::TEAM_WORK_FOLDER,
+                key::TEAM_EXTERNAL_UPDATE,
+                key::TEAM_EXTERNAL_UPDATE_EDITING,
+                key::TEAM_CONFLICT,
+                key::TEAM_LOCKED_BY,
+                key::TEAM_LOCKED,
+                key::TEAM_SAVE_FAILED,
+                key::TEAM_DRAFT_SAVED,
+                key::TEAM_READ_ONLY,
+                key::TEAM_RELOAD,
+                key::TEAM_RELOAD_DISCARD,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
