@@ -4,7 +4,9 @@
 
 use chrono::{Datelike, Local, NaiveDateTime, Timelike};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_SHIFT, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+};
 
 use super::dates::Day;
 use super::panel::{CalAction, category_colour, on_accent};
@@ -15,9 +17,7 @@ use crate::layout::RectF;
 use crate::panels::Ctx;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{
-    Align, Painter, TextStyle, draw_label_button, label_button_width_for,
-};
+use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 use crate::ui::textbox::TextBox;
 
 const PAD: f32 = 16.0;
@@ -26,6 +26,19 @@ const ROW: f32 = 30.0;
 const HEAD_H: f32 = 32.0;
 const BUTTON_H: f32 = 30.0;
 const SMALL: f32 = 26.0;
+const COMBO_ROW_H: f32 = 28.0;
+const COMBO_TEXT: f32 = 12.0;
+const COMBO_PAD_L: f32 = 10.0;
+const COMBO_DOT: f32 = 12.0;
+const COMBO_DOT_GAP: f32 = 8.0;
+const COMBO_CHECK: f32 = 16.0;
+const COMBO_CHECK_GAP: f32 = 6.0;
+const COMBO_PAD_R: f32 = 8.0;
+const COMBO_SCROLL_W: f32 = 8.0;
+
+/// Stored category values. The list always offers these three, even when the
+/// event still holds some other string from an older file.
+const CANONICAL: [&str; 3] = ["個人", "仕事", "重要"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorAction {
@@ -39,8 +52,12 @@ pub enum EditorAction {
     FocusCustomTime,
     FocusMemo,
     ToggleAllDay,
-    NextCategory,
-    NextReminder,
+    ToggleCategoryList,
+    ToggleReminderList,
+    PickCategory(&'static str),
+    PickReminder(ReminderKind),
+    /// A click that misses the open list: dismiss it and nothing else.
+    CloseCombo,
     DateBy(i64),
     Today,
     Tomorrow,
@@ -65,6 +82,30 @@ pub enum EditorOutcome {
     Save(CalendarEvent),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ComboKind {
+    Category,
+    Reminder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Combo {
+    kind: ComboKind,
+    highlight: usize,
+    /// First visible row. The wheel moves this; highlight movement pulls it.
+    scroll: usize,
+    /// The next layout should keep `highlight` inside the window.
+    follow: bool,
+}
+
+/// What Esc does. An open list wins over a focused field, so the editor stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscapeEffect {
+    CloseList,
+    CloseEditor,
+    None,
+}
+
 pub struct Editor {
     event: CalendarEvent,
     is_new: bool,
@@ -83,6 +124,11 @@ pub struct Editor {
     scroll_max: f32,
     body_area: RectF,
     original_schedule: (Day, bool, String, ReminderKind, Option<NaiveDateTime>),
+    combo: Option<Combo>,
+    /// Visible rows of the open list, in the same order they were drawn.
+    combo_rows: Vec<RectF>,
+    combo_visible: usize,
+    combo_wheel: i32,
 }
 
 impl Editor {
@@ -149,6 +195,10 @@ impl Editor {
             scroll_max: 0.0,
             body_area: RectF::default(),
             original_schedule,
+            combo: None,
+            combo_rows: Vec::new(),
+            combo_visible: 0,
+            combo_wheel: 0,
         }
     }
 
@@ -157,6 +207,13 @@ impl Editor {
     }
 
     pub fn release(&mut self) {
+        self.release_inputs();
+        self.close_list();
+    }
+
+    /// Drops the keyboard without dismissing an open list. Opening a combo
+    /// does this, the same way the old cycle actions left the fields.
+    fn release_inputs(&mut self) {
         self.title.release();
         self.date.release();
         self.start.release();
@@ -255,28 +312,154 @@ impl Editor {
         self.focus(next, hwnd);
     }
 
-    fn cycle_category(&mut self) {
-        const CANONICAL: [&str; 3] = ["個人", "仕事", "重要"];
-        let next = match CANONICAL.iter().position(|c| *c == self.event.category) {
-            Some(at) => CANONICAL[(at + 1) % CANONICAL.len()],
-            None => CANONICAL[0],
-        };
-        self.event.category = next.to_string();
+    fn combo_open(&self, kind: ComboKind) -> bool {
+        self.combo.is_some_and(|c| c.kind == kind)
     }
 
-    fn cycle_reminder(&mut self) {
-        let choices = self.event.reminder_kind.available(self.event.is_all_day);
-        let at = choices
-            .iter()
-            .position(|k| *k == self.event.reminder_kind)
-            .unwrap_or(0);
-        self.event.reminder_kind = choices[(at + 1) % choices.len()];
-        if self.event.reminder_kind == ReminderKind::Custom && self.event.reminder_time.is_none() {
+    fn combo_len(&self, kind: ComboKind) -> usize {
+        match kind {
+            ComboKind::Category => CANONICAL.len(),
+            ComboKind::Reminder => self.reminder_choices().len(),
+        }
+    }
+
+    fn reminder_choices(&self) -> &'static [ReminderKind] {
+        self.event.reminder_kind.available(self.event.is_all_day)
+    }
+
+    fn initial_highlight(&self, kind: ComboKind) -> usize {
+        match kind {
+            ComboKind::Category => category_index(&self.event.category).unwrap_or(0),
+            ComboKind::Reminder => self
+                .reminder_choices()
+                .iter()
+                .position(|k| *k == self.event.reminder_kind)
+                .unwrap_or(0),
+        }
+    }
+
+    fn toggle_list(&mut self, kind: ComboKind) {
+        let same = self.combo_open(kind);
+        self.release_inputs();
+        if same {
+            self.close_list();
+            return;
+        }
+        self.combo = Some(Combo {
+            kind,
+            highlight: self.initial_highlight(kind),
+            scroll: 0,
+            follow: true,
+        });
+        self.combo_rows.clear();
+        self.combo_visible = 0;
+        self.combo_wheel = 0;
+    }
+
+    fn close_list(&mut self) {
+        self.combo = None;
+        self.combo_rows.clear();
+        self.combo_visible = 0;
+        self.combo_wheel = 0;
+    }
+
+    /// True when `action` is not part of the open list, and the list was
+    /// dismissed so the action can run on its own.
+    fn close_list_for(&mut self, action: &EditorAction) -> bool {
+        if combo_action(action) {
+            return false;
+        }
+        let open = self.combo.is_some();
+        if open {
+            self.close_list();
+        }
+        open
+    }
+
+    fn select_category(&mut self, value: &str) {
+        self.event.category = value.to_string();
+        self.close_list();
+    }
+
+    fn select_reminder(&mut self, kind: ReminderKind) {
+        self.event.reminder_kind = kind;
+        if kind == ReminderKind::Custom && self.event.reminder_time.is_none() {
             self.event.reminder_time = Some(self.default_reminder_time());
             self.custom_date = self.event.date;
             self.custom_time.text = text::time(self.default_reminder_time());
         }
         self.error = None;
+        self.close_list();
+    }
+
+    fn move_combo(&mut self, delta: i32) {
+        let Some(combo) = self.combo else { return };
+        let count = self.combo_len(combo.kind);
+        let highlight = move_highlight(combo.highlight, delta, count);
+        if let Some(combo) = &mut self.combo {
+            combo.highlight = highlight;
+            combo.follow = true;
+        }
+    }
+
+    fn pick_highlighted(&mut self) {
+        let Some(combo) = self.combo else { return };
+        match combo.kind {
+            ComboKind::Category => {
+                let value = CANONICAL
+                    .get(combo.highlight)
+                    .copied()
+                    .unwrap_or(CANONICAL[0]);
+                self.select_category(value);
+            }
+            ComboKind::Reminder => {
+                if let Some(kind) = self.reminder_choices().get(combo.highlight).copied() {
+                    self.select_reminder(kind);
+                } else {
+                    self.close_list();
+                }
+            }
+        }
+    }
+
+    fn sync_combo_scroll(&mut self, visible: usize, count: usize) {
+        let visible = if count == 0 {
+            0
+        } else {
+            visible.clamp(1, count)
+        };
+        if let Some(combo) = &mut self.combo {
+            let max_scroll = count.saturating_sub(visible);
+            if combo.follow && visible > 0 {
+                combo.scroll = scroll_to_show(combo.highlight, combo.scroll, visible, count);
+                combo.follow = false;
+            }
+            combo.scroll = combo.scroll.min(max_scroll);
+            if count > 0 {
+                combo.highlight = combo.highlight.min(count - 1);
+            }
+        }
+        self.combo_visible = visible;
+    }
+
+    fn scroll_combo(&mut self, delta: i32) {
+        let Some(combo) = self.combo else { return };
+        let count = self.combo_len(combo.kind);
+        let visible = self.combo_visible;
+        if visible == 0 || count <= visible {
+            return;
+        }
+        let max_scroll = count - visible;
+        self.combo_wheel += delta;
+        let steps = self.combo_wheel / 120;
+        self.combo_wheel -= steps * 120;
+        if steps == 0 {
+            return;
+        }
+        if let Some(combo) = &mut self.combo {
+            combo.scroll = scroll_rows(combo.scroll, steps, max_scroll);
+            combo.follow = false;
+        }
     }
 
     fn default_reminder_time(&self) -> NaiveDateTime {
@@ -392,7 +575,8 @@ impl Editor {
     }
 
     pub fn on_action(&mut self, action: &EditorAction, ctx: &mut Ctx) -> EditorOutcome {
-        match action {
+        let closed = self.close_list_for(action);
+        let outcome = match action {
             EditorAction::Block => EditorOutcome::None,
             EditorAction::Close => EditorOutcome::Close,
             EditorAction::Save => self.save(),
@@ -425,14 +609,24 @@ impl Editor {
                 self.set_all_day(!self.event.is_all_day);
                 EditorOutcome::Changed
             }
-            EditorAction::NextCategory => {
-                self.release();
-                self.cycle_category();
+            EditorAction::ToggleCategoryList => {
+                self.toggle_list(ComboKind::Category);
                 EditorOutcome::Changed
             }
-            EditorAction::NextReminder => {
-                self.release();
-                self.cycle_reminder();
+            EditorAction::ToggleReminderList => {
+                self.toggle_list(ComboKind::Reminder);
+                EditorOutcome::Changed
+            }
+            EditorAction::PickCategory(value) => {
+                self.select_category(value);
+                EditorOutcome::Changed
+            }
+            EditorAction::PickReminder(kind) => {
+                self.select_reminder(*kind);
+                EditorOutcome::Changed
+            }
+            EditorAction::CloseCombo => {
+                self.close_list();
                 EditorOutcome::Changed
             }
             EditorAction::DateBy(days) => {
@@ -460,17 +654,27 @@ impl Editor {
                 EditorOutcome::Changed
             }
             _ => EditorOutcome::None,
+        };
+        if closed && matches!(outcome, EditorOutcome::None) {
+            EditorOutcome::Changed
+        } else {
+            outcome
         }
     }
 
     /// True when a key or character was for the editor.
     pub fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.combo.is_some() {
+            // The list takes the wheel even when every row is already visible,
+            // so the editor behind it does not scroll.
+            self.scroll_combo(delta);
+            return true;
+        }
         if self.scroll_max <= 0.0 {
             return false;
         }
         let old = self.scroll;
-        self.scroll =
-            (self.scroll - delta as f32 / 120.0 * ROW).clamp(0.0, self.scroll_max);
+        self.scroll = (self.scroll - delta as f32 / 120.0 * ROW).clamp(0.0, self.scroll_max);
         self.scroll != old
     }
 
@@ -486,6 +690,16 @@ impl Editor {
     }
 
     pub fn on_char(&mut self, c: char, ctx: &mut Ctx) -> EditorOutcome {
+        if c == '\u{1b}' {
+            return match escape_effect(self.combo.is_some(), self.focus != Focus::None) {
+                EscapeEffect::CloseList => {
+                    self.close_list();
+                    EditorOutcome::Changed
+                }
+                EscapeEffect::CloseEditor => EditorOutcome::Close,
+                EscapeEffect::None => EditorOutcome::None,
+            };
+        }
         if c == '\t' {
             // Tab moved the focus in `on_key`; the character that follows
             // it must not land in the field (above all, the memo).
@@ -493,9 +707,6 @@ impl Editor {
         }
         if self.focus == Focus::None {
             return EditorOutcome::None;
-        }
-        if c == '\u{1b}' {
-            return EditorOutcome::Close;
         }
         if self.focus == Focus::Memo {
             self.memo.on_char(c, ctx.hwnd);
@@ -513,6 +724,28 @@ impl Editor {
     }
 
     pub fn on_key(&mut self, key: VIRTUAL_KEY, hwnd: HWND) -> bool {
+        if self.combo.is_some() {
+            match key {
+                VK_ESCAPE => {
+                    self.close_list();
+                    return true;
+                }
+                VK_UP => {
+                    self.move_combo(-1);
+                    return true;
+                }
+                VK_DOWN => {
+                    self.move_combo(1);
+                    return true;
+                }
+                VK_RETURN => {
+                    self.pick_highlighted();
+                    return true;
+                }
+                VK_TAB => self.close_list(),
+                _ => return false,
+            }
+        }
         if key == VK_TAB {
             let forward = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) >= 0 };
             self.cycle_focus(forward, hwnd);
@@ -526,6 +759,12 @@ impl Editor {
     }
 
     pub fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        // While a list is open the click is a hit (a choice, the combo, or
+        // a miss that only closes it). Claiming it here would focus the
+        // field underneath on the way down.
+        if self.combo.is_some() {
+            return false;
+        }
         if self.title.press(x, y) {
             self.focus_title(ctx.hwnd);
             self.field_pressed = true;
@@ -552,6 +791,25 @@ impl Editor {
         } else {
             self.memo.drag(x, y);
         }
+    }
+
+    /// Moves the list's highlight onto the row under the pointer.
+    pub fn on_hover(&mut self, x: f32, y: f32) -> bool {
+        let Some(combo) = self.combo else {
+            return false;
+        };
+        let Some(i) = self.combo_rows.iter().position(|r| r.contains(x, y)) else {
+            return false;
+        };
+        let index = combo.scroll + i;
+        if index == combo.highlight {
+            return false;
+        }
+        if let Some(combo) = &mut self.combo {
+            combo.highlight = index;
+            combo.follow = false;
+        }
+        true
     }
 
     fn label(&self, p: &mut Painter, r: RectF, text: &str) {
@@ -719,6 +977,8 @@ impl Editor {
             w: value_w,
             h: ROW - 3.0,
         };
+        let category_anchor;
+        let reminder_anchor;
 
         // Date, with first generation's Today and Tomorrow shortcuts.
         label(self, p, y, i18n::text(key::CALENDAR_DATE));
@@ -731,8 +991,7 @@ impl Editor {
         let today_label = i18n::text(key::CALENDAR_TODAY);
         let tomorrow_label = i18n::text(key::CALENDAR_TOMORROW);
         let today_w = label_button_width_for(p, today_label, &shortcut_style, 10.0, false);
-        let tomorrow_w =
-            label_button_width_for(p, tomorrow_label, &shortcut_style, 10.0, false);
+        let tomorrow_w = label_button_width_for(p, tomorrow_label, &shortcut_style, 10.0, false);
         let shortcuts_w = today_w + 4.0 + tomorrow_w;
         let main = RectF {
             w: (date.w - shortcuts_w - 6.0).max(0.0),
@@ -799,7 +1058,11 @@ impl Editor {
         self.value_box(p, title_r, self.focus == Focus::Title);
         // Only the sides: the field centres its line in the row, and a
         // shorter rect would clip large text.
-        let title_inner = RectF { x: title_r.x + 8.0, w: (title_r.w - 16.0).max(0.0), ..title_r };
+        let title_inner = RectF {
+            x: title_r.x + 8.0,
+            w: (title_r.w - 16.0).max(0.0),
+            ..title_r
+        };
         self.title.draw(p, title_inner, "", 12.5);
         Self::hit(hits, title_r, EditorAction::FocusTitle);
         y += ROW;
@@ -926,7 +1189,11 @@ impl Editor {
 
         label(self, p, y, i18n::text(key::CALENDAR_CATEGORY));
         let cat = row(y);
+        category_anchor = cat;
         self.value_box(p, cat, false);
+        if self.combo_open(ComboKind::Category) {
+            p.round_rect(cat, 6.0, faint(theme.accent, 0x30));
+        }
         let colour = category_colour(&self.event.category);
         p.round_rect(
             RectF {
@@ -952,7 +1219,11 @@ impl Editor {
             },
         );
         p.icon(
-            '\u{E70D}',
+            if self.combo_open(ComboKind::Category) {
+                '\u{E70E}'
+            } else {
+                '\u{E70D}'
+            },
             RectF {
                 x: cat.x + cat.w - 28.0,
                 w: 20.0,
@@ -961,12 +1232,16 @@ impl Editor {
             10.0,
             theme.subtext,
         );
-        Self::hit(hits, cat, EditorAction::NextCategory);
+        Self::hit(hits, cat, EditorAction::ToggleCategoryList);
         y += ROW;
 
         label(self, p, y, i18n::text(key::CALENDAR_REMINDER));
         let rem = row(y);
+        reminder_anchor = rem;
         self.value_box(p, rem, false);
+        if self.combo_open(ComboKind::Reminder) {
+            p.round_rect(rem, 6.0, faint(theme.accent, 0x30));
+        }
         p.text(
             text::reminder(self.event.reminder_kind),
             RectF {
@@ -981,7 +1256,11 @@ impl Editor {
             },
         );
         p.icon(
-            '\u{E70D}',
+            if self.combo_open(ComboKind::Reminder) {
+                '\u{E70E}'
+            } else {
+                '\u{E70D}'
+            },
             RectF {
                 x: rem.x + rem.w - 28.0,
                 w: 20.0,
@@ -990,7 +1269,7 @@ impl Editor {
             10.0,
             theme.subtext,
         );
-        Self::hit(hits, rem, EditorAction::NextReminder);
+        Self::hit(hits, rem, EditorAction::ToggleReminderList);
         y += ROW;
 
         if self.event.reminder_kind == ReminderKind::Custom {
@@ -1160,6 +1439,234 @@ impl Editor {
         self.button(p, save, save_label, true);
         Self::hit(hits, cancel, EditorAction::Close);
         Self::hit(hits, save, EditorAction::Save);
+        // After the buttons, so the list paints and hits above the card.
+        self.draw_open_list(p, r, viewport, category_anchor, reminder_anchor, hits);
+    }
+
+    fn draw_open_list(
+        &mut self,
+        p: &mut Painter,
+        card: RectF,
+        viewport: RectF,
+        category_anchor: RectF,
+        reminder_anchor: RectF,
+        hits: &mut Vec<HitRegion>,
+    ) {
+        let Some(kind) = self.combo.map(|c| c.kind) else {
+            self.combo_rows.clear();
+            return;
+        };
+        // Everything under the list, including the other rows, only closes it.
+        Self::hit(hits, card, EditorAction::CloseCombo);
+        let anchor = match kind {
+            ComboKind::Category => category_anchor,
+            ComboKind::Reminder => reminder_anchor,
+        };
+        let toggle = match kind {
+            ComboKind::Category => EditorAction::ToggleCategoryList,
+            ComboKind::Reminder => EditorAction::ToggleReminderList,
+        };
+        let seen = clip_rect(anchor, viewport);
+        if seen.w > 0.0 && seen.h > 0.0 {
+            Self::hit(hits, seen, toggle);
+        }
+        self.draw_combo_list(p, card, anchor, kind, hits);
+    }
+
+    fn draw_combo_list(
+        &mut self,
+        p: &mut Painter,
+        card: RectF,
+        anchor: RectF,
+        kind: ComboKind,
+        hits: &mut Vec<HitRegion>,
+    ) {
+        let count = self.combo_len(kind);
+        if count == 0 {
+            self.combo_rows.clear();
+            return;
+        }
+        let labels = self.combo_labels(kind);
+        let measure = TextStyle {
+            size: COMBO_TEXT,
+            weight: 600,
+            ellipsis: true,
+            ..TextStyle::default()
+        };
+        let probe = place_combo_list(anchor, count, COMBO_ROW_H, anchor.w, card);
+        let overflow = count > probe.visible;
+        let mut widest = 0.0_f32;
+        for label in &labels {
+            widest = widest.max(p.text_width(label, &measure));
+        }
+        let width = combo_list_width(
+            anchor.w,
+            widest + combo_extra(kind == ComboKind::Category, overflow),
+            card.w,
+        );
+        let place = place_combo_list(anchor, count, COMBO_ROW_H, width, card);
+        self.sync_combo_scroll(place.visible, count);
+        let scroll = self.combo.map(|c| c.scroll).unwrap_or(0);
+        let highlight = self.combo.map(|c| c.highlight).unwrap_or(0);
+        let selected = self.combo_selected(kind);
+        let theme = p.theme.clone();
+        let list = place.rect;
+        p.round_rect(
+            list,
+            4.0,
+            crate::config::Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF),
+        );
+        p.push_clip(list);
+        let mut rows = Vec::with_capacity(place.visible);
+        let category = kind == ComboKind::Category;
+        let scroll_w = if overflow { COMBO_SCROLL_W } else { 0.0 };
+        for i in 0..place.visible {
+            let index = scroll + i;
+            if index >= count {
+                break;
+            }
+            let rect = RectF {
+                y: list.y + i as f32 * COMBO_ROW_H,
+                h: COMBO_ROW_H,
+                ..list
+            };
+            let is_selected = selected == Some(index);
+            let is_highlight = index == highlight;
+            if is_highlight && !is_selected {
+                p.round_rect(rect, 3.0, faint(theme.text, 0x18));
+            }
+            if is_selected {
+                p.round_rect(rect, 3.0, faint(theme.accent, 0x44));
+            }
+            if is_highlight {
+                p.round_rect(
+                    RectF {
+                        x: rect.x + 3.0,
+                        y: rect.y + 6.0,
+                        w: 3.0,
+                        h: (rect.h - 12.0).max(0.0),
+                    },
+                    1.5,
+                    theme.accent,
+                );
+            }
+            let mut text_x = rect.x + COMBO_PAD_L;
+            if category {
+                let dot = RectF {
+                    x: text_x,
+                    y: rect.y + (rect.h - COMBO_DOT) / 2.0,
+                    w: COMBO_DOT,
+                    h: COMBO_DOT,
+                };
+                let key = CANONICAL.get(index).copied().unwrap_or(CANONICAL[0]);
+                p.round_rect(dot, COMBO_DOT / 2.0, category_colour(key));
+                text_x += COMBO_DOT + COMBO_DOT_GAP;
+            }
+            let check_x = rect.x + rect.w - COMBO_PAD_R - scroll_w - COMBO_CHECK;
+            if is_selected {
+                p.icon(
+                    '\u{E73E}',
+                    RectF {
+                        x: check_x,
+                        w: COMBO_CHECK,
+                        ..rect
+                    },
+                    11.0,
+                    theme.accent,
+                );
+            }
+            let text_w = (check_x - COMBO_CHECK_GAP - text_x).max(0.0);
+            p.text(
+                labels.get(index).copied().unwrap_or(""),
+                RectF {
+                    x: text_x,
+                    w: text_w,
+                    ..rect
+                },
+                &TextStyle {
+                    size: COMBO_TEXT,
+                    weight: if is_selected { 600 } else { 400 },
+                    color: theme.text,
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            if let Some(action) = self.combo_item_action(kind, index) {
+                let hit = clip_rect(rect, list);
+                if hit.w > 0.0 && hit.h > 0.0 {
+                    Self::hit(hits, hit, action);
+                }
+            }
+            rows.push(rect);
+        }
+        if overflow {
+            let max_scroll = count.saturating_sub(place.visible) as f32;
+            let track = RectF {
+                x: list.x + list.w - 5.0,
+                y: list.y + 3.0,
+                w: 3.0,
+                h: (list.h - 6.0).max(0.0),
+            };
+            p.round_rect(track, 1.5, faint(theme.text, 0x18));
+            let thumb_h = (track.h * place.visible as f32 / count as f32)
+                .max(14.0)
+                .min(track.h);
+            let travel = (track.h - thumb_h).max(0.0);
+            let thumb_y = track.y
+                + if max_scroll <= 0.0 {
+                    0.0
+                } else {
+                    travel * (scroll as f32 / max_scroll)
+                };
+            p.round_rect(
+                RectF {
+                    y: thumb_y,
+                    h: thumb_h,
+                    ..track
+                },
+                1.5,
+                faint(theme.text, 0x66),
+            );
+        }
+        p.pop_clip();
+        p.round_rect_stroke(list, 4.0, 1.0, faint(theme.text, 0x40));
+        self.combo_rows = rows;
+    }
+
+    fn combo_labels(&self, kind: ComboKind) -> Vec<&'static str> {
+        match kind {
+            ComboKind::Category => CANONICAL.iter().copied().map(text::category).collect(),
+            ComboKind::Reminder => self
+                .reminder_choices()
+                .iter()
+                .copied()
+                .map(text::reminder)
+                .collect(),
+        }
+    }
+
+    fn combo_selected(&self, kind: ComboKind) -> Option<usize> {
+        match kind {
+            ComboKind::Category => category_index(&self.event.category),
+            ComboKind::Reminder => self
+                .reminder_choices()
+                .iter()
+                .position(|k| *k == self.event.reminder_kind),
+        }
+    }
+
+    fn combo_item_action(&self, kind: ComboKind, index: usize) -> Option<EditorAction> {
+        match kind {
+            ComboKind::Category => CANONICAL
+                .get(index)
+                .copied()
+                .map(EditorAction::PickCategory),
+            ComboKind::Reminder => self
+                .reminder_choices()
+                .get(index)
+                .copied()
+                .map(EditorAction::PickReminder),
+        }
     }
 }
 
@@ -1175,10 +1682,18 @@ fn next_focus(current: Focus, forward: bool, all_day: bool, custom_reminder: boo
     }
     order.push(Focus::Memo);
     let Some(at) = order.iter().position(|f| *f == current) else {
-        return if forward { order[0] } else { order[order.len() - 1] };
+        return if forward {
+            order[0]
+        } else {
+            order[order.len() - 1]
+        };
     };
     let len = order.len();
-    order[if forward { (at + 1) % len } else { (at + len - 1) % len }]
+    order[if forward {
+        (at + 1) % len
+    } else {
+        (at + len - 1) % len
+    }]
 }
 
 fn clip_rect(r: RectF, clip: RectF) -> RectF {
@@ -1211,6 +1726,122 @@ fn parse_date_text(text: &str) -> Option<Day> {
     })
 }
 
+fn faint(c: crate::config::Rgba, a: u8) -> crate::config::Rgba {
+    crate::config::Rgba(c.0, c.1, c.2, a)
+}
+
+fn combo_action(action: &EditorAction) -> bool {
+    matches!(
+        action,
+        EditorAction::ToggleCategoryList
+            | EditorAction::ToggleReminderList
+            | EditorAction::PickCategory(_)
+            | EditorAction::PickReminder(_)
+            | EditorAction::CloseCombo
+    )
+}
+
+fn category_index(stored: &str) -> Option<usize> {
+    CANONICAL.iter().position(|c| *c == stored)
+}
+
+fn combo_extra(category: bool, overflow: bool) -> f32 {
+    let mut extra = COMBO_PAD_L + COMBO_CHECK_GAP + COMBO_CHECK + COMBO_PAD_R;
+    if category {
+        extra += COMBO_DOT + COMBO_DOT_GAP;
+    }
+    if overflow {
+        extra += COMBO_SCROLL_W;
+    }
+    extra
+}
+
+/// At least the anchor, wide enough for the longest label, and inside the card.
+fn combo_list_width(anchor_w: f32, content_w: f32, card_w: f32) -> f32 {
+    content_w.max(anchor_w).min(card_w.max(0.0)).max(0.0)
+}
+
+struct ListPlace {
+    rect: RectF,
+    visible: usize,
+}
+
+/// The list hangs under `anchor`. It flips above when the rows do not fit
+/// below and there is more room above, then keeps only as many whole rows
+/// as the chosen side (and the card) can hold.
+fn place_combo_list(anchor: RectF, count: usize, row_h: f32, width: f32, card: RectF) -> ListPlace {
+    let count = count.max(1);
+    let row_h = if row_h > 1.0 { row_h } else { 1.0 };
+    let full_h = count as f32 * row_h;
+    let below = (card.y + card.h - (anchor.y + anchor.h)).max(0.0);
+    let above = (anchor.y - card.y).max(0.0);
+    let flip = full_h > below && above > below;
+    let space = if flip { above } else { below };
+    let by_space = (space / row_h).floor() as usize;
+    let by_card = (card.h / row_h).floor() as usize;
+    let visible = by_space.max(1).min(by_card.max(1)).min(count);
+    let h = if card.h >= row_h {
+        visible as f32 * row_h
+    } else {
+        card.h.max(0.0)
+    };
+    let y_raw = if flip {
+        anchor.y - h
+    } else {
+        anchor.y + anchor.h
+    };
+    let max_y = (card.y + card.h - h).max(card.y);
+    let y = y_raw.clamp(card.y, max_y);
+    let w = width.max(0.0).min(card.w.max(0.0));
+    let max_x = (card.x + card.w - w).max(card.x);
+    let x = anchor.x.clamp(card.x, max_x);
+    ListPlace {
+        rect: RectF { x, y, w, h },
+        visible,
+    }
+}
+
+fn move_highlight(current: usize, delta: i32, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let n = count as i32;
+    (current as i32 + delta).rem_euclid(n) as usize
+}
+
+/// `scroll` is the first visible row. The highlight stays inside that window.
+fn scroll_to_show(highlight: usize, scroll: usize, visible: usize, count: usize) -> usize {
+    if count == 0 || visible == 0 {
+        return 0;
+    }
+    let visible = visible.min(count);
+    let max_scroll = count - visible;
+    let highlight = highlight.min(count - 1);
+    let scroll = scroll.min(max_scroll);
+    if highlight < scroll {
+        highlight
+    } else if highlight >= scroll + visible {
+        highlight + 1 - visible
+    } else {
+        scroll
+    }
+}
+
+/// Positive `steps` (wheel up) reveals earlier rows.
+fn scroll_rows(scroll: usize, steps: i32, max_scroll: usize) -> usize {
+    (scroll as i32 - steps).clamp(0, max_scroll as i32) as usize
+}
+
+fn escape_effect(list_open: bool, field_focused: bool) -> EscapeEffect {
+    if list_open {
+        EscapeEffect::CloseList
+    } else if field_focused {
+        EscapeEffect::CloseEditor
+    } else {
+        EscapeEffect::None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1237,7 +1868,11 @@ mod tests {
         assert_eq!(next(Focus::Start, true), Focus::End);
         assert_eq!(next(Focus::End, true), Focus::Memo);
         assert_eq!(next(Focus::Memo, true), Focus::Date, "wraps");
-        assert_eq!(next(Focus::Date, false), Focus::Memo, "Shift+Tab wraps back");
+        assert_eq!(
+            next(Focus::Date, false),
+            Focus::Memo,
+            "Shift+Tab wraps back"
+        );
         assert_eq!(next(Focus::Memo, false), Focus::End);
         assert_eq!(next(Focus::None, true), Focus::Date);
         assert_eq!(next(Focus::None, false), Focus::Memo);
@@ -1249,8 +1884,14 @@ mod tests {
         assert_eq!(next_focus(Focus::Title, true, true, false), Focus::Memo);
         assert_eq!(next_focus(Focus::Memo, false, true, false), Focus::Title);
         assert_eq!(next_focus(Focus::End, true, false, true), Focus::CustomTime);
-        assert_eq!(next_focus(Focus::CustomTime, true, false, true), Focus::Memo);
-        assert_eq!(next_focus(Focus::Title, true, true, true), Focus::CustomTime);
+        assert_eq!(
+            next_focus(Focus::CustomTime, true, false, true),
+            Focus::Memo
+        );
+        assert_eq!(
+            next_focus(Focus::Title, true, true, true),
+            Focus::CustomTime
+        );
     }
 
     #[test]
@@ -1274,5 +1915,284 @@ mod tests {
             ),
             _ => panic!("the event should save"),
         }
+    }
+
+    fn day() -> Day {
+        Day {
+            year: 2026,
+            month: 3,
+            day: 4,
+        }
+    }
+
+    fn card() -> RectF {
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 320.0,
+        }
+    }
+
+    #[test]
+    fn the_list_opens_under_the_row_and_flips_when_it_does_not_fit() {
+        let anchor = RectF {
+            x: 30.0,
+            y: 50.0,
+            w: 140.0,
+            h: 27.0,
+        };
+        let below = place_combo_list(anchor, 3, 28.0, 140.0, card());
+        assert_eq!(below.rect.y, 77.0);
+        assert_eq!(below.rect.h, 84.0);
+        assert_eq!(below.visible, 3);
+        assert!(below.rect.y >= anchor.y + anchor.h);
+
+        let low = RectF { y: 280.0, ..anchor };
+        let above = place_combo_list(low, 3, 28.0, 140.0, card());
+        assert!(above.rect.y + above.rect.h <= low.y);
+        assert!(above.rect.y >= 0.0);
+        assert_eq!(above.visible, 3);
+        assert_eq!(above.rect.h, 84.0);
+    }
+
+    #[test]
+    fn the_list_caps_rows_to_the_room_in_the_card_and_stays_inside_it() {
+        let tight = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 200.0,
+            h: 200.0,
+        };
+        let anchor = RectF {
+            x: 40.0,
+            y: 40.0,
+            w: 80.0,
+            h: 27.0,
+        };
+        let place = place_combo_list(anchor, 8, 28.0, 80.0, tight);
+        assert!(place.visible < 8);
+        assert_eq!(place.visible, 4);
+        assert_eq!(place.rect.y, 67.0);
+        assert!(place.rect.y + place.rect.h <= tight.y + tight.h);
+
+        let low = RectF {
+            x: 10.0,
+            y: 90.0,
+            w: 80.0,
+            h: 27.0,
+        };
+        let short = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 220.0,
+            h: 140.0,
+        };
+        let flipped = place_combo_list(low, 6, 28.0, 80.0, short);
+        assert!(flipped.rect.y + flipped.rect.h <= low.y);
+        assert!(flipped.visible < 6);
+        assert_eq!(flipped.visible, 3);
+        assert!(flipped.rect.y >= short.y);
+        assert!(flipped.rect.y + flipped.rect.h <= short.y + short.h);
+    }
+
+    #[test]
+    fn the_list_is_at_least_as_wide_as_the_anchor_and_clamped_to_the_card() {
+        assert_eq!(combo_list_width(100.0, 160.0, 400.0), 160.0);
+        assert_eq!(combo_list_width(100.0, 80.0, 400.0), 100.0);
+        assert_eq!(combo_list_width(100.0, 500.0, 220.0), 220.0);
+
+        let card = RectF {
+            x: 10.0,
+            y: 0.0,
+            w: 220.0,
+            h: 300.0,
+        };
+        let anchor = RectF {
+            x: 150.0,
+            y: 40.0,
+            w: 50.0,
+            h: 27.0,
+        };
+        let place = place_combo_list(anchor, 3, 28.0, 180.0, card);
+        assert_eq!(place.rect.w, 180.0);
+        assert_eq!(place.rect.x, 50.0);
+        assert!(place.rect.x + place.rect.w <= card.x + card.w);
+    }
+
+    #[test]
+    fn highlight_movement_wraps_and_the_window_follows_it() {
+        assert_eq!(move_highlight(0, -1, 6), 5);
+        assert_eq!(move_highlight(5, 1, 6), 0);
+        assert_eq!(move_highlight(2, 1, 6), 3);
+        assert_eq!(move_highlight(2, -1, 6), 1);
+        assert_eq!(move_highlight(0, 1, 1), 0);
+
+        assert_eq!(scroll_to_show(5, 0, 3, 6), 3);
+        assert_eq!(scroll_to_show(1, 3, 3, 6), 1);
+        assert_eq!(scroll_to_show(4, 2, 3, 6), 2);
+        assert_eq!(scroll_to_show(0, 0, 6, 6), 0);
+        assert_eq!(scroll_rows(3, 1, 5), 2);
+        assert_eq!(scroll_rows(0, 1, 5), 0);
+        assert_eq!(scroll_rows(3, -2, 5), 5);
+    }
+
+    #[test]
+    fn a_non_canonical_category_is_not_marked_and_a_pick_stores_the_canonical_value() {
+        assert_eq!(category_index("個人"), Some(0));
+        assert_eq!(category_index("仕事"), Some(1));
+        assert_eq!(category_index("重要"), Some(2));
+        assert_eq!(category_index("学校"), None);
+
+        let mut editor = Editor::new_event(day());
+        editor.event.category = "学校".into();
+        assert_eq!(editor.combo_selected(ComboKind::Category), None);
+        assert_eq!(editor.initial_highlight(ComboKind::Category), 0);
+        editor.toggle_list(ComboKind::Category);
+        editor.move_combo(1);
+        editor.pick_highlighted();
+        assert_eq!(editor.event.category, "仕事");
+        assert!(editor.combo.is_none());
+        assert_eq!(
+            editor.combo_item_action(ComboKind::Category, 2),
+            Some(EditorAction::PickCategory("重要"))
+        );
+    }
+
+    #[test]
+    fn picking_a_reminder_sets_custom_time_and_clears_an_error() {
+        let mut editor = Editor::new_event(day());
+        editor.error = Some("bad".into());
+        editor.select_reminder(ReminderKind::Before15);
+        assert_eq!(editor.event.reminder_kind, ReminderKind::Before15);
+        assert!(editor.event.reminder_time.is_none());
+        assert!(editor.error.is_none());
+        assert!(editor.combo.is_none());
+
+        editor.error = Some("bad".into());
+        editor.select_reminder(ReminderKind::Custom);
+        assert_eq!(editor.event.reminder_kind, ReminderKind::Custom);
+        let at = editor.event.reminder_time.expect("custom gets a time");
+        assert_eq!(
+            (at.year(), at.month(), at.day(), at.hour(), at.minute()),
+            (2026, 3, 4, 9, 0)
+        );
+        assert_eq!(editor.custom_time.text, "09:00");
+        assert_eq!(editor.custom_date, day());
+        assert!(editor.error.is_none());
+
+        editor.event.is_all_day = false;
+        editor.start.text = "14:30".into();
+        editor.event.reminder_time = None;
+        editor.event.reminder_kind = ReminderKind::None;
+        editor.select_reminder(ReminderKind::Custom);
+        let at = editor.event.reminder_time.expect("timed custom");
+        assert_eq!((at.hour(), at.minute()), (14, 30));
+        assert_eq!(editor.custom_time.text, "14:30");
+    }
+
+    #[test]
+    fn toggling_a_combo_opens_it_and_the_same_toggle_closes_it() {
+        let mut editor = Editor::new_event(day());
+        editor.toggle_list(ComboKind::Category);
+        assert!(editor.combo_open(ComboKind::Category));
+        assert_eq!(editor.combo.unwrap().highlight, 0);
+        editor.toggle_list(ComboKind::Category);
+        assert!(editor.combo.is_none());
+
+        editor.toggle_list(ComboKind::Category);
+        editor.toggle_list(ComboKind::Reminder);
+        assert!(editor.combo_open(ComboKind::Reminder));
+        assert!(!editor.close_list_for(&EditorAction::ToggleReminderList));
+        assert!(editor.combo.is_some());
+        assert!(editor.close_list_for(&EditorAction::Save));
+        assert!(editor.combo.is_none());
+
+        editor.toggle_list(ComboKind::Category);
+        editor.release();
+        assert!(editor.combo.is_none());
+    }
+
+    #[test]
+    fn escape_closes_the_list_and_leaves_the_editor_open() {
+        assert_eq!(escape_effect(true, true), EscapeEffect::CloseList);
+        assert_eq!(escape_effect(true, false), EscapeEffect::CloseList);
+        assert_eq!(escape_effect(false, true), EscapeEffect::CloseEditor);
+        assert_eq!(escape_effect(false, false), EscapeEffect::None);
+
+        let mut editor = Editor::new_event(day());
+        editor.toggle_list(ComboKind::Reminder);
+        assert!(editor.on_key(VK_ESCAPE, HWND::default()));
+        assert!(editor.combo.is_none());
+        assert_eq!(editor.event.reminder_kind, ReminderKind::None);
+    }
+
+    #[test]
+    fn arrows_wrap_the_highlight_and_enter_picks_it() {
+        let mut editor = Editor::new_event(day());
+        editor.toggle_list(ComboKind::Category);
+        assert!(editor.on_key(VK_UP, HWND::default()));
+        assert_eq!(editor.combo.unwrap().highlight, 2);
+        assert!(editor.on_key(VK_RETURN, HWND::default()));
+        assert_eq!(editor.event.category, "重要");
+        assert!(editor.combo.is_none());
+    }
+
+    #[test]
+    fn the_open_list_scrolls_on_the_wheel_and_keeps_the_highlight_in_view() {
+        let mut editor = Editor::new_event(day());
+        editor.event.is_all_day = false;
+        editor.toggle_list(ComboKind::Reminder);
+        assert_eq!(editor.combo_len(ComboKind::Reminder), 6);
+        editor.sync_combo_scroll(2, 6);
+        editor.move_combo(-1);
+        editor.sync_combo_scroll(2, 6);
+        assert_eq!(editor.combo.unwrap().highlight, 5);
+        assert_eq!(editor.combo.unwrap().scroll, 4);
+        assert!(!editor.combo.unwrap().follow);
+
+        editor.combo.as_mut().unwrap().scroll = 1;
+        editor.scroll_combo(-120);
+        assert_eq!(editor.combo.unwrap().scroll, 2);
+        editor.scroll_combo(-120 * 8);
+        assert_eq!(editor.combo.unwrap().scroll, 4);
+        let held = editor.combo.unwrap().scroll;
+        editor.combo_visible = 6;
+        assert!(editor.on_wheel(-240));
+        assert_eq!(editor.combo.unwrap().scroll, held);
+        editor.combo_visible = 2;
+        assert!(editor.on_wheel(120));
+        assert_eq!(editor.combo.unwrap().scroll, 3);
+    }
+
+    #[test]
+    fn hovering_a_row_moves_the_highlight() {
+        let mut editor = Editor::new_event(day());
+        editor.toggle_list(ComboKind::Category);
+        editor.combo_rows = vec![
+            RectF {
+                x: 0.0,
+                y: 0.0,
+                w: 120.0,
+                h: 28.0,
+            },
+            RectF {
+                x: 0.0,
+                y: 28.0,
+                w: 120.0,
+                h: 28.0,
+            },
+            RectF {
+                x: 0.0,
+                y: 56.0,
+                w: 120.0,
+                h: 28.0,
+            },
+        ];
+        assert!(!editor.on_hover(4.0, 90.0));
+        assert!(editor.on_hover(4.0, 40.0));
+        assert_eq!(editor.combo.unwrap().highlight, 1);
+        assert!(!editor.combo.unwrap().follow);
+        assert!(!editor.on_hover(4.0, 40.0));
     }
 }

@@ -60,7 +60,7 @@ pub fn for_action(action: &Action) -> CursorKind {
         Action::Task(TaskAction::Search) => Text,
         Action::Clip(ClipAction::FocusSearch | ClipAction::EditFocus) => Text,
         Action::Clip(ClipAction::Block) => Arrow,
-        Action::Cal(CalAction::Editor(EditorAction::Block)) => Arrow,
+        Action::Cal(CalAction::Editor(EditorAction::Block | EditorAction::CloseCombo)) => Arrow,
         Action::Cal(CalAction::Editor(
             EditorAction::FocusTitle
             | EditorAction::FocusDate
@@ -138,6 +138,7 @@ mod tests {
             Action::Fav(FavAction::EditorBlock),
             Action::Fav(FavAction::LaunchBlock),
             Action::Cal(CalAction::Editor(EditorAction::Block)),
+            Action::Cal(CalAction::Editor(EditorAction::CloseCombo)),
         ];
         for action in &blocks {
             assert_eq!(for_action(action), CursorKind::Arrow, "{action:?}");
