@@ -24,6 +24,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const TOP_H: f32 = 30.0;
 const GAP: f32 = 8.0;
@@ -72,6 +73,33 @@ pub enum TrainAction {
     Refresh,
     OpenOfficial,
     OpenAuth(TrainSource),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TrainTip {
+    PreviousLines,
+    NextLines,
+    ManageLines,
+    Refresh,
+    OpenPage,
+    ShowLine,
+    HideLine,
+    MoveDown,
+    MoveUp,
+}
+
+fn train_tip_key(tip: TrainTip) -> &'static str {
+    match tip {
+        TrainTip::PreviousLines => key::TIP_PREVIOUS_LINES,
+        TrainTip::NextLines => key::TIP_NEXT_LINES,
+        TrainTip::ManageLines => key::TRAIN_MANAGE_LINES,
+        TrainTip::Refresh => key::TRAIN_REFRESH,
+        TrainTip::OpenPage => key::TRAIN_OPEN_PAGE,
+        TrainTip::ShowLine => key::TIP_SHOW_LINE,
+        TrainTip::HideLine => key::TIP_HIDE_LINE,
+        TrainTip::MoveDown => key::TIP_MOVE_DOWN,
+        TrainTip::MoveUp => key::TIP_MOVE_UP,
+    }
 }
 
 struct OfficialImage {
@@ -169,6 +197,7 @@ pub struct TrainPanel {
     splitter_rect: Option<RectF>,
     splitter_hover: bool,
     image_drag: Option<ImageHeightDrag>,
+    tips: IconTips<TrainTip>,
 }
 
 impl Default for TrainPanel {
@@ -216,6 +245,7 @@ impl Default for TrainPanel {
             splitter_rect: None,
             splitter_hover: false,
             image_drag: None,
+            tips: IconTips::default(),
         }
     }
 }
@@ -803,6 +833,7 @@ impl TrainPanel {
                 action: Action::Train(TrainAction::ScrollLines(-1)),
                 drag: false,
             });
+            self.tips.push(rect, TrainTip::PreviousLines);
         }
         if let Some(right) = layout.right {
             let rect = RectF {
@@ -818,6 +849,7 @@ impl TrainPanel {
                 action: Action::Train(TrainAction::ScrollLines(1)),
                 drag: false,
             });
+            self.tips.push(rect, TrainTip::NextLines);
         }
         let add = RectF {
             x: r.x + layout.add.x,
@@ -841,6 +873,7 @@ impl TrainPanel {
             action: Action::Train(TrainAction::Manage),
             drag: false,
         });
+        self.tips.push(add, TrainTip::ManageLines);
         let refresh = RectF {
             x: r.x + layout.refresh.x,
             y: r.y + layout.refresh.y,
@@ -854,6 +887,7 @@ impl TrainPanel {
             action: Action::Train(TrainAction::Refresh),
             drag: false,
         });
+        self.tips.push(refresh, TrainTip::Refresh);
         let open = RectF {
             x: r.x + layout.open.x,
             y: r.y + layout.open.y,
@@ -867,6 +901,7 @@ impl TrainPanel {
             action: Action::Train(TrainAction::OpenOfficial),
             drag: false,
         });
+        self.tips.push(open, TrainTip::OpenPage);
     }
 
     fn draw_auth_banner(
@@ -1349,6 +1384,14 @@ impl TrainPanel {
                 )),
                 drag: false,
             });
+            self.tips.push(
+                toggle,
+                if designated {
+                    TrainTip::HideLine
+                } else {
+                    TrainTip::ShowLine
+                },
+            );
             let mut right = row.x + row.w - 4.0;
             if designated {
                 right -= 24.0;
@@ -1364,6 +1407,7 @@ impl TrainPanel {
                     action: Action::Train(TrainAction::MoveLine(i, 1)),
                     drag: false,
                 });
+                self.tips.push(down, TrainTip::MoveDown);
                 right -= 26.0;
                 let up = RectF {
                     x: right,
@@ -1377,6 +1421,7 @@ impl TrainPanel {
                     action: Action::Train(TrainAction::MoveLine(i, -1)),
                     drag: false,
                 });
+                self.tips.push(up, TrainTip::MoveUp);
             }
             let source_style = TextStyle {
                 size: 10.5,
@@ -1473,6 +1518,7 @@ impl Panel for TrainPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.max_scroll = 0.0;
         self.image_rect = None;
         self.splitter_rect = None;
@@ -1733,14 +1779,21 @@ impl Panel for TrainPanel {
         let changed = over_subtabs != self.over_subtabs || over_splitter != self.splitter_hover;
         self.over_subtabs = over_subtabs;
         self.splitter_hover = over_splitter;
-        changed
+        changed || self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.sub_drag.is_some() || self.image_drag.is_some() {
+            return None;
+        }
+        measure_label(p, i18n::text(train_tip_key(self.tips.current()?)), max_w)
     }
 
     fn on_leave(&mut self) -> bool {
         let changed = self.over_subtabs || self.splitter_hover;
         self.over_subtabs = false;
         self.splitter_hover = false;
-        changed
+        changed || self.tips.leave()
     }
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
         if key == VK_ESCAPE && self.sub_drag.take().is_some() {
@@ -1882,6 +1935,33 @@ mod tests {
                 let text = crate::i18n::text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");
                 assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_train_icon_tip_has_a_translation() {
+        for tip in [
+            super::TrainTip::PreviousLines,
+            super::TrainTip::NextLines,
+            super::TrainTip::ManageLines,
+            super::TrainTip::Refresh,
+            super::TrainTip::OpenPage,
+            super::TrainTip::ShowLine,
+            super::TrainTip::HideLine,
+            super::TrainTip::MoveDown,
+            super::TrainTip::MoveUp,
+        ] {
+            let key = super::train_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [
+                crate::i18n::Language::Ja,
+                crate::i18n::Language::En,
+                crate::i18n::Language::Ko,
+            ] {
+                let text = crate::i18n::text_in(language, key);
+                assert!(!text.is_empty(), "{language:?} {key}");
+                assert_ne!(text, key, "{language:?} {key}");
             }
         }
     }

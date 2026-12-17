@@ -36,6 +36,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_icon_label_button, draw_label_button, label_button_width_for,
     tab_chip_width_for,
 };
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 use crate::ui::textbox::TextBox;
 use crate::ui::reorder;
 
@@ -217,6 +218,25 @@ impl Row {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NoteTip {
+    AddWorkFolder,
+    More,
+    ClearSearch,
+    NewMemo,
+    NewGroup,
+}
+
+fn note_tip_key(tip: NoteTip) -> &'static str {
+    match tip {
+        NoteTip::AddWorkFolder => key::MEMO_WORK_FOLDER_ADD,
+        NoteTip::More => key::TIP_MORE,
+        NoteTip::ClearSearch => key::TIP_CLEAR_SEARCH,
+        NoteTip::NewMemo => key::MEMO_NEW_MEMO,
+        NoteTip::NewGroup => key::MEMO_NEW_GROUP,
+    }
+}
+
 /// The memo panel. Kept under its old name so existing config and callers
 /// keep working; `MemoPanel` is the preferred name.
 pub struct NotesPanel {
@@ -296,6 +316,7 @@ pub struct NotesPanel {
     menu_open: bool,
     /// The Work folder picker dialog is up; the island stays open.
     picking_work_folder: bool,
+    tips: IconTips<NoteTip>,
 }
 
 impl Default for NotesPanel {
@@ -370,6 +391,7 @@ impl Default for NotesPanel {
             prompt: None,
             menu_open: false,
             picking_work_folder: false,
+            tips: IconTips::default(),
         }
     }
 }
@@ -2250,6 +2272,7 @@ impl NotesPanel {
                 action: Action::Note(NoteAction::WorkFolderMenu),
                 drag: false,
             });
+            self.tips.push(more, NoteTip::More);
             x += 34.0;
         }
         if x + 28.0 <= r.x + r.w {
@@ -2266,6 +2289,7 @@ impl NotesPanel {
                 action: Action::Note(NoteAction::AddWorkFolder),
                 drag: false,
             });
+            self.tips.push(add, NoteTip::AddWorkFolder);
             x += 34.0;
         }
         let status = if !self.work_status.is_empty() {
@@ -3149,6 +3173,7 @@ impl Panel for NotesPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.poll_search();
         self.save_if_due();
         self.poll_shared_if_due();
@@ -3233,6 +3258,7 @@ impl Panel for NotesPanel {
                 action: Action::Note(NoteAction::ClearSearch),
                 drag: false,
             });
+            self.tips.push(clear, NoteTip::ClearSearch);
         }
         let new_memo = RectF {
             x: area.x + tree_w - 54.0,
@@ -3255,11 +3281,13 @@ impl Panel for NotesPanel {
             action: Action::Note(NoteAction::NewMemoAt(String::new())),
             drag: false,
         });
+        self.tips.push(new_memo, NoteTip::NewMemo);
         hits.push(HitRegion {
             rect: new_group,
             action: Action::Note(NoteAction::NewGroupAt(String::new())),
             drag: false,
         });
+        self.tips.push(new_group, NoteTip::NewGroup);
 
         let tree = RectF {
             x: area.x,
@@ -3784,7 +3812,15 @@ impl Panel for NotesPanel {
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_tree = self.tree_rect.contains(x, y);
         self.over_editor = self.editor_rect.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        measure_label(p, i18n::text(note_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn caret_rect(&self) -> Option<RectF> {
@@ -3836,6 +3872,25 @@ impl Drop for NotesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_button_tip_has_words_in_japanese_english_and_korean() {
+        for tip in [
+            NoteTip::AddWorkFolder,
+            NoteTip::More,
+            NoteTip::ClearSearch,
+            NoteTip::NewMemo,
+            NoteTip::NewGroup,
+        ] {
+            let label = note_tip_key(tip);
+            assert!(!label.is_empty(), "{tip:?}");
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let text = i18n::text_in(language, label);
+                assert!(!text.is_empty(), "{tip:?} {language:?}");
+                assert_ne!(text, label, "{tip:?} {language:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_pending_save_sleeps_until_it_is_due() {

@@ -686,9 +686,8 @@ impl Win {
         Some(LRESULT(1))
     }
 
-    /// Tracks the pointer for description tooltips. Only a truncated
-    /// description (recorded while drawing) gets one; moving within it
-    /// just moves the tooltip, leaving it hides it.
+    /// Tracks the pointer. A remove-calendar button tips before a truncated
+    /// description; moving within the same tip just moves it, leaving hides it.
     fn on_hover(&mut self, lparam: LPARAM) {
         self.tooltip_suppressed = false;
         let (x, y) = self.dip(lparam);
@@ -706,6 +705,16 @@ impl Win {
         unsafe {
             let _ = TrackMouseEvent(&mut track);
         }
+        if let Some(text) = self.remove_button_tip(x, y) {
+            if self.hover_desc.as_deref() == Some(text.as_str()) {
+                if let Some(tooltip) = self.tooltip.as_mut() {
+                    tooltip.move_to(self.cursor_screen);
+                }
+            } else {
+                self.redraw();
+            }
+            return;
+        }
         let hovered = self
             .desc_tips
             .iter()
@@ -720,6 +729,17 @@ impl Win {
             }
             Some(_) => self.redraw(),
             None => self.hide_desc_tooltip(),
+        }
+    }
+
+    /// The remove-calendar button under the pointer, if it is the topmost
+    /// hit. Later rects win, the same way a click does.
+    fn remove_button_tip(&self, x: f32, y: f32) -> Option<String> {
+        match self.hits.iter().rev().find(|(r, _)| r.contains(x, y)) {
+            Some((_, Hit::Cal(CalHit::Remove(_)))) => {
+                Some(i18n::text(key::TIP_REMOVE_CALENDAR).to_string())
+            }
+            _ => None,
         }
     }
 
@@ -816,16 +836,29 @@ impl Win {
                 &mut desc_tips.borrow_mut(),
             );
             if let Some((x, y)) = cursor {
-                let hovered = desc_tips
-                    .borrow()
-                    .iter()
-                    .rev()
-                    .find(|(r, _)| r.contains(x, y))
-                    .map(|(_, text)| text.clone());
-                if let Some(text) = hovered {
-                    let max_w = (w - 32.0).clamp(160.0, 420.0);
+                let max_w = (w - 32.0).clamp(160.0, 420.0);
+                let on_remove = {
+                    let drawn = hits.borrow();
+                    matches!(
+                        drawn.iter().rev().find(|(r, _)| r.contains(x, y)),
+                        Some((_, Hit::Cal(CalHit::Remove(_))))
+                    )
+                };
+                if on_remove {
+                    let text = i18n::text(key::TIP_REMOVE_CALENDAR);
                     *measured_tip.borrow_mut() =
-                        Some(Tooltip::Wrapped(text).measure(p, max_w));
+                        Some(Tooltip::Label(text.to_string()).measure(p, max_w));
+                } else {
+                    let hovered = desc_tips
+                        .borrow()
+                        .iter()
+                        .rev()
+                        .find(|(r, _)| r.contains(x, y))
+                        .map(|(_, text)| text.clone());
+                    if let Some(text) = hovered {
+                        *measured_tip.borrow_mut() =
+                            Some(Tooltip::Wrapped(text).measure(p, max_w));
+                    }
                 }
             }
         });
@@ -855,11 +888,12 @@ impl Win {
             None => return,
         };
         match shown {
-            Ok(()) => {
-                if let Tooltip::Wrapped(text) = &tip.content {
+            Ok(()) => match &tip.content {
+                Tooltip::Wrapped(text) | Tooltip::Label(text) => {
                     self.hover_desc = Some(text.clone());
                 }
-            }
+                _ => {}
+            },
             Err(e) => {
                 log::debug(&format!("settings tooltip failed: {e}"));
                 self.hide_desc_tooltip();
@@ -1494,6 +1528,8 @@ impl Win {
     }
 
     fn on_down(&mut self, (x, y): (f32, f32)) {
+        self.tooltip_suppressed = true;
+        self.hide_desc_tooltip();
         let Some((_, hit)) = self.hits.iter().rev().find(|(r, _)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h).cloned() else {
             return;
         };

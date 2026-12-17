@@ -20,6 +20,7 @@ use crate::ui::painter::{
     tab_chip_width_for_text,
 };
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const GROUP_H: f32 = 26.0;
 const SCOPE_H: f32 = 26.0;
@@ -179,6 +180,39 @@ enum PressEnd {
     Changed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TodoTip {
+    ReloadTeam,
+    PreviousGroup,
+    NextGroup,
+    DeleteGroup,
+    RenameGroup,
+    AddGroup,
+    AddTask,
+    Done,
+    MarkDone,
+    MarkNotDone,
+    Rename,
+    Delete,
+}
+
+fn todo_tip_key(tip: TodoTip) -> &'static str {
+    match tip {
+        TodoTip::ReloadTeam => key::TEAM_RELOAD,
+        TodoTip::PreviousGroup => key::TIP_PREVIOUS_GROUP,
+        TodoTip::NextGroup => key::TIP_NEXT_GROUP,
+        TodoTip::DeleteGroup => key::MEMO_DELETE_GROUP,
+        TodoTip::RenameGroup => key::MEMO_RENAME_GROUP,
+        TodoTip::AddGroup => key::MEMO_NEW_GROUP,
+        TodoTip::AddTask => key::TIP_ADD_TASK,
+        TodoTip::Done => key::TODO_DONE_SHORT,
+        TodoTip::MarkDone => key::TIP_MARK_DONE,
+        TodoTip::MarkNotDone => key::TIP_MARK_NOT_DONE,
+        TodoTip::Rename => key::MEMO_RENAME,
+        TodoTip::Delete => key::MEMO_DELETE,
+    }
+}
+
 pub struct TodoPanel {
     store: TodoSetting,
     personal: TodoSetting,
@@ -234,6 +268,7 @@ pub struct TodoPanel {
     /// and team alarms, whose said-state is local, not shared).
     fired_alarms: std::collections::HashSet<String>,
     last_alarm_check: Option<Instant>,
+    tips: IconTips<TodoTip>,
 }
 
 impl TodoPanel {
@@ -389,6 +424,7 @@ impl TodoPanel {
             popups: Vec::new(),
             fired_alarms: load_team_alarm_state(),
             last_alarm_check: None,
+            tips: IconTips::default(),
         }
     }
 
@@ -1011,7 +1047,7 @@ impl TodoPanel {
         changed
     }
 
-    fn draw_scope(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_scope(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = r.x;
         for (team, label) in [
@@ -1074,6 +1110,7 @@ impl TodoPanel {
                 action: Action::Todo(TodoAction::ReloadTeam),
                 drag: false,
             });
+            self.tips.push(button, TodoTip::ReloadTeam);
             status_right = button.x;
         }
         let status = self.team_status_text();
@@ -1257,6 +1294,7 @@ impl TodoPanel {
                     action: Action::Todo(TodoAction::GroupStep(-1)),
                     drag: false,
                 });
+                self.tips.push(left, TodoTip::PreviousGroup);
             }
             let right = arrow(
                 r.x + sizes.arrow_w + room + 2.0,
@@ -1270,6 +1308,7 @@ impl TodoPanel {
                     action: Action::Todo(TodoAction::GroupStep(1)),
                     drag: false,
                 });
+                self.tips.push(right, TodoTip::NextGroup);
             }
         }
 
@@ -1386,11 +1425,11 @@ impl TodoPanel {
         x -= done_w;
 
         let buttons = [
-            (GLYPH_DELETE, TodoAction::DeleteGroup),
-            (GLYPH_EDIT, TodoAction::RenameGroup),
-            (GLYPH_ADD, TodoAction::AddGroup),
+            (GLYPH_DELETE, TodoAction::DeleteGroup, TodoTip::DeleteGroup),
+            (GLYPH_EDIT, TodoAction::RenameGroup, TodoTip::RenameGroup),
+            (GLYPH_ADD, TodoAction::AddGroup, TodoTip::AddGroup),
         ];
-        for (glyph, action) in buttons {
+        for (glyph, action, tip) in buttons {
             x -= sizes.button_w;
             let cell = RectF {
                 x,
@@ -1422,6 +1461,7 @@ impl TodoPanel {
                     action: Action::Todo(action),
                     drag: false,
                 });
+                self.tips.push(cell, tip);
             }
         }
     }
@@ -1486,6 +1526,14 @@ impl TodoPanel {
             action: Action::Todo(TodoAction::Submit),
             drag: false,
         });
+        self.tips.push(
+            submit,
+            if self.mode == EditMode::AddItem {
+                TodoTip::AddTask
+            } else {
+                TodoTip::Done
+            },
+        );
     }
 
     fn draw_list(
@@ -1612,6 +1660,14 @@ impl TodoPanel {
                     action: Action::Todo(TodoAction::Toggle(item.id().to_string())),
                     drag: false,
                 });
+                self.tips.push(
+                    visible,
+                    if done {
+                        TodoTip::MarkNotDone
+                    } else {
+                        TodoTip::MarkDone
+                    },
+                );
             }
 
             p.text(item.title(), title, &title_style);
@@ -1682,6 +1738,7 @@ impl TodoPanel {
                         action: Action::Todo(TodoAction::Edit(item.id().to_string())),
                         drag: false,
                     });
+                    self.tips.push(visible, TodoTip::Rename);
                 }
                 if let Some(visible) = clip_rect(delete, r) {
                     self.row_icon_rects.push(visible);
@@ -1690,6 +1747,7 @@ impl TodoPanel {
                         action: Action::Todo(TodoAction::Delete(item.id().to_string())),
                         drag: false,
                     });
+                    self.tips.push(visible, TodoTip::Delete);
                 }
             }
         }
@@ -2009,6 +2067,7 @@ impl Panel for TodoPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         if self.delete_group_armed.is_some_and(|at| at.elapsed() >= DELETE_AGAIN) {
             self.delete_group_armed = None;
         }
@@ -2245,11 +2304,16 @@ impl Panel for TodoPanel {
         self.move_field(x, y);
     }
 
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        measure_label(p, i18n::text(todo_tip_key(self.tips.current()?)), max_w)
+    }
+
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
         let hovered = self.item_at(x, y);
+        let tips = self.tips.hover(x, y);
         if hovered == self.hovered {
-            return false;
+            return tips;
         }
         self.hovered = hovered;
         true
@@ -2257,7 +2321,8 @@ impl Panel for TodoPanel {
 
     fn on_leave(&mut self) -> bool {
         self.over_list = false;
-        self.hovered.take().is_some()
+        let tip = self.tips.leave();
+        self.hovered.take().is_some() || tip
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -2332,6 +2397,32 @@ fn save_team_alarm_state(fired: &std::collections::HashSet<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_button_tip_has_words_in_japanese_english_and_korean() {
+        for tip in [
+            TodoTip::ReloadTeam,
+            TodoTip::PreviousGroup,
+            TodoTip::NextGroup,
+            TodoTip::DeleteGroup,
+            TodoTip::RenameGroup,
+            TodoTip::AddGroup,
+            TodoTip::AddTask,
+            TodoTip::Done,
+            TodoTip::MarkDone,
+            TodoTip::MarkNotDone,
+            TodoTip::Rename,
+            TodoTip::Delete,
+        ] {
+            let label = todo_tip_key(tip);
+            assert!(!label.is_empty(), "{tip:?}");
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let text = i18n::text_in(language, label);
+                assert!(!text.is_empty(), "{tip:?} {language:?}");
+                assert_ne!(text, label, "{tip:?} {language:?}");
+            }
+        }
+    }
 
     #[test]
     fn checkbox_and_item_text_have_the_same_vertical_centre() {

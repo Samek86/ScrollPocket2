@@ -7,6 +7,7 @@
 mod item;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use super::panel::FavTip;
 use super::{DoubleClickKind, Favorite, Kind, Rdp, kind_label, normalize_url, url_name};
 use crate::config::Rgba;
 use crate::i18n::{self, key};
@@ -16,6 +17,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for, text_scale,
 };
+use crate::ui::tooltip::IconTips;
 
 const ROW_H: f32 = 27.0;
 const GAP: f32 = 6.0;
@@ -852,12 +854,18 @@ impl Editor {
         Ok(item)
     }
 
-    pub fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+    pub fn draw(
+        &mut self,
+        p: &mut Painter,
+        area: RectF,
+        hits: &mut Vec<HitRegion>,
+        tips: &mut IconTips<FavTip>,
+    ) {
         self.area = area;
         self.field_rects.clear();
         self.controls.clear();
         if self.edits_item() {
-            item::draw(self, p, area, hits);
+            item::draw(self, p, area, hits, tips);
             return;
         }
         let theme = p.theme.clone();
@@ -907,7 +915,7 @@ impl Editor {
             Subject::NewFolder { .. } | Subject::RenameFolder { .. } => {
                 self.field_row(p, body, hits, &mut y, FieldId::Name, label_w);
                 self.field_row(p, body, hits, &mut y, FieldId::Icon, label_w);
-                self.color_row(p, body, hits, &mut y, label_w);
+                self.color_row(p, body, hits, &mut y, label_w, tips);
             }
             Subject::Tab { .. } => {
                 self.field_row(p, body, hits, &mut y, FieldId::TabName, label_w);
@@ -1015,6 +1023,7 @@ impl Editor {
         hits: &mut Vec<HitRegion>,
         y: &mut f32,
         label_w: f32,
+        tips: &mut IconTips<FavTip>,
     ) {
         self.field_row(p, body, hits, y, FieldId::Color, label_w);
         let row_y = *y;
@@ -1037,6 +1046,7 @@ impl Editor {
                     action: Action::Fav(super::panel::FavAction::EditorColor(Some(color))),
                     drag: false,
                 });
+                tips.push(seen, FavTip::Color);
             }
             x += 22.0;
         }

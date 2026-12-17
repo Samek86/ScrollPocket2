@@ -20,6 +20,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_icon_label_button, draw_label_button,
     label_button_width_for,
 };
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const GAP: f32 = 8.0;
 const PAD: f32 = 14.0;
@@ -51,6 +52,17 @@ pub enum ToolAction {
     GetLibre,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ToolTip {
+    ClearFiles,
+}
+
+fn tool_tip_key(tip: ToolTip) -> &'static str {
+    match tip {
+        ToolTip::ClearFiles => key::TIP_CLEAR_FILES,
+    }
+}
+
 /// Where the converter is.
 #[derive(Default)]
 enum Work {
@@ -71,6 +83,7 @@ pub struct ToolsPanel {
     trouble: Option<String>,
     jobs: u64,
     popups: Vec<PopupKind>,
+    tips: IconTips<ToolTip>,
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
@@ -201,7 +214,8 @@ impl ToolsPanel {
     }
 
 
-    fn draw_convert(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_convert(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let ToolsPanel { work, engine, trouble, tips, .. } = self;
         let theme = p.theme.clone();
         head(p, r, i18n::text(key::TOOL_CONVERT_FILES));
         let all = r.inset(PAD);
@@ -210,8 +224,8 @@ impl ToolsPanel {
         let soft = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
         let line = |n: f32| RectF { y: inner.y + n, h: 18.0, ..inner };
         let foot = RectF { y: inner.y + inner.h - BUTTON_H, h: BUTTON_H, ..inner };
-        let trouble = self.trouble.as_deref();
-        match &self.work {
+        let trouble = trouble.as_deref();
+        match &*work {
             Work::Empty => {
                 p.icon(GLYPH_FILES, RectF { h: 30.0, ..inner }, 20.0, theme.subtext);
                 let mid = TextStyle { align: Align::Center, ..soft };
@@ -220,9 +234,9 @@ impl ToolsPanel {
                 button(p, RectF { x: foot.x + (foot.w - w) / 2.0, w, ..foot }, None, i18n::text(key::TOOL_CHOOSE_FILES), ToolAction::Choose, hits);
             }
             Work::Ready { kind, files } => {
-                corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits);
+                corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits, tips);
                 p.text(&called(*kind, files), line(0.0), &name);
-                let missing = kind.is_document() && self.engine.is_none();
+                let missing = kind.is_document() && engine.is_none();
                 let hint = i18n::text(match kind {
                     Kind::Pdf if missing => key::TOOL_HINT_PDF_OFFICE,
                     _ if missing => key::TOOL_HINT_OFFICE,
@@ -231,7 +245,7 @@ impl ToolsPanel {
                 });
                 p.text(trouble.unwrap_or(hint), line(20.0), &soft);
                 let (mut x, mut y) = (inner.x, inner.y + 46.0);
-                let offers = convert::offers(*kind, files, self.engine).into_iter().map(|to| (to.label(), ToolAction::Convert(to)));
+                let offers = convert::offers(*kind, files, *engine).into_iter().map(|to| (to.label(), ToolAction::Convert(to)));
                 for (label, action) in offers.chain(missing.then_some((i18n::text(key::TOOL_GET_LIBRE), ToolAction::GetLibre))) {
                     let w = label_button_width_for(p, label, &name, CHIP_PAD, false);
                     if x + w > inner.x + inner.w {
@@ -250,7 +264,7 @@ impl ToolsPanel {
                 button(p, RectF { w, ..foot }, None, i18n::text(key::MEMO_CANCEL), ToolAction::Cancel, hits);
             }
             Work::Done(o) => {
-                corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits);
+                corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits, tips);
                 p.text(&made_text(&o.made), line(0.0), &name);
                 p.text(trouble.unwrap_or(&rest_text(o)), line(20.0), &soft);
                 let w = (foot.w - GAP) / 2.0;
@@ -277,11 +291,20 @@ fn head(p: &mut Painter, r: RectF, title: &str) {
 }
 
 /// A small button in a tile's top right corner.
-fn corner(p: &mut Painter, r: RectF, glyph: char, size: f32, a: ToolAction, hits: &mut Vec<HitRegion>) {
+fn corner(
+    p: &mut Painter,
+    r: RectF,
+    glyph: char,
+    size: f32,
+    a: ToolAction,
+    hits: &mut Vec<HitRegion>,
+    tips: &mut IconTips<ToolTip>,
+) {
     let b = RectF { x: r.x + r.w - PAD - 22.0, y: r.y + PAD - 3.0, w: 26.0, h: 26.0 };
     let color = p.theme.subtext;
     p.icon(glyph, b, size, color);
     hits.push(HitRegion { rect: b, action: Action::Tool(a), drag: false });
+    tips.push(b, ToolTip::ClearFiles);
 }
 
 fn button_style() -> TextStyle {
@@ -324,7 +347,20 @@ impl Panel for ToolsPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.draw_convert(p, area, hits);
+    }
+
+    fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        measure_label(p, i18n::text(tool_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -438,5 +474,16 @@ mod tests {
         shot::tab(PanelId::Tools, |p, area, hits| {
             t.draw(p, area, hits);
         });
+    }
+
+    #[test]
+    fn every_tools_icon_tip_has_a_translation() {
+        let key = tool_tip_key(ToolTip::ClearFiles);
+        assert!(!key.is_empty());
+        for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+            let text = i18n::text_in(language, key);
+            assert!(!text.is_empty(), "{language:?} {key}");
+            assert_ne!(text, key, "{language:?} {key}");
+        }
     }
 }

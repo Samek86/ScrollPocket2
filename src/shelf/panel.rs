@@ -31,6 +31,7 @@ use crate::ui::painter::{
     label_button_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 use crate::{kept, log, tools};
 
 const HEAD: f32 = 26.0;
@@ -83,6 +84,17 @@ pub enum ShelfAction {
     Clear,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ShelfTip {
+    Remove,
+}
+
+fn shelf_tip_key(tip: ShelfTip) -> &'static str {
+    match tip {
+        ShelfTip::Remove => key::SHELF_REMOVE,
+    }
+}
+
 #[derive(Default)]
 pub struct ShelfPanel {
     items: Vec<Item>,
@@ -108,6 +120,7 @@ pub struct ShelfPanel {
     tile_area: RectF,
     reorder_drag: Option<ReorderDrag>,
     tx: Option<EventSender>,
+    tips: IconTips<ShelfTip>,
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -449,17 +462,19 @@ impl ShelfPanel {
         p.text(&text, RectF { x: r.x + 2.0, w: (right - r.x - 4.0).max(0.0), ..r }, &st);
     }
 
-    fn draw_tile(&self, p: &mut Painter, r: RectF, i: &Item, hits: &mut Vec<HitRegion>) {
+    fn draw_tile(&mut self, p: &mut Painter, r: RectF, n: usize, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let gone = self.gone.contains(&i.path);
-        let selected = self.selection.contains(&i.path);
+        let path = self.items[n].path.clone();
+        let name = self.items[n].name();
+        let gone = self.gone.contains(&path);
+        let selected = self.selection.contains(&path);
         let bg = if selected { faint(theme.accent, 0x38) } else { faint(theme.text, if gone { 0x08 } else { 0x12 }) };
         p.round_rect(r, 10.0, bg);
         if selected {
             p.round_rect(RectF { x: r.x + 8.0, y: r.y + 2.0, w: r.w - 16.0, h: 3.0 }, 1.5, theme.accent);
         }
         let place = RectF { x: r.x + (r.w - PICTURE) / 2.0, y: r.y + 9.0, w: PICTURE, h: PICTURE };
-        match self.pictures.get(&i.path).filter(|_| !gone) {
+        match self.pictures.get(&path).filter(|_| !gone) {
             Some(b) => {
                 let px = unsafe { b.GetPixelSize() };
                 p.image(b, fitted((px.width, px.height), place), 4.0);
@@ -467,17 +482,20 @@ impl ShelfPanel {
             None => p.icon(GLYPH_FILE, place, 26.0, theme.subtext),
         }
         let st = TextStyle { size: 11.0, color: if gone { theme.subtext } else { theme.text }, align: Align::Center, ..TextStyle::default() };
-        let words = if gone { i18n::text(key::SHELF_NOT_THERE).to_string() } else { i.name() };
+        let words = if gone { i18n::text(key::SHELF_NOT_THERE).to_string() } else { name };
         p.text(&words, RectF { x: r.x + 6.0, y: r.y + r.h - 24.0, w: r.w - 12.0, h: 18.0 }, &st);
-        hits.push(HitRegion { rect: r, action: Action::Shelf(ShelfAction::Show(i.path.clone())), drag: false });
+        hits.push(HitRegion { rect: r, action: Action::Shelf(ShelfAction::Show(path.clone())), drag: false });
         let x = RectF { x: r.x + r.w - 21.0, y: r.y + 1.0, w: 20.0, h: 20.0 };
         p.icon(GLYPH_REMOVE, x, 8.0, theme.subtext);
-        hits.push(HitRegion { rect: x, action: Action::Shelf(ShelfAction::Remove(i.path.clone())), drag: false });
+        hits.push(HitRegion { rect: x, action: Action::Shelf(ShelfAction::Remove(path)), drag: false });
+        self.tips.push(x, ShelfTip::Remove);
     }
-    fn draw_tile_compact(&self, p: &mut Painter, r: RectF, i: &Item, hits: &mut Vec<HitRegion>) {
+    fn draw_tile_compact(&mut self, p: &mut Painter, r: RectF, n: usize, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let gone = self.gone.contains(&i.path);
-        let selected = self.selection.contains(&i.path);
+        let path = self.items[n].path.clone();
+        let name = self.items[n].name();
+        let gone = self.gone.contains(&path);
+        let selected = self.selection.contains(&path);
         p.round_rect(
             r,
             8.0,
@@ -490,7 +508,7 @@ impl ShelfPanel {
             w: side,
             h: side,
         };
-        match self.pictures.get(&i.path).filter(|_| !gone) {
+        match self.pictures.get(&path).filter(|_| !gone) {
             Some(b) => {
                 let px = unsafe { b.GetPixelSize() };
                 p.image(b, fitted((px.width, px.height), icon), 3.0);
@@ -500,7 +518,7 @@ impl ShelfPanel {
         let words = if gone {
             i18n::text(key::SHELF_NOT_THERE).to_string()
         } else {
-            i.name()
+            name
         };
         p.text(
             &words,
@@ -519,7 +537,7 @@ impl ShelfPanel {
         );
         hits.push(HitRegion {
             rect: r,
-            action: Action::Shelf(ShelfAction::Show(i.path.clone())),
+            action: Action::Shelf(ShelfAction::Show(path.clone())),
             drag: false,
         });
         let x = RectF {
@@ -531,9 +549,10 @@ impl ShelfPanel {
         p.icon(GLYPH_REMOVE, x, 8.0, theme.subtext);
         hits.push(HitRegion {
             rect: x,
-            action: Action::Shelf(ShelfAction::Remove(i.path.clone())),
+            action: Action::Shelf(ShelfAction::Remove(path)),
             drag: false,
         });
+        self.tips.push(x, ShelfTip::Remove);
     }
 
     fn draw_tiles(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -555,7 +574,7 @@ impl ShelfPanel {
             .max(0.0);
         p.push_clip(r);
         let mut mine = Vec::new();
-        for (n, i) in self.items.iter().enumerate() {
+        for n in 0..self.items.len() {
             let (col, row) = ((n % across) as f32, (n / across) as f32);
             let t = RectF {
                 x: r.x + col * (w + GAP),
@@ -565,9 +584,9 @@ impl ShelfPanel {
             };
             if t.y + t.h > r.y && t.y < r.y + r.h {
                 if compact {
-                    self.draw_tile_compact(p, t, i, &mut mine);
+                    self.draw_tile_compact(p, t, n, &mut mine);
                 } else {
-                    self.draw_tile(p, t, i, &mut mine);
+                    self.draw_tile(p, t, n, &mut mine);
                 }
                 self.tile_rects.push((n, t));
                 if self
@@ -681,6 +700,7 @@ impl Panel for ShelfPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.area = area;
         if let Some(convert) = self.dragged {
             self.tiles.clear();
@@ -935,7 +955,18 @@ impl Panel for ShelfPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.at = (x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.reorder_drag.is_some() || self.dragged.is_some() {
+            return None;
+        }
+        measure_label(p, i18n::text(shelf_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -1026,5 +1057,16 @@ mod tests {
         let small = std::env::var("NP_WIDTH").is_ok_and(|w| w == "520");
         let mut s = ShelfPanel { dragged: (!small).then_some(true), at: (450.0, 100.0), ..ShelfPanel::default() };
         shot::tab(PanelId::Shelf, |p, area, hits| s.draw(p, area, hits));
+    }
+
+    #[test]
+    fn every_shelf_icon_tip_has_a_translation() {
+        let key = shelf_tip_key(ShelfTip::Remove);
+        assert!(!key.is_empty());
+        for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+            let text = i18n::text_in(language, key);
+            assert!(!text.is_empty(), "{language:?} {key}");
+            assert_ne!(text, key, "{language:?} {key}");
+        }
     }
 }

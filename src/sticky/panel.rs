@@ -15,8 +15,9 @@ use crate::popups::PopupKind;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
-use crate::ui::textbox::TextBox;
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::textbox::TextBox;
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const LIST_W: f32 = 218.0;
 const GAP: f32 = 10.0;
@@ -61,6 +62,48 @@ enum Focus {
     Body,
 }
 
+/// One of the six colour swatches. Unknown palette keys are not tipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorTip {
+    Yellow,
+    Blue,
+    Green,
+    Pink,
+    Purple,
+    White,
+}
+
+impl ColorTip {
+    fn from_key(key: &str) -> Option<ColorTip> {
+        if key.eq_ignore_ascii_case("yellow") {
+            Some(ColorTip::Yellow)
+        } else if key.eq_ignore_ascii_case("blue") {
+            Some(ColorTip::Blue)
+        } else if key.eq_ignore_ascii_case("green") {
+            Some(ColorTip::Green)
+        } else if key.eq_ignore_ascii_case("pink") {
+            Some(ColorTip::Pink)
+        } else if key.eq_ignore_ascii_case("purple") {
+            Some(ColorTip::Purple)
+        } else if key.eq_ignore_ascii_case("white") {
+            Some(ColorTip::White)
+        } else {
+            None
+        }
+    }
+
+    fn label_key(self) -> &'static str {
+        match self {
+            ColorTip::Yellow => key::STICKY_COLOR_YELLOW,
+            ColorTip::Blue => key::STICKY_COLOR_BLUE,
+            ColorTip::Green => key::STICKY_COLOR_GREEN,
+            ColorTip::Pink => key::STICKY_COLOR_PINK,
+            ColorTip::Purple => key::STICKY_COLOR_PURPLE,
+            ColorTip::White => key::STICKY_COLOR_WHITE,
+        }
+    }
+}
+
 pub struct StickyPanel {
     loaded: bool,
     selected: Option<String>,
@@ -86,6 +129,7 @@ pub struct StickyPanel {
     popups: Vec<PopupKind>,
     said_reminders: std::collections::HashSet<String>,
     delete_armed: Option<std::time::Instant>,
+    tips: IconTips<ColorTip>,
 }
 
 impl StickyPanel {
@@ -112,6 +156,7 @@ impl StickyPanel {
             popups: Vec::new(),
             said_reminders: std::collections::HashSet::new(),
             delete_armed: None,
+            tips: IconTips::default(),
         }
     }
 
@@ -665,16 +710,20 @@ impl StickyPanel {
             if theme.is_light() {
                 p.round_rect_stroke(swatch, 5.0, 1.0, outline);
             }
+            let hit = RectF {
+                x: swatch.x - 2.0,
+                y: swatch.y - 2.0,
+                w: side + 4.0,
+                h: side + 4.0,
+            };
             hits.push(HitRegion {
-                rect: RectF {
-                    x: swatch.x - 2.0,
-                    y: swatch.y - 2.0,
-                    w: side + 4.0,
-                    h: side + 4.0,
-                },
+                rect: hit,
                 action: Action::Sticky(StickyAction::SetColor(color.key.to_string())),
                 drag: false,
             });
+            if let Some(tip) = ColorTip::from_key(color.key) {
+                self.tips.push(hit, tip);
+            }
             x += step;
         }
     }
@@ -951,6 +1000,7 @@ impl Panel for StickyPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.tips.leave();
         self.title.release();
         self.body.keys.release();
         self.body_pressed = false;
@@ -959,6 +1009,7 @@ impl Panel for StickyPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.ensure_loaded();
         self.delete_armed = self
             .delete_armed
@@ -1206,7 +1257,23 @@ impl Panel for StickyPanel {
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
         self.over_body = self.body_rect.contains(x, y);
-        false
+        let mut changed = false;
+        changed |= self.tips.hover(x, y);
+        changed
+    }
+
+    fn on_leave(&mut self) -> bool {
+        let mut changed = false;
+        changed |= self.tips.leave();
+        changed
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.drag.is_some() {
+            return None;
+        }
+        let tip = self.tips.current()?;
+        measure_label(p, i18n::text(tip.label_key()), max_w)
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -1247,6 +1314,32 @@ impl Drop for StickyPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_color_swatch_tip_translates() {
+        for tip in [
+            ColorTip::Yellow,
+            ColorTip::Blue,
+            ColorTip::Green,
+            ColorTip::Pink,
+            ColorTip::Purple,
+            ColorTip::White,
+        ] {
+            let key = tip.label_key();
+            for language in [
+                crate::i18n::Language::Ja,
+                crate::i18n::Language::En,
+                crate::i18n::Language::Ko,
+            ] {
+                let text = crate::i18n::text_in(language, key);
+                assert!(!text.is_empty(), "{key} {language:?}");
+                assert_ne!(text, key, "{key} {language:?}");
+            }
+        }
+        assert_eq!(ColorTip::from_key("yellow"), Some(ColorTip::Yellow));
+        assert_eq!(ColorTip::from_key("BLUE"), Some(ColorTip::Blue));
+        assert!(ColorTip::from_key("orange").is_none());
+    }
 
     #[test]
     fn a_new_panel_has_no_selection() {

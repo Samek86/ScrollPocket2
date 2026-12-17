@@ -23,6 +23,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
 use crate::ui::textbox::TextBox;
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const LIST_W: f32 = 200.0;
 const GAP: f32 = 10.0;
@@ -120,6 +121,17 @@ enum Focus {
     Body,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TemplateTip {
+    New,
+}
+
+fn template_tip_key(tip: TemplateTip) -> &'static str {
+    match tip {
+        TemplateTip::New => key::TEXT_TEMPLATE_NEW,
+    }
+}
+
 pub struct TextTemplatePanel {
     store: TextTemplateStore,
     loaded: bool,
@@ -162,6 +174,8 @@ pub struct TextTemplatePanel {
     copied_ok: bool,
     status: String,
     delete_armed: Option<Instant>,
+    /// Icon buttons drawn this frame, for tooltips.
+    tips: IconTips<TemplateTip>,
 }
 
 impl TextTemplatePanel {
@@ -207,6 +221,7 @@ impl TextTemplatePanel {
             copied_ok: false,
             status: String::new(),
             delete_armed: None,
+            tips: IconTips::default(),
         }
     }
 
@@ -589,6 +604,7 @@ impl TextTemplatePanel {
             action: Action::TextTemplate(TextTemplateAction::NewGeneral),
             drag: false,
         });
+        self.tips.push(add, TemplateTip::New);
         let mail = RectF {
             x: add.x + add.w + 4.0,
             y: area.y,
@@ -1287,6 +1303,7 @@ impl Panel for TextTemplatePanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.save(false);
         self.delete_armed = self.delete_armed.filter(|at| at.elapsed() < DELETE_AGAIN);
         self.draw_search(
@@ -1569,7 +1586,18 @@ impl Panel for TextTemplatePanel {
         self.over_list = self.list.contains(x, y);
         self.over_body = self.body_rect.contains(x, y);
         self.over_fields = self.kind == TemplateKind::Mail && self.fields_area.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.drag.is_some() {
+            return None;
+        }
+        measure_label(p, i18n::text(template_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -1630,6 +1658,19 @@ impl Drop for TextTemplatePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_tooltip_is_a_translated_phrase() {
+        for tip in [TemplateTip::New] {
+            let key = template_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let shown = i18n::text_in(language, key);
+                assert!(!shown.is_empty());
+                assert_ne!(shown, key);
+            }
+        }
+    }
 
     #[test]
     fn categories_and_slots_are_stable() {
