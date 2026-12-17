@@ -2139,6 +2139,24 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CLIP_TAB_IMAGES => ("画像", "Images", "이미지"),
         key::CLIP_TAB_FILES => ("ファイル", "Files", "파일"),
         key::CLIP_NOW => ("今", "now", "지금"),
+        key::CLIP_PAGE => ("履歴", "History", "기록"),
+        key::CLIP_PAGE_PREV => ("前のページ", "Previous page", "이전 페이지"),
+        key::CLIP_PAGE_NEXT => ("次のページ", "Next page", "다음 페이지"),
+        key::CLIP_MODE_COPY_TIP => (
+            "クリックはコピーのみです。押すと、すぐ貼り付けるモードに切り替わります",
+            "A click only copies. Press to switch to pasting immediately",
+            "클릭은 복사만 합니다. 누르면 바로 붙여넣는 모드로 바뀝니다",
+        ),
+        key::CLIP_MODE_PASTE_TIP => (
+            "クリックですぐ貼り付けます。押すと、コピーのみのモードに切り替わります",
+            "A click pastes immediately. Press to switch to copy only",
+            "클릭하면 바로 붙여넣습니다. 누르면 복사만 하는 모드로 바뀝니다",
+        ),
+        key::CLIP_COPIED => ("コピーしました", "Copied", "복사했습니다"),
+        key::CLIP_PAUSE_TIP => ("記録を一時停止", "Pause capture", "기록 일시 중지"),
+        key::CLIP_RESUME_TIP => ("記録を再開", "Resume capture", "기록 다시 시작"),
+        key::CLIP_CLEAR_TIP => ("ピン以外を削除", "Delete unpinned", "고정 외 삭제"),
+        key::CLIP_DELETE_TIP => ("削除", "Delete", "삭제"),
         _ => return key,
     };
     match language {
@@ -3131,6 +3149,16 @@ pub mod key {
     pub const CLIP_TAB_IMAGES: &str = "clipboard.tab_images";
     pub const CLIP_TAB_FILES: &str = "clipboard.tab_files";
     pub const CLIP_NOW: &str = "clipboard.now";
+    pub const CLIP_PAGE: &str = "clipboard.page";
+    pub const CLIP_PAGE_PREV: &str = "clipboard.page_prev";
+    pub const CLIP_PAGE_NEXT: &str = "clipboard.page_next";
+    pub const CLIP_MODE_COPY_TIP: &str = "clipboard.mode_copy_tip";
+    pub const CLIP_MODE_PASTE_TIP: &str = "clipboard.mode_paste_tip";
+    pub const CLIP_COPIED: &str = "clipboard.copied";
+    pub const CLIP_PAUSE_TIP: &str = "clipboard.pause_tip";
+    pub const CLIP_RESUME_TIP: &str = "clipboard.resume_tip";
+    pub const CLIP_CLEAR_TIP: &str = "clipboard.clear_tip";
+    pub const CLIP_DELETE_TIP: &str = "clipboard.delete_tip";
 }
 
 #[cfg(test)]
@@ -3575,6 +3603,36 @@ mod tests {
                 key::CLIP_PAUSED,
                 key::CLIP_PRIVATE_HINT,
                 key::CLIP_IMAGE,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_paging_and_click_mode_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::CLIP_PAGE), "履歴");
+        assert_eq!(text_in(Language::En, key::CLIP_PAGE), "History");
+        assert_eq!(text_in(Language::Ko, key::CLIP_PAGE), "기록");
+        assert_eq!(text_in(Language::Ja, key::CLIP_COPIED), "コピーしました");
+        assert_eq!(text_in(Language::En, key::CLIP_COPIED), "Copied");
+        assert_eq!(text_in(Language::Ko, key::CLIP_COPIED), "복사했습니다");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::CLIP_PAGE,
+                key::CLIP_PAGE_PREV,
+                key::CLIP_PAGE_NEXT,
+                key::CLIP_MODE_COPY_TIP,
+                key::CLIP_MODE_PASTE_TIP,
+                key::CLIP_COPIED,
+                key::CLIP_PAUSE_TIP,
+                key::CLIP_RESUME_TIP,
+                key::CLIP_CLEAR_TIP,
+                key::CLIP_DELETE_TIP,
+                key::CLIP_PIN,
+                key::CLIP_UNPIN,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

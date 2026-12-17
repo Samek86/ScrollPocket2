@@ -583,14 +583,30 @@ pub struct ClipboardCfg {
     pub max_items: usize,
     /// Also keep copies from password managers (masked, encrypted on disk).
     pub capture_private: bool,
-    /// Clicking a card also pastes it into the app you were typing in.
+    /// Clicking a card also pastes it into the app that had the keyboard.
+    ///
+    /// Older builds defaulted a missing key to paste, and wrote the key
+    /// only after the user changed the setting. A missing key is that old
+    /// default, not a choice, so it loads as copy-only. A written true or
+    /// false is kept. See [`paste_on_click_chosen`].
     pub paste_on_click: bool,
 }
 
 impl Default for ClipboardCfg {
     fn default() -> Self {
-        Self { enabled: true, max_items: 200, capture_private: true, paste_on_click: true }
+        Self { enabled: true, max_items: 200, capture_private: true, paste_on_click: false }
     }
+}
+
+/// `Some` when `[clipboard] paste_on_click` is written as a boolean.
+fn explicit_paste_on_click(raw: &toml::Value) -> Option<bool> {
+    raw.get("clipboard").and_then(|table| table.get("paste_on_click")).and_then(toml::Value::as_bool)
+}
+
+/// Copy-only, unless the file explicitly chose paste (`Some(true)`) or
+/// copy (`Some(false)`). `None` is a key the file never mentioned.
+pub fn paste_on_click_chosen(explicit: Option<bool>) -> bool {
+    explicit.unwrap_or(false)
 }
 
 
@@ -1005,6 +1021,9 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     cfg.train.present = has_train_table;
     cfg.panels = without_removed_panels(&cfg.panels);
     cfg.tabs = normalize_tabs(&cfg.tabs);
+    // Applied after deserialize so a missing key cannot keep the old
+    // serde default of paste. An explicit true or false still wins.
+    cfg.clipboard.paste_on_click = paste_on_click_chosen(explicit_paste_on_click(&raw));
     cfg.island.clamp_open_size();
     cfg.island.clamp_position();
     cfg.add_builtin_themes();
@@ -1123,8 +1142,33 @@ mod tests {
         assert_eq!(c.panels, PANELS);
         assert_eq!(c.theme, "graphite");
         assert_eq!(c.clipboard.max_items, 200);
+        assert!(!c.clipboard.paste_on_click);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
+    }
+
+    #[test]
+    fn clipboard_click_defaults_to_copy_and_keeps_an_explicit_paste() {
+        assert!(!ClipboardCfg::default().paste_on_click);
+        assert!(!paste_on_click_chosen(None));
+        assert!(paste_on_click_chosen(Some(true)));
+        assert!(!paste_on_click_chosen(Some(false)));
+
+        // A file that never mentions the key carried the old default
+        // (paste). That is not a choice, so it becomes copy-only.
+        let old = parse("[clipboard]\nenabled = true\nmax_items = 200\ncapture_private = true\n").unwrap();
+        assert!(!old.clipboard.paste_on_click);
+        assert!(!parse("").unwrap().clipboard.paste_on_click);
+
+        let chose_paste = parse("[clipboard]\npaste_on_click = true\n").unwrap();
+        assert!(chose_paste.clipboard.paste_on_click);
+        let chose_copy = parse("[clipboard]\npaste_on_click = false\n").unwrap();
+        assert!(!chose_copy.clipboard.paste_on_click);
+        // The other clipboard keys stay as written beside an explicit choice.
+        let mixed = parse("[clipboard]\nenabled = false\npaste_on_click = true\nmax_items = 40\n").unwrap();
+        assert!(mixed.clipboard.paste_on_click);
+        assert!(!mixed.clipboard.enabled);
+        assert_eq!(mixed.clipboard.max_items, 40);
     }
 
     #[test]
