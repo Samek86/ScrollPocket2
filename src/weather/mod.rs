@@ -409,8 +409,11 @@ fn get_json(url: &str, expected_host: &str) -> Result<Value, Trouble> {
 }
 
 fn look_up(asked: &str) -> Result<Report, Trouble> {
+    // The geocoder only matches a place name written in the requested
+    // language, and it answers with the name in that language too.
+    let language = crate::i18n::language().code();
     let find = format!(
-        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=en&format=json",
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language={language}&format=json",
         url_encode(asked)
     );
     let found = get_json(&find, "open-meteo.com")?;
