@@ -11,12 +11,13 @@ use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, VIRTUAL_KEY, VK_ESCAPE};
 use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+    GetMessageTime, GetSystemMetrics, IDYES, MB_DEFBUTTON2, MB_ICONQUESTION,
+    MB_SETFOREGROUND, MB_YESNO, MessageBoxW, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -30,7 +31,7 @@ use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
-use crate::ui::field::Field;
+use crate::ui::field::{Field, Keyboard};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_icon_label_button, draw_label_button, label_button_width_for,
@@ -293,6 +294,14 @@ pub struct NotesPanel {
     preview_dirty: bool,
     preview_scroll: f32,
     preview_height: f32,
+    /// Preview selection: the plain text, drawn segments for hit
+    /// testing, and the (anchor, focus) byte offsets.
+    preview_plain: String,
+    preview_segments: Vec<markdown::PreviewSegment>,
+    preview_sel: Option<(usize, usize)>,
+    preview_pressed: bool,
+    preview_keys: Keyboard,
+    preview_last_click: Option<(i32, f32, f32)>,
     search: Field,
     search_dirty: bool,
     search_due: Option<Instant>,
@@ -369,6 +378,12 @@ impl Default for NotesPanel {
             preview_dirty: false,
             preview_scroll: 0.0,
             preview_height: 0.0,
+            preview_plain: String::new(),
+            preview_segments: Vec::new(),
+            preview_sel: None,
+            preview_pressed: false,
+            preview_keys: Keyboard::default(),
+            preview_last_click: None,
             search: Field::default(),
             search_dirty: false,
             search_due: None,
@@ -1278,10 +1293,8 @@ impl NotesPanel {
     }
 
     fn focus_editor(&mut self, hwnd: HWND) {
-        if !self.can_edit_memo() {
-            self.text.keys.release();
-            return;
-        }
+        // Even a read-only memo takes the keyboard so its text can be
+        // selected and copied; editing keys are gated in on_char/on_key.
         if self.text.keys.has_keyboard() {
             return;
         }
@@ -1953,6 +1966,7 @@ impl NotesPanel {
         }
         let editing = self.dirty
             || self.text.keys.has_keyboard()
+            || self.preview_keys.has_keyboard()
             || self
                 .last_edit_input
                 .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
@@ -2710,17 +2724,27 @@ impl NotesPanel {
             if self.preview {
                 if self.preview_dirty {
                     self.preview_blocks = markdown::parse(self.text.text());
+                    self.preview_plain = markdown::plain_text(&self.preview_blocks);
+                    self.preview_sel = None;
                     self.preview_dirty = false;
                 }
                 p.push_clip(inner);
                 let blocks = std::mem::take(&mut self.preview_blocks);
+                let selection = self
+                    .preview_sel
+                    .map(|(a, b)| (a.min(b), a.max(b)))
+                    .filter(|(a, b)| a < b);
+                let mut segments = std::mem::take(&mut self.preview_segments);
                 self.preview_height = markdown::draw(
                     p,
                     inner,
                     &blocks,
                     self.settings.font_size,
                     self.preview_scroll,
+                    selection,
+                    &mut segments,
                 );
+                self.preview_segments = segments;
                 self.preview_blocks = blocks;
                 p.pop_clip();
                 self.preview_scroll = self
@@ -3162,6 +3186,8 @@ impl Panel for NotesPanel {
         self.watcher = None;
         self.tx = None;
         self.text.keys.release();
+        self.preview_keys.release();
+        self.preview_pressed = false;
         self.search.release();
         if let Some(prompt) = &mut self.prompt {
             prompt.field.release();
@@ -3525,11 +3551,33 @@ impl Panel for NotesPanel {
             }
             return true;
         }
+        if self.preview && self.preview_keys.active() {
+            match c {
+                '\u{1}' => self.preview_sel = Some((0, self.preview_plain.len())),
+                '\u{3}' => {
+                    if let Some((a, b)) = self.preview_sel {
+                        let (a, b) = (a.min(b), a.max(b));
+                        if a < b {
+                            let text = self.preview_plain[a..b].replace('\n', "\r\n");
+                            let _ = crate::clipboard::watch::write(
+                                ctx.hwnd,
+                                crate::clipboard::watch::Payload::Text(&text),
+                            );
+                        }
+                    }
+                }
+                '\u{1b}' => {
+                    self.preview_sel = None;
+                    self.preview_keys.release();
+                }
+                _ => {}
+            }
+            return true;
+        }
         if !self.text.keys.active() {
             return false;
         }
-        if !self.can_edit_memo() {
-            self.text.keys.release();
+        if !self.can_edit_memo() && !matches!(c, '\u{1}' | '\u{3}' | '\u{1b}') {
             return true;
         }
         if c == '\u{1b}' {
@@ -3555,8 +3603,17 @@ impl Panel for NotesPanel {
         if !self.text.keys.active() {
             return false;
         }
-        if !self.can_edit_memo() {
-            self.text.keys.release();
+        if !self.can_edit_memo()
+            && !matches!(
+                key,
+                windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT
+                    | windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT
+                    | windows::Win32::UI::Input::KeyboardAndMouse::VK_UP
+                    | windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN
+                    | windows::Win32::UI::Input::KeyboardAndMouse::VK_HOME
+                    | windows::Win32::UI::Input::KeyboardAndMouse::VK_END
+            )
+        {
             return true;
         }
         let handled = self.text.on_key(key);
@@ -3720,6 +3777,31 @@ impl Panel for NotesPanel {
             return true;
         }
         self.search_pressed = false;
+        if self.selected.is_some() && self.preview && self.body_rect.contains(x, y) {
+            if let Some(at) =
+                markdown::preview_hit(&self.preview_segments, x, y + self.preview_scroll)
+            {
+                let now = unsafe { GetMessageTime() };
+                let again = now > 0
+                    && self.preview_last_click.is_some_and(|(then, lx, ly)| {
+                        now.wrapping_sub(then) as u32 <= unsafe { GetDoubleClickTime() }
+                            && (x - lx).abs() <= unsafe { GetSystemMetrics(SM_CXDOUBLECLK) } as f32
+                            && (y - ly).abs() <= unsafe { GetSystemMetrics(SM_CYDOUBLECLK) } as f32
+                    });
+                self.preview_last_click = Some((now, x, y));
+                self.preview_sel = Some(if again {
+                    markdown::word_range(&self.preview_plain, at)
+                } else {
+                    (at, at)
+                });
+                self.preview_pressed = true;
+                self.search.release();
+                self.text.keys.release();
+                self.preview_keys.focus(ctx.hwnd);
+                return true;
+            }
+        }
+        self.preview_pressed = false;
         if self.selected.is_some() && !self.preview && self.body_rect.contains(x, y) {
             if self.text.press(x, y) {
                 self.editor_pressed = true;
@@ -3766,6 +3848,15 @@ impl Panel for NotesPanel {
         }
         if self.search_pressed {
             self.search.drag(x, y);
+            return;
+        }
+        if self.preview_pressed {
+            if let (Some((anchor, _)), Some(at)) = (
+                self.preview_sel,
+                markdown::preview_hit(&self.preview_segments, x, y + self.preview_scroll),
+            ) {
+                self.preview_sel = Some((anchor, at));
+            }
             return;
         }
         if self.editor_pressed {
@@ -3838,6 +3929,7 @@ impl Panel for NotesPanel {
             || self.picking_work_folder
             || self.prompt.is_some()
             || self.text.keys.has_keyboard()
+            || self.preview_keys.has_keyboard()
             || self.search.has_keyboard()
             || self.tree_drag.is_some()
     }

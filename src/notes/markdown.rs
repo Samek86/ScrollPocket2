@@ -143,6 +143,38 @@ impl Block {
     }
 }
 
+/// The preview's words as one plain text: each block's text, blocks
+/// separated by a newline. Selection offsets are byte offsets into this.
+pub fn plain_text(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(Block::text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The word (or run of blanks) at byte offset `at`, as a byte range.
+pub fn word_range(text: &str, at: usize) -> (usize, usize) {
+    let at = at.min(text.len());
+    let at = (0..=at)
+        .rev()
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(0);
+    let Some(c) = text[at..].chars().next() else {
+        return (at, at);
+    };
+    let blank = c.is_whitespace();
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace() != blank)
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let end = text[at..]
+        .find(|c: char| c.is_whitespace() != blank)
+        .map_or(text.len(), |i| at + i);
+    (start, end)
+}
+
 #[derive(Clone, Debug)]
 struct ListState {
     next: Option<u64>,
@@ -635,16 +667,87 @@ fn height_of(layout: &windows::Win32::Graphics::DirectWrite::IDWriteTextLayout) 
     }
 }
 
+/// One drawn block of the preview, kept for mouse selection: where its
+/// text layout sits (unscrolled) and which slice of `plain_text` it is.
+/// The layout text may carry a prefix the plain text does not (a list
+/// marker, a code language line); `prefix` is that many bytes.
+#[cfg(windows)]
+pub struct PreviewSegment {
+    layout: windows::Win32::Graphics::DirectWrite::IDWriteTextLayout,
+    text: String,
+    x: f32,
+    y: f32,
+    h: f32,
+    plain_start: usize,
+    plain_end: usize,
+    prefix: usize,
+}
+
+/// The plain-text byte offset nearest to a point in the preview.
+/// `y` is unscrolled (the caller adds the scroll back).
+#[cfg(windows)]
+pub fn preview_hit(segments: &[PreviewSegment], x: f32, y: f32) -> Option<usize> {
+    use windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS;
+    use windows::core::BOOL;
+    let segment = segments
+        .iter()
+        .min_by(|a, b| {
+            let da = if y < a.y {
+                a.y - y
+            } else if y > a.y + a.h {
+                y - (a.y + a.h)
+            } else {
+                0.0
+            };
+            let db = if y < b.y {
+                b.y - y
+            } else if y > b.y + b.h {
+                y - (b.y + b.h)
+            } else {
+                0.0
+            };
+            da.total_cmp(&db)
+        })?;
+    let (mut after, mut inside, mut m) =
+        (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+    unsafe {
+        segment
+            .layout
+            .HitTestPoint(x - segment.x, y - segment.y, &mut after, &mut inside, &mut m)
+            .ok()?;
+    }
+    let utf16 = m.textPosition + if after.as_bool() { m.length } else { 0 };
+    let byte = crate::ui::edit::from_utf16(&segment.text, utf16);
+    Some(
+        (segment.plain_start + byte.saturating_sub(segment.prefix))
+            .clamp(segment.plain_start, segment.plain_end),
+    )
+}
+
 /// Draws `blocks` inside `area` with `scroll` pixels of the preview scrolled
 /// away, and returns the whole height. The caller clips to `area` and clamps
-/// the scroll.
+/// the scroll. `selection` is a byte range into `plain_text(blocks)`;
+/// drawn segments are collected into `segments` for mouse hit testing.
 #[cfg(windows)]
-pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scroll: f32) -> f32 {
+pub fn draw(
+    p: &mut Painter,
+    area: RectF,
+    blocks: &[Block],
+    base_size: f32,
+    scroll: f32,
+    selection: Option<(usize, usize)>,
+    segments: &mut Vec<PreviewSegment>,
+) -> f32 {
     let theme = p.theme.clone();
+    segments.clear();
+    let mut plain_pos = 0usize;
     let mut y = area.y + 2.0;
     let left = area.x + 2.0;
     let width = (area.w - 4.0).max(20.0);
     for block in blocks {
+        let plain_start = plain_pos;
+        let plain_end = plain_start + block.text().len();
+        plain_pos = plain_end + 1;
         let quote = block.quote_depth.min(4) as f32 * 12.0;
         let x = left + quote;
         let w = (width - quote).max(20.0);
@@ -853,6 +956,58 @@ pub fn draw(p: &mut Painter, area: RectF, blocks: &[Block], base_size: f32, scro
                 6.0,
                 Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
             );
+        }
+        let layout_text: String = spans.iter().map(|s| s.text.as_str()).collect();
+        let prefix = layout_text.len().saturating_sub(plain_end - plain_start);
+        let origin = if code_block {
+            (block_x + 8.0, y + 4.0)
+        } else {
+            (block_x, y)
+        };
+        if let Some((sel_start, sel_end)) = selection {
+            let from = sel_start.max(plain_start);
+            let to = sel_end.min(plain_end);
+            if from < to {
+                use windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS;
+                let start16 = crate::ui::edit::to_utf16(&layout_text, from - plain_start + prefix);
+                let end16 = crate::ui::edit::to_utf16(&layout_text, to - plain_start + prefix);
+                let mut found = vec![DWRITE_HIT_TEST_METRICS::default(); 64];
+                let mut n = 0u32;
+                let _ = unsafe {
+                    layout.HitTestTextRange(
+                        start16,
+                        end16 - start16,
+                        origin.0,
+                        origin.1 - scroll,
+                        Some(&mut found),
+                        &mut n,
+                    )
+                };
+                for m in found.iter().take((n as usize).min(64)) {
+                    p.round_rect(
+                        RectF {
+                            x: m.left,
+                            y: m.top,
+                            w: m.width.max(3.0),
+                            h: m.height,
+                        },
+                        2.0,
+                        Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x55),
+                    );
+                }
+            }
+        }
+        segments.push(PreviewSegment {
+            layout: layout.clone(),
+            text: layout_text,
+            x: origin.0,
+            y: origin.1,
+            h,
+            plain_start,
+            plain_end,
+            prefix,
+        });
+        if code_block {
             p.draw_lines(&layout, block_x + 8.0, y + 4.0 - scroll, theme.text);
             y += h + 8.0;
         } else {
@@ -1227,6 +1382,17 @@ mod tests {
 
         let blocks = parse("a  \nb");
         assert_eq!(blocks[0].text(), "a\nb");
+    }
+
+    #[test]
+    fn plain_text_joins_blocks_and_word_range_finds_words() {
+        let blocks = parse("# Title\n\n- one **two**\n- three\n\npara text");
+        assert_eq!(plain_text(&blocks), "Title\none two\nthree\npara text");
+        let text = plain_text(&blocks);
+        assert_eq!(word_range(&text, 7), (6, 9));
+        assert_eq!(&text[6..9], "one");
+        assert_eq!(word_range(&text, 9), (9, 10));
+        assert_eq!(word_range(&text, text.len()), (text.len(), text.len()));
     }
 
     #[test]

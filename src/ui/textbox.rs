@@ -4,7 +4,11 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_HIT_TEST_METRICS, IDWriteTextLayout};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP,
+    GetDoubleClickTime, GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME,
+    VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMessageTime, GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
 };
 use windows::core::BOOL;
 
@@ -54,6 +58,7 @@ pub struct TextBox {
     pub unscaled: bool,
     /// The caret as drawn last, in the panel's DIP coordinates.
     caret_rect: Option<RectF>,
+    last_click: Option<(i32, f32, f32)>,
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -110,7 +115,22 @@ impl TextBox {
         if !self.area.contains(x, y) {
             return false;
         }
-        self.point(x, y, held(VK_SHIFT) && self.keys.has_keyboard());
+        let now = unsafe { GetMessageTime() };
+        let again = now > 0
+            && self.last_click.is_some_and(|(then, lx, ly)| {
+                now.wrapping_sub(then) as u32 <= unsafe { GetDoubleClickTime() }
+                    && (x - lx).abs() <= unsafe { GetSystemMetrics(SM_CXDOUBLECLK) } as f32
+                    && (y - ly).abs() <= unsafe { GetSystemMetrics(SM_CYDOUBLECLK) } as f32
+            });
+        self.last_click = Some((now, x, y));
+        if again {
+            if let Some(at) = self.at(x - self.area.x, y - self.area.y + self.scroll) {
+                self.text.select_word(at);
+                self.moved();
+            }
+        } else {
+            self.point(x, y, held(VK_SHIFT) && self.keys.has_keyboard());
+        }
         true
     }
 
