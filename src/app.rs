@@ -638,7 +638,7 @@ fn draw_update_prompt(
     }
 }
 
-fn make_panel(id: PanelId, tx: &EventSender, clipboard_max: usize) -> Box<dyn Panel> {
+fn make_panel(id: PanelId, tx: &EventSender, clipboard_max: usize, train: &crate::config::TrainCfg) -> Box<dyn Panel> {
     match id {
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
@@ -649,7 +649,7 @@ fn make_panel(id: PanelId, tx: &EventSender, clipboard_max: usize) -> Box<dyn Pa
         PanelId::Clock => Box::new(crate::clock::ClockPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::Weather => Box::new(crate::weather::panel::WeatherPanel::new()),
-        PanelId::Train => Box::new(crate::train::panel::TrainPanel::new()),
+        PanelId::Train => Box::new(crate::train::panel::TrainPanel::with_config(train)),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::with_max(clipboard_max)),
@@ -671,11 +671,12 @@ fn arrange_panels(
     mut old: Vec<Box<dyn Panel>>,
     tx: &EventSender,
     clipboard_max: usize,
+    train: &crate::config::TrainCfg,
 ) -> Vec<Box<dyn Panel>> {
     ids.iter()
         .map(|id| match old.iter().position(|p| p.id() == *id) {
             Some(i) => old.swap_remove(i),
-            None => make_panel(*id, tx, clipboard_max),
+            None => make_panel(*id, tx, clipboard_max, train),
         })
         .collect()
 }
@@ -719,7 +720,7 @@ impl App {
         let shell_restart = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
         crate::calendar::holidays::start_at_launch(&cfg.calendar, &tx);
-        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx, cfg.clipboard.max_items);
+        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx, cfg.clipboard.max_items, &cfg.train);
         config::watch::spawn(config::data_dir(), tx.clone());
         let wheel_hook = MouseHook::start("top-wheel", tx.clone())
             .inspect_err(|e| log::debug(e))
@@ -2515,6 +2516,7 @@ impl App {
         self.config_text = text;
         let old_show_pill = self.cfg.current.island.show_pill;
         let old_team = self.cfg.current.team.clone();
+        let old_train = self.cfg.current.train.clone();
         if let Err(e) = self.cfg.reload(&self.config_text) {
             self.on_event(AppEvent::ConfigError(e));
             return;
@@ -2522,7 +2524,7 @@ impl App {
         let show_pill_changed = old_show_pill != self.cfg.current.island.show_pill;
         let team_changed = old_team != self.cfg.current.team;
         self.apply_config();
-        if team_changed {
+        if team_changed || old_train != self.cfg.current.train {
             self.route_to_panels(&AppEvent::ConfigChanged);
         }
         if show_pill_changed {
@@ -2593,7 +2595,8 @@ impl App {
             }
             let old = std::mem::take(&mut self.panels);
             let clipboard_max = self.cfg.current.clipboard.max_items;
-            self.panels = arrange_panels(&new_order, old, &self.tx, clipboard_max);
+            let train = self.cfg.current.train.clone();
+            self.panels = arrange_panels(&new_order, old, &self.tx, clipboard_max, &train);
             self.active = next_active;
             self.tab_bar.ensure_active = true;
             if active_changed && self.size == SizeClass::Expanded {

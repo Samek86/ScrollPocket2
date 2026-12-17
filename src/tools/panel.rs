@@ -175,14 +175,26 @@ impl ToolsPanel {
         self.trouble = None;
         if !o.made.is_empty() {
             let title = i18n::text(if o.failed.is_empty() { key::TOOL_CONVERTED } else { key::TOOL_NOT_ALL });
-            self.popups.push(note(GLYPH_DONE, title, made_text(&o.made)));
+            if o.failed.is_empty() {
+                self.popups.push(note(GLYPH_DONE, title, made_text(&o.made)));
+            } else {
+                // Partly failed: easy to miss in the notch, and the
+                // user may already have closed the pocket.
+                self.popups.push(PopupKind::ToolFailure {
+                    title: title.into(),
+                    detail: rest_text(o),
+                });
+            }
             self.work = Work::Done(o.clone());
             return true;
         }
         // Another format may still work. Stopped by hand: no words.
         self.work = Work::Ready { kind, files };
         if !o.stopped {
-            self.popups.push(note(GLYPH_TROUBLE, i18n::text(key::TOOL_NOT_CONVERTED), o.why.clone()));
+            self.popups.push(PopupKind::ToolFailure {
+                title: i18n::text(key::TOOL_NOT_CONVERTED).into(),
+                detail: o.why.clone(),
+            });
             self.trouble = Some(o.why.clone());
         }
         true
@@ -400,6 +412,7 @@ mod tests {
         let mut t = running();
         t.on_converted(4, &Outcome { failed: s(&["D:\\a.wav"]), why: "no support".into(), ..Default::default() });
         assert!(matches!(t.work, Work::Ready { .. }) && t.trouble.as_deref() == Some("no support"));
+        assert!(matches!(t.popups.as_slice(), [PopupKind::ToolFailure { .. }]));
         // Stopped by hand: nothing to say.
         let mut t = running();
         t.on_converted(4, &Outcome { stopped: true, ..Default::default() });

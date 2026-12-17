@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_yaml::{Mapping, Number, Value};
 
@@ -30,6 +30,98 @@ pub const MIN_HEIGHT: f64 = 120.0;
 pub const MIN_FONT_SIZE: f64 = 10.0;
 pub const MAX_FONT_SIZE: f64 = 50.0;
 pub const DEFAULT_FONT_SIZE: f64 = 15.0;
+
+/// A sticky reminder that has come due.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueStickyReminder {
+    pub id: String,
+    pub title: String,
+    pub at: NaiveDateTime,
+    pub key: String,
+}
+
+/// The reminder choices the note menu offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderPreset {
+    Off,
+    In10Minutes,
+    In1Hour,
+    Tomorrow9,
+    Daily9,
+    Weekly9,
+}
+
+impl ReminderPreset {
+    pub fn repeat_kind(self) -> &'static str {
+        match self {
+            ReminderPreset::Daily9 => "Daily",
+            ReminderPreset::Weekly9 => "Weekly",
+            _ => "None",
+        }
+    }
+
+    pub fn first_time(self, now: NaiveDateTime) -> Option<NaiveDateTime> {
+        let at9 = |day: NaiveDate| day.and_hms_opt(9, 0, 0);
+        match self {
+            ReminderPreset::Off => None,
+            ReminderPreset::In10Minutes => Some(now + Duration::minutes(10)),
+            ReminderPreset::In1Hour => Some(now + Duration::hours(1)),
+            ReminderPreset::Tomorrow9 => at9(now.date() + Duration::days(1)),
+            ReminderPreset::Daily9 => {
+                let today = at9(now.date())?;
+                Some(if today > now {
+                    today
+                } else {
+                    at9(now.date() + Duration::days(1))?
+                })
+            }
+            ReminderPreset::Weekly9 => at9(now.date() + Duration::days(7)),
+        }
+    }
+}
+
+fn parse_reminder_time(text: &str) -> Option<NaiveDateTime> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(at) = DateTime::parse_from_rfc3339(text) {
+        return Some(at.with_timezone(&Local).naive_local());
+    }
+    for format in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+    ] {
+        if let Ok(at) = NaiveDateTime::parse_from_str(text, format) {
+            return Some(at);
+        }
+    }
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .and_then(|day| day.and_hms_opt(9, 0, 0))
+}
+
+fn format_reminder_time(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S").to_string()
+}
+
+fn reminder_key(id: &str, at: NaiveDateTime) -> String {
+    format!("{id}|{}", at.format("%Y-%m-%dT%H:%M"))
+}
+
+fn repeat_step(kind: &str) -> Option<Duration> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "daily" | "day" => Some(Duration::days(1)),
+        "weekly" | "week" => Some(Duration::days(7)),
+        _ => None,
+    }
+}
 
 fn key(name: &str) -> Value {
     Value::String(name.to_string())
@@ -960,6 +1052,73 @@ impl StickyStore {
         id
     }
 
+
+    pub fn set_note_reminder(&mut self, id: &str, preset: ReminderPreset, now: NaiveDateTime) {
+        if let Some(note) = self.note_mut(id) {
+            note.reminder_time = preset.first_time(now).map(format_reminder_time);
+            note.reminder_repeat_kind = preset.repeat_kind().to_string();
+            note.last_reminder_key.clear();
+        }
+    }
+
+    /// Reminders due at `now`, marked as said and advanced when they
+    /// repeat. A one-shot reminder more than a day late is left alone:
+    /// it was set for a moment that has plainly passed. A repeating one
+    /// says its latest occurrence and moves to the next future time.
+    pub fn take_due_reminders(&mut self, now: NaiveDateTime) -> Vec<DueStickyReminder> {
+        let mut due = Vec::new();
+        for note in &mut self.notes {
+            if note.is_deleted {
+                continue;
+            }
+            let Some(mut at) = note.reminder_time.as_deref().and_then(parse_reminder_time) else {
+                continue;
+            };
+            if at > now {
+                continue;
+            }
+            let step = repeat_step(&note.reminder_repeat_kind);
+            if let Some(step) = step {
+                while at + step <= now {
+                    at += step;
+                }
+            } else if now - at > Duration::hours(24) {
+                continue;
+            }
+            let key = reminder_key(&note.id, at);
+            if note.last_reminder_key == key {
+                if let Some(step) = step {
+                    note.reminder_time = Some(format_reminder_time(at + step));
+                }
+                continue;
+            }
+            note.last_reminder_key = key.clone();
+            note.reminder_time = step.map(|step| format_reminder_time(at + step));
+            if step.is_none() {
+                note.reminder_repeat_kind = "None".to_string();
+            }
+            let title = if note.title.trim().is_empty() {
+                note.plain_text
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .take(80)
+                    .collect()
+            } else {
+                note.title.clone()
+            };
+            due.push(DueStickyReminder {
+                id: note.id.clone(),
+                title,
+                at,
+                key,
+            });
+        }
+        due
+    }
+
     pub fn set_note_text(&mut self, id: &str, title: &str, body: &str) {
         let now = now_stamp();
         let Some(note) = self.note_mut(id) else { return };
@@ -1573,5 +1732,42 @@ FutureTopLevel:
         store.save().unwrap();
         assert!(file.is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sticky_reminders_fire_once_and_repeat_from_the_latest_occurrence() {
+        let at = |day, hour| {
+            NaiveDate::from_ymd_opt(2026, 12, day)
+                .unwrap()
+                .and_hms_opt(hour, 0, 0)
+                .unwrap()
+        };
+        let mut store = StickyStore::default();
+        let id = store.create_note("買い物");
+        store.set_note_reminder(&id, ReminderPreset::In10Minutes, at(17, 9));
+        assert!(store.take_due_reminders(at(17, 9)).is_empty());
+        let due = store.take_due_reminders(at(17, 10));
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].title, "買い物");
+        assert!(store.take_due_reminders(at(17, 10)).is_empty());
+        assert!(store.note(&id).unwrap().reminder_time.is_none());
+
+        store.set_note_reminder(&id, ReminderPreset::Daily9, at(17, 10));
+        assert_eq!(
+            store.note(&id).unwrap().reminder_time.as_deref(),
+            Some("2026-12-18T09:00:00")
+        );
+        // Three days later only the latest daily occurrence is said.
+        let due = store.take_due_reminders(at(20, 10));
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].at, at(20, 9));
+        assert_eq!(
+            store.note(&id).unwrap().reminder_time.as_deref(),
+            Some("2026-12-21T09:00:00")
+        );
+
+        // A one-shot reminder more than a day late stays silent.
+        store.set_note_reminder(&id, ReminderPreset::In10Minutes, at(17, 9));
+        assert!(store.take_due_reminders(at(19, 9)).is_empty());
     }
 }

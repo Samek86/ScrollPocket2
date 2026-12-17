@@ -11,6 +11,7 @@ use crate::events::AppEvent;
 use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
+use crate::popups::PopupKind;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
@@ -82,6 +83,8 @@ pub struct StickyPanel {
     title_pressed: bool,
     dirty: bool,
     saved_at: u64,
+    popups: Vec<PopupKind>,
+    said_reminders: std::collections::HashSet<String>,
     delete_armed: Option<std::time::Instant>,
 }
 
@@ -106,8 +109,40 @@ impl StickyPanel {
             title_pressed: false,
             dirty: false,
             saved_at: 0,
+            popups: Vec::new(),
+            said_reminders: std::collections::HashSet::new(),
             delete_armed: None,
         }
+    }
+
+    fn check_reminders(&mut self) -> bool {
+        let now = chrono::Local::now().naive_local();
+        let due = with_store(|store| {
+            let due = store.take_due_reminders(now);
+            if !due.is_empty() {
+                // Marking them said is what stops a restart repeating
+                // them; the session set below covers a failed save.
+                let _ = store.save();
+            }
+            due
+        });
+        let mut changed = false;
+        for item in due {
+            if !self.said_reminders.insert(item.key) {
+                continue;
+            }
+            let title = if item.title.trim().is_empty() {
+                i18n::text(key::STICKY_UNTITLED).to_string()
+            } else {
+                item.title
+            };
+            self.popups.push(PopupKind::Sticky {
+                title,
+                when: item.at.format("%m/%d %H:%M").to_string(),
+            });
+            changed = true;
+        }
+        changed
     }
 
     fn ensure_loaded(&mut self) {
@@ -1035,8 +1070,17 @@ impl Panel for StickyPanel {
         true
     }
 
-    fn on_event(&mut self, _event: &AppEvent, _ctx: &mut Ctx) -> bool {
-        false
+    fn on_event(&mut self, event: &AppEvent, _ctx: &mut Ctx) -> bool {
+        matches!(event, AppEvent::TimerTick) && self.check_reminders()
+    }
+
+    fn background_tick_ms(&self) -> Option<u32> {
+        // Sticky reminders must fire with the pocket closed too.
+        Some(30_000)
+    }
+
+    fn take_popups(&mut self) -> Vec<PopupKind> {
+        std::mem::take(&mut self.popups)
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {

@@ -360,6 +360,7 @@ enum MenuCommand {
     Hide,
     Delete,
     Color(usize),
+    Reminder(super::data::ReminderPreset),
     ToggleTopmost,
     ToggleKeepVisible,
 }
@@ -1755,6 +1756,11 @@ impl Desktop {
                     self.sync(store, id);
                 }
             }
+            MenuCommand::Reminder(preset) => {
+                store.set_note_reminder(id, preset, chrono::Local::now().naive_local());
+                let _ = store.save();
+                self.sync(store, id);
+            }
             MenuCommand::ToggleTopmost => {
                 let topmost = store.note(id).is_some_and(|note| note.is_topmost);
                 store.set_note_topmost(id, !topmost);
@@ -1931,6 +1937,8 @@ struct NoteMenuSnapshot {
     topmost: bool,
     keep_visible: bool,
     color_key: String,
+    reminder_time: Option<String>,
+    reminder_repeat_kind: String,
     ask: bool,
 }
 
@@ -1954,6 +1962,8 @@ struct NoteMenuState {
     topmost: bool,
     keep_visible: bool,
     color_key: String,
+    reminder_time: Option<String>,
+    reminder_repeat_kind: String,
 }
 
 #[derive(Clone, Debug)]
@@ -2075,6 +2085,62 @@ fn note_menu_items(state: &NoteMenuState) -> Vec<MenuItem> {
             state.keep_visible,
             true,
         ),
+        MenuItem::Submenu {
+            id: "note.reminder".into(),
+            label: label(crate::i18n::key::STICKY_MENU_REMINDER),
+            icon: None,
+            enabled: true,
+            items: vec![
+                action(
+                    menu::NOTE_REMINDER_OFF,
+                    label(crate::i18n::key::STICKY_REMINDER_OFF),
+                    "",
+                    None,
+                    state.reminder_time.is_none(),
+                    true,
+                ),
+                action(
+                    menu::NOTE_REMINDER_10M,
+                    label(crate::i18n::key::STICKY_REMINDER_10M),
+                    "",
+                    None,
+                    false,
+                    true,
+                ),
+                action(
+                    menu::NOTE_REMINDER_1H,
+                    label(crate::i18n::key::STICKY_REMINDER_1H),
+                    "",
+                    None,
+                    false,
+                    true,
+                ),
+                action(
+                    menu::NOTE_REMINDER_TOMORROW,
+                    label(crate::i18n::key::STICKY_REMINDER_TOMORROW),
+                    "",
+                    None,
+                    false,
+                    true,
+                ),
+                action(
+                    menu::NOTE_REMINDER_DAILY,
+                    label(crate::i18n::key::STICKY_REMINDER_DAILY),
+                    "",
+                    None,
+                    state.reminder_repeat_kind.eq_ignore_ascii_case("daily"),
+                    true,
+                ),
+                action(
+                    menu::NOTE_REMINDER_WEEKLY,
+                    label(crate::i18n::key::STICKY_REMINDER_WEEKLY),
+                    "",
+                    None,
+                    state.reminder_repeat_kind.eq_ignore_ascii_case("weekly"),
+                    true,
+                ),
+            ],
+        },
         MenuItem::Separator,
         MenuItem::Submenu {
             id: "note.format".into(),
@@ -2239,6 +2305,8 @@ fn show_note_menu(id: String) {
             topmost: note.is_topmost,
             keep_visible: note.keep_visible_when_folded,
             color_key: note.color_key.clone(),
+            reminder_time: note.reminder_time.clone(),
+            reminder_repeat_kind: note.reminder_repeat_kind.clone(),
             ask: store.settings().ask_before_delete,
         })
     })
@@ -2250,6 +2318,8 @@ fn show_note_menu(id: String) {
         topmost: snapshot.topmost,
         keep_visible: snapshot.keep_visible,
         color_key: snapshot.color_key.clone(),
+        reminder_time: snapshot.reminder_time.clone(),
+        reminder_repeat_kind: snapshot.reminder_repeat_kind.clone(),
     };
     let items = note_menu_items(&state);
     let Some(chosen) = menu::show(
@@ -2335,6 +2405,22 @@ fn note_command(id: &str) -> Option<MenuCommand> {
         menu::NOTE_DELETE => Some(MenuCommand::Delete),
         menu::NOTE_TOPMOST => Some(MenuCommand::ToggleTopmost),
         menu::NOTE_KEEP_VISIBLE => Some(MenuCommand::ToggleKeepVisible),
+        menu::NOTE_REMINDER_OFF => Some(MenuCommand::Reminder(super::data::ReminderPreset::Off)),
+        menu::NOTE_REMINDER_10M => {
+            Some(MenuCommand::Reminder(super::data::ReminderPreset::In10Minutes))
+        }
+        menu::NOTE_REMINDER_1H => {
+            Some(MenuCommand::Reminder(super::data::ReminderPreset::In1Hour))
+        }
+        menu::NOTE_REMINDER_TOMORROW => {
+            Some(MenuCommand::Reminder(super::data::ReminderPreset::Tomorrow9))
+        }
+        menu::NOTE_REMINDER_DAILY => {
+            Some(MenuCommand::Reminder(super::data::ReminderPreset::Daily9))
+        }
+        menu::NOTE_REMINDER_WEEKLY => {
+            Some(MenuCommand::Reminder(super::data::ReminderPreset::Weekly9))
+        }
         _ => menu::note_color_index(id)
             .filter(|index| *index < palette::COLORS.len())
             .map(MenuCommand::Color),
@@ -3114,6 +3200,8 @@ mod tests {
             topmost: true,
             keep_visible: false,
             color_key: "Blue".into(),
+            reminder_time: None,
+            reminder_repeat_kind: "None".into(),
         }
     }
 
@@ -3146,6 +3234,7 @@ mod tests {
                 "note.color",
                 "note.topmost",
                 "note.keep_visible",
+                "note.reminder",
                 "|",
                 "note.format",
             ]
@@ -3157,7 +3246,7 @@ mod tests {
         };
         assert_eq!(colors.len(), palette::COLORS.len());
         assert!(matches!(&colors[1], MenuItem::Action(a) if a.checked && a.swatch.is_some()));
-        let MenuItem::Submenu { items: format, .. } = &items[11] else {
+        let MenuItem::Submenu { items: format, .. } = &items[12] else {
             panic!("format submenu")
         };
         assert_eq!(
@@ -3184,7 +3273,7 @@ mod tests {
             action_item(&items, menu::NOTE_COLLAPSE).label,
             crate::i18n::text(crate::i18n::key::STICKY_MENU_EXPAND)
         );
-        let MenuItem::Submenu { items: format, .. } = &items[11] else {
+        let MenuItem::Submenu { items: format, .. } = &items[12] else {
             panic!("format submenu")
         };
         assert!(format.iter().all(|item| match item {
