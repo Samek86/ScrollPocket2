@@ -41,6 +41,8 @@ use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::settings::palette::Palette;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
+use crate::ui::tooltip::{MeasuredTooltip, Tooltip, place_at_cursor};
+use crate::window::tooltip::TooltipWindow;
 
 const CLASS: PCWSTR = w!("ScrollPocket2StickyMenu");
 
@@ -231,6 +233,27 @@ pub enum FormatHitId {
     InsertDate,
     InsertTime,
     Color(usize),
+}
+
+/// The one-line tip for an icon-only format button. Colour swatches use
+/// the panel's own colour name instead.
+fn format_tip_key(id: FormatHitId) -> Option<&'static str> {
+    Some(match id {
+        FormatHitId::FontMinus => key::MEMO_FONT_SMALLER,
+        FormatHitId::FontPlus => key::MEMO_FONT_LARGER,
+        FormatHitId::Bold => key::STICKY_MENU_BOLD,
+        FormatHitId::Italic => key::STICKY_MENU_ITALIC,
+        FormatHitId::Underline => key::STICKY_MENU_UNDERLINE,
+        FormatHitId::Strike => key::TIP_STRIKE,
+        FormatHitId::Bullets => key::STICKY_MENU_BULLETS,
+        FormatHitId::Numbering => key::TIP_NUMBERING,
+        FormatHitId::AlignLeft => key::TIP_ALIGN_LEFT,
+        FormatHitId::AlignCenter => key::TIP_ALIGN_CENTER,
+        FormatHitId::AlignRight => key::TIP_ALIGN_RIGHT,
+        FormatHitId::InsertDate => key::TIP_INSERT_DATE,
+        FormatHitId::InsertTime => key::TIP_INSERT_TIME,
+        FormatHitId::Color(_) => return None,
+    })
 }
 
 impl FormatHitId {
@@ -627,6 +650,8 @@ struct Session {
     outcome: Option<String>,
     pending_live: Vec<LiveAction>,
     root_items: Vec<MenuItem>,
+    tooltip: Option<TooltipWindow>,
+    tip_cache: Option<(String, MeasuredTooltip)>,
 }
 
 fn register_class() {
@@ -715,6 +740,8 @@ impl Session {
             outcome: None,
             pending_live: Vec::new(),
             root_items: items,
+            tooltip: None,
+            tip_cache: None,
         })
     }
 
@@ -1026,10 +1053,14 @@ impl Session {
             Some((depth, Hit::FormatPanel | Hit::None)) => HoverKey::Blank(depth),
             None => HoverKey::Outside,
         };
-        if self.hover_key == Some(key) {
-            return;
+        if self.hover_key != Some(key) {
+            self.hover_key = Some(key);
+            self.apply_hover(key);
         }
-        self.hover_key = Some(key);
+        self.sync_format_tip();
+    }
+
+    fn apply_hover(&mut self, key: HoverKey) {
         match key {
             HoverKey::Item(depth, index) => {
                 self.close_submenus_from(depth);
@@ -1085,6 +1116,99 @@ impl Session {
         } else {
             self.restore_owner = false;
             self.done = true;
+        }
+        self.sync_format_tip();
+    }
+
+    fn sync_format_tip(&mut self) {
+        if self.pressed || self.done {
+            self.hide_format_tip();
+            return;
+        }
+        let Some(HoverKey::Format(depth, id)) = self.hover_key else {
+            self.hide_format_tip();
+            return;
+        };
+        let Some(text) = self.format_tip_label(depth, id) else {
+            self.hide_format_tip();
+            return;
+        };
+        let scale = self
+            .levels
+            .get(depth)
+            .map(|level| level.scale)
+            .unwrap_or(self.scale);
+        let mut cursor = POINT::default();
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+            self.hide_format_tip();
+            return;
+        }
+        let Some(measured) = self.measured_label(&text) else {
+            self.hide_format_tip();
+            return;
+        };
+        if self.tooltip.is_none() {
+            self.tooltip = TooltipWindow::new(&self.dev)
+                .inspect_err(|e| log::debug(&format!("sticky menu tooltip window failed: {e}")))
+                .ok();
+        }
+        let at = place_at_cursor((cursor.x, cursor.y), scale);
+        let theme = self.paint_theme.clone();
+        let shown = match self.tooltip.as_mut() {
+            Some(tooltip) => tooltip.show(&self.dev, &theme, scale, at, &measured),
+            None => return,
+        };
+        if let Err(e) = shown {
+            log::debug(&format!("sticky menu tooltip failed: {e}"));
+            self.hide_format_tip();
+        }
+    }
+
+    fn format_tip_label(&self, depth: usize, id: FormatHitId) -> Option<String> {
+        if let Some(tip_key) = format_tip_key(id) {
+            let text = i18n::text(tip_key);
+            return (!text.is_empty()).then(|| text.to_string());
+        }
+        let FormatHitId::Color(index) = id else {
+            return None;
+        };
+        let name = self.levels.get(depth).and_then(|level| {
+            level.items.iter().find_map(|item| match item {
+                MenuItem::FormatPanel(panel) => panel.colors.get(index).map(|color| color.name.as_str()),
+                _ => None,
+            })
+        })?;
+        (!name.is_empty()).then(|| name.to_string())
+    }
+
+    fn measured_label(&mut self, text: &str) -> Option<MeasuredTooltip> {
+        if let Some((cached, tip)) = &self.tip_cache {
+            if cached == text {
+                return Some(tip.clone());
+            }
+        }
+        let surface = self.dev.create_surface(1.0, 1.0).ok()?;
+        let mut measured = None;
+        let theme = self.paint_theme.clone();
+        let drawn = draw_on(
+            &surface,
+            &self.dev.dwrite,
+            &self.text,
+            &theme,
+            1.0,
+            |p| {
+                measured = Some(Tooltip::Label(text.to_string()).measure(p, 720.0));
+            },
+        );
+        drawn.ok()?;
+        let measured = measured?;
+        self.tip_cache = Some((text.to_string(), measured.clone()));
+        Some(measured)
+    }
+
+    fn hide_format_tip(&mut self) {
+        if let Some(tooltip) = self.tooltip.as_mut() {
+            tooltip.hide();
         }
     }
 
@@ -1165,6 +1289,7 @@ impl Session {
 
     fn move_selection(&mut self, delta: isize) {
         self.hover_key = None;
+        self.hide_format_tip();
         let depth = self.active;
         let Some(level) = self.levels.get(depth) else {
             return;
@@ -1200,6 +1325,7 @@ impl Session {
 
     fn open_selected_submenu(&mut self) {
         self.hover_key = None;
+        self.hide_format_tip();
         let depth = self.active;
         let Some(index) = self.levels.get(depth).and_then(|level| level.selected) else {
             return;
@@ -1228,6 +1354,7 @@ impl Session {
 
     fn close_submenu(&mut self) {
         self.hover_key = None;
+        self.hide_format_tip();
         if self.active == 0 {
             return;
         }
@@ -1306,6 +1433,7 @@ impl Session {
     }
 
     fn close(&mut self) {
+        self.hide_format_tip();
         let root = self.levels.first().map(|level| level.hwnd);
         if let Some(root) = root {
             unsafe {
@@ -2294,6 +2422,38 @@ mod tests {
         );
         assert_eq!(fmt_color_index("fmt.color.2"), Some(2));
         assert_eq!(note_color_index(&note_color_id(4)), Some(4));
+    }
+
+    #[test]
+    fn format_button_tips_translate() {
+        let ids = [
+            FormatHitId::FontMinus,
+            FormatHitId::FontPlus,
+            FormatHitId::Bold,
+            FormatHitId::Italic,
+            FormatHitId::Underline,
+            FormatHitId::Strike,
+            FormatHitId::Bullets,
+            FormatHitId::Numbering,
+            FormatHitId::AlignLeft,
+            FormatHitId::AlignCenter,
+            FormatHitId::AlignRight,
+            FormatHitId::InsertDate,
+            FormatHitId::InsertTime,
+        ];
+        for id in ids {
+            let tip_key = format_tip_key(id).expect("icon button");
+            for language in [
+                crate::i18n::Language::Ja,
+                crate::i18n::Language::En,
+                crate::i18n::Language::Ko,
+            ] {
+                let text = crate::i18n::text_in(language, tip_key);
+                assert!(!text.is_empty(), "{tip_key} {language:?}");
+                assert_ne!(text, tip_key, "{tip_key} {language:?}");
+            }
+        }
+        assert!(format_tip_key(FormatHitId::Color(0)).is_none());
     }
 
     #[test]

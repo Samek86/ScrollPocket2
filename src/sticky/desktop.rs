@@ -52,11 +52,14 @@ use super::rich::{Align as DocAlign, Document, ListKind};
 use crate::clipboard::watch::{self, Payload};
 use crate::config::{Backdrop, MAIN_COLOR_DEEP, Rgba, Theme};
 use crate::events::WM_APP_STICKY;
+use crate::i18n::{self, key};
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::ui::cursor::CursorKind;
+use crate::ui::tooltip::{ANCHOR_GAP, MeasuredTooltip, Tooltip, place_anchored};
+use crate::window::tooltip::TooltipWindow;
 use crate::ui::painter::{
     Align as PaintAlign, Painter, RichRun, TextCache, TextStyle, draw_on, layout_caret_rect,
     layout_hit_test, layout_metrics, layout_range_rects,
@@ -234,6 +237,16 @@ impl HeaderButtons {
         }
     }
 
+    fn anchor(self, button: HeaderButton) -> RectF {
+        match button {
+            HeaderButton::Menu => self.menu,
+            HeaderButton::KeepVisible => self.keep,
+            HeaderButton::Pin => self.pin,
+            HeaderButton::Collapse => self.collapse,
+            HeaderButton::Close => self.close,
+        }
+    }
+
     fn title_rect(&self) -> RectF {
         let x = HEADER_MENU_COL_W + 2.0;
         RectF {
@@ -302,6 +315,61 @@ fn header_button_at(w: f32, x: f32, y: f32) -> Option<HeaderButton> {
         .flatten()
 }
 
+fn header_tip_key(button: HeaderButton, minimized: bool) -> &'static str {
+    match button {
+        HeaderButton::Menu => key::TIP_STICKY_MENU,
+        HeaderButton::KeepVisible => key::STICKY_MENU_KEEP_VISIBLE,
+        HeaderButton::Pin => key::STICKY_MENU_TOPMOST,
+        HeaderButton::Collapse => {
+            if minimized {
+                key::STICKY_MENU_EXPAND
+            } else {
+                key::STICKY_MENU_COLLAPSE
+            }
+        }
+        HeaderButton::Close => key::STICKY_HIDE,
+    }
+}
+
+/// The header button's tip. `topmost` and `keep_visible` are the toggles
+/// the button reflects; the tip names the command either way.
+fn header_tip_text(
+    button: HeaderButton,
+    minimized: bool,
+    _topmost: bool,
+    _keep_visible: bool,
+) -> &'static str {
+    i18n::text(header_tip_key(button, minimized))
+}
+
+/// The click's repaint runs after the button is released, which would
+/// show the tip again before a menu opens. Hide now; the pointer moving
+/// clears the hold.
+fn suppress_header_tip(hwnd: HWND) {
+    if let Some(shared) = unsafe { shared_mut(hwnd) } {
+        shared.tip_hold = true;
+    }
+    hide_header_tip_now(hwnd);
+}
+
+fn hide_header_tip_now(hwnd: HWND) {
+    let _ = super::STATE.try_with(|cell| {
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(desktop) = state.desktop.as_mut() else {
+            return;
+        };
+        if let Some(window) = desktop
+            .windows
+            .values_mut()
+            .find(|window| window.hwnd == hwnd)
+        {
+            window.hide_header_tip();
+        }
+    });
+}
+
 fn header_button_bg(button: HeaderButton, toggled: bool, shared: &Shared) -> Option<Rgba> {
     if toggled {
         Some(MAIN_COLOR_DEEP)
@@ -345,6 +413,8 @@ struct Shared {
     dragging: bool,
     hover_button: Option<HeaderButton>,
     pressed_button: Option<HeaderButton>,
+    /// A header click: stay hidden until the pointer moves.
+    tip_hold: bool,
     tracking_mouse: bool,
     scroll: f32,
     follow_caret: bool,
@@ -954,8 +1024,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         if let Some(button) = button {
                             shared.hover_button = Some(button);
                             shared.pressed_button = Some(button);
+                            shared.tip_hold = true;
                             redraw = true;
                         }
+                    }
+                    if button.is_some() {
+                        hide_header_tip_now(hwnd);
                     }
                     if commit_title {
                         post(hwnd, WindowMsg::TitleCommit);
@@ -981,7 +1055,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         shared.editor.set_caret_pos(pos, select);
                     }
                     shared.dragging = true;
+                    shared.tip_hold = true;
                 }
+                hide_header_tip_now(hwnd);
                 if commit_title {
                     post(hwnd, WindowMsg::TitleCommit);
                 }
@@ -1028,6 +1104,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_NCLBUTTONDOWN => {
+                suppress_header_tip(hwnd);
                 if shared_ref(hwnd).is_some_and(|shared| shared.editing) {
                     post(hwnd, WindowMsg::TitleCommit);
                 }
@@ -1073,6 +1150,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         HeaderButton::Close => Some(WindowMsg::Hide),
                     };
                     if let Some(msg) = msg {
+                        suppress_header_tip(hwnd);
                         post(hwnd, msg);
                     }
                     if redraw {
@@ -1098,6 +1176,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         let hover = header_button_at(w, x, y);
                         if shared.hover_button != hover {
                             shared.hover_button = hover;
+                            if wp.0 & 0x0001 == 0 {
+                                shared.tip_hold = false;
+                            }
                             redraw = true;
                         }
                         if wp.0 & 0x0001 == 0 {
@@ -1137,7 +1218,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     shared.tracking_mouse = false;
                     redraw |= shared.hover_button.take().is_some();
                     redraw |= shared.pressed_button.take().is_some();
+                    shared.tip_hold = false;
                 }
+                hide_header_tip_now(hwnd);
                 if redraw {
                     post(hwnd, WindowMsg::Repaint);
                 }
@@ -1174,6 +1257,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_RBUTTONUP | WM_NCRBUTTONUP => {
                 if msg == WM_NCRBUTTONUP {
+                    suppress_header_tip(hwnd);
                     post(hwnd, WindowMsg::Menu);
                     return LRESULT(0);
                 }
@@ -1182,6 +1266,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let (x, y) = (x / s, y / s);
                 let minimized = shared_ref(hwnd).is_some_and(|shared| shared.minimized);
                 if y < HEADER_H || minimized {
+                    suppress_header_tip(hwnd);
                     post(hwnd, WindowMsg::Menu);
                     return LRESULT(0);
                 }
@@ -1211,6 +1296,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 post(hwnd, WindowMsg::Repaint);
                 // Stage 3 replaces this with the body's own menu; the caret
                 // and selection have already been recorded above.
+                suppress_header_tip(hwnd);
                 post(hwnd, WindowMsg::BodyMenu);
                 LRESULT(0)
             }
@@ -2479,6 +2565,7 @@ struct StickyWindow {
     scale: f32,
     size: (f32, f32),
     shared: Box<Shared>,
+    tooltip: Option<TooltipWindow>,
 }
 
 impl StickyWindow {
@@ -2540,6 +2627,7 @@ impl StickyWindow {
             dragging: false,
             hover_button: None,
             pressed_button: None,
+            tip_hold: false,
             tracking_mouse: false,
             scroll: 0.0,
             follow_caret: false,
@@ -2557,6 +2645,7 @@ impl StickyWindow {
             scale,
             size,
             shared,
+            tooltip: None,
         };
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, shared_ptr);
@@ -2715,7 +2804,13 @@ impl StickyWindow {
         let editing_title = self.shared.editing.then(|| self.shared.title_edit.clone());
         let font_size = note_font_size(&note);
         let accent = self.theme.accent;
+        let hover_button = self.shared.hover_button;
+        let show_tip = hover_button.is_some()
+            && self.shared.pressed_button.is_none()
+            && !self.shared.dragging
+            && !self.shared.tip_hold;
         let shared = &mut self.shared;
+        let mut measured_tip = None;
         let drawn = draw_on(
             self.visual.content_surface(),
             &self.dev.dwrite,
@@ -2734,13 +2829,73 @@ impl StickyWindow {
                     editing_title.as_deref(),
                     shared,
                 );
+                if let Some(button) = hover_button.filter(|_| show_tip) {
+                    let text = header_tip_text(
+                        button,
+                        note.is_minimized,
+                        note.is_topmost,
+                        note.keep_visible_when_folded,
+                    );
+                    if !text.is_empty() {
+                        let mut tip = Tooltip::Label(text.to_string()).measure(p, 720.0);
+                        tip.anchor = Some(HeaderButtons::new(w).anchor(button));
+                        measured_tip = Some(tip);
+                    }
+                }
             },
         );
         // The caret may have moved since the last IME message.
         if self.shared.ime_composing {
             place_ime(self.hwnd, &mut self.shared, false);
         }
+        self.sync_header_tip(&theme, measured_tip);
         drawn
+    }
+
+    /// An anchored label under the hovered header button, or hidden while
+    /// the button is pressed, the note is dragging, or the pointer left.
+    fn sync_header_tip(&mut self, theme: &Theme, tip: Option<MeasuredTooltip>) {
+        let button = self.shared.hover_button.filter(|_| {
+            self.shared.pressed_button.is_none() && !self.shared.dragging && !self.shared.tip_hold
+        });
+        let Some((button, tip)) = button.zip(tip) else {
+            self.hide_header_tip();
+            return;
+        };
+        if self.tooltip.is_none() {
+            self.tooltip = TooltipWindow::new(&self.dev)
+                .inspect_err(|e| log::debug(&format!("sticky note tooltip window failed: {e}")))
+                .ok();
+        }
+        let mut origin = POINT::default();
+        if !unsafe { ClientToScreen(self.hwnd, &mut origin) }.as_bool() {
+            self.hide_header_tip();
+            return;
+        }
+        let rect = HeaderButtons::new(self.size.0).anchor(button);
+        let scale = self.scale;
+        let screen = (
+            origin.x as f32 + rect.x * scale,
+            origin.y as f32 + rect.y * scale,
+            rect.w * scale,
+            rect.h * scale,
+        );
+        let width = (tip.w * scale).round().max(1.0) as i32;
+        let at = place_anchored(screen, width, ANCHOR_GAP * scale);
+        let shown = match self.tooltip.as_mut() {
+            Some(tooltip) => tooltip.show(&self.dev, theme, scale, at, &tip),
+            None => return,
+        };
+        if let Err(e) = shown {
+            log::debug(&format!("sticky note tooltip failed: {e}"));
+            self.hide_header_tip();
+        }
+    }
+
+    fn hide_header_tip(&mut self) {
+        if let Some(tooltip) = self.tooltip.as_mut() {
+            tooltip.hide();
+        }
     }
 }
 
@@ -3370,6 +3525,56 @@ mod tests {
             Some(BodyAction::Color(2))
         ));
         assert!(body_action("unknown").is_none());
+    }
+
+    #[test]
+    fn header_button_anchors_are_the_button_rects() {
+        let buttons = HeaderButtons::new(260.0);
+        assert_eq!(buttons.anchor(HeaderButton::Menu), buttons.menu);
+        assert_eq!(buttons.anchor(HeaderButton::KeepVisible), buttons.keep);
+        assert_eq!(buttons.anchor(HeaderButton::Pin), buttons.pin);
+        assert_eq!(buttons.anchor(HeaderButton::Collapse), buttons.collapse);
+        assert_eq!(buttons.anchor(HeaderButton::Close), buttons.close);
+    }
+
+    #[test]
+    fn header_tips_translate() {
+        let cases = [
+            (HeaderButton::Menu, false, crate::i18n::key::TIP_STICKY_MENU),
+            (
+                HeaderButton::KeepVisible,
+                false,
+                crate::i18n::key::STICKY_MENU_KEEP_VISIBLE,
+            ),
+            (
+                HeaderButton::Pin,
+                false,
+                crate::i18n::key::STICKY_MENU_TOPMOST,
+            ),
+            (
+                HeaderButton::Collapse,
+                false,
+                crate::i18n::key::STICKY_MENU_COLLAPSE,
+            ),
+            (
+                HeaderButton::Collapse,
+                true,
+                crate::i18n::key::STICKY_MENU_EXPAND,
+            ),
+            (HeaderButton::Close, false, crate::i18n::key::STICKY_HIDE),
+        ];
+        for (button, minimized, tip_key) in cases {
+            assert_eq!(header_tip_key(button, minimized), tip_key);
+            for language in [
+                crate::i18n::Language::Ja,
+                crate::i18n::Language::En,
+                crate::i18n::Language::Ko,
+            ] {
+                let text = crate::i18n::text_in(language, tip_key);
+                assert!(!text.is_empty(), "{tip_key} {language:?}");
+                assert_ne!(text, tip_key, "{tip_key} {language:?}");
+            }
+        }
     }
 
     #[test]

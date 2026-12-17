@@ -1,5 +1,6 @@
-//! The clipboard panel: a one-line, scrolling list of copies, with search,
-//! filters, pin, delete, copy back, drag out and a hover preview.
+//! The clipboard panel: a paged list of copies, with search, filters, pin,
+//! delete, copy back, drag out and a hover preview. Each page holds 100
+//! rows and scrolls on its own. A click copies; paste-on-click is a mode.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -16,11 +17,12 @@ use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
-    VK_F2, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
+    VK_F2, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 
 use super::dragout::{self, DragPayload};
 use super::imaging;
+use super::page;
 use super::preview::{self, ImageInfo};
 use super::secret;
 use super::store::{
@@ -44,8 +46,13 @@ use crate::ui::painter::{
 };
 use crate::ui::reorder::{self, ReorderDrag};
 use crate::ui::textbox::TextBox;
+use crate::ui::tooltip::{MeasuredTooltip, Tooltip};
 
 const HEAD_H: f32 = 26.0;
+/// The pager sits under the rows. It is always there, so the row area
+/// does not grow and shrink as pages come and go.
+const FOOT_H: f32 = 26.0;
+const FOOT_GAP: f32 = 4.0;
 const ROW_H: f32 = 28.0;
 
 /// Row height following the app-wide text size.
@@ -70,6 +77,8 @@ const DANGER_ON_LIGHT: Rgba = Rgba(0xB3, 0x26, 0x1E, 0xFF);
 fn danger_color(theme: &crate::config::Theme) -> Rgba {
     if theme.is_light() { DANGER_ON_LIGHT } else { DANGER }
 }
+/// How long "Copied" stays in the footer.
+const COPIED_MS: u64 = 1600;
 const WHEEL_STEP: f32 = 60.0;
 const PREVIEW_WHEEL_STEP: f32 = 48.0;
 /// Width of one inline row action icon.
@@ -95,6 +104,10 @@ const GLYPH_RECORD: char = '\u{E768}';
 const GLYPH_EMPTY: char = '\u{E77F}';
 const GLYPH_LOCK: char = '\u{E72E}';
 const GLYPH_PIN: char = '\u{E718}';
+const GLYPH_COPY: char = '\u{E8C8}';
+const GLYPH_PASTE: char = '\u{E77F}';
+const GLYPH_CHEVRON_LEFT: char = '\u{E76B}';
+const GLYPH_CHEVRON_RIGHT: char = '\u{E76C}';
 
 const TABS: [(&str, Option<ClipKind>); 5] = [
     (key::CLIP_TAB_ALL, None),
@@ -122,6 +135,24 @@ pub enum ClipAction {
     DismissPreview,
     /// The edit overlay is open; clicks outside it stop here.
     Block,
+    /// -1 previous page, +1 next page.
+    Page(i32),
+    /// Copy-only versus paste-on-click.
+    ToggleClickMode,
+}
+
+/// Which icon-only button the pointer is over, for its tooltip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IconTip {
+    Mode,
+    Pause,
+    Resume,
+    Clear,
+    Pin,
+    Unpin,
+    Delete,
+    PagePrev,
+    PageNext,
 }
 
 struct ClipEdit {
@@ -286,6 +317,19 @@ pub struct ClipPanel {
     preview_suppressed: bool,
     edit: Option<ClipEdit>,
     edit_pressed: bool,
+    /// 0-based page of the filtered list.
+    page: usize,
+    /// Search text and kind filter last drawn. A change returns to page 1.
+    seen_filter: Option<(String, Option<ClipKind>)>,
+    /// Mirrors `clipboard.paste_on_click`. False until the panel is opened
+    /// onto a config that explicitly chose paste.
+    paste_on_click: bool,
+    /// When a copy-only click succeeded, for the footer note.
+    copied_at: Option<u64>,
+    /// Icon buttons drawn this frame, for tooltips.
+    tips: Vec<(RectF, IconTip)>,
+    hover_tip: Option<IconTip>,
+    pointer_inside: bool,
 }
 
 /// A private picture is stored sealed (DPAPI) under this suffix, never
@@ -447,6 +491,13 @@ impl ClipPanel {
             preview_suppressed: false,
             edit: None,
             edit_pressed: false,
+            page: 0,
+            seen_filter: None,
+            paste_on_click: false,
+            copied_at: None,
+            tips: Vec::new(),
+            hover_tip: None,
+            pointer_inside: false,
         }
     }
 
@@ -645,7 +696,12 @@ impl ClipPanel {
                 Err(e) => log::debug(&format!("clipboard thumbnail upload failed: {e}")),
             }
         }
-        self.scroll = 0.0;
+        // A new row lands on page 1. Keep the page number so a reader on a
+        // later page is not pulled back; on page 1, show the top.
+        self.page = page::page_after_new_item(self.page);
+        if self.page == 0 {
+            self.scroll = 0.0;
+        }
         self.dirty = true;
         self.save(false);
         true
@@ -779,9 +835,6 @@ impl ClipPanel {
             .retain(|tid, _| self.store.items.iter().any(|i| i.id == *tid));
         self.image_info
             .retain(|iid, _| self.store.items.iter().any(|i| i.id == *iid));
-        if on {
-            self.scroll = 0.0;
-        }
         self.dirty = true;
         self.save(false);
     }
@@ -932,7 +985,7 @@ impl ClipPanel {
             hits.push(HitRegion { rect: pill, action: Action::Clip(ClipAction::Tab(kind)), drag: false });
             x += w + 2.0;
         }
-        // Right side: pause, clear, search.
+        // Right side: clear, pause, click mode, search.
         let right = r.x + r.w;
         let armed = clear_confirmed(self.clear_armed, tick_ms());
         let clear = if armed {
@@ -949,16 +1002,22 @@ impl ClipPanel {
             c
         };
         hits.push(HitRegion { rect: clear, action: Action::Clip(ClipAction::ClearUnpinned), drag: false });
+        if !armed {
+            self.tips.push((clear, IconTip::Clear));
+        }
         let pause = RectF { x: clear.x - 26.0, w: 24.0, ..clear };
         let (g, c) = if self.paused { (GLYPH_RECORD, theme.accent) } else { (GLYPH_PAUSE, theme.subtext) };
         p.icon(g, pause, 12.0, c);
         hits.push(HitRegion { rect: pause, action: Action::Clip(ClipAction::TogglePause), drag: false });
-        let available = (pause.x - x - 12.0).max(0.0);
+        self.tips.push((pause, if self.paused { IconTip::Resume } else { IconTip::Pause }));
+        let mode = RectF { x: pause.x - 26.0, w: 24.0, ..pause };
+        self.draw_mode_button(p, mode, hits);
+        let available = (mode.x - x - 12.0).max(0.0);
         let search_w = SEARCH_W.min(available);
         self.search_rect = RectF::default();
         if search_w >= 40.0 {
             let search = RectF {
-                x: pause.x - 6.0 - search_w,
+                x: mode.x - 6.0 - search_w,
                 y: r.y,
                 w: search_w,
                 h: r.h,
@@ -1053,11 +1112,27 @@ impl ClipPanel {
             p.icon(GLYPH_DELETE, del, 12.0, theme.subtext);
             if let Some(hit) = clip_rect(pin, clip) {
                 hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Pin(it.id, !it.pinned)), drag: false });
+                self.tips.push((hit, if it.pinned { IconTip::Unpin } else { IconTip::Pin }));
             }
             if let Some(hit) = clip_rect(del, clip) {
                 hits.push(HitRegion { rect: hit, action: Action::Clip(ClipAction::Delete(it.id)), drag: false });
+                self.tips.push((hit, IconTip::Delete));
             }
         }
+    }
+
+    /// Copy-only (quiet accent) or paste-immediately (stronger accent).
+    fn draw_mode_button(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let (glyph, fill) = if self.paste_on_click {
+            (GLYPH_PASTE, faint(theme.accent, 0x44))
+        } else {
+            (GLYPH_COPY, faint(theme.accent, 0x18))
+        };
+        p.round_rect(r, r.h / 2.0, fill);
+        p.icon(glyph, r, 12.0, theme.accent);
+        hits.push(HitRegion { rect: r, action: Action::Clip(ClipAction::ToggleClickMode), drag: false });
+        self.tips.push((r, IconTip::Mode));
     }
 
     fn reset_preview(&mut self) {
@@ -1303,9 +1378,148 @@ impl ClipPanel {
         let s = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
         p.text(sub, RectF { y: mid + 12.0, h: 18.0, ..r }, &s);
     }
+
+    /// Indicator only, matching the train list: no drag. Hidden when the
+    /// page fits in the strip.
+    fn draw_page_scroll(&self, p: &mut Painter, strip: RectF, content_h: f32) {
+        let track = RectF {
+            x: strip.x + strip.w - 4.0,
+            y: strip.y + 4.0,
+            w: 3.0,
+            h: (strip.h - 8.0).max(0.0),
+        };
+        let Some(thumb) = page::scroll_thumb(track.y, track.h, strip.h, content_h, self.scroll) else {
+            return;
+        };
+        let theme = p.theme.clone();
+        p.round_rect(track, 1.5, faint(theme.text, 0x10));
+        p.round_rect(RectF { y: thumb.y, h: thumb.h, ..track }, 1.5, faint(theme.text, 0x40));
+    }
+
+    /// `◀ 履歴 1 / 12 ▶`, always reserved so the row strip keeps its height.
+    fn draw_footer(&mut self, p: &mut Painter, r: RectF, len: usize, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let label = page::format_pager(i18n::text(key::CLIP_PAGE), self.page, len);
+        let st = TextStyle { size: 11.0, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
+        let label_w = p.text_width(&label, &st);
+        let btn = 22.0;
+        let gap = 4.0;
+        let group_w = btn + gap + label_w + gap + btn;
+        let group_x = r.x + ((r.w - group_w) / 2.0).max(0.0);
+        let y = r.y + (r.h - btn) / 2.0;
+        let prev = RectF { x: group_x, y, w: btn, h: btn };
+        let next = RectF { x: group_x + btn + gap + label_w + gap, y, w: btn, h: btn };
+        let label_r = RectF { x: prev.x + btn + gap, y: r.y, w: label_w, h: r.h };
+        let page = page::page_of(self.page, len);
+        self.draw_page_arrow(p, prev, GLYPH_CHEVRON_LEFT, page.index > 0, -1, IconTip::PagePrev, hits);
+        p.text(&label, label_r, &st);
+        self.draw_page_arrow(p, next, GLYPH_CHEVRON_RIGHT, page.index + 1 < page.count, 1, IconTip::PageNext, hits);
+        if self.copied_notice() {
+            let room = (group_x - r.x - 8.0).max(0.0);
+            if room >= 24.0 {
+                p.text(
+                    i18n::text(key::CLIP_COPIED),
+                    RectF { x: r.x + 4.0, y: r.y, w: room - 4.0, h: r.h },
+                    &TextStyle { size: 11.0, weight: 600, color: theme.accent, ellipsis: true, ..TextStyle::default() },
+                );
+            }
+        }
+    }
+
+    fn draw_page_arrow(
+        &mut self,
+        p: &mut Painter,
+        r: RectF,
+        glyph: char,
+        enabled: bool,
+        delta: i32,
+        tip: IconTip,
+        hits: &mut Vec<HitRegion>,
+    ) {
+        let theme = p.theme.clone();
+        if enabled {
+            p.round_rect(r, r.h / 2.0, faint(theme.text, 0x14));
+            p.icon(glyph, r, 12.0, theme.text);
+            hits.push(HitRegion { rect: r, action: Action::Clip(ClipAction::Page(delta)), drag: false });
+            self.tips.push((r, tip));
+        } else {
+            p.icon(glyph, r, 12.0, faint(theme.subtext, 0x50));
+        }
+    }
 }
 
 impl ClipPanel {
+    /// Search text or kind filter changed since the last draw: back to page 1.
+    /// The first draw only records the filter, so opening the tab does not
+    /// clear a preview that has not been shown yet.
+    fn note_filter(&mut self) {
+        let key = (self.search.text.clone(), self.tab);
+        if self.seen_filter.as_ref() == Some(&key) {
+            return;
+        }
+        let first = self.seen_filter.is_none();
+        self.seen_filter = Some(key);
+        if !first {
+            self.page = page::page_after_query_change();
+            self.scroll = 0.0;
+        }
+    }
+
+    /// One search, then only the current page's items. `ids` is the whole
+    /// filtered list, so the pager knows the total without a second pass.
+    fn page_window(&mut self) -> (Vec<u64>, Vec<ClipItem>) {
+        let (ids, items, page) = {
+            let refs = self.store.search(&self.search.text, self.tab);
+            let len = refs.len();
+            let page = page::page_after_list_change(self.page, len);
+            let view = page::page_of(page, len);
+            let ids: Vec<u64> = refs.iter().map(|i| i.id).collect();
+            let items: Vec<ClipItem> = refs[view.start..view.end].iter().map(|item| (*item).clone()).collect();
+            (ids, items, page)
+        };
+        if page != self.page {
+            self.scroll = 0.0;
+        }
+        self.page = page;
+        (ids, items)
+    }
+
+    /// Moves by one page. The selection follows when it is not already on
+    /// the page that opens, so the next Up or Down does not jump back.
+    fn change_page(&mut self, delta: i32) -> bool {
+        let ids = self.shown_ids();
+        let last = page::page_count(ids.len()).saturating_sub(1);
+        let next = (self.page as i32 + delta).clamp(0, last as i32) as usize;
+        if next == self.page {
+            return false;
+        }
+        self.page = next;
+        self.scroll = 0.0;
+        let _ = self.clear_hover();
+        let view = page::page_of(next, ids.len());
+        if !self.selected.is_some_and(|id| ids[view.start..view.end].contains(&id)) {
+            self.selected = ids.get(view.start).copied();
+        }
+        true
+    }
+
+    fn toggle_click_mode(&mut self) {
+        let next = !self.paste_on_click;
+        let value = if next { "true" } else { "false" };
+        match crate::settings::edit::save_key("clipboard", "paste_on_click", value) {
+            Ok(_) => self.paste_on_click = next,
+            Err(e) => log::debug(&format!("clipboard click mode save failed: {e}")),
+        }
+    }
+
+    fn copied_notice(&self) -> bool {
+        self.copied_at.is_some_and(|at| tick_ms().saturating_sub(at) < COPIED_MS)
+    }
+
+    fn tip_at(&self, x: f32, y: f32) -> Option<IconTip> {
+        self.tips.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, tip)| *tip)
+    }
+
     fn shown_ids(&self) -> Vec<u64> {
         self.store.search(&self.search.text, self.tab).into_iter().map(|i| i.id).collect()
     }
@@ -1313,7 +1527,14 @@ impl ClipPanel {
     fn keep_selection_visible(&mut self) {
         let ids = self.shown_ids();
         let Some(at) = self.selected.and_then(|id| ids.iter().position(|i| *i == id)) else { return };
-        self.scroll = preview::reveal_scroll(self.scroll, at, row_h(), ROW_GAP, self.list_rect.h, ids.len());
+        let view = page::page_of(at / page::PAGE_SIZE, ids.len());
+        if view.index != self.page {
+            self.page = view.index;
+            self.scroll = 0.0;
+        }
+        let within = at - view.start;
+        let count = view.end.saturating_sub(view.start);
+        self.scroll = preview::reveal_scroll(self.scroll, within, row_h(), ROW_GAP, self.list_rect.h, count);
     }
 
     fn move_selection(&mut self, forward: bool) {
@@ -1330,8 +1551,10 @@ impl ClipPanel {
         self.dismiss_preview();
         if self.copy_back(id, ctx.hwnd) {
             let (fg, class) = watch::foreground();
-            if watch::should_paste(ctx.cfg.clipboard.paste_on_click, class.as_deref(), fg == ctx.hwnd) {
+            if self.paste_on_click && watch::should_paste(true, class.as_deref(), fg == ctx.hwnd) {
                 watch::send_paste();
+            } else if !self.paste_on_click {
+                self.copied_at = Some(tick_ms());
             }
         }
     }
@@ -1398,7 +1621,8 @@ impl Panel for ClipPanel {
         PanelId::Clipboard
     }
 
-    fn on_open(&mut self, _ctx: &mut Ctx) {
+    fn on_open(&mut self, ctx: &mut Ctx) {
+        self.paste_on_click = ctx.cfg.clipboard.paste_on_click;
         self.clear_hover();
     }
 
@@ -1406,111 +1630,82 @@ impl Panel for ClipPanel {
         self.search.release();
         self.cancel_edit();
         self.clear_armed = None;
+        self.pointer_inside = false;
+        self.hover_tip = None;
         self.clear_hover();
         self.save(true);
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         let head = RectF { h: HEAD_H, ..area };
         self.draw_head(p, head, hits);
-        let strip = RectF { y: area.y + HEAD_H + 10.0, h: area.h - HEAD_H - 12.0, ..area };
+        let foot = RectF { y: area.y + area.h - FOOT_H, h: FOOT_H, ..area };
+        let top = area.y + HEAD_H + 8.0;
+        let strip = RectF { y: top, h: (foot.y - FOOT_GAP - top).max(0.0), ..area };
         self.list_rect = strip;
         self.row_rects.clear();
-        let shown: Vec<ClipItem> = self.store.search(&self.search.text, self.tab).into_iter().cloned().collect();
-        if self.selected.is_some_and(|id| !shown.iter().any(|i| i.id == id)) {
+        self.note_filter();
+        let (ids, shown) = self.page_window();
+        if self.selected.is_some_and(|id| !ids.contains(&id)) {
             self.selected = None;
         }
         if self.hovered.is_some_and(|id| !shown.iter().any(|i| i.id == id)) {
             self.clear_hover();
         }
+        let height = row_h();
+        self.scroll = clamp_scroll(self.scroll, shown.len(), height, ROW_GAP, strip.h);
         if shown.is_empty() {
             self.reset_preview();
             self.draw_empty(p, strip);
-            self.draw_edit(p, area, hits);
-            return;
-        }
-        for it in &shown {
-            if it.kind == ClipKind::Image {
-                let _ = self.image_info(it.id);
-            }
-        }
-        self.scroll = clamp_scroll(self.scroll, shown.len(), row_h(), ROW_GAP, strip.h);
-        let now = now_unix_ms();
-        let theme = p.theme.clone();
-        self.pin_order.clear();
-        self.pin_rects.clear();
-        let mut pin_index = 0usize;
-        p.push_clip(strip);
-        for (i, it) in shown.iter().enumerate() {
-            let row = RectF { y: strip.y + i as f32 * (row_h() + ROW_GAP) - self.scroll, h: row_h(), ..strip };
-            let Some(visible) = clip_rect(row, strip) else { continue };
-            self.row_rects.push((it.id, visible));
-            let dragged = if it.pinned {
-                let index = pin_index;
-                pin_index += 1;
-                self.pin_order.push(it.id);
-                self.pin_rects.push((index, visible));
-                self.pin_drag
-                    .is_some_and(|drag| drag.moved && drag.from == index)
-            } else {
-                false
-            };
-            self.draw_row(
-                p,
-                row,
-                it,
-                now,
-                self.hovered == Some(it.id),
-                self.selected == Some(it.id),
-                dragged,
-                strip,
-                hits,
-            );
-        }
-        if let Some(drag) = self.pin_drag.filter(|drag| drag.moved) {
-            if let Some(to) = drag.to.filter(|to| *to != drag.from)
-                && let Some((_, target)) = self
-                    .pin_rects
-                    .iter()
-                    .find(|(index, _)| *index == to)
-            {
-                let y = if to > drag.from {
-                    target.y + target.h + 1.0
+        } else {
+            let now = now_unix_ms();
+            let theme = p.theme.clone();
+            self.pin_order.clear();
+            self.pin_rects.clear();
+            let mut pin_index = 0usize;
+            p.push_clip(strip);
+            for (i, it) in shown.iter().enumerate() {
+                let row = RectF { y: strip.y + i as f32 * (height + ROW_GAP) - self.scroll, h: height, ..strip };
+                let Some(visible) = clip_rect(row, strip) else { continue };
+                self.row_rects.push((it.id, visible));
+                let dragged = if it.pinned {
+                    let index = pin_index;
+                    pin_index += 1;
+                    self.pin_order.push(it.id);
+                    self.pin_rects.push((index, visible));
+                    self.pin_drag.is_some_and(|drag| drag.moved && drag.from == index)
                 } else {
-                    target.y - 1.0
+                    false
                 };
-                reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+                self.draw_row(p, row, it, now, self.hovered == Some(it.id), self.selected == Some(it.id), dragged, strip, hits);
             }
-            let ghost_id = self.pin_order.get(drag.from).copied();
-            if let Some(item) = ghost_id.and_then(|id| shown.iter().find(|item| item.id == id)) {
-                let ghost = RectF {
-                    x: drag.x - drag.grab.0,
-                    y: drag.y - drag.grab.1,
-                    w: drag.size.0,
-                    h: drag.size.1,
-                };
-                reorder::draw_ghost_box(p, ghost, ROW_R, &theme);
-                let preview = self.row_preview(item);
-                p.text(
-                    &preview,
-                    RectF {
-                        x: ghost.x + 8.0,
-                        y: ghost.y,
-                        w: (ghost.w - 16.0).max(0.0),
-                        h: ghost.h,
-                    },
-                    &TextStyle {
-                        size: 12.0,
-                        color: Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0),
-                        ..TextStyle::default()
-                    },
-                );
+            if let Some(drag) = self.pin_drag.filter(|drag| drag.moved) {
+                if let Some(to) = drag.to.filter(|to| *to != drag.from)
+                    && let Some((_, target)) = self.pin_rects.iter().find(|(index, _)| *index == to)
+                {
+                    let y = if to > drag.from { target.y + target.h + 1.0 } else { target.y - 1.0 };
+                    reorder::draw_insert_line_h(p, target.x, y, target.w, theme.accent);
+                }
+                let ghost_id = self.pin_order.get(drag.from).copied();
+                if let Some(item) = ghost_id.and_then(|id| shown.iter().find(|item| item.id == id)) {
+                    let ghost = RectF { x: drag.x - drag.grab.0, y: drag.y - drag.grab.1, w: drag.size.0, h: drag.size.1 };
+                    reorder::draw_ghost_box(p, ghost, ROW_R, &theme);
+                    let preview = self.row_preview(item);
+                    p.text(
+                        &preview,
+                        RectF { x: ghost.x + 8.0, y: ghost.y, w: (ghost.w - 16.0).max(0.0), h: ghost.h },
+                        &TextStyle { size: 12.0, color: Rgba(theme.text.0, theme.text.1, theme.text.2, 0xC0), ..TextStyle::default() },
+                    );
+                }
             }
+            p.pop_clip();
+            self.draw_page_scroll(p, strip, page::content_height(shown.len(), height, ROW_GAP));
+            p.push_clip(strip);
+            self.draw_preview(p, strip, &shown, hits);
+            p.pop_clip();
         }
-        p.pop_clip();
-        p.push_clip(strip);
-        self.draw_preview(p, strip, &shown, hits);
-        p.pop_clip();
+        self.draw_footer(p, foot, ids.len(), hits);
         self.draw_edit(p, area, hits);
     }
 
@@ -1519,9 +1714,10 @@ impl Panel for ClipPanel {
         match a {
             ClipAction::Tab(k) => {
                 self.tab = *k;
-                self.scroll = 0.0;
                 self.clear_hover();
             }
+            ClipAction::Page(delta) => return self.change_page(*delta),
+            ClipAction::ToggleClickMode => self.toggle_click_mode(),
             ClipAction::FocusSearch => {
                 self.dismiss_preview();
                 self.search.focus(ctx.hwnd);
@@ -1577,9 +1773,11 @@ impl Panel for ClipPanel {
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
             AppEvent::ConfigChanged => {
+                let mode_changed = self.paste_on_click != ctx.cfg.clipboard.paste_on_click;
+                self.paste_on_click = ctx.cfg.clipboard.paste_on_click;
                 let max = ctx.cfg.clipboard.max_items;
                 if self.max_items == max {
-                    return false;
+                    return mode_changed;
                 }
                 self.max_items = max;
                 let dropped = self.store.set_max(max);
@@ -1644,10 +1842,12 @@ impl Panel for ClipPanel {
             return true;
         }
         match key {
+            VK_PRIOR => return self.change_page(-1),
+            VK_NEXT => return self.change_page(1),
             VK_UP => self.move_selection(false),
             VK_DOWN => self.move_selection(true),
-            VK_LEFT if !typing => self.move_selection(false),
-            VK_RIGHT if !typing => self.move_selection(true),
+            VK_LEFT if !typing => return self.change_page(-1),
+            VK_RIGHT if !typing => return self.change_page(1),
             VK_HOME if !typing => {
                 self.selected = self.shown_ids().first().copied();
                 self.keep_selection_visible();
@@ -1711,12 +1911,14 @@ impl Panel for ClipPanel {
                 self.search.release();
             } else {
                 self.search.text.clear();
+                self.page = page::page_after_query_change();
                 self.scroll = 0.0;
                 self.dismiss_preview();
             }
             return true;
         }
         self.search.on_char(c, ctx.hwnd);
+        self.page = page::page_after_query_change();
         self.scroll = 0.0;
         self.dismiss_preview();
         true
@@ -1863,11 +2065,15 @@ impl Panel for ClipPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
         self.pointer = (x, y);
+        self.pointer_inside = true;
+        let next_tip = if self.edit.is_some() { None } else { self.tip_at(x, y) };
+        let tip_changed = next_tip != self.hover_tip;
+        self.hover_tip = next_tip;
         if self.edit.is_some() {
-            return false;
+            return tip_changed;
         }
         if self.hovered.is_some() && self.preview_rect.is_some_and(|r| r.contains(x, y)) {
-            return false;
+            return tip_changed;
         }
         let hit = self.row_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(id, _)| *id);
         if let Some(id) = hit {
@@ -1877,7 +2083,7 @@ impl Panel for ClipPanel {
             }
         }
         if hit == self.hovered {
-            return false;
+            return tip_changed;
         }
         self.hovered = hit;
         self.hover_since = tick_ms();
@@ -1888,8 +2094,30 @@ impl Panel for ClipPanel {
         true
     }
 
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.edit.is_some() || !self.pointer_inside {
+            return None;
+        }
+        let key = match self.tip_at(self.pointer.0, self.pointer.1)? {
+            IconTip::Mode => {
+                if self.paste_on_click { key::CLIP_MODE_PASTE_TIP } else { key::CLIP_MODE_COPY_TIP }
+            }
+            IconTip::Pause => key::CLIP_PAUSE_TIP,
+            IconTip::Resume => key::CLIP_RESUME_TIP,
+            IconTip::Clear => key::CLIP_CLEAR_TIP,
+            IconTip::Pin => key::CLIP_PIN,
+            IconTip::Unpin => key::CLIP_UNPIN,
+            IconTip::Delete => key::CLIP_DELETE_TIP,
+            IconTip::PagePrev => key::CLIP_PAGE_PREV,
+            IconTip::PageNext => key::CLIP_PAGE_NEXT,
+        };
+        Some(Tooltip::Label(i18n::text(key).to_string()).measure(p, max_w))
+    }
+
     fn on_leave(&mut self) -> bool {
-        self.clear_hover()
+        self.pointer_inside = false;
+        let tip = self.hover_tip.take().is_some();
+        self.clear_hover() || tip
     }
 
     fn caret_rect(&self) -> Option<RectF> {
@@ -1910,7 +2138,13 @@ impl Panel for ClipPanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        (self.hovered.is_some() && !self.preview_suppressed && self.preview_for.is_none()).then_some(40)
+        if self.hovered.is_some() && !self.preview_suppressed && self.preview_for.is_none() {
+            Some(40)
+        } else if self.copied_notice() {
+            Some(200)
+        } else {
+            None
+        }
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {

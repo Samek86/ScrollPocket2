@@ -32,7 +32,7 @@ use crate::team_sync::{self, EditLock, Refresh};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle, tab_chip_width_for};
-use crate::ui::tooltip::{LinesTip, MeasuredTooltip, Tooltip};
+use crate::ui::tooltip::{IconTips, LinesTip, MeasuredTooltip, Tooltip, measure_label};
 
 const TAB_H: f32 = 26.0;
 const TAB_GAP: f32 = 4.0;
@@ -261,6 +261,25 @@ enum MenuAction {
     Properties(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FavTip {
+    AddTab,
+    Search,
+    AddFolder,
+    ReloadTeam,
+    Color,
+}
+
+fn fav_tip_key(tip: FavTip) -> &'static str {
+    match tip {
+        FavTip::AddTab => key::FAV_ADD_TAB,
+        FavTip::Search => key::TIP_SEARCH,
+        FavTip::AddFolder => key::FAV_ADD_FOLDER,
+        FavTip::ReloadTeam => key::TEAM_RELOAD,
+        FavTip::Color => key::FAV_COLOR,
+    }
+}
+
 pub struct FavoritesPanel {
     tabs: Vec<Tab>,
     selected: usize,
@@ -325,6 +344,7 @@ pub struct FavoritesPanel {
     /// Stamps of the files the loaded tabs came from; reopening with
     /// the same signature keeps them instead of re-parsing every YAML.
     loaded_signature: Option<Vec<super::FileStamp>>,
+    tips: IconTips<FavTip>,
 }
 
 impl FavoritesPanel {
@@ -379,6 +399,7 @@ impl FavoritesPanel {
             tx: None,
             open: false,
             loaded_signature: None,
+            tips: IconTips::default(),
         }
     }
 
@@ -1937,6 +1958,7 @@ impl FavoritesPanel {
             action: Action::Fav(FavAction::AddTab),
             drag: false,
         });
+        self.tips.push(plus, FavTip::AddTab);
         p.pop_clip();
     }
 
@@ -2070,6 +2092,7 @@ impl FavoritesPanel {
                 action: Action::Fav(FavAction::FocusSearch),
                 drag: false,
             });
+            self.tips.push(search, FavTip::Search);
         } else {
             self.search_rect = RectF::default();
         }
@@ -2109,6 +2132,7 @@ impl FavoritesPanel {
                 action: Action::Fav(FavAction::AddFolder(None)),
                 drag: false,
             });
+            self.tips.push(add, FavTip::AddFolder);
         }
         let rows_rect = RectF {
             x: r.x + 2.0,
@@ -2648,6 +2672,7 @@ impl FavoritesPanel {
                 action: Action::Fav(FavAction::ReloadTeam),
                 drag: false,
             });
+            self.tips.push(button, FavTip::ReloadTeam);
             button.x
         } else {
             settings.x
@@ -2931,6 +2956,7 @@ impl Panel for FavoritesPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.area = area;
         if self.tabs.is_empty() {
             let theme = p.theme.clone();
@@ -2989,7 +3015,7 @@ impl Panel for FavoritesPanel {
             hits,
         );
         if let Some(editor) = &mut self.editor {
-            editor.draw(p, area, hits);
+            editor.draw(p, area, hits, &mut self.tips);
         }
         self.draw_launch_confirmation(p, area, hits);
     }
@@ -3548,10 +3574,12 @@ impl Panel for FavoritesPanel {
             self.over_tree = false;
             self.over_list = false;
             self.over_tabs = false;
-            return self.hover_item.take().is_some();
+            let tip = self.tips.hover(x, y);
+            return self.hover_item.take().is_some() || tip;
         }
         if self.tab_drag.is_some() {
-            return self.hover_item.take().is_some();
+            let tip = self.tips.hover(x, y);
+            return self.hover_item.take().is_some() || tip;
         }
         self.over_tree = self.tree_area.contains(x, y);
         self.over_list = self.list_area.contains(x, y);
@@ -3564,19 +3592,22 @@ impl Panel for FavoritesPanel {
                 .find(|row| row.rect.contains(x, y))
                 .map(|row| row.index)
         };
+        let tips = self.tips.hover(x, y);
         if now == self.hover_item {
-            return false;
+            return tips;
         }
         self.hover_item = now;
         true
     }
 
     fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
-        if self.pending_launch.is_some()
-            || self.editor.is_some()
-            || self.drag.is_some()
-            || self.tab_drag.is_some()
-        {
+        if self.pending_launch.is_some() || self.drag.is_some() || self.tab_drag.is_some() {
+            return None;
+        }
+        if let Some(tip) = self.tips.current() {
+            return measure_label(p, i18n::text(fav_tip_key(tip)), max_w);
+        }
+        if self.editor.is_some() {
             return None;
         }
         let item = self.tab()?.items.get(self.hover_item?)?;
@@ -3587,7 +3618,8 @@ impl Panel for FavoritesPanel {
         self.over_tree = false;
         self.over_list = false;
         self.over_tabs = false;
-        self.hover_item.take().is_some()
+        let tip = self.tips.leave();
+        self.hover_item.take().is_some() || tip
     }
 
     fn caret_rect(&self) -> Option<RectF> {
@@ -3659,6 +3691,25 @@ fn folder_location(roots: &[Folder], id: &str) -> (Option<String>, usize, usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_button_tip_has_words_in_japanese_english_and_korean() {
+        for tip in [
+            FavTip::AddTab,
+            FavTip::Search,
+            FavTip::AddFolder,
+            FavTip::ReloadTeam,
+            FavTip::Color,
+        ] {
+            let label = fav_tip_key(tip);
+            assert!(!label.is_empty(), "{tip:?}");
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let text = i18n::text_in(language, label);
+                assert!(!text.is_empty(), "{tip:?} {language:?}");
+                assert_ne!(text, label, "{tip:?} {language:?}");
+            }
+        }
+    }
 
     const PICTURE_YAML: &str = r#"ID: 22222222-2222-2222-2222-222222222222
 TabName: Links

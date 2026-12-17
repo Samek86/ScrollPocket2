@@ -25,6 +25,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskView {
@@ -147,6 +148,21 @@ struct Histories {
     net: History,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TaskTip {
+    Open,
+    Explorer,
+    End,
+}
+
+fn task_tip_key(tip: TaskTip) -> &'static str {
+    match tip {
+        TaskTip::Open => key::TIP_OPEN_TASKMGR,
+        TaskTip::Explorer => key::MEMO_SHOW_IN_EXPLORER,
+        TaskTip::End => key::TIP_END_TASK,
+    }
+}
+
 pub struct TaskPanel {
     sampler: Option<Sampler>,
     sample: Option<SystemSample>,
@@ -172,6 +188,8 @@ pub struct TaskPanel {
     scroll_max: usize,
     list: RectF,
     over_list: bool,
+    /// Icon buttons drawn this frame, for tooltips.
+    tips: IconTips<TaskTip>,
 }
 
 impl TaskPanel {
@@ -197,6 +215,7 @@ impl TaskPanel {
             scroll_max: 0,
             list: RectF::default(),
             over_list: false,
+            tips: IconTips::default(),
         }
     }
 
@@ -403,7 +422,7 @@ impl TaskPanel {
         hits.push(HitRegion { rect: search, action: Action::Task(TaskAction::Search), drag: false });
     }
 
-    fn draw_list_head(&self, p: &mut Painter, r: RectF, s: &SystemSample, hits: &mut Vec<HitRegion>) {
+    fn draw_list_head(&mut self, p: &mut Painter, r: RectF, s: &SystemSample, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let st = TextStyle { size: 11.0, weight: 600, color: theme.subtext, ..TextStyle::default() };
         let (label, count) = match self.view {
@@ -416,6 +435,7 @@ impl TaskPanel {
         let open = RectF { x: r.x + r.w - 24.0, y: r.y, w: 24.0, h: r.h };
         p.icon(GLYPH_OPEN, open, 12.0, theme.subtext);
         hits.push(HitRegion { rect: open, action: Action::Task(TaskAction::OpenTaskManager), drag: false });
+        self.tips.push(open, TaskTip::Open);
         if self.view == TaskView::Startup {
             return;
         }
@@ -441,7 +461,7 @@ impl TaskPanel {
         }
     }
 
-    fn draw_row(&self, p: &mut Painter, r: RectF, row: &AppRow, hits: &mut Vec<HitRegion>) {
+    fn draw_row(&mut self, p: &mut Painter, r: RectF, row: &AppRow, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let ending = endtask::target(&self.end) == Some(row.key.as_str());
         if ending {
@@ -482,6 +502,7 @@ impl TaskPanel {
                 action: Action::Task(TaskAction::OpenPath(path.clone())),
                 drag: false,
             });
+            self.tips.push(open, TaskTip::Explorer);
         }
         let end = RectF { x: right - 34.0, y: r.y + 1.0, w: 30.0, h: r.h - 2.0 };
         if row.admin {
@@ -491,10 +512,11 @@ impl TaskPanel {
             p.round_rect(end, 7.0, faint(theme.text, 0x10));
             p.icon(GLYPH_CLOSE, end, 9.0, theme.subtext);
             hits.push(HitRegion { rect: end, action: Action::Task(TaskAction::End(row.key.clone())), drag: false });
+            self.tips.push(end, TaskTip::End);
         }
     }
 
-    fn draw_startup_row(&self, p: &mut Painter, r: RectF, entry: &StartupEntry, index: usize, hits: &mut Vec<HitRegion>) {
+    fn draw_startup_row(&mut self, p: &mut Painter, r: RectF, entry: &StartupEntry, index: usize, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let right = r.x + r.w;
         let name = RectF { x: r.x + 8.0, y: r.y, w: r.w * 0.45, h: r.h };
@@ -535,6 +557,7 @@ impl TaskPanel {
                 action: Action::Task(TaskAction::OpenPath(path.clone())),
                 drag: false,
             });
+            self.tips.push(open, TaskTip::Explorer);
         }
     }
 
@@ -623,6 +646,7 @@ impl Panel for TaskPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         let theme = p.theme.clone();
         let Some(s) = self.sample.clone() else {
             let st = TextStyle { size: 13.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
@@ -678,7 +702,7 @@ impl Panel for TaskPanel {
             }
             TaskView::Startup => {
                 let q = self.search.text.trim().to_lowercase();
-                let filtered: Vec<(usize, &StartupEntry)> = self
+                let filtered: Vec<(usize, StartupEntry)> = self
                     .startup
                     .iter()
                     .enumerate()
@@ -687,6 +711,7 @@ impl Panel for TaskPanel {
                             || e.name.to_lowercase().contains(&q)
                             || e.command.to_lowercase().contains(&q)
                     })
+                    .map(|(i, entry)| (i, entry.clone()))
                     .collect();
                 let n = rows_that_fit(height, filtered.len());
                 self.scroll_max = filtered.len().saturating_sub(n);
@@ -694,7 +719,7 @@ impl Panel for TaskPanel {
                 let skip = self.scroll.round() as usize;
                 for (row_i, (i, entry)) in filtered.into_iter().skip(skip).take(n).enumerate() {
                     let r = RectF { x: area.x - 4.0, y: top + row_i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
-                    self.draw_startup_row(p, r, entry, i, hits);
+                    self.draw_startup_row(p, r, &entry, i, hits);
                 }
                 n == 0
             }
@@ -799,7 +824,15 @@ impl Panel for TaskPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        measure_label(p, i18n::text(task_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -875,6 +908,19 @@ mod tests {
         assert_eq!(h.points(100.0)[58..], [0.0, 0.1], "peak below the floor uses the floor");
         h.push(400.0);
         assert_eq!(h.points(100.0)[57..], [0.0, 0.025, 1.0]);
+    }
+
+    #[test]
+    fn every_icon_tooltip_is_a_translated_phrase() {
+        for tip in [TaskTip::Open, TaskTip::Explorer, TaskTip::End] {
+            let key = task_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let shown = i18n::text_in(language, key);
+                assert!(!shown.is_empty());
+                assert_ne!(shown, key);
+            }
+        }
     }
 
     #[test]

@@ -2139,6 +2139,64 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CLIP_TAB_IMAGES => ("画像", "Images", "이미지"),
         key::CLIP_TAB_FILES => ("ファイル", "Files", "파일"),
         key::CLIP_NOW => ("今", "now", "지금"),
+        key::CLIP_PAGE => ("履歴", "History", "기록"),
+        key::CLIP_PAGE_PREV => ("前のページ", "Previous page", "이전 페이지"),
+        key::CLIP_PAGE_NEXT => ("次のページ", "Next page", "다음 페이지"),
+        key::CLIP_MODE_COPY_TIP => (
+            "クリックはコピーのみです。押すと、すぐ貼り付けるモードに切り替わります",
+            "A click only copies. Press to switch to pasting immediately",
+            "클릭은 복사만 합니다. 누르면 바로 붙여넣는 모드로 바뀝니다",
+        ),
+        key::CLIP_MODE_PASTE_TIP => (
+            "クリックですぐ貼り付けます。押すと、コピーのみのモードに切り替わります",
+            "A click pastes immediately. Press to switch to copy only",
+            "클릭하면 바로 붙여넣습니다. 누르면 복사만 하는 모드로 바뀝니다",
+        ),
+        key::CLIP_COPIED => ("コピーしました", "Copied", "복사했습니다"),
+        key::CLIP_PAUSE_TIP => ("記録を一時停止", "Pause capture", "기록 일시 중지"),
+        key::CLIP_RESUME_TIP => ("記録を再開", "Resume capture", "기록 다시 시작"),
+        key::CLIP_CLEAR_TIP => ("ピン以外を削除", "Delete unpinned", "고정 외 삭제"),
+        key::CLIP_DELETE_TIP => ("削除", "Delete", "삭제"),
+        key::TIP_BACK => ("戻る", "Back", "뒤로"),
+        key::TIP_REFRESH => ("更新", "Refresh", "새로 고침"),
+        key::TIP_MUTE => ("ミュート", "Mute", "음소거"),
+        key::TIP_UNMUTE => ("ミュート解除", "Unmute", "음소거 해제"),
+        key::TIP_CLEAR_SEARCH => ("検索をクリア", "Clear search", "검색 지우기"),
+        key::TIP_MORE => ("その他", "More", "더 보기"),
+        key::TIP_END_TASK => ("タスクの終了", "End task", "작업 끝내기"),
+        key::TIP_OPEN_TASKMGR => ("タスクマネージャーを開く", "Open Task Manager", "작업관리자 열기"),
+        key::TIP_REMOVE_PLACE => ("場所を外す", "Remove place", "장소 삭제"),
+        key::TIP_EARLIER_HOURS => ("前の時間", "Earlier hours", "이전 시간"),
+        key::TIP_LATER_HOURS => ("次の時間", "Later hours", "다음 시간"),
+        key::TIP_PREVIOUS_LINES => ("前の路線", "Previous lines", "이전 노선"),
+        key::TIP_NEXT_LINES => ("次の路線", "Next lines", "다음 노선"),
+        key::TIP_PREVIOUS_GROUP => ("前のグループ", "Previous group", "이전 그룹"),
+        key::TIP_NEXT_GROUP => ("次のグループ", "Next group", "다음 그룹"),
+        key::TIP_PREVIOUS_PRESETS => ("前のプリセット", "Previous presets", "이전 프리셋"),
+        key::TIP_NEXT_PRESETS => ("次のプリ셋", "Next presets", "다음 프리셋"),
+        key::TIP_PREVIOUS_YEAR => ("前年", "Previous year", "이전 해"),
+        key::TIP_PREVIOUS_MONTH => ("前の月", "Previous month", "이전 달"),
+        key::TIP_NEXT_MONTH => ("次の月", "Next month", "다음 달"),
+        key::TIP_NEXT_YEAR => ("次年", "Next year", "다음 해"),
+        key::TIP_ADD_TASK => ("タスクを追加", "Add task", "할 일 추가"),
+        key::TIP_MARK_DONE => ("完了にする", "Mark done", "완료로 표시"),
+        key::TIP_MARK_NOT_DONE => ("未完了に戻す", "Mark not done", "완료 해제"),
+        key::TIP_CLEAR_FILES => ("ファイルを外す", "Clear files", "파일 지우기"),
+        key::TIP_SHOW_LINE => ("この路線を表示", "Show this line", "이 노선 표시"),
+        key::TIP_HIDE_LINE => ("この路線を隠す", "Hide this line", "이 노선 숨기기"),
+        key::TIP_MOVE_UP => ("上へ", "Move up", "위로"),
+        key::TIP_MOVE_DOWN => ("下へ", "Move down", "아래로"),
+        key::TIP_REMOVE_REMINDER => ("リマインダーを外す", "Remove reminder", "알림 삭제"),
+        key::TIP_REMOVE_CALENDAR => ("カレンダーを外す", "Remove calendar", "캘린더 제거"),
+        key::TIP_SEARCH => ("検索", "Search", "검색"),
+        key::TIP_STRIKE => ("取り消し線", "Strikethrough", "취소선"),
+        key::TIP_NUMBERING => ("番号付きリスト", "Numbered list", "번호 매기기"),
+        key::TIP_ALIGN_LEFT => ("左揃え", "Align left", "왼쪽 정렬"),
+        key::TIP_ALIGN_CENTER => ("中央揃え", "Align center", "가운데 정렬"),
+        key::TIP_ALIGN_RIGHT => ("右揃え", "Align right", "오른쪽 정렬"),
+        key::TIP_INSERT_DATE => ("日付を挿入", "Insert date", "날짜 삽입"),
+        key::TIP_INSERT_TIME => ("時刻を挿入", "Insert time", "시간 삽입"),
+        key::TIP_STICKY_MENU => ("メニュー", "Menu", "메뉴"),
         _ => return key,
     };
     match language {
@@ -3131,6 +3189,57 @@ pub mod key {
     pub const CLIP_TAB_IMAGES: &str = "clipboard.tab_images";
     pub const CLIP_TAB_FILES: &str = "clipboard.tab_files";
     pub const CLIP_NOW: &str = "clipboard.now";
+    pub const CLIP_PAGE: &str = "clipboard.page";
+    pub const CLIP_PAGE_PREV: &str = "clipboard.page_prev";
+    pub const CLIP_PAGE_NEXT: &str = "clipboard.page_next";
+    pub const CLIP_MODE_COPY_TIP: &str = "clipboard.mode_copy_tip";
+    pub const CLIP_MODE_PASTE_TIP: &str = "clipboard.mode_paste_tip";
+    pub const CLIP_COPIED: &str = "clipboard.copied";
+    pub const CLIP_PAUSE_TIP: &str = "clipboard.pause_tip";
+    pub const CLIP_RESUME_TIP: &str = "clipboard.resume_tip";
+    pub const CLIP_CLEAR_TIP: &str = "clipboard.clear_tip";
+    pub const CLIP_DELETE_TIP: &str = "clipboard.delete_tip";
+
+    pub const TIP_BACK: &str = "tip.back";
+    pub const TIP_REFRESH: &str = "tip.refresh";
+    pub const TIP_MUTE: &str = "tip.mute";
+    pub const TIP_UNMUTE: &str = "tip.unmute";
+    pub const TIP_CLEAR_SEARCH: &str = "tip.clear_search";
+    pub const TIP_MORE: &str = "tip.more";
+    pub const TIP_END_TASK: &str = "tip.end_task";
+    pub const TIP_OPEN_TASKMGR: &str = "tip.open_taskmgr";
+    pub const TIP_REMOVE_PLACE: &str = "tip.remove_place";
+    pub const TIP_EARLIER_HOURS: &str = "tip.earlier_hours";
+    pub const TIP_LATER_HOURS: &str = "tip.later_hours";
+    pub const TIP_PREVIOUS_LINES: &str = "tip.previous_lines";
+    pub const TIP_NEXT_LINES: &str = "tip.next_lines";
+    pub const TIP_PREVIOUS_GROUP: &str = "tip.previous_group";
+    pub const TIP_NEXT_GROUP: &str = "tip.next_group";
+    pub const TIP_PREVIOUS_PRESETS: &str = "tip.previous_presets";
+    pub const TIP_NEXT_PRESETS: &str = "tip.next_presets";
+    pub const TIP_PREVIOUS_YEAR: &str = "tip.previous_year";
+    pub const TIP_PREVIOUS_MONTH: &str = "tip.previous_month";
+    pub const TIP_NEXT_MONTH: &str = "tip.next_month";
+    pub const TIP_NEXT_YEAR: &str = "tip.next_year";
+    pub const TIP_ADD_TASK: &str = "tip.add_task";
+    pub const TIP_MARK_DONE: &str = "tip.mark_done";
+    pub const TIP_MARK_NOT_DONE: &str = "tip.mark_not_done";
+    pub const TIP_CLEAR_FILES: &str = "tip.clear_files";
+    pub const TIP_SHOW_LINE: &str = "tip.show_line";
+    pub const TIP_HIDE_LINE: &str = "tip.hide_line";
+    pub const TIP_MOVE_UP: &str = "tip.move_up";
+    pub const TIP_MOVE_DOWN: &str = "tip.move_down";
+    pub const TIP_REMOVE_REMINDER: &str = "tip.remove_reminder";
+    pub const TIP_REMOVE_CALENDAR: &str = "tip.remove_calendar";
+    pub const TIP_SEARCH: &str = "tip.search";
+    pub const TIP_STRIKE: &str = "tip.strike";
+    pub const TIP_NUMBERING: &str = "tip.numbering";
+    pub const TIP_ALIGN_LEFT: &str = "tip.align_left";
+    pub const TIP_ALIGN_CENTER: &str = "tip.align_center";
+    pub const TIP_ALIGN_RIGHT: &str = "tip.align_right";
+    pub const TIP_INSERT_DATE: &str = "tip.insert_date";
+    pub const TIP_INSERT_TIME: &str = "tip.insert_time";
+    pub const TIP_STICKY_MENU: &str = "tip.sticky_menu";
 }
 
 #[cfg(test)]
@@ -3149,6 +3258,58 @@ mod tests {
     fn unknown_language_codes_fall_back_to_japanese() {
         for code in ["", "EN", "fr", "ja-JP"] {
             assert_eq!(Language::from_code(code), Language::Ja, "{code}");
+        }
+    }
+
+    #[test]
+    fn icon_button_tooltips_are_translated() {
+        for key in [
+            key::TIP_BACK,
+            key::TIP_REFRESH,
+            key::TIP_MUTE,
+            key::TIP_UNMUTE,
+            key::TIP_CLEAR_SEARCH,
+            key::TIP_MORE,
+            key::TIP_END_TASK,
+            key::TIP_OPEN_TASKMGR,
+            key::TIP_REMOVE_PLACE,
+            key::TIP_EARLIER_HOURS,
+            key::TIP_LATER_HOURS,
+            key::TIP_PREVIOUS_LINES,
+            key::TIP_NEXT_LINES,
+            key::TIP_PREVIOUS_GROUP,
+            key::TIP_NEXT_GROUP,
+            key::TIP_PREVIOUS_PRESETS,
+            key::TIP_NEXT_PRESETS,
+            key::TIP_PREVIOUS_YEAR,
+            key::TIP_PREVIOUS_MONTH,
+            key::TIP_NEXT_MONTH,
+            key::TIP_NEXT_YEAR,
+            key::TIP_ADD_TASK,
+            key::TIP_MARK_DONE,
+            key::TIP_MARK_NOT_DONE,
+            key::TIP_CLEAR_FILES,
+            key::TIP_SHOW_LINE,
+            key::TIP_HIDE_LINE,
+            key::TIP_MOVE_UP,
+            key::TIP_MOVE_DOWN,
+            key::TIP_REMOVE_REMINDER,
+            key::TIP_REMOVE_CALENDAR,
+            key::TIP_SEARCH,
+            key::TIP_STRIKE,
+            key::TIP_NUMBERING,
+            key::TIP_ALIGN_LEFT,
+            key::TIP_ALIGN_CENTER,
+            key::TIP_ALIGN_RIGHT,
+            key::TIP_INSERT_DATE,
+            key::TIP_INSERT_TIME,
+            key::TIP_STICKY_MENU,
+        ] {
+            for language in [Language::Ja, Language::En, Language::Ko] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
         }
     }
 
@@ -3575,6 +3736,36 @@ mod tests {
                 key::CLIP_PAUSED,
                 key::CLIP_PRIVATE_HINT,
                 key::CLIP_IMAGE,
+            ] {
+                let text = text_in(language, key);
+                assert_ne!(text, key, "{language:?} {key}");
+                assert!(!text.is_empty(), "{language:?} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_paging_and_click_mode_strings_are_translated() {
+        assert_eq!(text_in(Language::Ja, key::CLIP_PAGE), "履歴");
+        assert_eq!(text_in(Language::En, key::CLIP_PAGE), "History");
+        assert_eq!(text_in(Language::Ko, key::CLIP_PAGE), "기록");
+        assert_eq!(text_in(Language::Ja, key::CLIP_COPIED), "コピーしました");
+        assert_eq!(text_in(Language::En, key::CLIP_COPIED), "Copied");
+        assert_eq!(text_in(Language::Ko, key::CLIP_COPIED), "복사했습니다");
+        for language in [Language::Ja, Language::En, Language::Ko] {
+            for key in [
+                key::CLIP_PAGE,
+                key::CLIP_PAGE_PREV,
+                key::CLIP_PAGE_NEXT,
+                key::CLIP_MODE_COPY_TIP,
+                key::CLIP_MODE_PASTE_TIP,
+                key::CLIP_COPIED,
+                key::CLIP_PAUSE_TIP,
+                key::CLIP_RESUME_TIP,
+                key::CLIP_CLEAR_TIP,
+                key::CLIP_DELETE_TIP,
+                key::CLIP_PIN,
+                key::CLIP_UNPIN,
             ] {
                 let text = text_in(language, key);
                 assert_ne!(text, key, "{language:?} {key}");

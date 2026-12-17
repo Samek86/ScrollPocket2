@@ -19,6 +19,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
 };
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Slider {
@@ -568,6 +569,27 @@ fn test_error(e: &str) -> String {
     format!("{}: {e}", i18n::text(key::AUDIO_TEST_FAILED))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CtlTip {
+    Mute,
+    Unmute,
+    Audio,
+    Back,
+    Refresh,
+    Settings,
+}
+
+fn ctl_tip_key(tip: CtlTip) -> &'static str {
+    match tip {
+        CtlTip::Mute => key::TIP_MUTE,
+        CtlTip::Unmute => key::TIP_UNMUTE,
+        CtlTip::Audio => key::AUDIO_TITLE,
+        CtlTip::Back => key::TIP_BACK,
+        CtlTip::Refresh => key::AUDIO_REFRESH,
+        CtlTip::Settings => key::SETTINGS_OPEN,
+    }
+}
+
 pub struct ControlsPanel {
     service: Option<Service>,
     state: Option<ControlsState>,
@@ -595,6 +617,8 @@ pub struct ControlsPanel {
     audio_picker: Option<AudioPicker>,
     /// Not-present endpoints are collapsed per direction until asked for.
     audio_show_not_present: [bool; 2],
+    /// Icon buttons drawn this frame, for tooltips.
+    tips: IconTips<CtlTip>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -671,6 +695,7 @@ impl ControlsPanel {
             speaker_test: None,
             audio_picker: None,
             audio_show_not_present: [false; 2],
+            tips: IconTips::default(),
         }
     }
 
@@ -713,7 +738,7 @@ impl ControlsPanel {
         true
     }
 
-    fn draw_volume(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+    fn draw_volume(&mut self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         card(p, r);
         let (level, muted) = st.volume.unwrap_or((0.0, false));
@@ -739,6 +764,7 @@ impl ControlsPanel {
         p.icon(volume_glyph(level, muted), btn, 13.0, fg);
         if has {
             hits.push(HitRegion { rect: btn, action: Action::Ctl(CtlAction::SpeakerMute), drag: false });
+            self.tips.push(btn, if muted { CtlTip::Unmute } else { CtlTip::Mute });
         }
         heading(p, r, btn, i18n::text(key::VOLUME), has.then(|| percent(level)).as_deref());
         let bar = if compact {
@@ -790,6 +816,7 @@ impl ControlsPanel {
         p.round_rect(details, 12.0, fade(theme.text, 0x18));
         p.icon(GLYPH_GEAR, details, 11.0, theme.text);
         hits.push(HitRegion { rect: details, action: Action::Ctl(CtlAction::OpenAudio), drag: false });
+        self.tips.push(details, CtlTip::Audio);
     }
 
     fn draw_brightness(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
@@ -966,6 +993,7 @@ impl ControlsPanel {
         p.round_rect(back, 10.0, fade(theme.text, 0x10));
         p.icon(GLYPH_BACK, back, 11.0, theme.text);
         hits.push(HitRegion { rect: back, action: Action::Ctl(CtlAction::Back), drag: false });
+        self.tips.push(back, CtlTip::Back);
         let title = match &self.audio_picker {
             Some(picker) => format!("{} · {}", i18n::text(key::AUDIO_CHOOSE_DEVICE), picker.app),
             None => i18n::text(key::AUDIO_TITLE).to_string(),
@@ -984,6 +1012,7 @@ impl ControlsPanel {
             let rr = RectF { x: foot.x + foot.w - 26.0, w: 26.0, ..foot };
             p.icon(GLYPH_REFRESH, rr, 12.0, theme.subtext);
             hits.push(HitRegion { rect: rr, action: Action::Ctl(CtlAction::Rescan), drag: false });
+            self.tips.push(rr, CtlTip::Refresh);
         }
         if let Some(e) = st.error.as_ref().or(st.audio.error.as_ref()) {
             let et = TextStyle { size: 11.0, color: danger(&theme), align: Align::Right, ..TextStyle::default() };
@@ -1420,7 +1449,7 @@ impl ControlsPanel {
         }));
     }
 
-    fn draw_footer(&self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
+    fn draw_footer(&mut self, p: &mut Painter, r: RectF, st: &ControlsState, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = r.x + 4.0;
         if let Some((pct, charging)) = st.battery {
@@ -1436,6 +1465,7 @@ impl ControlsPanel {
         let gear = RectF { x: r.x + r.w - 26.0, w: 26.0, ..r };
         p.icon(GLYPH_GEAR, gear, 13.0, theme.subtext);
         hits.push(HitRegion { rect: gear, action: Action::Ctl(CtlAction::Settings), drag: false });
+        self.tips.push(gear, CtlTip::Settings);
     }
 
     fn open_detail(&mut self, kind: DetailKind) -> bool {
@@ -1515,6 +1545,7 @@ impl ControlsPanel {
         p.round_rect(back, 10.0, fade(theme.text, 0x10));
         p.icon(GLYPH_BACK, back, 11.0, theme.text);
         hits.push(HitRegion { rect: back, action: Action::Ctl(CtlAction::Back), drag: false });
+        self.tips.push(back, CtlTip::Back);
         let t = TextStyle { size: 13.5, weight: 700, color: theme.text, ..TextStyle::default() };
         p.text(detail_title(kind), RectF { x: head.x + 40.0, w: 200.0, ..head }, &t);
         let radio = match kind {
@@ -1543,6 +1574,7 @@ impl ControlsPanel {
             let rr = RectF { x: foot.x + foot.w - 26.0, w: 26.0, ..foot };
             p.icon(GLYPH_REFRESH, rr, 12.0, theme.subtext);
             hits.push(HitRegion { rect: rr, action: Action::Ctl(CtlAction::Rescan), drag: false });
+            self.tips.push(rr, CtlTip::Refresh);
         }
 
         let list = RectF { y: head.y + head.h + 8.0, h: foot.y - head.y - head.h - 14.0, ..area };
@@ -1790,6 +1822,7 @@ impl Panel for ControlsPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         let Some(st) = self.state.clone() else {
             let t = TextStyle { size: 12.5, color: p.theme.subtext, align: Align::Center, ..TextStyle::default() };
             return p.text(i18n::text(key::CTL_LOADING), area, &t);
@@ -1964,7 +1997,18 @@ impl Panel for ControlsPanel {
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_tiles = self.tile_area.contains(x, y);
         self.over_outputs = self.outputs_area.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.dragging.is_some() {
+            return None;
+        }
+        measure_label(p, i18n::text(ctl_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -2405,5 +2449,25 @@ mod tests {
         let sub = endpoint_subtitle(&e);
         assert!(sub.contains(" / "), "{sub}");
         assert!(!sub.contains("Not present"), "{sub}");
+    }
+
+    #[test]
+    fn every_icon_tooltip_is_a_translated_phrase() {
+        for tip in [
+            CtlTip::Mute,
+            CtlTip::Unmute,
+            CtlTip::Audio,
+            CtlTip::Back,
+            CtlTip::Refresh,
+            CtlTip::Settings,
+        ] {
+            let key = ctl_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let shown = i18n::text_in(language, key);
+                assert!(!shown.is_empty());
+                assert_ne!(shown, key);
+            }
+        }
     }
 }

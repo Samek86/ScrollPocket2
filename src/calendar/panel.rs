@@ -33,7 +33,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, effective_text_scale, label_button_width_for,
     tab_chip_width_for, text_scale,
 };
-use crate::ui::tooltip::{CalendarTip, MeasuredTooltip, Tooltip};
+use crate::ui::tooltip::{CalendarTip, IconTips, MeasuredTooltip, Tooltip, measure_label};
 use crate::{log, shelf};
 
 /// The day's column, and the space between it and the month (DIP).
@@ -158,6 +158,29 @@ pub enum CalAction {
     OpenHolidayAuth,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CalTip {
+    PreviousYear,
+    PreviousMonth,
+    NextMonth,
+    NextYear,
+    ReloadTeam,
+    DeleteEvent,
+    RemoveReminder,
+}
+
+fn cal_tip_key(tip: CalTip) -> &'static str {
+    match tip {
+        CalTip::PreviousYear => key::TIP_PREVIOUS_YEAR,
+        CalTip::PreviousMonth => key::TIP_PREVIOUS_MONTH,
+        CalTip::NextMonth => key::TIP_NEXT_MONTH,
+        CalTip::NextYear => key::TIP_NEXT_YEAR,
+        CalTip::ReloadTeam => key::TEAM_RELOAD,
+        CalTip::DeleteEvent => key::CALENDAR_DELETE,
+        CalTip::RemoveReminder => key::TIP_REMOVE_REMINDER,
+    }
+}
+
 pub struct CalendarPanel {
     month: Month,
     picked: Day,
@@ -207,6 +230,7 @@ pub struct CalendarPanel {
     last_reminder_check: Option<Instant>,
     /// When to refresh the holidays again after opening the sign-in page.
     holiday_retry_at: Option<Instant>,
+    tips: IconTips<CalTip>,
 }
 
 impl CalendarPanel {
@@ -256,6 +280,7 @@ impl CalendarPanel {
             list_area: RectF::default(),
             last_reminder_check: None,
             holiday_retry_at: None,
+            tips: IconTips::default(),
         }
     }
 
@@ -387,7 +412,7 @@ impl CalendarPanel {
         self.hovered = None;
     }
 
-    fn draw_scope(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_scope(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let mut x = r.x;
         for (team, label) in [
@@ -435,6 +460,7 @@ impl CalendarPanel {
                 action: Action::Cal(CalAction::ReloadTeam),
                 drag: false,
             });
+            self.tips.push(button, CalTip::ReloadTeam);
             status_right = button.x;
         }
         let status = self.team_status_text();
@@ -1065,7 +1091,7 @@ impl CalendarPanel {
         true
     }
 
-    fn draw_head(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_head(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let title = TextStyle {
             size: 14.0,
@@ -1102,7 +1128,10 @@ impl CalendarPanel {
         );
         // Left to right: previous year, previous month.
         let mut x = years_left;
-        for (symbol, action) in [("«", CalAction::MoveYears(-1)), ("‹", CalAction::Move(-1))] {
+        for (symbol, action, tip) in [
+            ("«", CalAction::MoveYears(-1), CalTip::PreviousYear),
+            ("‹", CalAction::Move(-1), CalTip::PreviousMonth),
+        ] {
             let cell = RectF { x, w: BUTTON, ..r };
             p.text(
                 symbol,
@@ -1120,6 +1149,7 @@ impl CalendarPanel {
                 action: Action::Cal(action),
                 drag: false,
             });
+            self.tips.push(cell, tip);
             x += BUTTON + HEAD_GAP;
         }
         p.round_rect(
@@ -1140,7 +1170,10 @@ impl CalendarPanel {
         });
         // Next month, next year.
         let mut x = today.x + today.w + HEAD_GAP;
-        for (symbol, action) in [("›", CalAction::Move(1)), ("»", CalAction::MoveYears(1))] {
+        for (symbol, action, tip) in [
+            ("›", CalAction::Move(1), CalTip::NextMonth),
+            ("»", CalAction::MoveYears(1), CalTip::NextYear),
+        ] {
             let cell = RectF { x, w: BUTTON, ..r };
             p.text(
                 symbol,
@@ -1158,6 +1191,7 @@ impl CalendarPanel {
                 action: Action::Cal(action),
                 drag: false,
             });
+            self.tips.push(cell, tip);
             x += BUTTON + HEAD_GAP;
         }
     }
@@ -1623,6 +1657,7 @@ impl CalendarPanel {
         let first = self.first.min(items.len().saturating_sub(visible));
         let empty = items.is_empty();
         let mut y = self.list_area.y;
+        let mut detail_tips = Vec::new();
         p.push_clip(self.list_area);
         for item in items.iter().skip(first).take(visible) {
             let row = RectF {
@@ -1709,6 +1744,7 @@ impl CalendarPanel {
                         action: Action::Cal(CalAction::DeleteEvent(event.id.clone())),
                         drag: false,
                     });
+                    detail_tips.push((delete, CalTip::DeleteEvent));
                 }
                 DetailItem::Feed(colour, event) => {
                     p.round_rect(
@@ -1812,12 +1848,16 @@ impl CalendarPanel {
                         )),
                         drag: false,
                     });
+                    detail_tips.push((remove, CalTip::RemoveReminder));
                 }
             }
             y += DETAIL_ROW_H;
         }
         p.pop_clip();
         drop(items);
+        for (rect, tip) in detail_tips {
+            self.tips.push(rect, tip);
+        }
         self.first = first;
         if empty {
             let message = if day == today {
@@ -2040,6 +2080,7 @@ impl Panel for CalendarPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         let today = Day::today();
         let area = if holidays::auth_country().is_some() && area.h > 120.0 {
             draw_holiday_auth(p, RectF { h: 30.0, ..area }, hits);
@@ -2340,6 +2381,9 @@ impl Panel for CalendarPanel {
     }
 
     fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if let Some(tip) = self.tips.current() {
+            return measure_label(p, i18n::text(cal_tip_key(tip)), max_w);
+        }
         Some(Tooltip::Calendar(self.hover_tip()?).measure(p, max_w))
     }
 
@@ -2347,7 +2391,9 @@ impl Panel for CalendarPanel {
         if let Some(editor) = &mut self.editor {
             self.over_day = false;
             self.over_grid = false;
-            return editor.on_hover(x, y);
+            let editor_hover = editor.on_hover(x, y);
+            let tip_hover = self.tips.hover(x, y);
+            return editor_hover || tip_hover;
         }
         self.over_day = self.list_area.contains(x, y);
         self.over_grid = self.month_area.contains(x, y);
@@ -2356,8 +2402,9 @@ impl Panel for CalendarPanel {
             .iter()
             .find(|(_, r)| r.contains(x, y))
             .map(|(d, _)| *d);
+        let tips = self.tips.hover(x, y);
         if now == self.hovered {
-            return false;
+            return tips;
         }
         self.hovered = now;
         true
@@ -2366,7 +2413,8 @@ impl Panel for CalendarPanel {
     fn on_leave(&mut self) -> bool {
         self.over_day = false;
         self.over_grid = false;
-        self.hovered.take().is_some()
+        let tip = self.tips.leave();
+        self.hovered.take().is_some() || tip
     }
 
     fn caret_rect(&self) -> Option<RectF> {
@@ -2440,6 +2488,27 @@ impl Panel for CalendarPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_button_tip_has_words_in_japanese_english_and_korean() {
+        for tip in [
+            CalTip::PreviousYear,
+            CalTip::PreviousMonth,
+            CalTip::NextMonth,
+            CalTip::NextYear,
+            CalTip::ReloadTeam,
+            CalTip::DeleteEvent,
+            CalTip::RemoveReminder,
+        ] {
+            let label = cal_tip_key(tip);
+            assert!(!label.is_empty(), "{tip:?}");
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let text = i18n::text_in(language, label);
+                assert!(!text.is_empty(), "{tip:?} {language:?}");
+                assert_ne!(text, label, "{tip:?} {language:?}");
+            }
+        }
+    }
 
     #[test]
     fn todays_mark_is_wide_and_rounded_at_the_normal_text_size() {

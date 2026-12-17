@@ -28,6 +28,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const FRESH_MS: u64 = 30 * 60_000;
 /// After a failure, opening the tab again tries once more.
@@ -130,6 +131,27 @@ pub enum WeatherAction {
     OpenAuth,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WeatherTip {
+    AddPlace,
+    EditPlace,
+    RemovePlace,
+    Refresh,
+    EarlierHours,
+    LaterHours,
+}
+
+fn weather_tip_key(tip: WeatherTip) -> &'static str {
+    match tip {
+        WeatherTip::AddPlace => key::WEATHER_ADD_PLACE,
+        WeatherTip::EditPlace => key::WEATHER_EDIT_PLACE,
+        WeatherTip::RemovePlace => key::TIP_REMOVE_PLACE,
+        WeatherTip::Refresh => key::TIP_REFRESH,
+        WeatherTip::EarlierHours => key::TIP_EARLIER_HOURS,
+        WeatherTip::LaterHours => key::TIP_LATER_HOURS,
+    }
+}
+
 pub struct WeatherPanel {
     places: Vec<String>,
     selected: usize,
@@ -165,6 +187,7 @@ pub struct WeatherPanel {
     /// The whole subtab strip, for accepting a drop.
     chip_area: RectF,
     drag: Option<ReorderDrag>,
+    tips: IconTips<WeatherTip>,
 }
 
 impl Default for WeatherPanel {
@@ -198,6 +221,7 @@ impl Default for WeatherPanel {
             chip_area: RectF::default(),
             drag: None,
             search_error: None,
+            tips: IconTips::default(),
         }
     }
 }
@@ -248,6 +272,8 @@ fn icon_button(
     glyph: char,
     action: WeatherAction,
     hits: &mut Vec<HitRegion>,
+    tips: &mut IconTips<WeatherTip>,
+    tip: WeatherTip,
 ) {
     let theme = p.theme.clone();
     p.round_rect(r, r.h.min(r.w) / 2.0, faint(theme.text, TILE_ALPHA));
@@ -257,6 +283,7 @@ fn icon_button(
         action: Action::Weather(action),
         drag: false,
     });
+    tips.push(r, tip);
 }
 
 fn weather_words(words: &str, sky: super::sky::Sky) -> &str {
@@ -837,9 +864,25 @@ impl WeatherPanel {
                 );
             }
         }
-        icon_button(p, at(layout.add), GLYPH_ADD, WeatherAction::AddPlace, hits);
+        icon_button(
+            p,
+            at(layout.add),
+            GLYPH_ADD,
+            WeatherAction::AddPlace,
+            hits,
+            &mut self.tips,
+            WeatherTip::AddPlace,
+        );
         if let Some(edit) = layout.edit {
-            icon_button(p, at(edit), GLYPH_EDIT, WeatherAction::EditPlace, hits);
+            icon_button(
+                p,
+                at(edit),
+                GLYPH_EDIT,
+                WeatherAction::EditPlace,
+                hits,
+                &mut self.tips,
+                WeatherTip::EditPlace,
+            );
         }
         if let Some(remove) = layout.remove {
             icon_button(
@@ -848,6 +891,8 @@ impl WeatherPanel {
                 GLYPH_REMOVE,
                 WeatherAction::RemovePlace,
                 hits,
+                &mut self.tips,
+                WeatherTip::RemovePlace,
             );
         }
         let unit = match self.units {
@@ -890,6 +935,8 @@ impl WeatherPanel {
             GLYPH_REFRESH,
             WeatherAction::Refresh,
             hits,
+            &mut self.tips,
+            WeatherTip::Refresh,
         );
     }
 
@@ -1357,6 +1404,7 @@ impl WeatherPanel {
                     action: Action::Weather(WeatherAction::ScrollHours(-1)),
                     drag: false,
                 });
+                self.tips.push(left, WeatherTip::EarlierHours);
             }
             let on = self.hour_scroll < self.hour_max_scroll - 0.5;
             p.icon(
@@ -1375,6 +1423,7 @@ impl WeatherPanel {
                     action: Action::Weather(WeatherAction::ScrollHours(1)),
                     drag: false,
                 });
+                self.tips.push(right_a, WeatherTip::LaterHours);
             }
         }
 
@@ -1749,6 +1798,7 @@ impl Panel for WeatherPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.hour_row = RectF::default();
         self.hour_max_scroll = 0.0;
         let layout = self.top_layout(p, area.w);
@@ -2030,12 +2080,19 @@ impl Panel for WeatherPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_hours = self.hour_row.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.drag.is_some() {
+            return None;
+        }
+        measure_label(p, i18n::text(weather_tip_key(self.tips.current()?)), max_w)
     }
 
     fn on_leave(&mut self) -> bool {
         self.over_hours = false;
-        false
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -2274,5 +2331,25 @@ mod tests {
         panel.on_press_move(120.0, 14.0);
 
         assert_eq!(panel.drag, before);
+    }
+
+    #[test]
+    fn every_weather_icon_tip_has_a_translation() {
+        for tip in [
+            WeatherTip::AddPlace,
+            WeatherTip::EditPlace,
+            WeatherTip::RemovePlace,
+            WeatherTip::Refresh,
+            WeatherTip::EarlierHours,
+            WeatherTip::LaterHours,
+        ] {
+            let key = weather_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let text = i18n::text_in(language, key);
+                assert!(!text.is_empty(), "{language:?} {key}");
+                assert_ne!(text, key, "{language:?} {key}");
+            }
+        }
     }
 }

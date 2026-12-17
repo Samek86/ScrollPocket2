@@ -28,6 +28,7 @@ use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
 };
 use crate::ui::reorder::{self, ReorderDrag};
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const TICK_MS: u32 = 250;
 const RING_W: f32 = 8.0;
@@ -109,6 +110,19 @@ pub enum TimerAction {
     ToggleAlarm,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TimerTip {
+    PreviousPresets,
+    NextPresets,
+}
+
+fn timer_tip_key(tip: TimerTip) -> &'static str {
+    match tip {
+        TimerTip::PreviousPresets => key::TIP_PREVIOUS_PRESETS,
+        TimerTip::NextPresets => key::TIP_NEXT_PRESETS,
+    }
+}
+
 pub struct TimerPanel {
     store: TimerSetting,
     state: TimerState,
@@ -133,6 +147,7 @@ pub struct TimerPanel {
     /// The flash was on at the last background tick, so the last redraw
     /// happens when it ends.
     flash_drawn: bool,
+    tips: IconTips<TimerTip>,
 }
 
 struct Rows {
@@ -209,6 +224,7 @@ impl TimerPanel {
             preset_area: RectF::default(),
             preset_drag: None,
             flash_drawn: false,
+            tips: IconTips::default(),
         };
         panel.rearm_alarm(Local::now().naive_local());
         panel
@@ -387,6 +403,7 @@ impl TimerPanel {
             );
             if on {
                 hits.push(HitRegion { rect: left, action: Action::Timer(TimerAction::ScrollPresets(-1)), drag: false });
+                self.tips.push(left, TimerTip::PreviousPresets);
             }
             let on = self.preset_scroll < self.preset_max_scroll - 0.5;
             p.icon(
@@ -397,6 +414,7 @@ impl TimerPanel {
             );
             if on {
                 hits.push(HitRegion { rect: right, action: Action::Timer(TimerAction::ScrollPresets(1)), drag: false });
+                self.tips.push(right, TimerTip::NextPresets);
             }
         }
 
@@ -729,6 +747,7 @@ impl Panel for TimerPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         let rows = rows(area);
         self.draw_modes(p, rows.modes, hits);
         if self.view == TimerView::Alarm {
@@ -1089,7 +1108,18 @@ impl Panel for TimerPanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_presets = self.view == TimerView::Countdown && self.preset_row.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        if self.preset_drag.is_some() {
+            return None;
+        }
+        measure_label(p, i18n::text(timer_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -1216,5 +1246,18 @@ mod tests {
         panel.rearm_alarm(Local::now().naive_local());
         panel.state.select_preset(25);
         crate::ui::painter::shot::tab(PanelId::Timer, |p, area, hits| panel.draw(p, area, hits));
+    }
+
+    #[test]
+    fn every_timer_icon_tip_has_a_translation() {
+        for tip in [TimerTip::PreviousPresets, TimerTip::NextPresets] {
+            let key = timer_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let text = i18n::text_in(language, key);
+                assert!(!text.is_empty(), "{language:?} {key}");
+                assert_ne!(text, key, "{language:?} {key}");
+            }
+        }
     }
 }

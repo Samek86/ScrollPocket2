@@ -502,6 +502,71 @@ pub fn place_anchored(anchor: (f32, f32, f32, f32), w: i32, gap: f32) -> (i32, i
     (x.round() as i32, y.round() as i32)
 }
 
+/// Icon-button rects recorded while drawing. The pointer is remembered
+/// across frames; `clear` only drops the rects from the last draw.
+#[derive(Clone, Debug)]
+pub struct IconTips<T> {
+    rects: Vec<(RectF, T)>,
+    pointer: (f32, f32),
+    inside: bool,
+}
+
+impl<T> Default for IconTips<T> {
+    fn default() -> Self {
+        Self {
+            rects: Vec::new(),
+            pointer: (0.0, 0.0),
+            inside: false,
+        }
+    }
+}
+
+impl<T: Copy + PartialEq> IconTips<T> {
+    pub fn clear(&mut self) {
+        self.rects.clear();
+    }
+
+    pub fn push(&mut self, rect: RectF, tip: T) {
+        self.rects.push((rect, tip));
+    }
+
+    /// True when the tip under the pointer changed.
+    pub fn hover(&mut self, x: f32, y: f32) -> bool {
+        let before = self.current();
+        self.pointer = (x, y);
+        self.inside = true;
+        self.current() != before
+    }
+
+    /// True when a tip was showing.
+    pub fn leave(&mut self) -> bool {
+        let had = self.current().is_some();
+        self.inside = false;
+        had
+    }
+
+    /// The topmost icon under the pointer. Later rects win, matching hits.
+    pub fn current(&self) -> Option<T> {
+        if !self.inside {
+            return None;
+        }
+        self.rects
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(self.pointer.0, self.pointer.1))
+            .map(|(_, tip)| *tip)
+    }
+}
+
+/// A one-line tooltip, or nothing when `text` is empty.
+pub fn measure_label(p: &Painter, text: &str, max_w: f32) -> Option<MeasuredTooltip> {
+    if text.is_empty() {
+        None
+    } else {
+        Some(Tooltip::Label(text.to_string()).measure(p, max_w))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,5 +650,54 @@ mod tests {
         assert_eq!(wrapped_text_width(900.0, 420.0), 420.0 - 2.0 * PAD_X);
         assert_eq!(wrapped_text_width(900.0, 10.0), 1.0);
         assert!(Tooltip::Wrapped(String::new()).is_empty());
+    }
+
+    fn rect(x: f32, y: f32) -> RectF {
+        RectF { x, y, w: 10.0, h: 10.0 }
+    }
+
+    #[test]
+    fn the_later_icon_rect_wins_when_they_overlap() {
+        let mut tips = IconTips::default();
+        tips.push(rect(0.0, 0.0), "first");
+        tips.push(rect(5.0, 5.0), "second");
+        assert!(tips.hover(6.0, 6.0));
+        assert_eq!(tips.current(), Some("second"));
+    }
+
+    #[test]
+    fn a_pointer_outside_every_icon_has_no_tip() {
+        let mut tips = IconTips::default();
+        tips.push(rect(0.0, 0.0), "only");
+        assert!(tips.hover(40.0, 40.0));
+        assert_eq!(tips.current(), None);
+    }
+
+    #[test]
+    fn hovering_the_same_icon_again_does_not_ask_for_a_redraw() {
+        let mut tips = IconTips::default();
+        tips.push(rect(0.0, 0.0), "only");
+        assert!(tips.hover(2.0, 2.0));
+        assert!(!tips.hover(3.0, 3.0));
+    }
+
+    #[test]
+    fn leaving_an_icon_asks_for_a_redraw_only_when_a_tip_was_showing() {
+        let mut tips = IconTips::default();
+        tips.push(rect(0.0, 0.0), "only");
+        assert!(!tips.leave());
+        tips.hover(2.0, 2.0);
+        assert!(tips.leave());
+        assert_eq!(tips.current(), None);
+    }
+
+    #[test]
+    fn a_new_rect_replaces_the_tip_under_a_pointer_that_stayed_put() {
+        let mut tips = IconTips::default();
+        tips.push(rect(0.0, 0.0), "old");
+        tips.hover(2.0, 2.0);
+        tips.clear();
+        tips.push(rect(0.0, 0.0), "new");
+        assert_eq!(tips.current(), Some("new"));
     }
 }

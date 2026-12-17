@@ -7,7 +7,9 @@
 use super::*;
 use crate::favorites::panel::{error_color, faint, readable_color};
 
-use crate::favorites::panel::FavAction;
+use crate::favorites::panel::{FavAction, FavTip};
+use crate::ui::tooltip::IconTips;
+
 const IDEAL_W: f32 = 810.0;
 const IDEAL_H: f32 = 575.0;
 const TITLE_H: f32 = 30.0;
@@ -296,12 +298,24 @@ impl RdpGrid {
     }
 }
 
-pub(super) fn draw(editor: &mut Editor, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-    editor.draw_item_modal(p, area, hits);
+pub(super) fn draw(
+    editor: &mut Editor,
+    p: &mut Painter,
+    area: RectF,
+    hits: &mut Vec<HitRegion>,
+    tips: &mut IconTips<FavTip>,
+) {
+    editor.draw_item_modal(p, area, hits, tips);
 }
 
 impl Editor {
-    fn draw_item_modal(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+    fn draw_item_modal(
+        &mut self,
+        p: &mut Painter,
+        area: RectF,
+        hits: &mut Vec<HitRegion>,
+        tips: &mut IconTips<FavTip>,
+    ) {
         let theme = p.theme.clone();
         hits.push(HitRegion {
             rect: area,
@@ -357,7 +371,7 @@ impl Editor {
         self.draw_kind_row(p, body, hits, rows.kind, label_w);
         self.draw_name_row(p, body, hits, rows.name, label_w);
         if let Some(row) = rows.color {
-            self.draw_color_row(p, body, hits, row, label_w);
+            self.draw_color_row(p, body, hits, row, label_w, tips);
         }
         let mut double_anchor = None;
         let mut screen_anchor = None;
@@ -475,6 +489,7 @@ impl Editor {
         hits: &mut Vec<HitRegion>,
         row: RectF,
         label_w: f32,
+        tips: &mut IconTips<FavTip>,
     ) {
         self.item_label(p, i18n::text(key::FAV_COLOR), row, label_w);
         let content = row_content(row, label_w);
@@ -502,6 +517,7 @@ impl Editor {
                     action: Action::Fav(FavAction::EditorColor(Some(color))),
                     drag: false,
                 });
+                tips.push(seen, FavTip::Color);
             }
             x += swatch + 4.0;
         }

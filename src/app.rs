@@ -14,7 +14,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POI
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_SHIFT, VK_TAB,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -316,6 +316,9 @@ pub struct App {
     preview: Option<Preview>,
     /// The tab/calendar hover tooltip, in its own click-through window.
     tooltip: Option<TooltipWindow>,
+    /// A click or right-click hides the tooltip until the button is up and
+    /// the pointer moves. Drag branches leave this set.
+    tooltip_hold: bool,
     tray: Tray,
     /// A newer release waiting for the user's choice, shown as a card
     /// over the open island. Nothing is downloaded before approval.
@@ -778,6 +781,7 @@ impl App {
             foreground_throttle: ForegroundThrottle::default(),
             preview: None,
             tooltip: None,
+            tooltip_hold: false,
             tray,
             update_prompt: None,
             update_busy: false,
@@ -1576,6 +1580,12 @@ impl App {
     /// Shows the tooltip for the panel or tab under the pointer, or hides
     /// it when there is none, the pocket is closed, or the pointer left.
     fn sync_tooltip(&mut self, tip: Option<MeasuredTooltip>) {
+        if self.tooltip_hold {
+            if self.tooltip.as_ref().is_some_and(|tip| tip.is_shown()) {
+                self.hide_tooltip();
+            }
+            return;
+        }
         if self.size != SizeClass::Expanded || self.paused || self.presence == Presence::Hidden {
             self.hide_tooltip();
             return;
@@ -3157,6 +3167,8 @@ impl App {
                 None
             }
             WM_LBUTTONDOWN => {
+                self.tooltip_hold = true;
+                self.hide_tooltip();
                 self.swallow_tab_click = false;
                 self.begin_pill_drag(lparam);
                 if self.begin_resize(lparam) {
@@ -3396,17 +3408,23 @@ impl App {
                     Action::OpenSettings => Some(StripHover::Settings),
                     _ => None,
                 });
+                let button_down = key_down(VK_LBUTTON) || key_down(VK_RBUTTON);
+                let resume = self.tooltip_hold && !button_down;
+                if resume {
+                    self.tooltip_hold = false;
+                }
                 let mut redraw = self.with_active(|p, ctx| p.on_hover(x, y, ctx));
                 if hover != self.tab_bar.hover {
                     self.tab_bar.hover = hover;
                     redraw = true;
                 }
-                if redraw {
+                if redraw || resume {
                     self.redraw();
                 }
                 Some(LRESULT(0))
             }
             WM_MOUSELEAVE => {
+                self.tooltip_hold = false;
                 self.tracking_leave = false;
                 let hover_changed = self.tab_bar.hover.take().is_some();
                 let panel_changed = self.panels[self.active].on_leave();
@@ -3551,6 +3569,8 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_RBUTTONUP if self.size == SizeClass::Expanded => {
+                self.tooltip_hold = true;
+                self.hide_tooltip();
                 let (x, y) = self.dip_from_lparam(lparam);
                 if self.with_active(|p, ctx| p.on_context_menu(x, y, ctx)) {
                     self.redraw();

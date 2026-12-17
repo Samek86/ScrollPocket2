@@ -21,6 +21,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{
     Align, Painter, TextStyle, draw_label_button, label_button_width_for,
 };
+use crate::ui::tooltip::{IconTips, MeasuredTooltip, measure_label};
 
 const GAP: f32 = 8.0;
 const HEADER_H: f32 = 30.0;
@@ -74,6 +75,19 @@ struct Row {
     image_path: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CaptureTip {
+    OnlyClipboard,
+    PathQuickMenu,
+}
+
+fn capture_tip_key(tip: CaptureTip) -> &'static str {
+    match tip {
+        CaptureTip::OnlyClipboard => key::CAPTURE_ONLY_CLIPBOARD,
+        CaptureTip::PathQuickMenu => key::CAPTURE_PATH_QUICK_MENU,
+    }
+}
+
 pub struct CapturePanel {
     loaded: bool,
     filter: CaptureFilter,
@@ -96,6 +110,8 @@ pub struct CapturePanel {
     list: RectF,
     over_list: bool,
     delete_armed: Option<(String, Instant)>,
+    /// Icon buttons drawn this frame, for tooltips.
+    tips: IconTips<CaptureTip>,
 }
 
 impl CapturePanel {
@@ -117,6 +133,7 @@ impl CapturePanel {
             list: RectF::default(),
             over_list: false,
             delete_armed: None,
+            tips: IconTips::default(),
         }
     }
 
@@ -412,6 +429,9 @@ impl CapturePanel {
             action: Action::Capture(CaptureAction::ToggleOnlyClipboard),
             drag: false,
         });
+        if short {
+            self.tips.push(only, CaptureTip::OnlyClipboard);
+        }
         let path_menu = RectF {
             x: only.x + only.w + 6.0,
             y: filter_y,
@@ -433,6 +453,9 @@ impl CapturePanel {
             action: Action::Capture(CaptureAction::TogglePathQuickMenu),
             drag: false,
         });
+        if short {
+            self.tips.push(path_menu, CaptureTip::PathQuickMenu);
+        }
         let actions = vec![
             (key::CAPTURE_OPEN_FOLDER, CaptureAction::OpenFolder),
             (key::CAPTURE_COMPARE, CaptureAction::Compare),
@@ -800,6 +823,7 @@ impl Panel for CapturePanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.tips.clear();
         self.delete_armed = self
             .delete_armed
             .take()
@@ -949,7 +973,15 @@ impl Panel for CapturePanel {
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
         self.over_list = self.list.contains(x, y);
-        false
+        self.tips.hover(x, y)
+    }
+
+    fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
+        measure_label(p, i18n::text(capture_tip_key(self.tips.current()?)), max_w)
+    }
+
+    fn on_leave(&mut self) -> bool {
+        self.tips.leave()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -968,6 +1000,19 @@ impl Panel for CapturePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_icon_tooltip_is_a_translated_phrase() {
+        for tip in [CaptureTip::OnlyClipboard, CaptureTip::PathQuickMenu] {
+            let key = capture_tip_key(tip);
+            assert!(!key.is_empty());
+            for language in [i18n::Language::Ja, i18n::Language::En, i18n::Language::Ko] {
+                let shown = i18n::text_in(language, key);
+                assert!(!shown.is_empty());
+                assert_ne!(shown, key);
+            }
+        }
+    }
 
     #[test]
     fn fitting_keeps_the_shape_inside_the_thumbnail() {
