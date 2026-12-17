@@ -2344,10 +2344,10 @@ impl Panel for CalendarPanel {
     }
 
     fn on_hover(&mut self, x: f32, y: f32, _ctx: &mut Ctx) -> bool {
-        if self.editor.is_some() {
+        if let Some(editor) = &mut self.editor {
             self.over_day = false;
             self.over_grid = false;
-            return false;
+            return editor.on_hover(x, y);
         }
         self.over_day = self.list_area.contains(x, y);
         self.over_grid = self.month_area.contains(x, y);
