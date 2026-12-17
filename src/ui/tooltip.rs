@@ -669,6 +669,9 @@ mod tests {
     fn a_pointer_outside_every_icon_has_no_tip() {
         let mut tips = IconTips::default();
         tips.push(rect(0.0, 0.0), "only");
+        assert!(!tips.hover(40.0, 40.0));
+        assert_eq!(tips.current(), None);
+        assert!(tips.hover(2.0, 2.0));
         assert!(tips.hover(40.0, 40.0));
         assert_eq!(tips.current(), None);
     }
