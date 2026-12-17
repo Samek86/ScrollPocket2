@@ -21,11 +21,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Samek86"
             VALUE "FileDescription", "ScrollPocket2"
-            VALUE "FileVersion", "0.1.2.0"
+            VALUE "FileVersion", "0.1.3.0"
             VALUE "InternalName", "scrollpocket2"
             VALUE "OriginalFilename", "scrollpocket2.exe"
             VALUE "ProductName", "ScrollPocket2"
-            VALUE "ProductVersion", "0.1.2.0"
+            VALUE "ProductVersion", "0.1.3.0"
         END
     END
     BLOCK "VarFileInfo"
