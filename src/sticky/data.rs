@@ -1025,7 +1025,47 @@ impl StickyStore {
     pub fn create_note(&mut self, text: &str) -> String {
         let now = now_stamp();
         let setting = self.settings.clone();
+        // A new note appears centred on the monitor under the mouse
+        // cursor. Consecutive notes cascade down-right so they do not
+        // land exactly on top of each other. Existing notes keep their
+        // saved positions; only creation is centred.
+        let (left, top) = crate::monitors::cursor_monitor()
+            .or_else(|| {
+                crate::monitors::enumerate()
+                    .into_iter()
+                    .find(|m| m.primary)
+            })
+            .map(|monitor| {
+                let base = crate::monitors::centered_dip_position(
+                    monitor.work_rect,
+                    monitor.scale,
+                    setting.default_width,
+                    setting.default_height,
+                    0.0,
+                );
+                let mut step = 0.0;
+                while step < 28.0 * 8.0
+                    && self.notes.iter().any(|note| {
+                        note.is_visible
+                            && !note.is_deleted
+                            && (note.left - (base.0 + step)).abs() < 2.0
+                            && (note.top - (base.1 + step)).abs() < 2.0
+                    })
+                {
+                    step += 28.0;
+                }
+                crate::monitors::centered_dip_position(
+                    monitor.work_rect,
+                    monitor.scale,
+                    setting.default_width,
+                    setting.default_height,
+                    step,
+                )
+            })
+            .unwrap_or((100.0, 100.0));
         let mut note = StickyNote {
+            left,
+            top,
             id: new_id(),
             notebook_id: DEFAULT_NOTEBOOK_ID.to_string(),
             title: String::new(),

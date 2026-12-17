@@ -1807,14 +1807,9 @@ impl Desktop {
     fn run_menu(&mut self, store: &mut StickyStore, id: &str, command: MenuCommand) {
         match command {
             MenuCommand::New => {
-                let (left, top) = store
-                    .note(id)
-                    .map(|note| (note.left, note.top))
-                    .unwrap_or((100.0, 100.0));
+                // create_note centres the new note on the cursor's monitor.
                 let new_id = store.create_note("");
                 if let Some(note) = store.note_mut(&new_id) {
-                    note.left = left + 28.0;
-                    note.top = top + 28.0;
                     note.is_visible = true;
                     note.keep_visible_when_folded = true;
                 }

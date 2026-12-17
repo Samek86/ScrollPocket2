@@ -98,6 +98,28 @@ pub fn is_fullscreen(window: RectI, monitor: RectI, class_name: &str) -> bool {
         && window.bottom >= monitor.bottom
 }
 
+/// Top-left (in DIPs, the sticky note geometry unit) that centres a
+/// `width`×`height` DIP window in a monitor work area given in physical
+/// pixels. `cascade` shifts the result down-right by that many DIPs so
+/// consecutive windows do not land exactly on top of each other; the
+/// result is clamped inside the work area.
+pub fn centered_dip_position(
+    work: RectI,
+    scale: f32,
+    width: f64,
+    height: f64,
+    cascade: f64,
+) -> (f64, f64) {
+    let scale = if scale > 0.0 { scale as f64 } else { 1.0 };
+    let work_w = work.width() as f64 / scale;
+    let work_h = work.height() as f64 / scale;
+    let origin_x = work.left as f64 / scale;
+    let origin_y = work.top as f64 / scale;
+    let x = origin_x + ((work_w - width) / 2.0 + cascade).clamp(0.0, (work_w - width).max(0.0));
+    let y = origin_y + ((work_h - height) / 2.0 + cascade).clamp(0.0, (work_h - height).max(0.0));
+    (x, y)
+}
+
 /// The monitor under the mouse cursor, if any.
 pub fn cursor_monitor() -> Option<MonitorInfo> {
     use windows::Win32::Foundation::POINT;
@@ -169,5 +191,30 @@ mod tests {
         assert!(!is_fullscreen(RectI { bottom: 1040, ..m }, m, "Chrome_WidgetWin_1"));
         let bigger = RectI { left: -8, top: -8, right: 1928, bottom: 1088 };
         assert!(is_fullscreen(bigger, m, "UnrealWindow"));
+    }
+
+    #[test]
+    fn centered_position_is_the_work_area_centre() {
+        let work = RectI { left: 0, top: 0, right: 2560, bottom: 1400 };
+        assert_eq!(centered_dip_position(work, 1.0, 260.0, 220.0, 0.0), (1150.0, 590.0));
+    }
+
+    #[test]
+    fn centered_position_handles_negative_coordinates_and_dpi() {
+        // A 2560x1440 monitor left of the primary at 125% scaling: its work
+        // area is 2048x1120 DIPs starting at (-2048, 0).
+        let work = RectI { left: -2560, top: 0, right: 0, bottom: 1400 };
+        assert_eq!(
+            centered_dip_position(work, 1.25, 260.0, 220.0, 0.0),
+            (-2048.0 + (2048.0 - 260.0) / 2.0, (1120.0 - 220.0) / 2.0)
+        );
+    }
+
+    #[test]
+    fn centered_position_cascades_but_stays_inside() {
+        let work = RectI { left: 0, top: 0, right: 800, bottom: 600 };
+        assert_eq!(centered_dip_position(work, 1.0, 260.0, 220.0, 28.0), (298.0, 218.0));
+        // A huge cascade clamps to the work area's bottom-right.
+        assert_eq!(centered_dip_position(work, 1.0, 260.0, 220.0, 10_000.0), (540.0, 380.0));
     }
 }
