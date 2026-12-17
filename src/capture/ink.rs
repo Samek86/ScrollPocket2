@@ -21,6 +21,10 @@ struct State {
     image_px: (u32, u32),
     strokes: Vec<Stroke>,
     current: Option<Stroke>,
+    /// Picture-coordinate bounds drawn since the last repaint, as
+    /// (min_u, min_v, max_u, max_v). Mouse moves between two repaints
+    /// accumulate into one union, so only that patch is redrawn.
+    dirty: Option<(f32, f32, f32, f32)>,
 }
 
 thread_local! {
@@ -72,25 +76,60 @@ pub fn point_at(hwnd: HWND, x: f32, y: f32) -> Option<(f32, f32)> {
     })
 }
 
+fn mark_dirty(state: &mut State, from: (f32, f32), to: (f32, f32)) {
+    let bounds = (
+        from.0.min(to.0),
+        from.1.min(to.1),
+        from.0.max(to.0),
+        from.1.max(to.1),
+    );
+    state.dirty = Some(match state.dirty {
+        Some(d) => (
+            d.0.min(bounds.0),
+            d.1.min(bounds.1),
+            d.2.max(bounds.2),
+            d.3.max(bounds.3),
+        ),
+        None => bounds,
+    });
+}
+
 pub fn start(hwnd: HWND, at: (f32, f32)) {
     with(hwnd, |state| {
         if state.on {
             state.current = Some(Stroke { points: vec![at] });
+            mark_dirty(state, at, at);
         }
     });
 }
 
 pub fn push(hwnd: HWND, at: (f32, f32)) {
     with(hwnd, |state| {
-        if let Some(stroke) = state.current.as_mut() {
-            // A pixel of movement is enough; the mouse sends many more.
-            if stroke.points.last().is_none_or(|last| {
-                (last.0 - at.0).abs() > 0.0005 || (last.1 - at.1).abs() > 0.0005
-            }) {
+        // A pixel of movement is enough; the mouse sends many more.
+        let last = state
+            .current
+            .as_ref()
+            .and_then(|stroke| stroke.points.last().copied());
+        let Some(last) = last else {
+            if let Some(stroke) = state.current.as_mut() {
+                stroke.points.push(at);
+                mark_dirty(state, at, at);
+            }
+            return;
+        };
+        if (last.0 - at.0).abs() > 0.0005 || (last.1 - at.1).abs() > 0.0005 {
+            if let Some(stroke) = state.current.as_mut() {
                 stroke.points.push(at);
             }
+            mark_dirty(state, last, at);
         }
     });
+}
+
+/// The picture-coordinate bounds drawn since the last repaint, taken so
+/// the next repaint starts clean. `None` when nothing new was drawn.
+pub fn take_dirty(hwnd: HWND) -> Option<(f32, f32, f32, f32)> {
+    with(hwnd, |state| state.dirty.take())
 }
 
 pub fn end(hwnd: HWND) {
@@ -148,6 +187,7 @@ pub fn clear(hwnd: HWND) {
     with(hwnd, |state| {
         state.strokes.clear();
         state.current = None;
+        state.dirty = None;
     });
 }
 
@@ -274,6 +314,15 @@ mod tests {
         assert_eq!(&pixels[at(10, 2)..at(10, 2) + 4], &[0, 0, 255, 255]);
         assert_eq!(&pixels[at(10, 10)..at(10, 10) + 4], &[255, 255, 255, 255]);
         assert_eq!(&pixels[at(1, 15)..at(1, 15) + 4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn dirty_bounds_cover_every_segment_since_the_last_repaint() {
+        let mut state = State::default();
+        mark_dirty(&mut state, (0.2, 0.3), (0.2, 0.3));
+        mark_dirty(&mut state, (0.2, 0.3), (0.5, 0.1));
+        mark_dirty(&mut state, (0.5, 0.1), (0.4, 0.8));
+        assert_eq!(state.dirty, Some((0.2, 0.1, 0.5, 0.8)));
     }
 
     #[test]
