@@ -1,6 +1,6 @@
 [package]
 name = "scrollpocket2"
-version = "0.1.3"
+version = "0.1.4"
 authors = ["Samek86"]
 description = "A top-edge pocket for Windows: favorites, memos, calendar, todo, clipboard, weather, trains and more, opened with a mouse wheel at the top of the screen. Single portable exe."
 license = "GPL-3.0-only"
