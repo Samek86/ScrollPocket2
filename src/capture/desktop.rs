@@ -47,7 +47,9 @@ use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::sticky::menu::{self, MenuItem};
 use crate::ui::cursor::CursorKind;
-use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
+use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on, draw_on_region};
+use crate::ui::tooltip::{ANCHOR_GAP, MeasuredTooltip, Tooltip, place_anchored};
+use crate::window::tooltip::TooltipWindow;
 
 const CLASS: PCWSTR = w!("ScrollPocket2CapturePin");
 const BAR_CLASS: PCWSTR = w!("ScrollPocket2CaptureBar");
@@ -195,6 +197,22 @@ fn button_at(w: f32, x: f32, y: f32) -> Option<WindowMsg> {
         .into_iter()
         .find(|(_, r)| r.contains(x, y))
         .map(|(msg, _)| msg)
+}
+
+/// What a pin-bar icon button does, for its hover tooltip. Every button
+/// on the bar has one; the bar has no colour, eraser, loupe or save
+/// button (the pen is red-only and bakes into the PNG when switched off).
+fn button_label(msg: WindowMsg) -> Option<&'static str> {
+    use crate::i18n::key;
+    Some(match msg {
+        WindowMsg::Archive => key::CAPTURE_ARCHIVE,
+        WindowMsg::Opacity => key::CAPTURE_OPACITY,
+        WindowMsg::Topmost => key::CAPTURE_TOPMOST,
+        WindowMsg::Copy => key::CAPTURE_COPY,
+        WindowMsg::Compare => key::CAPTURE_COMPARE,
+        WindowMsg::Pen => key::CAPTURE_INK,
+        _ => return None,
+    })
 }
 
 fn client_size_at(hwnd: HWND, scale: f32) -> (f32, f32) {
@@ -521,6 +539,10 @@ pub struct Desktop {
     island: HWND,
     tx: EventSender,
     windows: HashMap<String, PinWindow>,
+    tooltip: Option<TooltipWindow>,
+    /// The pin-bar button the shown tooltip belongs to, with its label
+    /// text, so mouse moves within one button do not redraw it.
+    tooltip_for: Option<(String, WindowMsg, String)>,
 }
 
 impl Desktop {
@@ -531,14 +553,80 @@ impl Desktop {
             island,
             tx,
             windows: HashMap::new(),
+            tooltip: None,
+            tooltip_for: None,
         }
     }
 
     pub fn set_theme(&mut self, theme: &Theme) {
         self.theme = theme.clone();
+        self.hide_tooltip();
         for window in self.windows.values_mut() {
             window.theme = theme.clone();
             let _ = window.draw();
+        }
+    }
+
+    fn hide_tooltip(&mut self) {
+        if let Some(tooltip) = self.tooltip.as_mut() {
+            tooltip.hide();
+        }
+        self.tooltip_for = None;
+    }
+
+    /// Shows the hovered pin-bar button's tooltip on the outer side of
+    /// the bar (above it when the bar sits above the pin, below it when
+    /// the bar fell below), so it never covers the picture or the ink.
+    fn sync_tooltip(&mut self, id: &str) {
+        let hovered = self
+            .windows
+            .get(id)
+            .and_then(|window| window.hovered_button());
+        let Some(msg) = hovered else {
+            self.hide_tooltip();
+            return;
+        };
+        let Some(label_key) = button_label(msg) else {
+            self.hide_tooltip();
+            return;
+        };
+        let label = crate::i18n::text(label_key).to_string();
+        let key = (id.to_string(), msg, label.clone());
+        if self.tooltip_for.as_ref() == Some(&key) {
+            return;
+        }
+        let Some((tip, anchor, above, scale)) = self
+            .windows
+            .get_mut(id)
+            .and_then(|window| window.bar_tooltip(msg, &label))
+        else {
+            self.hide_tooltip();
+            return;
+        };
+        if self.tooltip.is_none() {
+            self.tooltip = TooltipWindow::new(&self.dev)
+                .inspect_err(|e| log::debug(&format!("capture tooltip window failed: {e}")))
+                .ok();
+        }
+        let w = (tip.w * scale).round().max(1.0) as i32;
+        let at = if above {
+            let (x, _) = place_anchored(anchor, w, ANCHOR_GAP * scale);
+            let h = (tip.h * scale).round().max(1.0) as i32;
+            (x, (anchor.1 - ANCHOR_GAP * scale).round() as i32 - h)
+        } else {
+            place_anchored(anchor, w, ANCHOR_GAP * scale)
+        };
+        let theme = self.theme.clone();
+        let shown = match self.tooltip.as_mut() {
+            Some(tooltip) => tooltip.show(&self.dev, &theme, scale, at, &tip),
+            None => return,
+        };
+        match shown {
+            Ok(()) => self.tooltip_for = Some(key),
+            Err(e) => {
+                log::debug(&format!("capture tooltip failed: {e}"));
+                self.hide_tooltip();
+            }
         }
     }
 
@@ -572,6 +660,7 @@ impl Desktop {
     }
 
     pub fn close(&mut self, id: &str) {
+        self.hide_tooltip();
         self.windows.remove(id);
     }
 
@@ -711,6 +800,7 @@ impl Desktop {
         };
         match msg {
             WindowMsg::Geometry => {
+                self.hide_tooltip();
                 self.save_geometry(store, &id, hwnd);
                 let _ = store.save();
             }
@@ -720,6 +810,7 @@ impl Desktop {
                 }
             }
             WindowMsg::Archive => {
+                self.hide_tooltip();
                 self.bake_ink(store, &id);
                 if let Some(item) = store.item_mut(&id) {
                     item.set_status(CaptureStatus::Archived);
@@ -751,6 +842,7 @@ impl Desktop {
                 self.sync(store, &id);
             }
             WindowMsg::Compare => {
+                self.hide_tooltip();
                 self.compare(store);
             }
             WindowMsg::Pen => self.toggle_pen(store, &id),
@@ -758,13 +850,15 @@ impl Desktop {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.show_bar();
                 }
+                self.sync_tooltip(&id);
             }
             WindowMsg::Unhover => {
+                self.hide_tooltip();
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.unhover_bar();
                 }
             }
-            WindowMsg::Menu => {}
+            WindowMsg::Menu => self.hide_tooltip(),
         }
     }
     fn toggle_pen(&mut self, store: &mut CaptureStore, id: &str) {
@@ -1383,12 +1477,111 @@ impl PinWindow {
         }
         let scale = scale_of(self.hwnd);
         if scale == self.scale && (w, h) == self.size {
+            // Same geometry: a redraw here is new ink. Repaint only the
+            // patch the pen touched since the last repaint, so the
+            // stroke shows while it is being drawn instead of appearing
+            // when the pen is switched off and baked into the PNG.
+            if let Some(dirty) = ink::take_dirty(self.hwnd) {
+                if self.draw_ink_patch(dirty).is_err() {
+                    let _ = self.draw();
+                }
+            }
             let _ = self.sync_bar();
             return;
         }
         self.scale = scale;
         self.size = (w, h);
         let _ = self.apply(false);
+    }
+
+    /// Repaints one dirty patch of ink (picture coordinates) over the
+    /// picture, leaving the rest of the surface untouched.
+    fn draw_ink_patch(&self, dirty: (f32, f32, f32, f32)) -> windows::core::Result<()> {
+        let view = self.image_rect();
+        let region = ink_patch_region(view, self.size, dirty);
+        let theme = Theme {
+            backdrop: Backdrop::Solid,
+            tint: Rgba(0, 0, 0, 0xFF),
+            text: Rgba(0xFF, 0xFF, 0xFF, 0xFF),
+            subtext: Rgba(0xFF, 0xFF, 0xFF, 0x99),
+            accent: MAIN_COLOR,
+        };
+        let (w, h) = self.size;
+        let bitmap = self.bitmap.clone();
+        let strokes = ink::strokes(self.hwnd);
+        draw_on_region(
+            self.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.text,
+            &theme,
+            self.scale,
+            Some(region),
+            |p| {
+                draw_pin(p, w, h, bitmap.as_ref());
+                draw_ink_in(p, view, &strokes, region);
+            },
+        )
+    }
+
+    /// The pin-bar button under the pointer, if the bar is showing.
+    fn hovered_button(&self) -> Option<WindowMsg> {
+        if !self.bar.shown {
+            return None;
+        }
+        let mut cursor = POINT::default();
+        unsafe { GetCursorPos(&mut cursor) }.ok()?;
+        let mut rc = RECT::default();
+        unsafe { GetWindowRect(self.bar.hwnd, &mut rc) }.ok()?;
+        let scale = self.bar.scale.max(0.5);
+        let x = (cursor.x - rc.left) as f32 / scale;
+        let y = (cursor.y - rc.top) as f32 / scale;
+        if x < 0.0 || y < 0.0 || x >= self.bar.size.0 || y >= BAR_H {
+            return None;
+        }
+        button_at(self.bar.size.0, x, y)
+    }
+
+    /// Measures `label` for `msg` and anchors it to that button: the
+    /// measured tooltip, the button's screen rectangle in pixels,
+    /// whether the tooltip goes above the bar, and the bar's scale.
+    fn bar_tooltip(
+        &mut self,
+        msg: WindowMsg,
+        label: &str,
+    ) -> Option<(MeasuredTooltip, (f32, f32, f32, f32), bool, f32)> {
+        let (_, rect) = buttons(self.bar.size.0)
+            .into_iter()
+            .find(|(button, _)| *button == msg)?;
+        let mut bar_rc = RECT::default();
+        unsafe { GetWindowRect(self.bar.hwnd, &mut bar_rc) }.ok()?;
+        let pin = self.screen_rect()?;
+        let scale = self.bar.scale.max(0.5);
+        let anchor = (
+            bar_rc.left as f32 + rect.x * scale,
+            bar_rc.top as f32 + rect.y * scale,
+            rect.w * scale,
+            rect.h * scale,
+        );
+        // The bar floats above the pin, or below it at the screen's top
+        // edge. The tooltip goes on the bar's outer side either way.
+        let above = bar_rc.bottom <= pin.top + 1;
+        let item = self.item.clone();
+        let inking = ink::is_on(self.hwnd);
+        let (bar_w, bar_h) = self.bar.size;
+        let mut tip = None;
+        draw_on(
+            self.bar.visual.content_surface(),
+            &self.dev.dwrite,
+            &self.bar.text,
+            &self.bar.theme,
+            scale,
+            |p| {
+                draw_bar(p, bar_w, bar_h, &item, inking);
+                tip = Some(Tooltip::Label(label.to_string()).measure(p, 480.0));
+            },
+        )
+        .ok()?;
+        Some((tip?, anchor, above, scale))
     }
 
     fn image_rect(&self) -> RectF {
@@ -1487,6 +1680,8 @@ impl PinWindow {
         let view = self.image_rect();
         let inking = ink::is_on(self.hwnd);
         let strokes = ink::strokes(self.hwnd);
+        // A full repaint covers every dirty patch.
+        let _ = ink::take_dirty(self.hwnd);
         if let Some(bitmap) = &bitmap {
             let size = unsafe { bitmap.GetPixelSize() };
             ink::set_view(self.hwnd, view, (size.width, size.height));
@@ -1519,21 +1714,80 @@ fn bitmap_rect(w: f32, h: f32, pixels_w: u32, pixels_h: u32) -> RectF {
     }
 }
 
+/// The pin-local patch to repaint for dirty ink bounds in picture
+/// coordinates: the bounds in DIPs, grown past the 3-DIP stroke and its
+/// antialiasing, clamped to the pin.
+fn ink_patch_region(view: RectF, size: (f32, f32), dirty: (f32, f32, f32, f32)) -> RectF {
+    const PAD: f32 = 3.0;
+    let x = (view.x + dirty.0 * view.w - PAD).max(0.0);
+    let y = (view.y + dirty.1 * view.h - PAD).max(0.0);
+    let right = (view.x + dirty.2 * view.w + PAD).min(size.0.max(0.0));
+    let bottom = (view.y + dirty.3 * view.h + PAD).min(size.1.max(0.0));
+    RectF {
+        x,
+        y,
+        w: (right - x).max(1.0),
+        h: (bottom - y).max(1.0),
+    }
+}
+
 fn draw_ink(p: &mut Painter, view: RectF, strokes: &[ink::Stroke]) {
+    draw_ink_in(
+        p,
+        view,
+        strokes,
+        RectF {
+            x: f32::MIN / 2.0,
+            y: f32::MIN / 2.0,
+            w: f32::MAX,
+            h: f32::MAX,
+        },
+    );
+}
+
+/// Draws only the stroke runs that cross `region`, so repainting one
+/// dirty patch does not rebuild the geometry of every stroke ever drawn.
+fn draw_ink_in(p: &mut Painter, view: RectF, strokes: &[ink::Stroke], region: RectF) {
     let colour = Rgba(0xFF, 0x30, 0x30, 0xFF);
+    let at = |(u, v): (f32, f32)| Vector2 {
+        x: view.x + u * view.w,
+        y: view.y + v * view.h,
+    };
+    let crosses = |a: Vector2, b: Vector2| {
+        a.x.min(b.x) <= region.x + region.w
+            && a.x.max(b.x) >= region.x
+            && a.y.min(b.y) <= region.y + region.h
+            && a.y.max(b.y) >= region.y
+    };
     for stroke in strokes {
-        let points: Vec<Vector2> = stroke
-            .points
-            .iter()
-            .map(|(u, v)| Vector2 {
-                x: view.x + u * view.w,
-                y: view.y + v * view.h,
-            })
-            .collect();
-        match points.as_slice() {
+        match stroke.points.as_slice() {
             [] => {}
-            [one] => p.circle(one.x, one.y, 1.5, colour),
-            _ => p.stroke(&points, 3.0, colour),
+            [one] => {
+                let one = at(*one);
+                if crosses(one, one) {
+                    p.circle(one.x, one.y, 1.5, colour);
+                }
+            }
+            points => {
+                let mut run: Vec<Vector2> = Vec::new();
+                for pair in points.windows(2) {
+                    let (a, b) = (at(pair[0]), at(pair[1]));
+                    if crosses(a, b) {
+                        if run.is_empty() {
+                            run.push(a);
+                        }
+                        run.push(b);
+                    } else if run.len() > 1 {
+                        p.stroke(&run, 3.0, colour);
+                        run.clear();
+                    } else {
+                        run.clear();
+                    }
+                }
+                if run.len() > 1 {
+                    p.stroke(&run, 3.0, colour);
+                }
+            }
         }
     }
 }
@@ -1664,6 +1918,42 @@ mod tests {
             r.x >= 0.0 && r.x + r.w <= 400.0 && r.y >= 0.0 && r.y + r.h <= BAR_H
         }));
         assert!(buttons.windows(2).all(|pair| pair[0].1.x > pair[1].1.x));
+    }
+
+    #[test]
+    fn every_bar_button_has_a_tooltip_label() {
+        let labels: Vec<_> = buttons(400.0)
+            .into_iter()
+            .map(|(msg, _)| button_label(msg))
+            .collect();
+        assert_eq!(labels.len(), 6);
+        assert!(labels.iter().all(|label| label.is_some()));
+        let mut unique = labels.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), labels.len());
+    }
+
+    #[test]
+    fn an_ink_patch_covers_the_dirty_segment_and_stays_on_the_pin() {
+        let view = RectF {
+            x: 10.0,
+            y: 20.0,
+            w: 200.0,
+            h: 100.0,
+        };
+        let region = ink_patch_region(view, (220.0, 140.0), (0.25, 0.5, 0.75, 0.5));
+        assert_eq!(
+            region,
+            RectF {
+                x: 57.0,
+                y: 67.0,
+                w: 106.0,
+                h: 6.0
+            }
+        );
+        let corner = ink_patch_region(view, (220.0, 140.0), (0.0, 0.0, 0.0, 0.0));
+        assert!(corner.x >= 0.0 && corner.y >= 0.0 && corner.w >= 1.0 && corner.h >= 1.0);
     }
 
     #[test]

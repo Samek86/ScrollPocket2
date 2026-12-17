@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::UI::Composition::CompositionDrawingSurface;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
@@ -727,10 +727,41 @@ pub fn draw_on<F: FnOnce(&mut Painter)>(
     scale: f32,
     f: F,
 ) -> Result<()> {
+    draw_on_region(surface, dwrite, cache, theme, scale, None, f)
+}
+
+/// Like `draw_on`, but only `region` (DIPs, in surface coordinates) is
+/// updated. The caller must repaint every pixel in the region: the
+/// previous contents there are not guaranteed to survive `BeginDraw`.
+/// Drawing is clipped to the region, so the rest of the surface is left
+/// exactly as it was. This is what lets a pen stroke appear segment by
+/// segment without repainting a whole pinned capture on every mouse move.
+pub fn draw_on_region<F: FnOnce(&mut Painter)>(
+    surface: &CompositionDrawingSurface,
+    dwrite: &IDWriteFactory,
+    cache: &TextCache,
+    theme: &Theme,
+    scale: f32,
+    region: Option<RectF>,
+    f: F,
+) -> Result<()> {
     unsafe {
         let interop: ICompositionDrawingSurfaceInterop = surface.cast()?;
+        let update = region.map(|r| RECT {
+            left: (r.x * scale).floor() as i32,
+            top: (r.y * scale).floor() as i32,
+            right: ((r.x + r.w) * scale).ceil() as i32,
+            bottom: ((r.y + r.h) * scale).ceil() as i32,
+        });
         let mut offset = POINT::default();
-        let ctx: ID2D1DeviceContext = interop.BeginDraw(None, &mut offset)?;
+        let ctx: ID2D1DeviceContext =
+            interop.BeginDraw(update.as_ref().map(|rect| rect as *const RECT), &mut offset)?;
+        // The offset names the update rectangle's top-left corner in the
+        // atlas, so surface coordinates shift by the rectangle's origin.
+        if let Some(rect) = update {
+            offset.x -= rect.left;
+            offset.y -= rect.top;
+        }
         place(&ctx, scale, offset);
         configure_text(&ctx, dwrite);
         ctx.Clear(Some(&D2D1_COLOR_F::default()));
@@ -742,7 +773,23 @@ pub fn draw_on<F: FnOnce(&mut Painter)>(
             cache,
             brush,
         };
-        f(&mut p);
+        if let Some(rect) = update {
+            // Clip to the snapped update rectangle, not the fractional
+            // region asked for: the pixels between the two were cleared
+            // above, and clipping them out would leave them transparent
+            // (a dark fringe along the patch edge).
+            let snapped = RectF {
+                x: rect.left as f32 / scale,
+                y: rect.top as f32 / scale,
+                w: (rect.right - rect.left) as f32 / scale,
+                h: (rect.bottom - rect.top) as f32 / scale,
+            };
+            p.push_clip(snapped);
+            f(&mut p);
+            p.pop_clip();
+        } else {
+            f(&mut p);
+        }
         interop.EndDraw()
     }
 }
