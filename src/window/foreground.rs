@@ -3,6 +3,11 @@
 //!
 //! Out-of-context WinEvent hooks, delivered on the UI thread:
 //! - `EVENT_SYSTEM_FOREGROUND`, system-wide;
+//! - top-level windows being shown, hidden or reordered, system-wide: a
+//!   fullscreen app often raises its own window to the top of the topmost
+//!   band after it has already become the foreground window (video and
+//!   borderless-game transitions do this), which no foreground event
+//!   reports;
 //! - windows being minimised or brought back, system-wide: a game left with
 //!   Alt+Tab goes a moment after another window has come to the front;
 //! - `EVENT_OBJECT_LOCATIONCHANGE`, scoped to the foreground window's
@@ -19,11 +24,13 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GetClassNameW,
-    GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, GW_OWNER, GWL_EXSTYLE, GWL_STYLE,
-    IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_THICKFRAME,
+    EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetPropW,
+    GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, IsIconic, IsWindowVisible,
+    IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_THICKFRAME,
 };
 use windows::core::{BOOL, w};
 
@@ -35,6 +42,7 @@ thread_local! {
     static TARGET: Cell<isize> = const { Cell::new(0) };
     static FG_HOOK: Cell<isize> = const { Cell::new(0) };
     static MIN_HOOK: Cell<isize> = const { Cell::new(0) };
+    static ORDER_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_PID: Cell<u32> = const { Cell::new(0) };
 }
@@ -173,6 +181,107 @@ pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
     walk.found
 }
 
+/// Shell and transient surfaces that may sit over the island without the
+/// island fighting them: Start and the other shell popups, menus and
+/// tooltips. The taskbar is not here: docked at the top it would cover
+/// the slim line for good, so the island raises itself over it.
+const NEVER_COVERS: [&str; 6] = [
+    "Progman",
+    "WorkerW",
+    "Windows.UI.Core.CoreWindow",
+    "Shell_SecondaryTrayWnd",
+    "#32768",
+    "tooltips_class32",
+];
+
+/// Whether a window in front of the island hides it: visible, not cloaked,
+/// not one of ours, not a shell/transient surface, not click-through, and
+/// overlapping the island's drawn rectangle.
+pub fn covers_island(
+    rect: RectI,
+    island: RectI,
+    class: &str,
+    own_process: bool,
+    visible: bool,
+    cloaked: bool,
+    click_through: bool,
+) -> bool {
+    visible
+        && !cloaked
+        && !own_process
+        && !click_through
+        && !NEVER_COVERS.contains(&class)
+        && rect.left < island.right
+        && rect.right > island.left
+        && rect.top < island.bottom
+        && rect.bottom > island.top
+}
+
+/// Whether some other window is currently in front of the island and
+/// overlapping it. `EnumWindows` walks front to back, so the walk stops
+/// at the island itself; while the island is on top this is a handful of
+/// windows, which is what makes a once-a-second check affordable.
+pub fn island_covered(island_hwnd: HWND, island: RectI) -> bool {
+    struct Walk {
+        island_hwnd: HWND,
+        island: RectI,
+        own_pid: u32,
+        covered: bool,
+    }
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: lp is the &mut Walk passed below, alive for the call.
+        let walk = unsafe { &mut *(lp.0 as *mut Walk) };
+        if hwnd == walk.island_hwnd {
+            return BOOL(0);
+        }
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd, &mut r).is_err() {
+                return BOOL(1);
+            }
+            let rect = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+            // Cheap overlap test before the class/pid/cloak lookups.
+            if rect.left >= walk.island.right
+                || rect.right <= walk.island.left
+                || rect.top >= walk.island.bottom
+                || rect.bottom <= walk.island.top
+            {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let f = facts(hwnd);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if covers_island(
+                rect,
+                walk.island,
+                &f.class,
+                pid == walk.own_pid,
+                f.visible,
+                f.cloaked,
+                ex & WS_EX_TRANSPARENT.0 != 0,
+            ) {
+                walk.covered = true;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+    let mut walk = Walk {
+        island_hwnd,
+        island,
+        own_pid: unsafe { GetCurrentProcessId() },
+        covered: false,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut walk as *mut Walk as isize));
+    }
+    walk.covered
+}
+
 fn post(immediate: bool) {
     let h = TARGET.with(|t| t.get());
     if h != 0 {
@@ -229,6 +338,18 @@ unsafe extern "system" fn on_event(
         post(true);
         return;
     }
+    // A top-level window shown, hidden or moved in the z-order: a
+    // fullscreen transition raising itself over the island lands here
+    // even when the foreground window never changed. Coalesced like a
+    // location change, so a burst costs a few looks, not one per event.
+    if (event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_HIDE || event == EVENT_OBJECT_REORDER)
+        && id_object == OBJID_WINDOW.0
+        && id_child == 0
+        && unsafe { GetAncestor(hwnd, GA_ROOT) } == hwnd
+    {
+        post(false);
+        return;
+    }
     // Location: only the foreground window itself, not carets/cursors/children.
     if id_object == OBJID_WINDOW.0 && id_child == 0 && hwnd == unsafe { GetForegroundWindow() } {
         post(false);
@@ -254,13 +375,16 @@ pub fn start(hwnd: HWND) {
         FG_HOOK.with(|c| c.set(h.0 as isize));
         let h = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         MIN_HOOK.with(|c| c.set(h.0 as isize));
+        // SHOW..REORDER are contiguous (0x8002..=0x8004).
+        let h = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        ORDER_HOOK.with(|c| c.set(h.0 as isize));
     }
     rehook_location();
 }
 
 /// Stops watching (hide_in_fullscreen and dodge both off, or shutdown).
 pub fn stop() {
-    for hook in [&FG_HOOK, &MIN_HOOK, &LOC_HOOK] {
+    for hook in [&FG_HOOK, &MIN_HOOK, &ORDER_HOOK, &LOC_HOOK] {
         let old = hook.with(|h| h.replace(0));
         if old != 0 {
             unsafe {
@@ -311,6 +435,36 @@ mod tests {
         let small = app(RectI { left: 400, top: 200, right: 900, bottom: 600 }, false);
         assert_eq!(screen_state(&[full.clone(), small.clone()], SCREEN), (true, true));
         assert_eq!(screen_state(&[small, full], SCREEN), (false, true));
+    }
+
+    #[test]
+    fn a_fullscreen_window_over_the_slim_line_covers_it() {
+        let slim = RectI { left: 900, top: 0, right: 1020, bottom: 6 };
+        let full = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(covers_island(full, slim, "Chrome_WidgetWin_1", false, true, false, false));
+        // Beside or below the line: no cover.
+        let below = RectI { left: 0, top: 40, right: 1920, bottom: 1080 };
+        assert!(!covers_island(below, slim, "Chrome_WidgetWin_1", false, true, false, false));
+        let beside = RectI { left: 1100, top: 0, right: 1920, bottom: 1080 };
+        assert!(!covers_island(beside, slim, "Chrome_WidgetWin_1", false, true, false, false));
+    }
+
+    #[test]
+    fn shell_menus_and_our_own_windows_never_cover() {
+        let slim = RectI { left: 900, top: 0, right: 1020, bottom: 6 };
+        let full = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
+        for class in ["Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "#32768", "tooltips_class32"] {
+            assert!(!covers_island(full, slim, class, false, true, false, false), "{class}");
+        }
+        // Our own sticky/alert windows, hidden, cloaked and click-through
+        // overlays do not count either.
+        assert!(!covers_island(full, slim, "ScrollPocket2Sticky", true, true, false, false));
+        assert!(!covers_island(full, slim, "App", false, false, false, false));
+        assert!(!covers_island(full, slim, "App", false, true, true, false));
+        assert!(!covers_island(full, slim, "App", false, true, false, true));
+        // A taskbar docked at the top does cover the line.
+        let bar = RectI { left: 0, top: 0, right: 1920, bottom: 40 };
+        assert!(covers_island(bar, slim, "Shell_TrayWnd", false, true, false, false));
     }
 
     #[test]

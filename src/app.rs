@@ -82,6 +82,13 @@ const TIMER_CLOCK: usize = 13;
 const TIMER_OSD: usize = 14;
 /// A snoozed centre alarm comes back.
 const TIMER_ALERT: usize = 15;
+/// Once a second while the island is meant to be visible: is something
+/// still covering it? A fullscreen app can raise itself over the island
+/// long after every event we watch (a slow video/game transition), and
+/// then nothing would ever bring the island back. The check stops at
+/// the island in the z-order walk, so it stays cheap while on top.
+const TIMER_TOPMOST: usize = 16;
+const TOPMOST_CHECK_MS: u32 = 1000;
 /// Waits after a clipboard change before reading it, so the copying app
 /// can finish writing (reading at once makes its write fail).
 const TIMER_CLIP: usize = 5;
@@ -253,6 +260,8 @@ pub struct App {
     target_rect: RectI,
     paused: bool,
     polling: bool,
+    /// The once-a-second covered check (`TIMER_TOPMOST`) is armed.
+    topmost_timer: bool,
     /// The interval of the background timer now set, if any.
     background_tick_ms: Option<u32>,
     /// The interval of the desktop-clock timer now set, if any.
@@ -746,6 +755,7 @@ impl App {
             target_rect: RectI::default(),
             paused: false,
             polling: false,
+            topmost_timer: false,
             background_tick_ms: None,
             clock_tick_ms: None,
             tracking_leave: false,
@@ -1370,6 +1380,7 @@ impl App {
             // once the animation has settled.
             overlay::set_click_through(self.hwnd(), true);
         }
+        self.update_topmost_timer();
         self.update_polling();
         Ok(())
     }
@@ -2653,6 +2664,7 @@ impl App {
         if show {
             self.reassert_topmost();
         }
+        self.update_topmost_timer();
         self.update_polling();
         for p in self.panels.iter_mut() {
             p.on_visibility(show);
@@ -2719,6 +2731,39 @@ impl App {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
+        }
+    }
+
+    /// Arms the covered check while the island is meant to be visible.
+    /// Paused, fullscreen-hidden (`hide_in_fullscreen` on) and a closed
+    /// pill the user chose not to draw stay out of the way, exactly like
+    /// `reassert_topmost`.
+    fn update_topmost_timer(&mut self) {
+        let on = should_reassert_topmost(self.paused, self.presence, self.pill_hidden());
+        if on == self.topmost_timer {
+            return;
+        }
+        self.topmost_timer = on;
+        unsafe {
+            if on {
+                SetTimer(Some(self.hwnd()), TIMER_TOPMOST, TOPMOST_CHECK_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_TOPMOST);
+            }
+        }
+    }
+
+    /// The once-a-second look: if another window still covers the
+    /// island, re-evaluate presence and put the island back on top.
+    /// This is the backstop for a fullscreen app that raised itself
+    /// after the last foreground/show/reorder event we saw.
+    fn on_topmost_check(&mut self) {
+        if !should_reassert_topmost(self.paused, self.presence, self.pill_hidden()) {
+            self.update_topmost_timer();
+            return;
+        }
+        if foreground::island_covered(self.hwnd(), self.target_rect) {
+            self.on_foreground();
         }
     }
 
@@ -3215,6 +3260,10 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_SETTLE);
                 }
                 self.on_foreground();
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_TOPMOST => {
+                self.on_topmost_check();
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_CLIP => {
