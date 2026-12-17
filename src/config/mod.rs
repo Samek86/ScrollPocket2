@@ -581,8 +581,6 @@ impl Default for CalendarCfg {
 pub struct ClipboardCfg {
     pub enabled: bool,
     pub max_items: usize,
-    /// Also keep copies from password managers (masked, encrypted on disk).
-    pub capture_private: bool,
     /// Clicking a card also pastes it into the app that had the keyboard.
     ///
     /// Older builds defaulted a missing key to paste, and wrote the key
@@ -594,7 +592,7 @@ pub struct ClipboardCfg {
 
 impl Default for ClipboardCfg {
     fn default() -> Self {
-        Self { enabled: true, max_items: 200, capture_private: true, paste_on_click: false }
+        Self { enabled: true, max_items: 200, paste_on_click: false }
     }
 }
 
@@ -994,13 +992,23 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         message: e.message().to_string(),
     };
     // The same codes meant other sizes before version 2, so read this first.
-    let raw: toml::Value = toml::from_str(text).map_err(to_error)?;
+    let mut raw: toml::Value = toml::from_str(text).map_err(to_error)?;
+    // `capture_private` was the old password-masking toggle. The feature
+    // is gone, so a leftover key is ignored rather than an error.
+    let had_capture_private = raw
+        .get_mut("clipboard")
+        .and_then(toml::Value::as_table_mut)
+        .is_some_and(|table| table.remove("capture_private").is_some());
     let saved_text_size = raw.get("text_size").and_then(toml::Value::as_str);
     let saved_text_size_version = raw.get("text_size_version").and_then(toml::Value::as_integer).unwrap_or(0);
     // `[weather]` wins over the old `[widgets]` table as soon as it exists.
     let has_weather_table = text.lines().any(|l| l.trim_start().starts_with("[weather]"));
     let has_train_table = text.lines().any(|l| l.trim() == "[train]");
-    let mut cfg: Config = toml::from_str(text).map_err(to_error)?;
+    let mut cfg: Config = if had_capture_private {
+        raw.clone().try_into().map_err(to_error)?
+    } else {
+        toml::from_str(text).map_err(to_error)?
+    };
     cfg.text_size = TextSize::from_saved(saved_text_size, saved_text_size_version);
     cfg.text_size_version = TEXT_SIZE_VERSION;
     if let Some(old) = cfg.legacy_widgets.take()
@@ -1158,6 +1166,9 @@ mod tests {
         // (paste). That is not a choice, so it becomes copy-only.
         let old = parse("[clipboard]\nenabled = true\nmax_items = 200\ncapture_private = true\n").unwrap();
         assert!(!old.clipboard.paste_on_click);
+        // The removed password-masking toggle is ignored either way.
+        assert!(parse("[clipboard]\ncapture_private = false\n").is_ok());
+        assert!(parse("[clipboard]\ncapture_private = false\nbogus = true\n").is_err());
         assert!(!parse("").unwrap().clipboard.paste_on_click);
 
         let chose_paste = parse("[clipboard]\npaste_on_click = true\n").unwrap();

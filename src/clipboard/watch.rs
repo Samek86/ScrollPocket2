@@ -50,14 +50,15 @@ fn suppressed() -> bool {
 
 /// What to do with a clipboard change: `None` to ignore it, otherwise
 /// whether it is private (a password manager or an app that opted out of
-/// history). `names` are the registered format names present;
-/// `can_include` is the `CanIncludeInClipboardHistory` DWORD when present.
-pub fn capture_decision(paused: bool, names: &[String], can_include: Option<u32>, keep_private: bool) -> Option<bool> {
+/// history). Private copies are kept and shown like any other item; the
+/// mark only means the stored copy is encrypted on disk. `names` are the
+/// registered format names present; `can_include` is the
+/// `CanIncludeInClipboardHistory` DWORD when present.
+pub fn capture_decision(paused: bool, names: &[String], can_include: Option<u32>) -> Option<bool> {
     if paused || names.iter().any(|n| n == INTERNAL_FORMAT) {
         return None;
     }
-    let private = can_include == Some(0) || names.iter().any(|n| PRIVATE_FORMATS.contains(&n.as_str()));
-    (!private || keep_private).then_some(private)
+    Some(can_include == Some(0) || names.iter().any(|n| PRIVATE_FORMATS.contains(&n.as_str())))
 }
 
 /// A `CF_HDROP` payload: a DROPFILES header then the wide paths, each
@@ -206,7 +207,7 @@ fn text() -> Option<String> {
     Some(String::from_utf16_lossy(&wide))
 }
 
-fn read_open(paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
+fn read_open(paused: bool) -> Option<(Captured, bool)> {
     if suppressed() {
         return None;
     }
@@ -216,7 +217,7 @@ fn read_open(paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
         .then(|| bytes_of(can))
         .flatten()
         .and_then(|b| b.get(..4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])));
-    let private = capture_decision(paused, &format_names(), can_include, keep_private)?;
+    let private = capture_decision(paused, &format_names(), can_include)?;
     let has = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
     let png = format("PNG");
     let got = if has(CF_HDROP.0 as u32) {
@@ -292,11 +293,11 @@ pub fn read_image(hwnd: HWND) -> Option<Vec<u8>> {
 /// Reads the clipboard after `WM_CLIPBOARDUPDATE`; `None` when skipped,
 /// empty, or another app keeps it locked.
 /// Returns the content and whether it is private.
-pub fn read(hwnd: HWND, paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
+pub fn read(hwnd: HWND, paused: bool) -> Option<(Captured, bool)> {
     if paused || !open(hwnd) {
         return None;
     }
-    let out = read_open(paused, keep_private);
+    let out = read_open(paused);
     unsafe {
         let _ = CloseClipboard();
     }
@@ -416,18 +417,16 @@ mod tests {
     }
 
     #[test]
-    fn private_copies_are_kept_marked_or_skipped_by_setting() {
+    fn private_copies_are_kept_and_marked_for_encrypted_storage() {
         let ex = |n: &str| vec![n.to_string()];
-        assert_eq!(capture_decision(false, &ex("PNG"), None, true), Some(false));
-        assert_eq!(capture_decision(true, &[], None, true), None, "paused");
-        assert_eq!(capture_decision(false, &ex(INTERNAL_FORMAT), None, true), None, "our own copy back");
+        assert_eq!(capture_decision(false, &ex("PNG"), None), Some(false));
+        assert_eq!(capture_decision(true, &[], None), None, "paused");
+        assert_eq!(capture_decision(false, &ex(INTERNAL_FORMAT), None), None, "our own copy back");
         let pm = ex("ExcludeClipboardContentFromMonitorProcessing");
-        assert_eq!(capture_decision(false, &pm, None, true), Some(true), "password: kept, marked private");
-        assert_eq!(capture_decision(false, &pm, None, false), None, "password: skipped when turned off");
-        assert_eq!(capture_decision(false, &ex("Clipboard Viewer Ignore"), None, true), Some(true));
-        assert_eq!(capture_decision(false, &[], Some(0), true), Some(true));
-        assert_eq!(capture_decision(false, &[], Some(0), false), None);
-        assert_eq!(capture_decision(false, &[], Some(1), false), Some(false));
+        assert_eq!(capture_decision(false, &pm, None), Some(true), "password: kept, marked private");
+        assert_eq!(capture_decision(false, &ex("Clipboard Viewer Ignore"), None), Some(true));
+        assert_eq!(capture_decision(false, &[], Some(0)), Some(true));
+        assert_eq!(capture_decision(false, &[], Some(1)), Some(false));
     }
 
     #[test]

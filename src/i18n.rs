@@ -1656,16 +1656,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Clicking an item also pastes it where you were typing",
             "항목을 클릭하면 입력 중이던 위치에 붙여넣습니다",
         ),
-        key::KEEP_PASSWORD_COPIES => (
-            "パスワードのコピーを保存",
-            "Keep password copies",
-            "암호 복사본 보관",
-        ),
-        key::DESC_KEEP_PASSWORD_COPIES => (
-            "オンでパスワード等のコピーも保存します（画面上では隠し、Windows アカウント用に暗号化）。オフでは保存しません",
-            "When on, password copies are kept too, hidden on screen and encrypted for your Windows account. Off discards them",
-            "켜면 암호 등의 복사본도 보관합니다(화면에서 숨기고 Windows 계정용으로 암호화). 끄면 보관하지 않습니다",
-        ),
         key::ITEMS_TO_KEEP => ("保存する項目数", "Items to keep", "보관할 항목 수"),
         key::DESC_ITEMS_TO_KEEP => (
             "ピン留めした項目は常に保存されます",
@@ -1677,11 +1667,6 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::CLIP_CLEAR_UNPINNED => ("ピン以外を消去", "Clear unpinned?", "고정만 남기기"),
         key::CLIP_SEARCH => ("検索", "Search", "검색"),
         key::CLIP_PAUSED => ("一時停止中", "Paused", "일시 중지됨"),
-        key::CLIP_PRIVATE_HINT => (
-            "パスワードなどの非公開項目です。クリックでコピーできます。",
-            "Hidden (password). Click to copy it again.",
-            "비밀번호 등 비공개 항목입니다. 클릭하면 다시 복사합니다.",
-        ),
         key::CLIP_IMAGE => ("画像", "Image", "이미지"),
         key::CLIP_EDIT => ("編集", "Edit", "편집"),
         key::CLIP_PASTE => ("貼り付け", "Paste", "붙여넣기"),
@@ -2946,8 +2931,6 @@ pub mod key {
     pub const DESC_CLIPBOARD_HISTORY: &str = "settings.clipboard_history.desc";
     pub const PASTE_ON_CLICK: &str = "settings.paste_on_click";
     pub const DESC_PASTE_ON_CLICK: &str = "settings.paste_on_click.desc";
-    pub const KEEP_PASSWORD_COPIES: &str = "settings.keep_password_copies";
-    pub const DESC_KEEP_PASSWORD_COPIES: &str = "settings.keep_password_copies.desc";
     pub const ITEMS_TO_KEEP: &str = "settings.items_to_keep";
     pub const DESC_ITEMS_TO_KEEP: &str = "settings.items_to_keep.desc";
 
@@ -2956,7 +2939,6 @@ pub mod key {
     pub const CLIP_CLEAR_UNPINNED: &str = "clipboard.clear_unpinned";
     pub const CLIP_SEARCH: &str = "clipboard.search";
     pub const CLIP_PAUSED: &str = "clipboard.paused";
-    pub const CLIP_PRIVATE_HINT: &str = "clipboard.private_hint";
     pub const CLIP_IMAGE: &str = "clipboard.image";
     pub const CLIP_EDIT: &str = "clipboard.edit";
     pub const CLIP_PASTE: &str = "clipboard.paste";
@@ -3734,7 +3716,6 @@ mod tests {
             for key in [
                 key::CLIP_SEARCH,
                 key::CLIP_PAUSED,
-                key::CLIP_PRIVATE_HINT,
                 key::CLIP_IMAGE,
             ] {
                 let text = text_in(language, key);

@@ -56,7 +56,8 @@ pub struct ClipItem {
     pub pinned: bool,
     pub at_ms: i64,
     /// Copied from a password manager or an app that asked to stay out of
-    /// history: shown masked, kept encrypted on disk, never searched.
+    /// history: shown and searched like any other item, but kept
+    /// encrypted on disk.
     #[serde(default)]
     pub private: bool,
 }
@@ -229,7 +230,7 @@ impl ClipStore {
             .filter(|i| tab.is_none_or(|t| i.kind == t))
             .filter(|i| {
                 q.is_empty()
-                    || !i.private && i.text.as_ref().is_some_and(|t| t.to_lowercase().contains(&q))
+                    || i.text.as_ref().is_some_and(|t| t.to_lowercase().contains(&q))
                     || i.files.iter().any(|f| f.to_lowercase().contains(&q))
             })
             .collect();
@@ -370,10 +371,10 @@ mod tests {
     }
 
     #[test]
-    fn search_never_matches_private_text() {
+    fn search_matches_private_text_like_any_other_item() {
         let mut s = ClipStore::new(10);
         s.add(secret(1, "hunter2"));
-        assert!(s.search("hunter", None).is_empty());
+        assert_eq!(s.search("hunter", None).len(), 1);
         assert_eq!(s.search("", None).len(), 1, "still listed");
     }
 

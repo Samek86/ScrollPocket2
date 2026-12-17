@@ -560,11 +560,6 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     toggle("clipboard", "paste_on_click", |c| c.clipboard.paste_on_click),
                 ),
                 row(
-                    t(key::KEEP_PASSWORD_COPIES),
-                    t(key::DESC_KEEP_PASSWORD_COPIES),
-                    toggle("clipboard", "capture_private", |c| c.clipboard.capture_private),
-                ),
-                row(
                     t(key::ITEMS_TO_KEEP),
                     t(key::DESC_ITEMS_TO_KEEP),
                     slider("clipboard", "max_items", 20.0, 500.0, 10.0, "", |c| c.clipboard.max_items as f32),

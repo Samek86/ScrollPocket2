@@ -102,7 +102,6 @@ const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_PAUSE: char = '\u{E769}';
 const GLYPH_RECORD: char = '\u{E768}';
 const GLYPH_EMPTY: char = '\u{E77F}';
-const GLYPH_LOCK: char = '\u{E72E}';
 const GLYPH_PIN: char = '\u{E718}';
 const GLYPH_COPY: char = '\u{E8C8}';
 const GLYPH_PASTE: char = '\u{E77F}';
@@ -750,9 +749,6 @@ impl ClipPanel {
     }
 
     fn row_preview(&mut self, item: &ClipItem) -> String {
-        if item.private {
-            return "\u{2022}".repeat(8);
-        }
         match item.kind {
             ClipKind::Text | ClipKind::Link => preview::text_preview(item.text.as_deref().unwrap_or(""), preview::ROW_PREVIEW_CHARS),
             ClipKind::Files => preview::file_preview(&item.files, preview::ROW_PREVIEW_CHARS),
@@ -1063,17 +1059,13 @@ impl ClipPanel {
         }
 
         let icon = RectF { x: r.x + 8.0, y: r.y + (r.h - 20.0) / 2.0, w: 20.0, h: 20.0 };
-        let glyph = if it.private {
-            GLYPH_LOCK
-        } else {
-            match it.kind {
-                ClipKind::Text => GLYPH_TEXT,
-                ClipKind::Link => GLYPH_LINK,
-                ClipKind::Image => GLYPH_IMAGE,
-                ClipKind::Files => GLYPH_FILES,
-            }
+        let glyph = match it.kind {
+            ClipKind::Text => GLYPH_TEXT,
+            ClipKind::Link => GLYPH_LINK,
+            ClipKind::Image => GLYPH_IMAGE,
+            ClipKind::Files => GLYPH_FILES,
         };
-        p.icon(glyph, icon, 13.0, if it.private { theme.accent } else { theme.subtext });
+        p.icon(glyph, icon, 13.0, theme.subtext);
 
         let time = time_rect(r);
         let pin_slot = pin_slot_rect(r);
@@ -1082,8 +1074,8 @@ impl ClipPanel {
         let text = RectF { x: tx, y: r.y, w: room, h: r.h };
         let preview = self.row_preview(it);
         let st = TextStyle {
-            size: if it.private { 13.0 } else { 12.0 },
-            weight: if it.private { 700 } else { 400 },
+            size: 12.0,
+            weight: 400,
             color: if dragged {
                 Rgba(theme.text.0, theme.text.1, theme.text.2, 0x38)
             } else {
@@ -1157,25 +1149,20 @@ impl ClipPanel {
             return;
         }
         let Some(item) = shown.iter().find(|i| i.id == id).cloned() else { return };
-        if item.private {
-            let hint = i18n::text(key::CLIP_PRIVATE_HINT).to_string();
-            self.draw_text_preview(p, area, &item, hint, true, hits);
-            return;
-        }
         match item.kind {
             ClipKind::Text | ClipKind::Link => {
                 let text = item.text.as_deref().unwrap_or("").trim().to_string();
-                self.draw_text_preview(p, area, &item, text, false, hits);
+                self.draw_text_preview(p, area, &item, text, hits);
             }
             ClipKind::Files => {
                 let text = item.files.iter().map(|f| file_name(f)).collect::<Vec<_>>().join("\n");
-                self.draw_text_preview(p, area, &item, text, false, hits);
+                self.draw_text_preview(p, area, &item, text, hits);
             }
             ClipKind::Image => self.draw_image_preview(p, area, &item, hits),
         }
     }
 
-    fn draw_text_preview(&mut self, p: &mut Painter, area: RectF, item: &ClipItem, text: String, private: bool, hits: &mut Vec<HitRegion>) {
+    fn draw_text_preview(&mut self, p: &mut Painter, area: RectF, item: &ClipItem, text: String, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let style = TextStyle { size: 12.5, color: theme.text, ellipsis: false, ..TextStyle::default() };
         let content_w = preview::text_content_width(area);
@@ -1205,17 +1192,13 @@ impl ClipPanel {
         let body = RectF { h: (h - PREVIEW_META_H).max(0.0), ..rect };
         draw_preview_scrollbar(p, body, view_h, full_h, self.preview_scroll, self.preview_scroll_max);
         draw_saved_at(p, rect, item.at_ms);
-        if private {
-            let lock = RectF { x: rect.x + rect.w - 28.0, y: rect.y + 10.0, w: 16.0, h: 16.0 };
-            p.icon(GLYPH_LOCK, lock, 11.0, theme.accent);
-        }
         hits.push(HitRegion { rect, action: Action::Clip(ClipAction::DismissPreview), drag: false });
     }
 
     fn draw_image_preview(&mut self, p: &mut Painter, area: RectF, item: &ClipItem, hits: &mut Vec<HitRegion>) {
         let Some(info) = self.image_info(item.id) else {
             let text = i18n::text(key::CLIP_IMAGE).to_string();
-            self.draw_text_preview(p, area, item, text, false, hits);
+            self.draw_text_preview(p, area, item, text, hits);
             return;
         };
         let image_area = RectF { h: (area.h - PREVIEW_META_H).max(0.0), ..area };
@@ -1800,7 +1783,7 @@ impl Panel for ClipPanel {
                     let dropped = self.store.set_max(self.max_items);
                     self.delete_files(dropped);
                 }
-                match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private) {
+                match watch::read(ctx.hwnd, self.paused) {
                     Some((c, private)) => {
                         self.capture(c, private, ctx);
                         true
