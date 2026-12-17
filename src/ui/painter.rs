@@ -773,8 +773,18 @@ pub fn draw_on_region<F: FnOnce(&mut Painter)>(
             cache,
             brush,
         };
-        if let Some(r) = region {
-            p.push_clip(r);
+        if let Some(rect) = update {
+            // Clip to the snapped update rectangle, not the fractional
+            // region asked for: the pixels between the two were cleared
+            // above, and clipping them out would leave them transparent
+            // (a dark fringe along the patch edge).
+            let snapped = RectF {
+                x: rect.left as f32 / scale,
+                y: rect.top as f32 / scale,
+                w: (rect.right - rect.left) as f32 / scale,
+                h: (rect.bottom - rect.top) as f32 / scale,
+            };
+            p.push_clip(snapped);
             f(&mut p);
             p.pop_clip();
         } else {
