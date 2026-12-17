@@ -83,9 +83,27 @@ struct OfficialImage {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct TrainAlertState {
-    initialized: bool,
     /// `source:line` to its last abnormal signature; empty is normal.
+    /// A line's presence here is its baseline: the first report seen for
+    /// each operator's line is recorded silently, so a report arriving
+    /// later from another operator cannot alert for trouble that was
+    /// already there. (Older state files also carry an `initialized`
+    /// flag; it is ignored on load.)
     known: HashMap<String, String>,
+}
+
+impl TrainAlertState {
+    /// Records `signature` for `key`, returning whether it should alert:
+    /// only a line with an established baseline that turns abnormal, or
+    /// abnormal in a new way, while alerts are on.
+    fn observe(&mut self, key: &str, signature: &str, alert_enabled: bool) -> bool {
+        let previous = self.known.get(key).map(String::as_str);
+        let alert = alert_enabled && newly_abnormal(previous, signature);
+        if previous != Some(signature) {
+            self.known.insert(key.to_string(), signature.to_string());
+        }
+        alert
+    }
 }
 
 fn alert_state_file() -> PathBuf {
@@ -102,9 +120,11 @@ fn abnormal_signature(line: &super::LineStatus) -> String {
     }
 }
 
-/// Whether `next` is newly abnormal, or abnormal in a new way.
+/// Whether `next` is newly abnormal, or abnormal in a new way. No
+/// previous signature means no baseline for that line yet, so its first
+/// report never alerts.
 fn newly_abnormal(previous: Option<&str>, next: &str) -> bool {
-    !next.is_empty() && previous != Some(next)
+    previous.is_some() && !next.is_empty() && previous != Some(next)
 }
 
 pub struct TrainPanel {
@@ -275,17 +295,15 @@ impl TrainPanel {
     }
 
     fn note_report(&mut self, source: TrainSource, report: &TrainReport) {
-        let mut changed = false;
+        let before = self.alert_state.known.clone();
         for entry in self.lines.iter().filter(|entry| entry.source == source) {
             let Some(line) = report.lines.iter().find(|line| line.line == entry.line) else {
                 continue;
             };
             let signature = abnormal_signature(line);
-            let key = entry.prefixed();
-            let previous = self.alert_state.known.get(&key).cloned();
-            if self.alert_state.initialized
-                && self.alert_abnormal
-                && newly_abnormal(previous.as_deref(), &signature)
+            if self
+                .alert_state
+                .observe(&entry.prefixed(), &signature, self.alert_abnormal)
             {
                 let when = if line.status.trim().is_empty() {
                     i18n::text(key::TRAIN_DELAY).to_string()
@@ -298,16 +316,8 @@ impl TrainPanel {
                     detail: line.detail.clone(),
                 });
             }
-            if previous.as_deref() != Some(signature.as_str()) {
-                self.alert_state.known.insert(key, signature);
-                changed = true;
-            }
         }
-        if !self.alert_state.initialized {
-            self.alert_state.initialized = true;
-            changed = true;
-        }
-        if changed {
+        if self.alert_state.known != before {
             self.save_alert_state();
         }
     }
@@ -1779,7 +1789,7 @@ impl Panel for TrainPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_image_height, dragged_image_height, newly_abnormal};
+    use super::{TrainAlertState, clamp_image_height, dragged_image_height, newly_abnormal};
     use crate::i18n::key;
 
     #[test]
@@ -1796,11 +1806,30 @@ mod tests {
 
     #[test]
     fn only_new_or_changed_trouble_alerts() {
-        assert!(newly_abnormal(None, "遅延|"));
+        // No baseline yet: the first report for a line never alerts.
+        assert!(!newly_abnormal(None, "遅延|"));
         assert!(newly_abnormal(Some(""), "遅延|"));
         assert!(!newly_abnormal(Some("遅延|"), "遅延|"));
         assert!(newly_abnormal(Some("遅延|"), "運転見合わせ|"));
         assert!(!newly_abnormal(Some("遅延|"), ""));
+    }
+
+    #[test]
+    fn each_line_gets_its_own_baseline_whichever_operator_reports_first() {
+        let mut state = TrainAlertState::default();
+        // JR reports first and establishes only its own line's baseline.
+        assert!(!state.observe("jr:神戸線", "", true));
+        // Hankyu's first report arrives later with trouble already on it:
+        // that is its baseline, not new trouble.
+        assert!(!state.observe("hankyu:神戸線", "遅延|", true));
+        // From then on, new or changed trouble alerts per line.
+        assert!(state.observe("jr:神戸線", "遅延|", true));
+        assert!(!state.observe("hankyu:神戸線", "遅延|", true));
+        assert!(state.observe("hankyu:神戸線", "運転見合わせ|", true));
+        // With alerts off the baseline still moves, so turning them back
+        // on does not replay trouble that is already known.
+        assert!(!state.observe("jr:神戸線", "運転見合わせ|", false));
+        assert!(!state.observe("jr:神戸線", "運転見合わせ|", true));
     }
 
     #[test]
