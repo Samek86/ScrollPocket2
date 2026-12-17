@@ -409,27 +409,141 @@ fn hankyu_category(text: &str, class: &str) -> Category {
     Category::Notice
 }
 
+/// UTF-8 that was decoded as Windows-1252 or Latin-1, put back when the
+/// result is valid UTF-8 and contains Japanese. Anything else is returned
+/// unchanged, including real Japanese and ASCII.
+///
+/// Windows-1252's printable bytes in 0x80–0x9F (ž, ˆ, š, …) map to the
+/// same bytes as Latin-1's C1 controls, so both mis-decodes repair.
+fn repair_mojibake(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let Some(repaired) = mojibake_as_utf8(text) else {
+        return Cow::Borrowed(text);
+    };
+    Cow::Owned(repaired)
+}
+
+fn mojibake_as_utf8(text: &str) -> Option<String> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        bytes.push(western_byte(c)?);
+    }
+    let repaired = std::str::from_utf8(&bytes).ok()?;
+    if repaired == text || !contains_japanese(repaired) {
+        return None;
+    }
+    Some(repaired.to_string())
+}
+
+/// The byte a Windows-1252 or Latin-1 decode would have produced `c` from.
+fn western_byte(c: char) -> Option<u8> {
+    let n = u32::from(c);
+    if n <= 0xFF {
+        return Some(n as u8);
+    }
+    Some(match c {
+        '\u{20AC}' => 0x80, // €
+        '\u{201A}' => 0x82, // ‚
+        '\u{0192}' => 0x83, // ƒ
+        '\u{201E}' => 0x84, // „
+        '\u{2026}' => 0x85, // …
+        '\u{2020}' => 0x86, // †
+        '\u{2021}' => 0x87, // ‡
+        '\u{02C6}' => 0x88, // ˆ
+        '\u{2030}' => 0x89, // ‰
+        '\u{0160}' => 0x8A, // Š
+        '\u{2039}' => 0x8B, // ‹
+        '\u{0152}' => 0x8C, // Œ
+        '\u{017D}' => 0x8E, // Ž
+        '\u{2018}' => 0x91, // ‘
+        '\u{2019}' => 0x92, // ’
+        '\u{201C}' => 0x93, // “
+        '\u{201D}' => 0x94, // ”
+        '\u{2022}' => 0x95, // •
+        '\u{2013}' => 0x96, // –
+        '\u{2014}' => 0x97, // —
+        '\u{02DC}' => 0x98, // ˜
+        '\u{2122}' => 0x99, // ™
+        '\u{0161}' => 0x9A, // š
+        '\u{203A}' => 0x9B, // ›
+        '\u{0153}' => 0x9C, // œ
+        '\u{017E}' => 0x9E, // ž
+        '\u{0178}' => 0x9F, // Ÿ
+        _ => return None,
+    })
+}
+
+fn contains_japanese(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c,
+            '\u{3040}'..='\u{30FF}'
+                | '\u{31F0}'..='\u{31FF}'
+                | '\u{3400}'..='\u{4DBF}'
+                | '\u{4E00}'..='\u{9FFF}'
+                | '\u{F900}'..='\u{FAFF}'
+                | '\u{FF01}'..='\u{FF60}'
+                | '\u{FF66}'..='\u{FF9D}'
+        )
+    })
+}
+
+fn repair_in_place(slot: &mut String) {
+    if let std::borrow::Cow::Owned(fixed) = repair_mojibake(slot) {
+        *slot = fixed;
+    }
+}
+
+fn repair_report(report: &mut TrainReport) {
+    repair_in_place(&mut report.source_name);
+    for line in &mut report.lines {
+        repair_in_place(&mut line.line);
+        repair_in_place(&mut line.status);
+        repair_in_place(&mut line.detail);
+    }
+    let mut kept = Vec::with_capacity(report.lines.len());
+    for line in std::mem::take(&mut report.lines) {
+        if let Some(existing) = kept.iter_mut().find(|other: &&mut LineStatus| other.line == line.line) {
+            if line.category != existing.category && worse(line.category, existing.category) == line.category {
+                let sort = existing.sort;
+                *existing = line;
+                existing.sort = sort;
+            }
+        } else {
+            kept.push(line);
+        }
+    }
+    report.lines = kept;
+}
+
 /// Reads the include file that the 阪急 page itself loads.
 pub fn parse_hankyu(html_text: &str, updated: &str) -> Option<TrainReport> {
+    // The whole page, when it was read as Latin-1 / Windows-1252. Field
+    // repair below still runs: a page that also contains a real Japanese
+    // character cannot be repaired in one piece.
+    let html_text = repair_mojibake(html_text);
+    let html_text = html_text.as_ref();
     let mut lines = Vec::new();
     for (sort, card) in blocks_with_class(html_text, "div", "sec02_inner_cnt_line").into_iter().enumerate() {
         let name = first_tag(card, "h3")
             .map(|(h, _)| crate::html::text(h))
-            .unwrap_or_default()
-            .trim()
-            .to_string();
+            .unwrap_or_default();
+        let name = repair_mojibake(name.trim()).into_owned();
         if name.is_empty() {
             continue;
         }
         let Some((p, attrs)) = first_tag(card, "p") else {
             continue;
         };
-        let status = crate::html::text(p);
+        let status = repair_mojibake(&crate::html::text(p)).into_owned();
         let class = crate::html::attr(&attrs, "class").unwrap_or_default();
         let category = hankyu_category(&status, &class);
         lines.push(LineStatus {
             line: name,
-            status: if category == Category::Normal { String::new() } else { status.clone() },
+            status: if category == Category::Normal { String::new() } else { status },
             detail: String::new(),
             category,
             normal: category == Category::Normal,
@@ -442,7 +556,7 @@ pub fn parse_hankyu(html_text: &str, updated: &str) -> Option<TrainReport> {
     // Notices below the line cards. One that names a line belongs to it.
     let mut shared = Vec::new();
     for block in blocks_with_class(html_text, "div", "sec03_inner_cnt") {
-        let text = crate::html::text(block);
+        let text = repair_mojibake(&crate::html::text(block)).into_owned();
         if text.is_empty() || text.contains("遅れはございません") || text.contains("遅延はございません") {
             continue;
         }
@@ -506,7 +620,12 @@ pub fn cache_file() -> std::path::PathBuf {
 }
 
 pub fn load_cache_from(path: &std::path::Path) -> TrainCache {
-    crate::kept::load(path)
+    let mut cache: TrainCache = crate::kept::load(path);
+    // Names fetched before the charset fix may already be Latin-1 mojibake.
+    for report in [&mut cache.jr, &mut cache.hankyu].into_iter().flatten() {
+        repair_report(report);
+    }
+    cache
 }
 
 pub fn load_cache() -> TrainCache {
@@ -599,8 +718,11 @@ fn fetch_one(source: TrainSource, selected_jr: &[String]) -> Result<TrainReport,
             Ok(report)
         }
         TrainSource::Hankyu => {
+            // Bytes, then our own decode. ReadAsStringAsync follows the
+            // Content-Type charset, and this include is `text/html` with
+            // none, so that path reads the UTF-8 body as Latin-1.
             let answer = net
-                .fetch(
+                .fetch_text_decoded(
                     HANKYU_INCLUDE,
                     "hankyu.co.jp",
                     Expect::Html(&["sec02_inner_cnt_line", "railinfo"]),
@@ -661,49 +783,54 @@ impl LineEntry {
 
 /// Reads one `train.lines` entry. Plain names belong to `plain_source`, the
 /// operator chosen in the file; a prefix naming an unknown operator is
-/// ignored rather than shown under the wrong operator.
+/// ignored rather than shown under the wrong operator. A name saved while
+/// the 阪急 list was mojibake is put back, so the selection follows the
+/// repaired line.
 pub fn parse_line_entry(text: &str, plain_source: TrainSource) -> Option<LineEntry> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
-    let Some((operator, line)) = text.split_once(':') else {
-        return Some(LineEntry {
-            source: plain_source,
-            line: text.to_string(),
-        });
+    let (source, line) = match text.split_once(':') {
+        Some((operator, line)) => {
+            let source = match operator {
+                "jr" => TrainSource::Jr,
+                "hankyu" => TrainSource::Hankyu,
+                _ => return None,
+            };
+            (source, line.trim())
+        }
+        None => (plain_source, text),
     };
-    let source = match operator {
-        "jr" => TrainSource::Jr,
-        "hankyu" => TrainSource::Hankyu,
-        _ => return None,
-    };
-    let line = line.trim();
+    let line = repair_mojibake(line).into_owned();
     if line.is_empty() {
         return None;
     }
-    Some(LineEntry {
-        source,
-        line: line.to_string(),
-    })
+    Some(LineEntry { source, line })
 }
 
 /// Entries in config form, with plain names moved under `source`. Unknown
-/// operators are dropped.
+/// operators are dropped. The same line after mojibake repair is kept once.
 pub fn migrate_lines(lines: &[String], source: TrainSource) -> Vec<String> {
-    lines
-        .iter()
-        .filter_map(|entry| parse_line_entry(entry, source))
+    unique_entries(lines, source)
+        .into_iter()
         .map(|entry| entry.prefixed())
         .collect()
 }
 
 /// The designated lines of a config, plain names read under its operator.
 pub fn line_entries(cfg: &TrainCfg) -> Vec<LineEntry> {
-    cfg.lines
-        .iter()
-        .filter_map(|entry| parse_line_entry(entry, cfg.source))
-        .collect()
+    unique_entries(&cfg.lines, cfg.source)
+}
+
+fn unique_entries(lines: &[String], plain_source: TrainSource) -> Vec<LineEntry> {
+    let mut out = Vec::new();
+    for entry in lines.iter().filter_map(|entry| parse_line_entry(entry, plain_source)) {
+        if !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
 }
 
 /// Fetches both operators in one background job, so their cache writes cannot
@@ -1028,5 +1155,214 @@ mod tests {
                 assert!(!text.is_empty(), "{language:?} {key}");
             }
         }
+    }
+
+    fn hankyu_names(report: &TrainReport) -> Vec<&str> {
+        report.lines.iter().map(|line| line.line.as_str()).collect()
+    }
+
+    /// Windows-1252, with the five undefined bytes kept as the C1 control
+    /// of the same value (what `MultiByteToWideChar` does for code page 1252).
+    fn cp1252_char(byte: u8) -> char {
+        match byte {
+            0x80 => '\u{20AC}',
+            0x82 => '\u{201A}',
+            0x83 => '\u{0192}',
+            0x84 => '\u{201E}',
+            0x85 => '\u{2026}',
+            0x86 => '\u{2020}',
+            0x87 => '\u{2021}',
+            0x88 => '\u{02C6}',
+            0x89 => '\u{2030}',
+            0x8A => '\u{0160}',
+            0x8B => '\u{2039}',
+            0x8C => '\u{0152}',
+            0x8E => '\u{017D}',
+            0x91 => '\u{2018}',
+            0x92 => '\u{2019}',
+            0x93 => '\u{201C}',
+            0x94 => '\u{201D}',
+            0x95 => '\u{2022}',
+            0x96 => '\u{2013}',
+            0x97 => '\u{2014}',
+            0x98 => '\u{02DC}',
+            0x99 => '\u{2122}',
+            0x9A => '\u{0161}',
+            0x9B => '\u{203A}',
+            0x9C => '\u{0153}',
+            0x9E => '\u{017E}',
+            0x9F => '\u{0178}',
+            _ => char::from(byte),
+        }
+    }
+
+    fn garble_cp1252(text: &str) -> String {
+        text.bytes().map(cp1252_char).collect()
+    }
+
+    fn garble_latin1(text: &str) -> String {
+        text.bytes().map(char::from).collect()
+    }
+
+    #[test]
+    fn hankyu_utf8_bytes_decode_to_the_three_line_names() {
+        let text = crate::net::decode_html_bytes(HANKYU.as_bytes());
+        let report = parse_hankyu(&text, "08:05").unwrap();
+        assert_eq!(hankyu_names(&report), ["神戸線", "宝塚線", "京都線"]);
+    }
+
+    #[test]
+    fn hankyu_shift_jis_bytes_fall_back_to_the_three_line_names() {
+        // No charset label, and not valid UTF-8. Code page 932 for the three names.
+        let mut page = Vec::new();
+        for name in [
+            &b"\x90_\x8c\xcb\x90\xfc"[..],
+            &b"\x95\xf3\x92\xcb\x90\xfc"[..],
+            &b"\x8b\x9e\x93s\x90\xfc"[..],
+        ] {
+            page.extend_from_slice(br#"<div class="sec02_inner_cnt_line"><h3><span>"#);
+            page.extend_from_slice(name);
+            page.extend_from_slice(br#"</span></h3><p class="">x</p></div>"#);
+        }
+        let text = crate::net::decode_html_bytes(&page);
+        let report = parse_hankyu(&text, "08:05").unwrap();
+        assert_eq!(hankyu_names(&report), ["神戸線", "宝塚線", "京都線"]);
+    }
+
+    #[test]
+    fn mojibake_of_the_hankyu_line_names_repairs() {
+        for name in ["神戸線", "宝塚線", "京都線"] {
+            assert_ne!(garble_cp1252(name), name);
+            assert_eq!(repair_mojibake(&garble_cp1252(name)), name);
+            assert_eq!(repair_mojibake(&garble_latin1(name)), name);
+        }
+        let report = parse_hankyu(&garble_cp1252(HANKYU), "08:05").unwrap();
+        assert_eq!(hankyu_names(&report), ["神戸線", "宝塚線", "京都線"]);
+        let delay = report.lines.iter().find(|line| line.line == "宝塚線").unwrap();
+        assert_eq!(delay.category, Category::Delay);
+        assert!(delay.detail.contains("人身"));
+    }
+
+    #[test]
+    fn repair_leaves_real_japanese_and_ascii_alone() {
+        for text in [
+            "",
+            "delay",
+            "¥100",
+            "café",
+            "—",
+            "神戸線",
+            "宝塚線",
+            "京都線",
+            "ＪＲ京都線",
+            "北陸線",
+            "10分程度の遅れ",
+            "阪急電鉄公式",
+        ] {
+            assert_eq!(repair_mojibake(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_cache_repairs_garbled_hankyu_names() {
+        let path = std::env::temp_dir().join(format!(
+            "scrollpocket2-train-mojibake-{}.json",
+            std::process::id()
+        ));
+        let mut cache = TrainCache::default();
+        cache.set(TrainReport {
+            source: TrainSource::Hankyu,
+            source_name: garble_cp1252("阪急電鉄公式"),
+            source_url: HANKYU_PAGE.into(),
+            updated: "08:00".into(),
+            page_updated: String::new(),
+            image_url: String::new(),
+            lines: vec![
+                LineStatus {
+                    line: garble_cp1252("神戸線"),
+                    status: garble_cp1252("遅延"),
+                    detail: garble_latin1("人身事故"),
+                    category: Category::Delay,
+                    normal: false,
+                    sort: 0,
+                },
+                LineStatus {
+                    line: garble_cp1252("宝塚線"),
+                    status: String::new(),
+                    detail: String::new(),
+                    category: Category::Normal,
+                    normal: true,
+                    sort: 1,
+                },
+                LineStatus {
+                    line: garble_latin1("京都線"),
+                    status: String::new(),
+                    detail: String::new(),
+                    category: Category::Normal,
+                    normal: true,
+                    sort: 2,
+                },
+            ],
+            cached: false,
+            auth_required: false,
+            auth_url: String::new(),
+        });
+        cache.set(TrainReport {
+            source: TrainSource::Jr,
+            source_name: "JR西日本公式".into(),
+            source_url: JR_PAGE.into(),
+            updated: "07:00".into(),
+            page_updated: String::new(),
+            image_url: String::new(),
+            lines: vec![normal_line("北陸線", 0)],
+            cached: false,
+            auth_required: false,
+            auth_url: String::new(),
+        });
+        save_cache_to(&path, &cache);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains(&garble_cp1252("神戸線")));
+        assert!(!raw.contains("神戸線"));
+        let loaded = load_cache_from(&path);
+        let _ = std::fs::remove_file(&path);
+        let hankyu = loaded.get(TrainSource::Hankyu).unwrap();
+        assert_eq!(hankyu.source_name, "阪急電鉄公式");
+        assert_eq!(hankyu_names(hankyu), ["神戸線", "宝塚線", "京都線"]);
+        assert_eq!(hankyu.lines[0].status, "遅延");
+        assert_eq!(hankyu.lines[0].detail, "人身事故");
+        assert_eq!(loaded.get(TrainSource::Jr).unwrap().lines[0].line, "北陸線");
+        assert_eq!(loaded.get(TrainSource::Jr).unwrap().source_name, "JR西日本公式");
+    }
+
+    #[test]
+    fn a_garbled_config_line_repairs_to_the_hankyu_name() {
+        let entry = format!("hankyu:{}", garble_cp1252("神戸線"));
+        assert_eq!(
+            parse_line_entry(&entry, TrainSource::Jr),
+            Some(LineEntry {
+                source: TrainSource::Hankyu,
+                line: "神戸線".into(),
+            })
+        );
+        assert_eq!(migrate_lines(&[entry.clone()], TrainSource::Jr), ["hankyu:神戸線"]);
+        assert_eq!(
+            migrate_lines(
+                &[entry, format!("hankyu:{}", garble_latin1("神戸線")), "hankyu:神戸線".into()],
+                TrainSource::Jr
+            ),
+            ["hankyu:神戸線"]
+        );
+        let cfg = TrainCfg {
+            source: TrainSource::Jr,
+            lines: vec![format!("hankyu:{}", garble_cp1252("宝塚線"))],
+            ..TrainCfg::default()
+        };
+        assert_eq!(
+            line_entries(&cfg),
+            [LineEntry {
+                source: TrainSource::Hankyu,
+                line: "宝塚線".into(),
+            }]
+        );
     }
 }

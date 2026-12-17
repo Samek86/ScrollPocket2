@@ -114,6 +114,40 @@ impl Net {
     /// page that came back as 200 is reported as `Auth` when its text gives
     /// it away.
     pub fn fetch_bytes(&self, url: &str, expected_host: &str) -> std::result::Result<Vec<u8>, FetchError> {
+        let fetched = self.fetch_raw(url, expected_host)?;
+        if !looks_binary(&fetched.bytes)
+            && sign_in_page(&String::from_utf8_lossy(
+                &fetched.bytes[..fetched.bytes.len().min(64 * 1024)],
+            ))
+        {
+            return Err(FetchError::Auth { url: fetched.url });
+        }
+        Ok(fetched.bytes)
+    }
+
+    /// Like `fetch`, but the body is the raw bytes decoded by
+    /// `decode_html_bytes` rather than `ReadAsStringAsync`. That API follows
+    /// the HTTP charset, and a `text/html` answer with none is then read as
+    /// a Western single-byte encoding.
+    pub fn fetch_text_decoded(
+        &self,
+        url: &str,
+        expected_host: &str,
+        expect: Expect,
+    ) -> std::result::Result<Answer, FetchError> {
+        let fetched = self.fetch_raw(url, expected_host)?;
+        let body = decode_html_bytes(&fetched.bytes);
+        if auth_required(fetched.status, &fetched.host, &body, expected_host, expect) {
+            return Err(FetchError::Auth { url: fetched.url });
+        }
+        Ok(Answer {
+            url: fetched.url,
+            status: fetched.status,
+            body,
+        })
+    }
+
+    fn fetch_raw(&self, url: &str, expected_host: &str) -> std::result::Result<FetchedBytes, FetchError> {
         let resp = self
             .0
             .GetWithOptionAsync(
@@ -135,11 +169,20 @@ impl Net {
         let bytes = read_body(&resp, MAX_BYTES)
             .map_err(|_| FetchError::Offline)?
             .ok_or(FetchError::Http(status))?;
-        if !looks_binary(&bytes) && sign_in_page(&String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)])) {
-            return Err(FetchError::Auth { url: final_url });
-        }
-        Ok(bytes)
+        Ok(FetchedBytes {
+            url: final_url,
+            host: final_host,
+            status,
+            bytes,
+        })
     }
+}
+
+struct FetchedBytes {
+    url: String,
+    host: String,
+    status: u16,
+    bytes: Vec<u8>,
 }
 
 /// Where a request ended, and the host it ended on.
@@ -301,6 +344,137 @@ fn contains_word(text: &str, word: &str) -> bool {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HtmlCharset {
+    Utf8,
+    ShiftJis,
+}
+
+/// The text of an HTML document's bytes.
+///
+/// A UTF-16 BOM is kept as UTF-16, and a UTF-8 BOM is stripped. An explicit
+/// Shift_JIS label is used when the bytes are not UTF-8. Otherwise the bytes
+/// are UTF-8 when they are valid UTF-8, and Shift_JIS when they are not.
+/// A label this does not decode (Windows-1252, ISO-8859-1, and the rest) is
+/// not applied, so a wrong Western charset cannot win over UTF-8 bytes.
+///
+/// The HTTP Content-Type is ignored. `ReadAsStringAsync` follows it, and the
+/// 阪急 include is served as `text/html` with no charset: that call then
+/// reads the UTF-8 body as Latin-1 / Windows-1252.
+pub fn decode_html_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16(rest, true);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(rest, false);
+    }
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    match meta_charset(body) {
+        Some(HtmlCharset::ShiftJis) if std::str::from_utf8(body).is_err() => decode_shift_jis(body),
+        Some(HtmlCharset::Utf8) | Some(HtmlCharset::ShiftJis) | None => match std::str::from_utf8(body) {
+            Ok(text) => text.to_string(),
+            Err(_) => decode_shift_jis(body),
+        },
+    }
+}
+
+/// `charset` in the first part of the document: `<meta charset="utf-8">`
+/// or `content="text/html; charset=Shift_JIS"`. Only UTF-8 and Shift_JIS
+/// are recognised; anything else is left for the UTF-8 / Shift_JIS rule.
+fn meta_charset(bytes: &[u8]) -> Option<HtmlCharset> {
+    let head = &bytes[..bytes.len().min(4096)];
+    let mut lower = head.to_vec();
+    lower.make_ascii_lowercase();
+    let mut from = 0usize;
+    while let Some(rel) = lower.get(from..).and_then(|slice| slice.windows(7).position(|w| w == b"charset")) {
+        let mut i = from + rel + "charset".len();
+        i = skip_ascii_ws(&lower, i);
+        if lower.get(i) != Some(&b'=') {
+            from = (from + rel + 1).min(lower.len());
+            continue;
+        }
+        i = skip_ascii_ws(&lower, i + 1);
+        let Some(quote_or_name) = lower.get(i).copied() else {
+            break;
+        };
+        let quote = if quote_or_name == b'"' || quote_or_name == b'\'' {
+            i += 1;
+            Some(quote_or_name)
+        } else {
+            None
+        };
+        let start = i;
+        while let Some(c) = lower.get(i).copied() {
+            let done = match quote {
+                Some(q) => c == q,
+                None => !(c.is_ascii_alphanumeric() || c == b'_' || c == b'-'),
+            };
+            if done {
+                break;
+            }
+            i += 1;
+        }
+        if let Some(charset) = known_charset(lower[start..i].trim_ascii()) {
+            return Some(charset);
+        }
+        from = i.max(from + rel + 1).min(lower.len());
+    }
+    None
+}
+
+fn skip_ascii_ws(bytes: &[u8], mut i: usize) -> usize {
+    while bytes.get(i).is_some_and(|c| c.is_ascii_whitespace()) {
+        i += 1;
+    }
+    i
+}
+
+fn known_charset(name: &[u8]) -> Option<HtmlCharset> {
+    match name {
+        b"utf-8" | b"utf8" => Some(HtmlCharset::Utf8),
+        b"shift_jis" | b"shift-jis" | b"sjis" | b"x-sjis" | b"windows-31j" | b"cp932" | b"ms932" | b"ms_kanji" => {
+            Some(HtmlCharset::ShiftJis)
+        }
+        _ => None,
+    }
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
+    let units: Vec<u16> = bytes
+        .chunks(2)
+        .filter(|chunk| chunk.len() == 2)
+        .map(|chunk| {
+            if little_endian {
+                u16::from_le_bytes([chunk[0], chunk[1]])
+            } else {
+                u16::from_be_bytes([chunk[0], chunk[1]])
+            }
+        })
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Code page 932, the same conversion the holiday CSV uses for Shift_JIS.
+#[cfg(windows)]
+fn decode_shift_jis(bytes: &[u8]) -> String {
+    use windows::Win32::Globalization::MultiByteToWideChar;
+    const SHIFT_JIS: u32 = 932;
+    unsafe {
+        let len = MultiByteToWideChar(SHIFT_JIS, Default::default(), bytes, None);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut wide = vec![0u16; len as usize];
+        let written = MultiByteToWideChar(SHIFT_JIS, Default::default(), bytes, Some(&mut wide));
+        String::from_utf16_lossy(&wide[..written.max(0) as usize])
+    }
+}
+
+#[cfg(not(windows))]
+fn decode_shift_jis(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 pub fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -372,6 +546,40 @@ mod tests {
                 "{page}"
             );
         }
+    }
+
+    #[test]
+    fn html_bytes_prefer_utf8_and_honour_a_bom_or_shift_jis() {
+        let utf8 = "神戸線".as_bytes();
+        assert_eq!(decode_html_bytes(utf8), "神戸線");
+
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice(utf8);
+        assert_eq!(decode_html_bytes(&bom), "神戸線");
+
+        // UTF-16 LE BOM + 神 (U+795E).
+        assert_eq!(decode_html_bytes(&[0xFF, 0xFE, 0x5E, 0x79]), "神");
+
+        let mut labeled = b"<meta charset=\"utf-8\">".to_vec();
+        labeled.extend_from_slice(utf8);
+        assert!(decode_html_bytes(&labeled).contains("神戸線"));
+
+        // A Western label must not turn the UTF-8 bytes into Latin-1.
+        for label in ["windows-1252", "ISO-8859-1"] {
+            let mut wrong = format!("<meta charset=\"{label}\">").into_bytes();
+            wrong.extend_from_slice(utf8);
+            let text = decode_html_bytes(&wrong);
+            assert!(text.contains("神戸線"), "{label}: {text}");
+            assert!(!text.contains('ç'), "{label}");
+        }
+
+        // 神戸線, 宝塚線, 京都線 in code page 932, with no label: not valid UTF-8.
+        let sjis = b"\x90_\x8c\xcb\x90\xfc,\x95\xf3\x92\xcb\x90\xfc,\x8b\x9e\x93s\x90\xfc";
+        assert_eq!(decode_html_bytes(sjis), "神戸線,宝塚線,京都線");
+
+        let mut tagged = b"<meta http-equiv=\"Content-Type\" content=\"text/html; charset=Shift_JIS\">".to_vec();
+        tagged.extend_from_slice(b"\x90_\x8c\xcb\x90\xfc");
+        assert!(decode_html_bytes(&tagged).contains("神戸線"));
     }
 
     #[test]
