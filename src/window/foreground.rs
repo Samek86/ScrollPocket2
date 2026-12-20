@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetPropW,
     GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, IsIconic, IsWindowVisible,
     IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_THICKFRAME,
+    WS_EX_TOOLWINDOW, WS_THICKFRAME,
 };
 use windows::core::{BOOL, w};
 
@@ -182,21 +182,23 @@ pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
 }
 
 /// Shell and transient surfaces that may sit over the island without the
-/// island fighting them: Start and the other shell popups, menus and
-/// tooltips. The taskbar is not here: docked at the top it would cover
-/// the slim line for good, so the island raises itself over it.
-const NEVER_COVERS: [&str; 6] = [
+/// island fighting them: the desktop, menus and tooltips. The taskbar
+/// is not here: docked at the top it would cover the slim line for
+/// good, so the island raises itself over it. `Windows.UI.Core.CoreWindow`
+/// is not here either: UWP fullscreen apps (video players) present
+/// through it, and a late raise by one must still be answered.
+const NEVER_COVERS: [&str; 5] = [
     "Progman",
     "WorkerW",
-    "Windows.UI.Core.CoreWindow",
     "Shell_SecondaryTrayWnd",
     "#32768",
     "tooltips_class32",
 ];
 
 /// Whether a window in front of the island hides it: visible, not cloaked,
-/// not one of ours, not a shell/transient surface, not click-through, and
-/// overlapping the island's drawn rectangle.
+/// not one of ours, not a shell/transient surface, and overlapping the
+/// island's drawn rectangle. Click-through windows count too: they are
+/// still drawn over the notch even though clicks pass through them.
 pub fn covers_island(
     rect: RectI,
     island: RectI,
@@ -204,12 +206,10 @@ pub fn covers_island(
     own_process: bool,
     visible: bool,
     cloaked: bool,
-    click_through: bool,
 ) -> bool {
     visible
         && !cloaked
         && !own_process
-        && !click_through
         && !NEVER_COVERS.contains(&class)
         && rect.left < island.right
         && rect.right > island.left
@@ -220,7 +220,7 @@ pub fn covers_island(
 /// Whether some other window is currently in front of the island and
 /// overlapping it. `EnumWindows` walks front to back, so the walk stops
 /// at the island itself; while the island is on top this is a handful of
-/// windows, which is what makes a once-a-second check affordable.
+/// windows, which is what makes a four-times-a-second check affordable.
 pub fn island_covered(island_hwnd: HWND, island: RectI) -> bool {
     struct Walk {
         island_hwnd: HWND,
@@ -254,16 +254,7 @@ pub fn island_covered(island_hwnd: HWND, island: RectI) -> bool {
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
             let f = facts(hwnd);
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            if covers_island(
-                rect,
-                walk.island,
-                &f.class,
-                pid == walk.own_pid,
-                f.visible,
-                f.cloaked,
-                ex & WS_EX_TRANSPARENT.0 != 0,
-            ) {
+            if covers_island(rect, walk.island, &f.class, pid == walk.own_pid, f.visible, f.cloaked) {
                 walk.covered = true;
                 return BOOL(0);
             }
@@ -441,30 +432,31 @@ mod tests {
     fn a_fullscreen_window_over_the_slim_line_covers_it() {
         let slim = RectI { left: 900, top: 0, right: 1020, bottom: 6 };
         let full = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
-        assert!(covers_island(full, slim, "Chrome_WidgetWin_1", false, true, false, false));
+        assert!(covers_island(full, slim, "Chrome_WidgetWin_1", false, true, false));
         // Beside or below the line: no cover.
         let below = RectI { left: 0, top: 40, right: 1920, bottom: 1080 };
-        assert!(!covers_island(below, slim, "Chrome_WidgetWin_1", false, true, false, false));
+        assert!(!covers_island(below, slim, "Chrome_WidgetWin_1", false, true, false));
         let beside = RectI { left: 1100, top: 0, right: 1920, bottom: 1080 };
-        assert!(!covers_island(beside, slim, "Chrome_WidgetWin_1", false, true, false, false));
+        assert!(!covers_island(beside, slim, "Chrome_WidgetWin_1", false, true, false));
     }
 
     #[test]
     fn shell_menus_and_our_own_windows_never_cover() {
         let slim = RectI { left: 900, top: 0, right: 1020, bottom: 6 };
         let full = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
-        for class in ["Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "#32768", "tooltips_class32"] {
-            assert!(!covers_island(full, slim, class, false, true, false, false), "{class}");
+        for class in ["Progman", "WorkerW", "#32768", "tooltips_class32"] {
+            assert!(!covers_island(full, slim, class, false, true, false), "{class}");
         }
-        // Our own sticky/alert windows, hidden, cloaked and click-through
-        // overlays do not count either.
-        assert!(!covers_island(full, slim, "ScrollPocket2Sticky", true, true, false, false));
-        assert!(!covers_island(full, slim, "App", false, false, false, false));
-        assert!(!covers_island(full, slim, "App", false, true, true, false));
-        assert!(!covers_island(full, slim, "App", false, true, false, true));
+        // Our own sticky/alert windows, hidden and cloaked windows do
+        // not count either.
+        assert!(!covers_island(full, slim, "ScrollPocket2Sticky", true, true, false));
+        assert!(!covers_island(full, slim, "App", false, false, false));
+        assert!(!covers_island(full, slim, "App", false, true, true));
+        // A UWP fullscreen app presenting through CoreWindow does count.
+        assert!(covers_island(full, slim, "Windows.UI.Core.CoreWindow", false, true, false));
         // A taskbar docked at the top does cover the line.
         let bar = RectI { left: 0, top: 0, right: 1920, bottom: 40 };
-        assert!(covers_island(bar, slim, "Shell_TrayWnd", false, true, false, false));
+        assert!(covers_island(bar, slim, "Shell_TrayWnd", false, true, false));
     }
 
     #[test]

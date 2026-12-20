@@ -82,13 +82,14 @@ const TIMER_CLOCK: usize = 13;
 const TIMER_OSD: usize = 14;
 /// A snoozed centre alarm comes back.
 const TIMER_ALERT: usize = 15;
-/// Once a second while the island is meant to be visible: is something
-/// still covering it? A fullscreen app can raise itself over the island
-/// long after every event we watch (a slow video/game transition), and
-/// then nothing would ever bring the island back. The check stops at
-/// the island in the z-order walk, so it stays cheap while on top.
+/// Four times a second while the island is meant to be visible: is
+/// something still covering it? A fullscreen app can raise itself over
+/// the island long after every event we watch (a slow video/game
+/// transition), and then nothing would ever bring the island back.
+/// The check stops at the island in the z-order walk, so it stays
+/// cheap while on top; 250 ms keeps a covered notch from lingering.
 const TIMER_TOPMOST: usize = 16;
-const TOPMOST_CHECK_MS: u32 = 1000;
+const TOPMOST_CHECK_MS: u32 = 250;
 /// Waits after a clipboard change before reading it, so the copying app
 /// can finish writing (reading at once makes its write fail).
 const TIMER_CLIP: usize = 5;
@@ -260,7 +261,7 @@ pub struct App {
     target_rect: RectI,
     paused: bool,
     polling: bool,
-    /// The once-a-second covered check (`TIMER_TOPMOST`) is armed.
+    /// The covered check (`TIMER_TOPMOST`) is armed.
     topmost_timer: bool,
     /// The interval of the background timer now set, if any.
     background_tick_ms: Option<u32>,
@@ -2753,7 +2754,7 @@ impl App {
         }
     }
 
-    /// The once-a-second look: if another window still covers the
+    /// The periodic look: if another window still covers the
     /// island, re-evaluate presence and put the island back on top.
     /// This is the backstop for a fullscreen app that raised itself
     /// after the last foreground/show/reorder event we saw.
