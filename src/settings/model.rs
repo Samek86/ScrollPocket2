@@ -674,7 +674,14 @@ mod tests {
                 }
                 let parsed = crate::config::parse(&text);
                 assert!(parsed.is_ok(), "{table}.{key} = {value}: {:?}", parsed.err());
-                assert_eq!(parsed.unwrap(), c, "{table}.{key} default must round-trip");
+                let mut expected = c.clone();
+                if key == "clock_format" {
+                    // Unset means the language default; writing the row's
+                    // shown value makes that choice explicit.
+                    expected.clock_format =
+                        Some(crate::i18n::ClockFormat::default_for(c.language));
+                }
+                assert_eq!(parsed.unwrap(), expected, "{table}.{key} default must round-trip");
             }
         }
     }
