@@ -166,9 +166,9 @@ pub enum Idle {
 #[serde(rename_all = "lowercase")]
 pub enum Dodge {
     /// Shrink to a thin line at the top edge; grows back on hover.
-    #[default]
     Slim,
-    /// Stay as the normal pill.
+    /// Stay as the normal closed island, whatever its shape.
+    #[default]
     Off,
 }
 
@@ -331,7 +331,7 @@ impl Default for IslandCfg {
             open_on_hover: false,
             hide_in_fullscreen: false,
             show_pill: true,
-            dodge: Dodge::Slim,
+            dodge: Dodge::Off,
             idle: Idle::Clock,
             slim_w: 120.0,
             slim_h: 6.0,
@@ -1489,10 +1489,10 @@ mod tests {
     }
 
     #[test]
-    fn island_defaults_include_hover_dwell_and_slim_dodge() {
+    fn island_defaults_include_hover_dwell_and_always_show() {
         let i = parse("").unwrap().island;
         assert_eq!(i.hover_delay_ms, 250);
-        assert_eq!(i.dodge, Dodge::Slim);
+        assert_eq!(i.dodge, Dodge::Off);
         assert_eq!((i.slim_w, i.slim_h), (120.0, 6.0));
         assert_eq!(parse("[island]
 dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
