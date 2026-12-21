@@ -71,15 +71,15 @@ pub fn time(at: NaiveDateTime) -> String {
 }
 
 /// A time of day in the UI language and the chosen 24h/12h format.
-/// Japanese and Korean put 午前/오전・午後/오후 before the hour;
-/// English puts AM/PM after it. Midnight is 午前12時 / 오전 12시 /
-/// 12 AM, noon 午後12時 / 오후 12시 / 12 PM.
+/// The 12h form carries no AM/PM marker (午前/오전, AM/PM): it only
+/// made the pill overflow, and the hour is clear enough without it.
+/// Midnight and noon are both 12.
 pub fn time_of_day(hour: u32, minute: u32, second: Option<u32>) -> String {
     time_of_day_in(i18n::language(), i18n::clock_format(), hour, minute, second)
 }
 
 pub fn time_of_day_in(
-    language: Language,
+    _language: Language,
     format: ClockFormat,
     hour: u32,
     minute: u32,
@@ -93,20 +93,7 @@ pub fn time_of_day_in(
                 0 => 12,
                 h => h,
             };
-            match language {
-                Language::Ja => {
-                    let ampm = if hour < 12 { "午前" } else { "午後" };
-                    format!("{ampm}{h12}:{minute:02}{sec}")
-                }
-                Language::Ko => {
-                    let ampm = if hour < 12 { "오전" } else { "오후" };
-                    format!("{ampm} {h12}:{minute:02}{sec}")
-                }
-                Language::En => {
-                    let ampm = if hour < 12 { "AM" } else { "PM" };
-                    format!("{h12}:{minute:02}{sec} {ampm}")
-                }
-            }
+            format!("{h12}:{minute:02}{sec}")
         }
     }
 }
@@ -188,13 +175,13 @@ mod clock_format_tests {
     #[test]
     fn midnight_and_noon_in_12h() {
         // 2026-12-22 is a Tuesday.
-        assert_eq!(time_of_day_in(Language::Ja, ClockFormat::H12, 0, 28, None), "午前12:28");
-        assert_eq!(time_of_day_in(Language::Ja, ClockFormat::H12, 12, 28, None), "午後12:28");
-        assert_eq!(time_of_day_in(Language::Ko, ClockFormat::H12, 0, 28, None), "오전 12:28");
-        assert_eq!(time_of_day_in(Language::Ko, ClockFormat::H12, 12, 28, None), "오후 12:28");
-        assert_eq!(time_of_day_in(Language::En, ClockFormat::H12, 0, 28, None), "12:28 AM");
-        assert_eq!(time_of_day_in(Language::En, ClockFormat::H12, 12, 28, None), "12:28 PM");
-        assert_eq!(time_of_day_in(Language::En, ClockFormat::H12, 13, 5, Some(9)), "1:05:09 PM");
+        assert_eq!(time_of_day_in(Language::Ja, ClockFormat::H12, 0, 28, None), "12:28");
+        assert_eq!(time_of_day_in(Language::Ja, ClockFormat::H12, 12, 28, None), "12:28");
+        assert_eq!(time_of_day_in(Language::Ko, ClockFormat::H12, 0, 28, None), "12:28");
+        assert_eq!(time_of_day_in(Language::Ko, ClockFormat::H12, 12, 28, None), "12:28");
+        assert_eq!(time_of_day_in(Language::En, ClockFormat::H12, 0, 28, None), "12:28");
+        assert_eq!(time_of_day_in(Language::En, ClockFormat::H12, 12, 28, None), "12:28");
+        assert_eq!(time_of_day_in(Language::En, ClockFormat::H12, 13, 5, Some(9)), "1:05:09");
     }
 
     #[test]
