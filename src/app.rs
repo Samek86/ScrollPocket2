@@ -2412,6 +2412,8 @@ impl App {
                 // The pocket's own button: centre Settings on the monitor
                 // this pocket window is on. Tray/hotkey keep `open_settings`.
                 crate::settings::window::open_on_pocket_monitor(&self.dev, self.hwnd());
+                // Settings takes over from here; close the pocket behind it.
+                self.collapse();
                 false
             }
             Action::Update(action) => {

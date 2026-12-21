@@ -14,11 +14,22 @@ pub enum Presence {
 }
 
 /// Decides how the island shows given what is on its monitor.
+///
+/// Fullscreen is governed only by `hide_in_fullscreen`: off keeps the
+/// normal pill, on hides it. The dodge setting is for maximised windows
+/// (where the pill would cover tabs), so it must not shrink the island
+/// over a fullscreen app the user chose to show it on. A fullscreen
+/// window also counts as covering/maximised in `screen_state`, hence
+/// the fullscreen branch comes first and returns either way.
 pub fn presence(fullscreen: bool, maximized: bool, cfg: &IslandCfg) -> Presence {
-    if fullscreen && cfg.hide_in_fullscreen {
-        return Presence::Hidden;
+    if fullscreen {
+        return if cfg.hide_in_fullscreen {
+            Presence::Hidden
+        } else {
+            Presence::Normal
+        };
     }
-    if (fullscreen || maximized) && cfg.dodge == Dodge::Slim {
+    if maximized && cfg.dodge == Dodge::Slim {
         return Presence::Slim;
     }
     Presence::Normal
@@ -137,9 +148,13 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_without_hide_falls_back_to_dodge() {
-        assert_eq!(presence(true, false, &cfg(false, Dodge::Slim)), Presence::Slim);
-        assert_eq!(presence(true, false, &cfg(false, Dodge::Off)), Presence::Normal);
+    fn fullscreen_without_hide_keeps_the_pill() {
+        // Dodge is for maximised windows only; a fullscreen window also
+        // reports maximised, and must still keep the normal pill.
+        assert_eq!(presence(true, false, &cfg(false, Dodge::Slim)), Presence::Normal);
+        assert_eq!(presence(true, true, &cfg(false, Dodge::Slim)), Presence::Normal);
+        assert_eq!(presence(true, true, &cfg(false, Dodge::Off)), Presence::Normal);
+        assert_eq!(presence(true, true, &cfg(true, Dodge::Slim)), Presence::Hidden);
     }
 
     #[test]
