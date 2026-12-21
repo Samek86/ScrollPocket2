@@ -24,24 +24,16 @@ pub fn delay_now() -> u32 {
     ms_to_next_minute(t.wSecond, t.wMilliseconds)
 }
 
-/// A time of day (minutes from midnight) in the user's format.
+/// A time of day (minutes from midnight) in the UI language and the
+/// chosen 24h/12h format.
 pub fn time_of(minute: u16) -> String {
-    let t = SYSTEMTIME {
-        wHour: minute / 60 % 24,
-        wMinute: minute % 60,
-        ..Default::default()
-    };
-    let mut buf = [0u16; 64];
-    let n = unsafe {
-        GetTimeFormatEx(
-            PCWSTR::null(),
-            TIME_NOSECONDS,
-            Some(&t),
-            PCWSTR::null(),
-            Some(&mut buf),
-        )
-    };
-    locale_text(&buf, n)
+    super::text::time_of_day(u32::from(minute / 60 % 24), u32::from(minute % 60), None)
+}
+
+/// The local hour and minute now.
+pub fn now_hm() -> (u32, u32) {
+    let t = unsafe { GetLocalTime() };
+    (u32::from(t.wHour), u32::from(t.wMinute))
 }
 
 /// (time, short date) in the user's own formats.

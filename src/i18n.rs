@@ -54,7 +54,71 @@ impl<'de> Deserialize<'de> for Language {
     }
 }
 
+/// 24h or 12h clock display. Unset in the config means the language
+/// default: Japanese 24h, English and Korean 12h. An explicit choice
+/// is kept across language changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClockFormat {
+    H24,
+    H12,
+}
+
+impl ClockFormat {
+    pub const fn code(self) -> &'static str {
+        match self {
+            ClockFormat::H24 => "24h",
+            ClockFormat::H12 => "12h",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<ClockFormat> {
+        match code {
+            "24h" => Some(ClockFormat::H24),
+            "12h" => Some(ClockFormat::H12),
+            _ => None,
+        }
+    }
+
+    pub fn default_for(language: Language) -> ClockFormat {
+        match language {
+            Language::Ja => ClockFormat::H24,
+            Language::En | Language::Ko => ClockFormat::H12,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ClockFormat {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let code = String::deserialize(d)?;
+        ClockFormat::from_code(&code)
+            .ok_or_else(|| serde::de::Error::custom("clock_format must be \"24h\" or \"12h\""))
+    }
+}
+
 static CURRENT: AtomicU8 = AtomicU8::new(Language::Ja as u8);
+/// 0 = unset (language default), 1 = 24h, 2 = 12h.
+static CLOCK_FORMAT: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_clock_format(format: Option<ClockFormat>) {
+    CLOCK_FORMAT.store(
+        match format {
+            None => 0,
+            Some(ClockFormat::H24) => 1,
+            Some(ClockFormat::H12) => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// The clock format in effect: the explicit choice, else the
+/// current language's default.
+pub fn clock_format() -> ClockFormat {
+    match CLOCK_FORMAT.load(Ordering::Relaxed) {
+        1 => ClockFormat::H24,
+        2 => ClockFormat::H12,
+        _ => ClockFormat::default_for(language()),
+    }
+}
 
 /// 現在の表示言語を変える。設定の再読み込み時に呼ぶ。
 pub fn set_language(language: Language) {
@@ -1226,6 +1290,18 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::OPT_THIN_LINE => ("細いライン", "Thin line", "얇은 선"),
         key::OPT_KEEP_PILL => ("常時表示", "Always show", "상시 표시"),
+        key::CLOCK_FORMAT => (
+            "時刻表示",
+            "Clock format",
+            "시간 표시",
+        ),
+        key::DESC_CLOCK_FORMAT => (
+            "ピルや時計の時刻を24時間制か12時間制で表示します。未設定なら日本語は24時間制、英語・韓国語は12時間制です",
+            "Shows pill and clock times in 24-hour or 12-hour form. Unset, Japanese defaults to 24-hour and English/Korean to 12-hour",
+            "알약과 시계 시간을 24시간제 또는 12시간제로 표시합니다. 미설정 시 일본어는 24시간제, 영어·한국어는 12시간제가 기본입니다",
+        ),
+        key::OPT_24H => ("24時間制", "24-hour", "24시간제"),
+        key::OPT_12H => ("12時間制", "12-hour", "12시간제"),
         key::WHEN_NOTHING_PLAYING => (
             "何も再生していないとき",
             "When nothing is playing",
@@ -2738,6 +2814,10 @@ pub mod key {
     pub const DESC_OVER_MAXIMISED: &str = "settings.over_maximised.desc";
     pub const OPT_THIN_LINE: &str = "settings.thin_line";
     pub const OPT_KEEP_PILL: &str = "settings.keep_pill";
+    pub const CLOCK_FORMAT: &str = "settings.clock_format";
+    pub const DESC_CLOCK_FORMAT: &str = "settings.clock_format.desc";
+    pub const OPT_24H: &str = "settings.24h";
+    pub const OPT_12H: &str = "settings.12h";
     pub const WHEN_NOTHING_PLAYING: &str = "settings.when_nothing_playing";
     pub const DESC_WHEN_NOTHING_PLAYING: &str = "settings.when_nothing_playing.desc";
     pub const OPT_CLOCK: &str = "settings.clock";

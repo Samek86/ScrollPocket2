@@ -11,7 +11,7 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-pub use crate::i18n::Language;
+pub use crate::i18n::{ClockFormat, Language};
 pub use crate::storage::{cache_dir, config_path, data_dir};
 use crate::window::hotkeys::{Hotkey, Job};
 
@@ -861,6 +861,9 @@ pub struct Config {
     pub island: IslandCfg,
     /// UI の表示言語。未知の値は日本語として読む。
     pub language: Language,
+    /// 24h/12h clock display. `None` (unset) follows the language
+    /// default; an explicit choice survives language changes.
+    pub clock_format: Option<ClockFormat>,
     /// アプリ全体の文字サイズ。未知の値は普通として読む。
     pub text_size: TextSize,
     /// `TEXT_SIZE_VERSION` when `text_size` was written.
@@ -901,6 +904,7 @@ impl Default for Config {
             team: TeamCfg::default(),
             island: IslandCfg::default(),
             language: Language::Ja,
+            clock_format: None,
             text_size: TextSize::Normal,
             text_size_version: TEXT_SIZE_VERSION,
             first_gen_import_declined: false,

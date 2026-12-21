@@ -104,7 +104,7 @@ pub fn second_angle(second: u32) -> f32 {
 }
 
 pub fn digital_time(now: &chrono::DateTime<Local>) -> String {
-    format!("{:02}:{:02}:{:02}", now.hour(), now.minute(), now.second())
+    crate::calendar::text::time_of_day(now.hour(), now.minute(), Some(now.second()))
 }
 
 pub fn digital_date(now: &chrono::DateTime<Local>) -> String {

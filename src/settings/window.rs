@@ -1807,6 +1807,7 @@ impl Win {
     fn apply_saved(&mut self, cfg: Config) {
         self.cfg = cfg;
         i18n::set_language(self.cfg.language);
+        i18n::set_clock_format(self.cfg.clock_format);
         crate::ui::painter::set_text_scale(self.cfg.text_size.scale());
         self.pages = pages_for(&self.cfg);
         self.apply_titlebar();
@@ -2019,6 +2020,7 @@ fn read_config() -> Config {
     let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
     let cfg = config::parse(&text).unwrap_or_default();
     i18n::set_language(cfg.language);
+    i18n::set_clock_format(cfg.clock_format);
     cfg
 }
 

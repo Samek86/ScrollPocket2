@@ -212,6 +212,25 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     },
                 ),
                 row(
+                    t(key::CLOCK_FORMAT),
+                    t(key::DESC_CLOCK_FORMAT),
+                    Control::Choice {
+                        table: "",
+                        key: "clock_format",
+                        options: localized_options(
+                            language,
+                            &[("24h", key::OPT_24H), ("12h", key::OPT_12H)],
+                        ),
+                        get: |c| {
+                            c.clock_format
+                                .unwrap_or_else(|| {
+                                    crate::i18n::ClockFormat::default_for(c.language)
+                                })
+                                .code()
+                        },
+                    },
+                ),
+                row(
                     t(key::TEXT_SIZE_LABEL),
                     t(key::TEXT_SIZE_DESC),
                     Control::Choice {

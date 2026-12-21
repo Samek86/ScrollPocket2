@@ -42,7 +42,7 @@ use crate::layout::{
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
 
-use crate::calendar::dates::{clock_text, day_text, delay_now};
+use crate::calendar::dates::{Day, delay_now, now_hm};
 use crate::i18n::{self, key};
 use crate::panels::{Ctx, Panel, PanelId, first_tab, step_tab, tab_order};
 use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
@@ -387,13 +387,14 @@ fn draw_idle(
     dot: Option<crate::panels::StripIndicator>,
     countdown: Option<String>,
 ) {
-    let time = clock_text().0;
+    let (hour, minute) = now_hm();
+    let time = crate::calendar::text::time_of_day(hour, minute, None);
     let soft_color = if countdown.is_some() {
         theme.accent
     } else {
         theme.subtext
     };
-    let day = countdown.unwrap_or_else(day_text);
+    let day = countdown.unwrap_or_else(|| crate::calendar::text::pill_date(Day::today()));
     let bold = TextStyle {
         size: IDLE_TEXT,
         weight: 600,
@@ -412,24 +413,24 @@ fn draw_idle(
     let mark = if dot.is_some() { 14.0 } else { 0.0 };
     let x = area.x + ((area.w - tw - IDLE_GAP - dw - mark) / 2.0).max(8.0);
     p.text(
-        &time,
-        RectF {
-            x,
-            y: area.y,
-            w: tw,
-            h: area.h,
-        },
-        &bold,
-    );
-    p.text(
         &day,
         RectF {
-            x: x + tw + IDLE_GAP,
+            x,
             y: area.y,
             w: dw,
             h: area.h,
         },
         &soft,
+    );
+    p.text(
+        &time,
+        RectF {
+            x: x + dw + IDLE_GAP,
+            y: area.y,
+            w: tw,
+            h: area.h,
+        },
+        &bold,
     );
     if let Some(d) = dot {
         p.icon(
@@ -706,6 +707,7 @@ impl App {
         mutex: HANDLE,
     ) -> Result<Self> {
         crate::i18n::set_language(cfg.language);
+        crate::i18n::set_clock_format(cfg.clock_format);
         crate::ui::painter::set_text_scale(cfg.text_size.scale());
         let hwnd = tx.hwnd();
         let dev = RenderDevice::new()?;
@@ -2586,6 +2588,7 @@ impl App {
         let language = self.cfg.current.language;
         let text_scale = self.cfg.current.text_size.scale();
         crate::i18n::set_language(language);
+        crate::i18n::set_clock_format(self.cfg.current.clock_format);
         crate::ui::painter::set_text_scale(text_scale);
         if settings_reread_needed(previous_language, language, previous_text_scale, text_scale) {
             // 設定画面が開いていれば、外部からの書き換えもすぐ表示へ反映する。
