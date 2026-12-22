@@ -7,6 +7,11 @@ license = "GPL-3.0-only"
 repository = "https://github.com/Samek86/ScrollPocket2"
 edition = "2024"
 
+# The shipped exe keeps the product's capitalisation.
+[[bin]]
+name = "ScrollPocket2"
+path = "src/main.rs"
+
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"

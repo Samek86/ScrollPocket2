@@ -18,8 +18,8 @@ use crate::net::{Expect, Net};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_API: &str = "https://api.github.com/repos/Samek86/ScrollPocket2/releases/latest";
-const EXE_ASSET: &str = "scrollpocket2.exe";
-const CHECKSUM_ASSET: &str = "scrollpocket2.exe.sha256";
+const EXE_ASSET: &str = "ScrollPocket2.exe";
+const CHECKSUM_ASSET: &str = "ScrollPocket2.exe.sha256";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
@@ -190,7 +190,7 @@ fn allowed_github_host(url: &str) -> bool {
 }
 
 /// A checksum sidecar: 64 hex digits, optionally followed by the exe
-/// name (`"<hex>  scrollpocket2.exe"`, as the release workflow writes).
+/// name (`"<hex>  ScrollPocket2.exe"`, as the release workflow writes).
 pub fn parse_checksum(text: &str) -> Option<String> {
     let mut parts = text.split_whitespace();
     let hex = parts.next()?;
@@ -363,7 +363,9 @@ pub fn start_replace_and_relaunch(downloaded: &Path) -> Result<(), String> {
 /// The replace batch: wait for this process to end, copy the new exe
 /// into place, and only then relaunch. A failed copy relaunches the
 /// old exe instead. When the running exe has another name, the old
-/// file is deleted after a successful copy (PoitoMark's rule).
+/// file is deleted after a successful copy (PoitoMark's rule). A
+/// name that differs only in case is renamed, because copying over
+/// it would keep the old capitalisation on disk.
 pub fn build_replace_bat(
     current_exe: &Path,
     dest_exe: &Path,
@@ -373,9 +375,11 @@ pub fn build_replace_bat(
     let q = |p: &Path| escape_bat_path(&p.to_string_lossy());
     let (current, dest, downloaded, bat) =
         (q(current_exe), q(dest_exe), q(downloaded), q(bat_path));
-    let same_dest = current_exe
-        .file_name()
+    let current_name = current_exe.file_name().map(|name| name.to_string_lossy());
+    let same_dest = current_name
+        .as_deref()
         .is_some_and(|name| name.eq_ignore_ascii_case(EXE_ASSET));
+    let case_only = same_dest && current_name.as_deref() != Some(EXE_ASSET);
     let mut text = String::new();
     text.push_str("@ECHO OFF\r\n");
     text.push_str("chcp 65001 > nul\r\n");
@@ -387,7 +391,12 @@ pub fn build_replace_bat(
     text.push_str(&format!("  del \"{bat}\"\r\n"));
     text.push_str("  exit /b 1\r\n");
     text.push_str(")\r\n");
-    if !same_dest {
+    if case_only {
+        // Windows keeps the existing name's case on copy; a case-only
+        // rename is what fixes the displayed name. If it fails, the
+        // exe still launches under the old case.
+        text.push_str(&format!("ren \"{dest}\" \"{EXE_ASSET}\" > nul 2>&1\r\n"));
+    } else if !same_dest {
         text.push_str(&format!("if exist \"{current}\" del /F \"{current}\"\r\n"));
     }
     text.push_str(&format!("start \"\" \"{dest}\"\r\n"));
@@ -488,11 +497,11 @@ mod tests {
             notes: "notes".into(),
             html_url: "https://github.com/Samek86/ScrollPocket2/releases/tag/v0.2.0".into(),
             exe_url:
-                "https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/scrollpocket2.exe"
+                "https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/ScrollPocket2.exe"
                     .into(),
             exe_size: 4,
             checksum_url:
-                "https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/scrollpocket2.exe.sha256"
+                "https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/ScrollPocket2.exe.sha256"
                     .into(),
         }
     }
@@ -503,7 +512,7 @@ mod tests {
         )
     }
 
-    const ASSETS: &str = r#"{"name":"scrollpocket2.exe","browser_download_url":"https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/scrollpocket2.exe","size":123},{"name":"scrollpocket2.exe.sha256","browser_download_url":"https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/scrollpocket2.exe.sha256","size":85}"#;
+    const ASSETS: &str = r#"{"name":"ScrollPocket2.exe","browser_download_url":"https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/ScrollPocket2.exe","size":123},{"name":"ScrollPocket2.exe.sha256","browser_download_url":"https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/ScrollPocket2.exe.sha256","size":85}"#;
 
     #[test]
     fn versions_parse_and_compare() {
@@ -527,7 +536,7 @@ mod tests {
             other => panic!("expected Available, got {other:?}"),
         }
         // No checksum sidecar: never offered (PoitoMark's rule).
-        let exe_only = r#"{"name":"scrollpocket2.exe","browser_download_url":"https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/scrollpocket2.exe","size":123}"#;
+        let exe_only = r#"{"name":"ScrollPocket2.exe","browser_download_url":"https://github.com/Samek86/ScrollPocket2/releases/download/v0.2.0/ScrollPocket2.exe","size":123}"#;
         assert_eq!(
             parse_latest_release(&latest_json("v0.2.0", exe_only, ""), current),
             CheckOutcome::Failed
@@ -587,7 +596,7 @@ mod tests {
     fn downloads_must_be_a_verified_exe() {
         let release = release();
         let bytes = b"MZ\x90\x00";
-        let good = format!("{}  scrollpocket2.exe", sha256_hex(bytes));
+        let good = format!("{}  ScrollPocket2.exe", sha256_hex(bytes));
         assert!(verify_download(bytes, &release, Some(&good)).is_ok());
         assert!(verify_download(b"", &release, Some(&good)).is_err());
         assert!(verify_download(b"<html>sign in</html>", &release, Some(&good)).is_err());
@@ -595,7 +604,7 @@ mod tests {
             verify_download(bytes, &release, None).is_err(),
             "checksum is mandatory"
         );
-        let wrong = format!("{}  scrollpocket2.exe", sha256_hex(b"MZxx"));
+        let wrong = format!("{}  ScrollPocket2.exe", sha256_hex(b"MZxx"));
         assert!(verify_download(bytes, &release, Some(&wrong)).is_err());
         let mut sized = release.clone();
         sized.exe_size = 99;
@@ -621,19 +630,19 @@ mod tests {
     #[test]
     fn replace_batch_copies_then_relaunches() {
         let bat = build_replace_bat(
-            Path::new(r"C:\Apps\scrollpocket2.exe"),
-            Path::new(r"C:\Apps\scrollpocket2.exe"),
-            Path::new(r"C:\Cache\updates\scrollpocket2_0.2.0.exe"),
+            Path::new(r"C:\Apps\ScrollPocket2.exe"),
+            Path::new(r"C:\Apps\ScrollPocket2.exe"),
+            Path::new(r"C:\Cache\updates\ScrollPocket2_0.2.0.exe"),
             Path::new(r"C:\Temp\ScrollPocket2_Update_1_2.bat"),
         );
         assert!(bat.contains("copy /Y"));
         assert!(bat.contains("if errorlevel 1"));
-        assert!(bat.contains("start \"\" \"C:\\Apps\\scrollpocket2.exe\""));
+        assert!(bat.contains("start \"\" \"C:\\Apps\\ScrollPocket2.exe\""));
         assert!(!bat.contains("del /F"), "same name keeps the old file path");
         // A differently named exe is deleted only after a good copy.
         let renamed = build_replace_bat(
             Path::new(r"C:\Apps\old-name.exe"),
-            Path::new(r"C:\Apps\scrollpocket2.exe"),
+            Path::new(r"C:\Apps\ScrollPocket2.exe"),
             Path::new(r"D:\100%\new.exe"),
             Path::new(r"C:\Temp\u.bat"),
         );
@@ -642,6 +651,19 @@ mod tests {
         assert!(
             renamed.find("copy /Y").unwrap() < renamed.find("del /F").unwrap(),
             "delete happens after the copy"
+        );
+        // A lowercase exe is the same file on Windows, so it is not
+        // deleted; a case-only rename fixes the displayed name.
+        let lowercase = build_replace_bat(
+            Path::new(r"C:\Apps\scrollpocket2.exe"),
+            Path::new(r"C:\Apps\ScrollPocket2.exe"),
+            Path::new(r"C:\Cache\updates\ScrollPocket2_0.2.0.exe"),
+            Path::new(r"C:\Temp\u.bat"),
+        );
+        assert!(lowercase.contains("ren \"C:\\Apps\\ScrollPocket2.exe\" \"ScrollPocket2.exe\""));
+        assert!(
+            !lowercase.contains("del /F"),
+            "same file, only the case changes"
         );
     }
 }

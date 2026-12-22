@@ -109,9 +109,9 @@ Under **Settings → Data & app info → Import original backup**, choose a back
 
 ## Install
 
-For **Windows 11**. Download `scrollpocket2.exe` from the [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest), put it in any folder and run it. No admin rights needed. It starts at sign-in by default (**Settings → Start with Windows** to turn off).
+For **Windows 11**. Download `ScrollPocket2.exe` from the [latest release](https://github.com/Samek86/ScrollPocket2/releases/latest), put it in any folder and run it. No admin rights needed. It starts at sign-in by default (**Settings → Start with Windows** to turn off).
 
-Put an empty `portable.txt` next to the exe for portable mode, keeping settings and history in `data\`. Updating is just replacing the exe. At startup the app checks GitHub's latest stable release at most once every 24 hours and only tells you when a newer version exists. If you approve, it verifies `scrollpocket2.exe.sha256`, replaces the exe and restarts. Turn automatic checks off or check manually under **Settings → Data & app info**.
+Put an empty `portable.txt` next to the exe for portable mode, keeping settings and history in `data\`. Updating is just replacing the exe. At startup the app checks GitHub's latest stable release at most once every 24 hours and only tells you when a newer version exists. If you approve, it verifies `ScrollPocket2.exe.sha256`, replaces the exe and restarts. Turn automatic checks off or check manually under **Settings → Data & app info**.
 
 ## Data and privacy
 

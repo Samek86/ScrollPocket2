@@ -109,9 +109,9 @@ exe 하나로 동작하며 설치도 관리자 권한도 필요 없습니다. �
 
 ## 설치
 
-**Windows 11**용입니다. [최신 릴리스](https://github.com/Samek86/ScrollPocket2/releases/latest)에서 `scrollpocket2.exe`를 받아 원하는 폴더에 두고 실행하세요. 관리자 권한은 필요 없습니다. 기본으로 로그인 시 자동 시작합니다(**설정 → Windows와 함께 시작**에서 끄기).
+**Windows 11**용입니다. [최신 릴리스](https://github.com/Samek86/ScrollPocket2/releases/latest)에서 `ScrollPocket2.exe`를 받아 원하는 폴더에 두고 실행하세요. 관리자 권한은 필요 없습니다. 기본으로 로그인 시 자동 시작합니다(**설정 → Windows와 함께 시작**에서 끄기).
 
-exe 옆에 빈 `portable.txt`를 두면 설정과 히스토리를 `data\`에 저장하는 포터블 모드가 됩니다. 업데이트는 exe 교체만으로 됩니다. 시작할 때 GitHub 최신 정식 버전을 최대 24시간에 한 번 확인하고, 새 버전이 있을 때만 알립니다. 승인하면 `scrollpocket2.exe.sha256`으로 검증한 뒤 exe를 교체하고 재시작합니다. **설정 → 데이터 및 정보**에서 자동 확인을 끄거나 수동으로 확인할 수 있습니다.
+exe 옆에 빈 `portable.txt`를 두면 설정과 히스토리를 `data\`에 저장하는 포터블 모드가 됩니다. 업데이트는 exe 교체만으로 됩니다. 시작할 때 GitHub 최신 정식 버전을 최대 24시간에 한 번 확인하고, 새 버전이 있을 때만 알립니다. 승인하면 `ScrollPocket2.exe.sha256`으로 검증한 뒤 exe를 교체하고 재시작합니다. **설정 → 데이터 및 정보**에서 자동 확인을 끄거나 수동으로 확인할 수 있습니다.
 
 ## 데이터와 개인정보
 

@@ -65,7 +65,7 @@ mod tests {
 
     #[test]
     fn run_command_quotes_the_exe_path() {
-        assert_eq!(run_command(Path::new(r"E:\My Apps\scrollpocket2.exe")), r#""E:\My Apps\scrollpocket2.exe""#);
+        assert_eq!(run_command(Path::new(r"E:\My Apps\ScrollPocket2.exe")), r#""E:\My Apps\ScrollPocket2.exe""#);
     }
 
     #[test]

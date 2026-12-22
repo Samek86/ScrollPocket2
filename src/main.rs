@@ -78,7 +78,7 @@ pub fn ui_thread() -> Result<DispatcherQueueController> {
 }
 
 fn run() -> Result<()> {
-    // `scrollpocket2.exe --settings` opens the Settings window.
+    // `ScrollPocket2.exe --settings` opens the Settings window.
     let args: Vec<String> = std::env::args().collect();
     let settings = args.iter().any(|a| a == "--settings");
     unsafe {
