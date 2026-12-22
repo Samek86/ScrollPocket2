@@ -90,6 +90,8 @@ const TIMER_ALERT: usize = 15;
 /// cheap while on top; 250 ms keeps a covered notch from lingering.
 const TIMER_TOPMOST: usize = 16;
 const TOPMOST_CHECK_MS: u32 = 250;
+/// The periodic automatic update check while the app keeps running.
+const TIMER_UPDATE: usize = 17;
 /// Waits after a clipboard change before reading it, so the copying app
 /// can finish writing (reading at once makes its write fail).
 const TIMER_CLIP: usize = 5;
@@ -335,6 +337,8 @@ pub struct App {
     update_prompt: Option<crate::update::ReleaseInfo>,
     /// An approved update is downloading/verifying.
     update_busy: bool,
+    /// An automatic update check is in flight.
+    update_checking: bool,
     shell_restart: u32,
     /// Single-instance mutex; released early on Restart.
     mutex: HANDLE,
@@ -798,6 +802,7 @@ impl App {
             tray,
             update_prompt: None,
             update_busy: false,
+            update_checking: false,
             shell_restart,
             mutex,
         };
@@ -2897,18 +2902,33 @@ impl App {
         crate::settings::window::open(&self.dev);
     }
 
-    /// PoitoMark's startup check: on by default, at most once per
-    /// interval (24 hours unless configured), silent on failure.
-    fn schedule_startup_update_check(&self) {
+    /// Automatic update checks: always once at startup (the settings
+    /// switch says "at startup", so a restart must not be silenced by
+    /// yesterday's check), then again every interval while the app
+    /// keeps running. A release published minutes after a check is
+    /// otherwise not offered for a whole interval. Silent on failure.
+    fn schedule_startup_update_check(&mut self) {
         let cfg = &self.cfg.current.update;
         if !cfg.check_on_startup {
             return;
         }
-        let now = unix_now();
-        if crate::update::is_within_check_interval(cfg.last_check_unix(), now, cfg.interval_hours())
-        {
+        let hours = cfg.interval_hours().clamp(1, 24 * 7);
+        unsafe {
+            SetTimer(
+                Some(self.hwnd()),
+                TIMER_UPDATE,
+                hours * 3600 * 1000,
+                None,
+            );
+        }
+        self.start_update_check();
+    }
+
+    fn start_update_check(&mut self) {
+        if self.update_checking || self.update_busy || self.update_prompt.is_some() {
             return;
         }
+        self.update_checking = true;
         let tx = self.tx.clone();
         crate::net::spawn("update-check", move || {
             let outcome = crate::update::check_latest();
@@ -2921,6 +2941,7 @@ impl App {
 
     fn on_update_checked(&mut self, manual: bool, outcome: crate::update::CheckOutcome) {
         use crate::update::CheckOutcome;
+        self.update_checking = false;
         match outcome {
             CheckOutcome::Failed => {
                 // Automatic checks fail silently (offline, proxy sign-in,
@@ -3578,6 +3599,12 @@ impl App {
             }
             WM_TIMER if wparam.0 == TIMER_CLOCK => {
                 crate::clock::tick();
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_UPDATE => {
+                if self.cfg.current.update.check_on_startup {
+                    self.start_update_check();
+                }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_OSD => {
