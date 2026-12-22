@@ -117,6 +117,15 @@ impl Tray {
         }
     }
 
+    /// Takes the icon away at once (quitting): the `Drop` delete that
+    /// follows is harmless, and the user sees the app go even if a save
+    /// on the way out is slow.
+    pub fn remove(&self) {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &self.data());
+        }
+    }
+
     /// Shows the menu at the cursor and returns the chosen command.
     pub fn show_menu(
         &self,
