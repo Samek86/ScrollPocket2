@@ -1779,9 +1779,9 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "시작할 때 업데이트 확인",
         ),
         key::DESC_UPDATE_CHECK_ON_STARTUP => (
-            "オンにすると起動時に GitHub で新しいバージョンを確認します。オフにすると自動では確認しません",
-            "On checks GitHub for a newer version at startup. Off never checks automatically",
-            "켜면 시작할 때 GitHub에서 새 버전을 확인합니다. 끄면 자동으로 확인하지 않습니다",
+            "オンにすると起動時と、起動中は定期的に GitHub で新しいバージョンを確認します。オフにすると自動では確認しません",
+            "On checks GitHub for a newer version at startup and periodically while running. Off never checks automatically",
+            "켜면 시작할 때와 실행 중 주기적으로 GitHub에서 새 버전을 확인합니다. 끄면 자동으로 확인하지 않습니다",
         ),
         key::UPDATE_CHECK_NOW => ("更新を確認", "Check for updates", "업데이트 확인"),
         key::DESC_UPDATE_CHECK_NOW => (

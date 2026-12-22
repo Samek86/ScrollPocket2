@@ -210,14 +210,14 @@ impl Default for TeamCfg {
 }
 
 /// Automatic update checks, in the shape the first PoitoMark used:
-/// check at startup at most once per interval, remember the last check
-/// and any version the user chose to skip.
+/// check at every startup and then once per interval while running,
+/// remember the last check and any version the user chose to skip.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UpdateCfg {
     /// Check GitHub for a newer release when the app starts.
     pub check_on_startup: bool,
-    /// Hours between automatic checks. Values below 1 read as 24.
+    /// Hours between automatic checks while running. Below 1 reads as 24.
     pub check_interval_hours: u32,
     /// Unix seconds of the last automatic check, as text ("" = never).
     pub last_check_utc: String,
@@ -239,10 +239,6 @@ impl Default for UpdateCfg {
 impl UpdateCfg {
     pub fn interval_hours(&self) -> u32 {
         if self.check_interval_hours < 1 { 24 } else { self.check_interval_hours }
-    }
-
-    pub fn last_check_unix(&self) -> i64 {
-        self.last_check_utc.trim().parse().unwrap_or(0)
     }
 }
 

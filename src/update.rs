@@ -1,8 +1,8 @@
 //! Automatic updates, in the shape the first PoitoMark used: GitHub
 //! Releases `latest`, an exe asset plus a mandatory SHA-256 sidecar,
-//! a startup check at most once per interval, a skipped version that
-//! is not offered again, and a temporary batch file that replaces the
-//! running exe and relaunches it. Nothing downloads before the user
+//! a check at every startup and then once per interval while
+//! running, a skipped version that is not offered again, and a
+//! temporary batch file that replaces the running exe and relaunches it. Nothing downloads before the user
 //! approves, and a release without the checksum asset is never offered.
 
 use std::fmt;
@@ -20,8 +20,6 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LATEST_API: &str = "https://api.github.com/repos/Samek86/ScrollPocket2/releases/latest";
 const EXE_ASSET: &str = "scrollpocket2.exe";
 const CHECKSUM_ASSET: &str = "scrollpocket2.exe.sha256";
-/// Default hours between automatic checks (PoitoMark's interval).
-pub const CHECK_INTERVAL_HOURS: i64 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
@@ -91,20 +89,6 @@ pub enum CheckOutcome {
     /// Offline, proxy sign-in, rate limit, or an answer that is not a
     /// usable stable release. Automatic checks stay silent.
     Failed,
-}
-
-/// Whether an automatic check is still inside its interval. A missing
-/// or future last-check time counts as outside.
-pub fn is_within_check_interval(last_check_unix: i64, now_unix: i64, interval_hours: u32) -> bool {
-    if last_check_unix <= 0 || last_check_unix > now_unix {
-        return false;
-    }
-    let hours = if interval_hours < 1 {
-        CHECK_INTERVAL_HOURS
-    } else {
-        i64::from(interval_hours)
-    };
-    now_unix - last_check_unix < hours * 3600
 }
 
 /// A skipped version is not offered again automatically; a manual
@@ -565,19 +549,6 @@ mod tests {
         assert_eq!(
             parse_latest_release("not json", current),
             CheckOutcome::Failed
-        );
-    }
-
-    #[test]
-    fn check_interval_is_24_hours_by_default() {
-        let now = 1_700_000_000;
-        assert!(is_within_check_interval(now - 3600, now, 24));
-        assert!(!is_within_check_interval(now - 24 * 3600, now, 24));
-        assert!(!is_within_check_interval(0, now, 24));
-        assert!(!is_within_check_interval(now + 60, now, 24));
-        assert!(
-            is_within_check_interval(now - 3600, now, 0),
-            "below 1 reads as 24"
         );
     }
 
