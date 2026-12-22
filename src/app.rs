@@ -3044,7 +3044,7 @@ impl App {
         crate::net::spawn("update-download", move || {
             let dir = crate::config::cache_dir().join("updates");
             let _ = std::fs::create_dir_all(&dir);
-            let target = dir.join(format!("scrollpocket2_{}.exe", release.version));
+            let target = dir.join(format!("ScrollPocket2_{}.exe", release.version));
             let result = crate::update::download_and_verify(&release, &target).map(|()| target);
             tx.send(AppEvent::UpdateDownloaded {
                 release: Box::new(release),
