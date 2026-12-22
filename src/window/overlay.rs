@@ -90,11 +90,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let app = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
 
         if msg == WM_DESTROY {
+            // Queue the quit first: if a save in the drop below runs a
+            // modal loop, it sees the quit and unwinds instead of waiting
+            // for the user. The quit watchdog bounds a stuck drop.
+            PostQuitMessage(0);
             if !app.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 drop(Box::from_raw(app));
             }
-            PostQuitMessage(0);
             return LRESULT(0);
         }
         if msg == WM_MOUSEACTIVATE {

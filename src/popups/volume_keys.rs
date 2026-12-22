@@ -96,11 +96,19 @@ impl VolumeKeys {
 
 impl Drop for VolumeKeys {
     fn drop(&mut self) {
+        // Give the keys back at once, even if the hook thread is slow to go.
+        set_taking(false);
         unsafe {
             let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
         }
+        // Join off this thread: a hook thread stuck in an audio call must
+        // not freeze the UI (or the quit) waiting for it.
         if let Some(h) = self.handle.take() {
-            let _ = h.join();
+            let _ = std::thread::Builder::new()
+                .name("volume-keys-join".into())
+                .spawn(move || {
+                    let _ = h.join();
+                });
         }
     }
 }

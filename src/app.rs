@@ -18,8 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
+    GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, PostQuitMessage, RegisterWindowMessageW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
     SetWindowPos, ShowWindow,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
@@ -3095,12 +3095,24 @@ impl App {
     }
 
     /// Not at once: destroying the window frees what is running here.
+    /// The icon and the island go away first, so quitting looks done even
+    /// when a save on the way out (a team share, a hook thread) is slow;
+    /// a watchdog ends the process if the orderly path has not finished
+    /// within the grace period, so it never lingers as a zombie.
     fn quit(&self) {
         // Drop remote-desktop credentials before the wait threads are torn
         // down with the process. A late delete from those threads is harmless.
         crate::favorites::launch::delete_pending_credentials();
+        self.tray.remove();
         unsafe {
-            let _ = PostMessageW(Some(self.hwnd()), WM_APP_QUIT, WPARAM(0), LPARAM(0));
+            let _ = ShowWindow(self.hwnd(), SW_HIDE);
+        }
+        arm_quit_watchdog();
+        unsafe {
+            if PostMessageW(Some(self.hwnd()), WM_APP_QUIT, WPARAM(0), LPARAM(0)).is_err() {
+                // The window is already gone: end the message loop directly.
+                PostQuitMessage(0);
+            }
         }
     }
 
@@ -3680,6 +3692,30 @@ impl App {
             _ => None,
         }
     }
+}
+
+/// How long the orderly quit (panel saves, hook threads joining) may
+/// take before the process is ended anyway. Saves normally finish in
+/// milliseconds; the conversion stop already waits up to 3 s of this.
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Ends the process if quitting has not finished within [`QUIT_GRACE`]:
+/// a save stuck on a network share or a hook thread that never answers
+/// must not leave a zombie behind. Armed once; a normal quit exits long
+/// before this fires.
+fn arm_quit_watchdog() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    if ARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("quit-watchdog".into())
+        .spawn(|| {
+            std::thread::sleep(QUIT_GRACE);
+            log::debug("quit did not finish in time; ending the process");
+            std::process::exit(0);
+        });
 }
 
 impl Drop for App {
