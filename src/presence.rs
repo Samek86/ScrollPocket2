@@ -108,6 +108,77 @@ impl LeaveGuard {
     }
 }
 
+/// What a file drag from another app just did at the island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragNews {
+    Entered,
+    Left,
+    Dropped,
+}
+
+/// How long a file drag that has left the island may still hold it open
+/// while the button stays down. A safety bound only: the button coming up
+/// ends the hold long before this in normal use.
+pub const DRAG_LEFT_HOLD_MS: u64 = 30_000;
+/// How long a drag last seen over the island holds it open with no
+/// button reading: `GetAsyncKeyState` can read "up" for a drag from a
+/// process at another integrity level, so the over state must not be
+/// keyed off the button alone. DragOver refreshes this while aiming.
+pub const DRAG_OVER_HOLD_MS: u64 = 5_000;
+
+/// A file drag from another app (Explorer) over the island.
+///
+/// While the drag is over the island the island must not auto-close: the
+/// pointer is aiming at a drop target, and OLE drags deliver no
+/// `WM_MOUSEMOVE` to cancel a pending collapse with. Leaving the island
+/// mid-drag (overshooting the shelf, say) must not close it either, or
+/// the drop target is gone and the drag can only re-enter through the
+/// closed pill. So the hold lasts until the button comes up, bounded by
+/// `DRAG_LEFT_HOLD_MS` after the drag left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DragHold {
+    over: bool,
+    seen_at: u64,
+    left_at: Option<u64>,
+}
+
+impl DragHold {
+    /// The drag entered (or is still over) the island.
+    pub fn entered(&mut self, now_ms: u64) {
+        self.over = true;
+        self.seen_at = now_ms;
+        self.left_at = None;
+    }
+
+    /// The drag left the island without dropping.
+    pub fn left(&mut self, now_ms: u64) {
+        self.over = false;
+        self.left_at = Some(now_ms);
+    }
+
+    /// The drag ended on the island; the drop's own hold takes over.
+    pub fn dropped(&mut self) {
+        self.over = false;
+        self.left_at = None;
+    }
+
+    /// The button came up: a drag that had left is over. One still over
+    /// the island is not cleared here (the button can read up falsely);
+    /// its leave/drop, or `DRAG_OVER_HOLD_MS` of silence, ends it.
+    pub fn button_up(&mut self) {
+        self.left_at = None;
+    }
+
+    /// Whether auto-close must wait for this drag now.
+    pub fn holds(self, now_ms: u64, button_down: bool) -> bool {
+        (self.over
+            && (button_down || now_ms.saturating_sub(self.seen_at) < DRAG_OVER_HOLD_MS))
+            || self
+                .left_at
+                .is_some_and(|t| button_down && now_ms.saturating_sub(t) < DRAG_LEFT_HOLD_MS)
+    }
+}
+
 /// The area that counts as "on the island" while it is open: its window
 /// plus the strip above it up to the monitor's top edge (where the slim line
 /// and the screen edge are), so resting there doesn't close it.
@@ -238,5 +309,48 @@ mod tests {
         g.entered();
         g.entered();
         assert!(g.closes_on_leave());
+    }
+
+    #[test]
+    fn a_drag_over_the_island_holds_it_open() {
+        let mut d = DragHold::default();
+        assert!(!d.holds(0, true));
+        d.entered(0);
+        assert!(d.holds(0, true));
+        assert!(d.holds(60_000, true), "aiming at the shelf takes as long as it takes");
+        assert!(d.holds(4_000, false), "the button can read up across integrity levels");
+        assert!(!d.holds(DRAG_OVER_HOLD_MS, false), "but silence with no button ends a stale over");
+    }
+
+    #[test]
+    fn a_drag_that_left_holds_until_the_button_comes_up() {
+        let mut d = DragHold::default();
+        d.entered(0);
+        d.left(1_000);
+        assert!(d.holds(2_000, true), "overshooting the shelf must not lose the drop target");
+        assert!(!d.holds(2_000, false), "dropped or cancelled elsewhere: close as usual");
+        d.button_up();
+        assert!(!d.holds(3_000, true), "a later press is not that drag");
+    }
+
+    #[test]
+    fn a_left_drag_hold_is_bounded() {
+        let mut d = DragHold::default();
+        d.entered(0);
+        d.left(1_000);
+        assert!(d.holds(1_000 + DRAG_LEFT_HOLD_MS - 1, true));
+        assert!(!d.holds(1_000 + DRAG_LEFT_HOLD_MS, true));
+    }
+
+    #[test]
+    fn dropping_or_reentering_ends_the_left_hold() {
+        let mut d = DragHold::default();
+        d.entered(0);
+        d.dropped();
+        assert!(!d.holds(0, true));
+        d.entered(0);
+        d.left(1_000);
+        d.entered(0);
+        assert!(d.holds(1_000 + DRAG_LEFT_HOLD_MS, true), "back over the island");
     }
 }
