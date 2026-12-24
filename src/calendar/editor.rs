@@ -10,6 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use super::dates::Day;
 use super::panel::{CalAction, category_colour, on_accent};
+use super::source::{self, EventHome};
 use super::store::{self, CalendarEvent, ReminderKind};
 use super::text;
 use crate::i18n::{self, key};
@@ -17,7 +18,9 @@ use crate::layout::RectF;
 use crate::panels::Ctx;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
-use crate::ui::painter::{Align, Painter, TextStyle, draw_label_button, label_button_width_for};
+use crate::ui::painter::{
+    Align, Painter, TextStyle, draw_label_button, label_button_width_for, tab_chip_width_for,
+};
 use crate::ui::textbox::TextBox;
 
 const PAD: f32 = 16.0;
@@ -58,6 +61,8 @@ pub enum EditorAction {
     PickReminder(ReminderKind),
     /// A click that misses the open list: dismiss it and nothing else.
     CloseCombo,
+    /// Where a new event is saved. Followed calendars are not a choice.
+    PickHome(EventHome),
     DateBy(i64),
     Today,
     Tomorrow,
@@ -79,7 +84,12 @@ pub enum EditorOutcome {
     None,
     Changed,
     Close,
-    Save(CalendarEvent),
+    /// `home` is set for a new event and is `None` when an existing one is
+    /// saved back to the calendar it already lives in.
+    Save {
+        event: CalendarEvent,
+        home: Option<EventHome>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,19 +139,51 @@ pub struct Editor {
     combo_rows: Vec<RectF>,
     combo_visible: usize,
     combo_wheel: i32,
+    /// Where a new event will be saved. An existing event keeps this as the
+    /// calendar it already belongs to, shown but not changed.
+    home: EventHome,
+    homes: Vec<EventHome>,
+    /// Followed calendars, by name and colour. Shown disabled: they are
+    /// read-only, so a new event cannot be saved there.
+    readonly_targets: Vec<(String, crate::config::Rgba)>,
 }
 
 impl Editor {
     pub fn new_event(date: Day) -> Editor {
+        Editor::new_in(date, EventHome::ThisPc, vec![EventHome::ThisPc], Vec::new())
+    }
+
+    /// A new event saved to `home`, which must be one of `homes`. `readonly`
+    /// is the followed calendars, drawn disabled.
+    pub fn new_in(
+        date: Day,
+        home: EventHome,
+        homes: Vec<EventHome>,
+        readonly: Vec<(String, crate::config::Rgba)>,
+    ) -> Editor {
         let event = CalendarEvent::new(date);
-        Editor::of(event, true)
+        Editor::of(event, true, home, homes, readonly)
     }
 
-    pub fn edit(event: &CalendarEvent) -> Editor {
-        Editor::of(event.clone(), false)
+    pub fn edit(event: &CalendarEvent, home: EventHome) -> Editor {
+        Editor::of(event.clone(), false, home, vec![home], Vec::new())
     }
 
-    fn of(event: CalendarEvent, is_new: bool) -> Editor {
+    fn of(
+        event: CalendarEvent,
+        is_new: bool,
+        home: EventHome,
+        mut homes: Vec<EventHome>,
+        readonly: Vec<(String, crate::config::Rgba)>,
+    ) -> Editor {
+        if homes.is_empty() {
+            homes.push(EventHome::ThisPc);
+        }
+        let home = if homes.contains(&home) {
+            home
+        } else {
+            homes[0]
+        };
         let mut title = Field::default();
         title.text = event.title.clone();
         let mut date = Field::default();
@@ -199,11 +241,49 @@ impl Editor {
             combo_rows: Vec::new(),
             combo_visible: 0,
             combo_wheel: 0,
+            home,
+            homes,
+            readonly_targets: readonly,
         }
     }
 
     pub fn is_new(&self) -> bool {
         self.is_new
+    }
+
+    /// The calendar a new event will be saved to. `None` while editing one
+    /// that already has a calendar.
+    pub fn chosen_home(&self) -> Option<EventHome> {
+        self.is_new.then_some(self.home)
+    }
+
+    /// The calendar an open editor is showing, new or existing.
+    pub fn shown_home(&self) -> EventHome {
+        self.home
+    }
+
+    pub fn pick_home(&mut self, home: EventHome) {
+        if self.is_new && self.homes.contains(&home) {
+            self.home = home;
+        }
+    }
+
+    /// The team calendar can no longer be written (someone else holds it).
+    pub fn drop_team_target(&mut self) {
+        self.homes.retain(|h| *h != EventHome::Team);
+        if self.homes.is_empty() {
+            self.homes.push(EventHome::ThisPc);
+        }
+        if self.home == EventHome::Team || !self.homes.contains(&self.home) {
+            self.home = EventHome::ThisPc;
+        }
+    }
+
+    pub fn readonly_names(&self) -> Vec<&str> {
+        self.readonly_targets
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect()
     }
 
     pub fn release(&mut self) {
@@ -571,7 +651,10 @@ impl Editor {
                 self.event.last_reminder_key.clear();
             }
         }
-        EditorOutcome::Save(self.event.clone())
+        EditorOutcome::Save {
+            event: self.event.clone(),
+            home: self.is_new.then_some(self.home),
+        }
     }
 
     pub fn on_action(&mut self, action: &EditorAction, ctx: &mut Ctx) -> EditorOutcome {
@@ -651,6 +734,10 @@ impl Editor {
                 self.release();
                 self.custom_date = Day::from_number(self.custom_date.number() + days);
                 self.event.reminder_time = None;
+                EditorOutcome::Changed
+            }
+            EditorAction::PickHome(home) => {
+                self.pick_home(*home);
                 EditorOutcome::Changed
             }
             _ => EditorOutcome::None,
@@ -847,6 +934,107 @@ impl Editor {
         }
     }
 
+    /// Writable calendars as chips. Followed ones sit after them, greyed
+    /// out, and take no click: a secret iCal feed cannot be written.
+    fn draw_home_choices(&self, p: &mut Painter, value: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let style = TextStyle {
+            size: 12.0,
+            weight: 600,
+            ..TextStyle::default()
+        };
+        let right = value.x + value.w;
+        let mut x = value.x;
+        let clickable = self.is_new;
+        for home in &self.homes {
+            let label = source::home_label(*home);
+            let w = tab_chip_width_for(p, label, &style, 10.0, 0.0);
+            if x + w > right + 0.5 {
+                break;
+            }
+            let chip = RectF {
+                x,
+                y: value.y,
+                w,
+                h: value.h,
+            };
+            let on = self.home == *home;
+            let fill = if on {
+                crate::config::Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x40)
+            } else {
+                crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14)
+            };
+            p.round_rect(chip, chip.h / 2.0, fill);
+            draw_label_button(
+                p,
+                chip,
+                label,
+                &TextStyle {
+                    size: 12.0,
+                    weight: if on { 600 } else { 400 },
+                    color: if on { theme.text } else { theme.subtext },
+                    align: Align::Center,
+                    ..TextStyle::default()
+                },
+            );
+            if clickable {
+                Self::hit(hits, chip, EditorAction::PickHome(*home));
+            }
+            x += w + 6.0;
+        }
+        if !self.is_new {
+            return;
+        }
+        let dot_style = TextStyle {
+            size: 11.0,
+            ..TextStyle::default()
+        };
+        for (name, colour) in &self.readonly_targets {
+            let label = if name.trim().is_empty() {
+                i18n::text(key::CALENDAR_UNTITLED)
+            } else {
+                name.as_str()
+            };
+            let text_w = p.text_width(label, &dot_style).min(120.0);
+            let w = (8.0 + 6.0 + text_w + 12.0).min(150.0);
+            if x + w > right + 0.5 {
+                break;
+            }
+            let chip = RectF {
+                x,
+                y: value.y,
+                w,
+                h: value.h,
+            };
+            p.round_rect(
+                chip,
+                chip.h / 2.0,
+                crate::config::Rgba(theme.text.0, theme.text.1, theme.text.2, 0x10),
+            );
+            p.circle(
+                chip.x + 10.0,
+                chip.y + chip.h / 2.0,
+                3.5,
+                crate::config::Rgba(colour.0, colour.1, colour.2, 0x88),
+            );
+            p.text(
+                label,
+                RectF {
+                    x: chip.x + 18.0,
+                    w: (chip.w - 22.0).max(0.0),
+                    ..chip
+                },
+                &TextStyle {
+                    size: 11.0,
+                    color: crate::config::Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x88),
+                    ellipsis: true,
+                    ..TextStyle::default()
+                },
+            );
+            x += w + 6.0;
+        }
+    }
+
     fn button(&self, p: &mut Painter, r: RectF, label: &str, accent: bool) {
         let theme = p.theme.clone();
         let (fill, text) = if accent {
@@ -933,6 +1121,7 @@ impl Editor {
 
         let compact = r.h < 260.0;
         let error_h = if self.error.is_some() { 18.0 } else { 0.0 };
+        let home_h = ROW;
         let custom_h = if self.event.reminder_kind == ReminderKind::Custom {
             ROW
         } else {
@@ -942,9 +1131,9 @@ impl Editor {
         let memo_h = if compact {
             60.0
         } else {
-            (r.y + r.h - 42.0 - error_h - (y0 + 6.0 * ROW + custom_h) - 6.0).max(44.0)
+            (r.y + r.h - 42.0 - error_h - (y0 + 6.0 * ROW + home_h + custom_h) - 6.0).max(44.0)
         };
-        let content_h = 6.0 * ROW + custom_h + memo_h + error_h + 5.0;
+        let content_h = 6.0 * ROW + home_h + custom_h + memo_h + error_h + 5.0;
         let viewport = RectF {
             x: r.x,
             y: r.y + HEAD_H,
@@ -979,6 +1168,12 @@ impl Editor {
         };
         let category_anchor;
         let reminder_anchor;
+
+        // Where the event lives. A new one can pick a writable calendar;
+        // an existing one only shows the calendar it is already in.
+        label(self, p, y, i18n::text(key::CALENDAR_SAVE_TO));
+        self.draw_home_choices(p, row(y), hits);
+        y += ROW;
 
         // Date, with first generation's Today and Tomorrow shortcuts.
         label(self, p, y, i18n::text(key::CALENDAR_DATE));
@@ -1905,14 +2100,74 @@ mod tests {
         editor.date.text = "2026-12-25".into();
         editor.start.text = "10:30".into();
         match editor.save() {
-            EditorOutcome::Save(event) => assert_eq!(
-                event.date,
-                Day {
-                    year: 2026,
-                    month: 12,
-                    day: 25,
-                }
-            ),
+            EditorOutcome::Save { event, home } => {
+                assert_eq!(
+                    event.date,
+                    Day {
+                        year: 2026,
+                        month: 12,
+                        day: 25,
+                    }
+                );
+                assert_eq!(home, Some(EventHome::ThisPc));
+            }
+            _ => panic!("the event should save"),
+        }
+    }
+
+    #[test]
+    fn a_new_event_can_only_be_saved_to_a_writable_calendar() {
+        let mut editor = Editor::new_in(
+            day(),
+            EventHome::ThisPc,
+            vec![EventHome::ThisPc, EventHome::Team],
+            vec![(
+                "가족용".into(),
+                crate::config::Rgba(0x4C, 0x9A, 0xFF, 0xFF),
+            )],
+        );
+        assert_eq!(editor.chosen_home(), Some(EventHome::ThisPc));
+        assert_eq!(editor.readonly_names(), vec!["가족용"]);
+        editor.pick_home(EventHome::Team);
+        assert_eq!(editor.chosen_home(), Some(EventHome::Team));
+        editor.title.text = "Meeting".into();
+        match editor.save() {
+            EditorOutcome::Save { home, .. } => assert_eq!(home, Some(EventHome::Team)),
+            _ => panic!("the event should save"),
+        }
+
+        let mut local = Editor::new_in(
+            day(),
+            EventHome::Team,
+            vec![EventHome::ThisPc],
+            Vec::new(),
+        );
+        assert_eq!(
+            local.chosen_home(),
+            Some(EventHome::ThisPc),
+            "a team choice that is not offered falls back"
+        );
+        local.pick_home(EventHome::Team);
+        assert_eq!(local.chosen_home(), Some(EventHome::ThisPc));
+        local.drop_team_target();
+        assert_eq!(local.chosen_home(), Some(EventHome::ThisPc));
+        assert!(!local.readonly_names().iter().any(|n| n.contains("가족")));
+    }
+
+    #[test]
+    fn editing_keeps_the_event_on_its_own_calendar() {
+        let event = CalendarEvent::new(day());
+        let mut editor = Editor::edit(&event, EventHome::Team);
+        assert!(editor.chosen_home().is_none());
+        assert_eq!(editor.shown_home(), EventHome::Team);
+        editor.pick_home(EventHome::ThisPc);
+        assert_eq!(editor.shown_home(), EventHome::Team, "an existing event does not move");
+        editor.title.text = "Keep".into();
+        match editor.save() {
+            EditorOutcome::Save { home, event } => {
+                assert!(home.is_none());
+                assert_eq!(event.title, "Keep");
+            }
             _ => panic!("the event should save"),
         }
     }

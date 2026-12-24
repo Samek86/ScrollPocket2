@@ -586,11 +586,33 @@ pub struct CalendarCfg {
     pub holidays_korea: bool,
     /// United States federal holidays, from Nager.Date.
     pub holidays_usa: bool,
+    /// How often followed calendars are fetched again, in minutes.
+    /// Kept between 5 minutes and 24 hours; the settings window offers
+    /// fixed choices and writes the number as a string.
+    #[serde(deserialize_with = "sync_minutes")]
+    pub sync_minutes: u32,
+}
+
+fn sync_minutes<'de, D>(d: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Number(u32),
+        Text(String),
+    }
+    let minutes = match Raw::deserialize(d)? {
+        Raw::Number(n) => n,
+        Raw::Text(t) => t.trim().parse().unwrap_or(30),
+    };
+    Ok(minutes.clamp(5, 24 * 60))
 }
 
 impl Default for CalendarCfg {
     fn default() -> Self {
-        Self { notes: true, holidays_japan: true, holidays_korea: false, holidays_usa: false }
+        Self { notes: true, holidays_japan: true, holidays_korea: false, holidays_usa: false, sync_minutes: 30 }
     }
 }
 
@@ -1218,6 +1240,10 @@ mod tests {
         assert!(c.calendar.holidays_korea);
         assert!(c.calendar.holidays_usa);
         assert!(parse("[calendar]\nholidays_mars = true\n").is_err());
+        assert_eq!(parse("").unwrap().calendar.sync_minutes, 30);
+        assert_eq!(parse("[calendar]\nsync_minutes = 1\n").unwrap().calendar.sync_minutes, 5);
+        assert_eq!(parse("[calendar]\nsync_minutes = \"60\"\n").unwrap().calendar.sync_minutes, 60);
+        assert_eq!(parse("[calendar]\nsync_minutes = 99999\n").unwrap().calendar.sync_minutes, 1440);
     }
 
     #[test]

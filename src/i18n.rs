@@ -1719,6 +1719,33 @@ pub fn text_in(language: Language, key: &str) -> &str {
         ),
         key::CALENDAR_NEXT => ("次へ", "Next", "다음"),
         key::CALENDAR_EVENTS => ("イベント", "Events", "일정"),
+        key::CALENDAR_SOURCE_THIS_PC => ("このパソコン", "This PC", "이 컴퓨터"),
+        key::CALENDAR_SOURCE_TEAM => ("チーム", "Team", "팀"),
+        key::CALENDAR_SAVE_TO => ("保存先", "Save to", "저장 위치"),
+        key::CALENDAR_FEED_READONLY_GOOGLE => (
+            "「{name}」の予定は読み取り専用です。変更は Google カレンダーで行ってください。",
+            "“{name}” is read-only. Edit it in Google Calendar.",
+            "“{name}” 일정은 읽기 전용입니다. Google 캘린더에서 편집하세요.",
+        ),
+        key::CALENDAR_SYNC_INTERVAL => ("同期の間隔", "Sync interval", "동기 간격"),
+        key::DESC_CALENDAR_SYNC_INTERVAL => (
+            "購読カレンダーを読み直す間隔です。短くしすぎないよう 5 分から 24 時間まで選べます。変えるとすぐ読み直します",
+            "How often followed calendars are fetched again, from 5 minutes to 24 hours so they are not fetched too often. Changing it fetches at once",
+            "구독 캘린더를 다시 읽는 간격입니다. 너무 자주 읽지 않도록 5분부터 24시간까지 고를 수 있습니다. 바꾸면 바로 다시 읽습니다",
+        ),
+        key::CALENDAR_SYNC_5 => ("5 分", "5 minutes", "5분"),
+        key::CALENDAR_SYNC_15 => ("15 分", "15 minutes", "15분"),
+        key::CALENDAR_SYNC_30 => ("30 分", "30 minutes", "30분"),
+        key::CALENDAR_SYNC_60 => ("1 時間", "1 hour", "1시간"),
+        key::CALENDAR_SYNC_180 => ("3 時間", "3 hours", "3시간"),
+        key::CALENDAR_SYNC_360 => ("6 時間", "6 hours", "6시간"),
+        key::CALENDAR_SYNC_720 => ("12 時間", "12 hours", "12시간"),
+        key::CALENDAR_SYNC_1440 => ("24 時間", "24 hours", "24시간"),
+        key::CALENDAR_FEED_READONLY => (
+            "「{name}」の予定は読み取り専用です。変更は元のカレンダーで行ってください。",
+            "“{name}” is read-only. Edit it in the calendar it came from.",
+            "“{name}” 일정은 읽기 전용입니다. 가져온 캘린더에서 편집하세요.",
+        ),
 
         key::CLIPBOARD_HISTORY => ("クリップボード履歴", "Clipboard history", "클립보드 기록"),
         key::DESC_CLIPBOARD_HISTORY => (
@@ -3043,6 +3070,21 @@ pub mod key {
     pub const CALENDAR_NOTHING_ON_DAY: &str = "calendar.nothing_on_day";
     pub const CALENDAR_NEXT: &str = "calendar.next";
     pub const CALENDAR_EVENTS: &str = "calendar.events";
+    pub const CALENDAR_SOURCE_THIS_PC: &str = "calendar.source.this_pc";
+    pub const CALENDAR_SOURCE_TEAM: &str = "calendar.source.team";
+    pub const CALENDAR_SAVE_TO: &str = "calendar.save_to";
+    pub const CALENDAR_FEED_READONLY_GOOGLE: &str = "calendar.feed.readonly_google";
+    pub const CALENDAR_FEED_READONLY: &str = "calendar.feed.readonly";
+    pub const CALENDAR_SYNC_INTERVAL: &str = "calendar.sync_interval";
+    pub const DESC_CALENDAR_SYNC_INTERVAL: &str = "calendar.sync_interval.desc";
+    pub const CALENDAR_SYNC_5: &str = "calendar.sync.5";
+    pub const CALENDAR_SYNC_15: &str = "calendar.sync.15";
+    pub const CALENDAR_SYNC_30: &str = "calendar.sync.30";
+    pub const CALENDAR_SYNC_60: &str = "calendar.sync.60";
+    pub const CALENDAR_SYNC_180: &str = "calendar.sync.180";
+    pub const CALENDAR_SYNC_360: &str = "calendar.sync.360";
+    pub const CALENDAR_SYNC_720: &str = "calendar.sync.720";
+    pub const CALENDAR_SYNC_1440: &str = "calendar.sync.1440";
 
     pub const CLIPBOARD_HISTORY: &str = "settings.clipboard_history";
     pub const DESC_CLIPBOARD_HISTORY: &str = "settings.clipboard_history.desc";
@@ -3937,6 +3979,11 @@ mod tests {
             key::CALENDAR_NOTHING_ON_DAY,
             key::CALENDAR_NEXT,
             key::CALENDAR_EVENTS,
+            key::CALENDAR_SOURCE_THIS_PC,
+            key::CALENDAR_SOURCE_TEAM,
+            key::CALENDAR_SAVE_TO,
+            key::CALENDAR_FEED_READONLY_GOOGLE,
+            key::CALENDAR_FEED_READONLY,
         ];
         for language in [Language::Ja, Language::En, Language::Ko] {
             for key in keys {

@@ -8,6 +8,7 @@ pub mod ics;
 pub mod holidays;
 pub mod panel;
 pub mod remind;
+pub mod source;
 pub mod store;
 pub mod text;
 pub mod words;
