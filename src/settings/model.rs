@@ -26,6 +26,8 @@ pub enum Control {
     AppVersion,
     /// Manual update check button and its status line.
     UpdateCheck,
+    /// Bridge token text with copy / regenerate buttons.
+    BridgeToken,
     /// Data folder path and buttons.
     DataFolder,
     /// 初代バックアップの取り込み。
@@ -597,6 +599,27 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     toggle("update", "check_on_startup", |c| c.update.check_on_startup),
                 ),
                 row(t(key::UPDATE_CHECK_NOW), t(key::DESC_UPDATE_CHECK_NOW), Control::UpdateCheck),
+                row(
+                    t(key::BRIDGE_ENABLED),
+                    t(key::DESC_BRIDGE_ENABLED),
+                    toggle("bridge", "enabled", |c| c.bridge.enabled),
+                ),
+                row(
+                    t(key::BRIDGE_SCHEDULE),
+                    t(key::DESC_BRIDGE_SCHEDULE),
+                    toggle("bridge", "schedule", |c| c.bridge.schedule),
+                ),
+                row(
+                    t(key::BRIDGE_TODO),
+                    t(key::DESC_BRIDGE_TODO),
+                    toggle("bridge", "todo", |c| c.bridge.todo),
+                ),
+                row(
+                    t(key::BRIDGE_WEATHER),
+                    t(key::DESC_BRIDGE_WEATHER),
+                    toggle("bridge", "weather", |c| c.bridge.weather),
+                ),
+                row(t(key::BRIDGE_TOKEN), t(key::DESC_BRIDGE_TOKEN), Control::BridgeToken),
                 row(t(key::DATA_FOLDER), t(key::DESC_DATA_FOLDER), Control::DataFolder),
                 row(
                     t(key::IMPORT_BACKUP),

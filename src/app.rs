@@ -826,6 +826,7 @@ impl App {
         }
         app.apply_autostart();
         crate::settings::window::set_event_sender(app.tx.clone());
+        crate::bridge::sync(&app.cfg.current);
         app.schedule_startup_update_check();
         Ok(app)
     }
@@ -2563,6 +2564,7 @@ impl App {
             self.update_bars();
         }
         self.apply_autostart();
+        crate::bridge::sync(&self.cfg.current);
     }
 
     fn apply_autostart(&self) {
@@ -3103,6 +3105,10 @@ impl App {
         // Drop remote-desktop credentials before the wait threads are torn
         // down with the process. A late delete from those threads is harmless.
         crate::favorites::launch::delete_pending_credentials();
+        // Stop the bridge so its discovery file does not outlive us.
+        let mut off = self.cfg.current.clone();
+        off.bridge.enabled = false;
+        crate::bridge::sync(&off);
         self.tray.remove();
         unsafe {
             let _ = ShowWindow(self.hwnd(), SW_HIDE);
