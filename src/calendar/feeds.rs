@@ -21,8 +21,23 @@ use crate::events::{AppEvent, EventSender};
 use crate::net::{self, Net};
 use crate::{kept, log};
 
-/// How often the events are fetched again.
+/// How often the events are fetched again by default.
 const EVERY: Duration = Duration::from_secs(30 * 60);
+/// The chosen interval in minutes (`[calendar] sync_minutes`), kept
+/// between 5 minutes and 24 hours so a calendar is never hammered.
+static SYNC_MINUTES: AtomicU64 = AtomicU64::new(30);
+
+fn every() -> Duration {
+    Duration::from_secs(SYNC_MINUTES.load(Ordering::Relaxed).clamp(5, 24 * 60) * 60)
+}
+
+/// Sets the fetch interval; a change fetches once straight away.
+pub fn set_sync_minutes(minutes: u32) {
+    let minutes = u64::from(minutes.clamp(5, 24 * 60));
+    if SYNC_MINUTES.swap(minutes, Ordering::Relaxed) != minutes {
+        wake(Wake::Fetch);
+    }
+}
 /// The thread sleeps until the next fetch or the next note is due
 /// (see `next_wait`); it used to wake every 20 seconds regardless,
 /// even with no calendars followed at all.
@@ -75,6 +90,13 @@ pub struct Feed {
     pub shown: bool,
     /// Events found the last time it was read; `None` before.
     pub count: Option<usize>,
+}
+
+impl Feed {
+    /// Google Calendar's secret address. The link itself stays hidden.
+    pub fn google(&self) -> bool {
+        link_is_google(&self.link)
+    }
 }
 
 /// Without the link: it is secret.
@@ -236,7 +258,7 @@ fn wake(why: Wake) {
 /// notes off, only the fetch matters (adding a calendar wakes it).
 fn next_wait(fetch_in: Duration, has_feeds: bool, notes_on: bool, note_in: Option<Duration>) -> Duration {
     if !has_feeds {
-        return EVERY;
+        return every();
     }
     match (notes_on, note_in) {
         (true, Some(note_in)) => fetch_in.min(note_in),
@@ -259,7 +281,7 @@ fn run(tx: &EventSender, woken: &Receiver<Wake>) {
     // a long-running process does not accumulate them.
     let mut noted: HashMap<i64, HashSet<String>> = HashMap::new();
     loop {
-        if fetched.is_none_or(|t| t.elapsed() >= EVERY) {
+        if fetched.is_none_or(|t| t.elapsed() >= every()) {
             if state().feeds.is_empty() {
                 // Nothing followed: no fetch, no changed event. Adding
                 // a calendar wakes the thread to fetch at once.
@@ -299,7 +321,7 @@ fn run(tx: &EventSender, woken: &Receiver<Wake>) {
             noted.entry(start).or_default().insert(title.clone());
             tx.send(AppEvent::EventSoon { what: title, at: start });
         }
-        let fetch_in = fetched.map_or(EVERY, |t| EVERY.saturating_sub(t.elapsed()));
+        let fetch_in = fetched.map_or_else(every, |t| every().saturating_sub(t.elapsed()));
         match woken.recv_timeout(next_wait(fetch_in, has_feeds, notes_on, note_in)) {
             Ok(Wake::Fetch) => fetched = None,
             Ok(Wake::Recheck) => {}
@@ -425,6 +447,21 @@ pub fn normal_link(text: &str) -> Option<String> {
         .iter()
         .find_map(|p| lower.starts_with(p).then(|| &t[p.len()..]))?;
     (rest.contains('.') && !rest.starts_with('/')).then(|| format!("https://{rest}"))
+}
+
+/// Whether `link` is a Google Calendar address. The secret path is not kept.
+pub fn link_is_google(link: &str) -> bool {
+    let lower = link.trim().to_ascii_lowercase();
+    let host = lower
+        .trim_start_matches("https://")
+        .trim_start_matches("webcal://")
+        .trim_start_matches("webcals://")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    host == "calendar.google.com"
+        || host.ends_with(".calendar.google.com")
+        || (host == "www.google.com" || host.ends_with(".google.com")) && lower.contains("/calendar")
 }
 
 /// A name for a calendar without one of its own, from where it comes.
@@ -559,47 +596,55 @@ fn touches(start: i64, end: i64, d: Day) -> bool {
     start < day + DAY_MIN && end.max(start + 1) > day
 }
 
-/// The events on day `d`, in their calendar's colour: all-day ones first.
-pub fn on(d: Day) -> Vec<(Rgba, Event)> {
-    let s = state();
-    let colour = |id: u64| {
-        s.feeds
-            .iter()
-            .find(|f| f.id == id)
-            .map_or(COLOURS[0], |f| f.colour)
-    };
-    let shown = shown_ids(&s);
-    let mut out: Vec<(Rgba, Event)> = s
-        .events
+/// One followed event, with the calendar it came from. The colour is that
+/// calendar's own colour (the month grid keeps using it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub colour: Rgba,
+    pub name: String,
+    pub google: bool,
+    pub event: Event,
+}
+
+fn place(feeds: &[Feed], id: u64, event: &Event) -> Placed {
+    let feed = feeds.iter().find(|f| f.id == id);
+    Placed {
+        colour: feed.map(|f| f.colour).unwrap_or(COLOURS[0]),
+        name: feed
+            .map(|f| f.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "Calendar".into()),
+        google: feed.is_some_and(|f| f.google()),
+        event: event.clone(),
+    }
+}
+
+fn collect(feeds: &[Feed], events: &[(u64, Event)], keep: impl Fn(&Event) -> bool) -> Vec<Placed> {
+    let shown: HashSet<u64> = feeds.iter().filter(|f| f.shown).map(|f| f.id).collect();
+    let mut out: Vec<Placed> = events
         .iter()
-        .filter(|(id, e)| shown.contains(id) && touches(e.start, e.end, d))
-        .map(|(id, e)| (colour(*id), e.clone()))
+        .filter(|(id, e)| shown.contains(id) && keep(e))
+        .map(|(id, e)| place(feeds, *id, e))
         .collect();
-    out.sort_by_key(|(_, e)| (!e.all_day, e.start));
+    out.sort_by_key(|p| (!p.event.all_day, p.event.start));
     out
+}
+
+/// The events on day `d`, in their calendar's colour: all-day ones first.
+pub fn on(d: Day) -> Vec<Placed> {
+    let s = state();
+    collect(&s.feeds, &s.events, |e| touches(e.start, e.end, d))
 }
 
 /// The events touching any day from `from` through `to`, once each, for a
 /// month grid that must not clone every event once per cell.
-pub fn range(from: Day, to: Day) -> Vec<(Rgba, Event)> {
+pub fn range(from: Day, to: Day) -> Vec<Placed> {
     let s = state();
     let start = from.number() * DAY_MIN;
     let end = (to.number() + 1) * DAY_MIN;
-    let colour = |id: u64| {
-        s.feeds
-            .iter()
-            .find(|f| f.id == id)
-            .map_or(COLOURS[0], |f| f.colour)
-    };
-    let shown = shown_ids(&s);
-    let mut out: Vec<(Rgba, Event)> = s
-        .events
-        .iter()
-        .filter(|(id, e)| shown.contains(id) && e.start < end && e.end.max(e.start + 1) > start)
-        .map(|(id, e)| (colour(*id), e.clone()))
-        .collect();
-    out.sort_by_key(|(_, e)| (!e.all_day, e.start));
-    out
+    collect(&s.feeds, &s.events, |e| {
+        e.start < end && e.end.max(e.start + 1) > start
+    })
 }
 
 /// The colours of the calendars with events on day `d`, once each.
@@ -721,6 +766,39 @@ mod tests {
             "Todoist"
         );
         assert_eq!(name_from_link("https://example.org/cal.ics"), "Calendar");
+    }
+
+    #[test]
+    fn a_google_link_is_told_from_the_others() {
+        assert!(link_is_google(
+            "https://calendar.google.com/calendar/ical/x/private-y/basic.ics"
+        ));
+        assert!(link_is_google(
+            "https://www.google.com/calendar/ical/x/private/basic.ics"
+        ));
+        assert!(!link_is_google(
+            "https://outlook.office365.com/owa/calendar/x/calendar.ics"
+        ));
+        assert!(!link_is_google("https://ext.todoist.com/export/ical/todoist"));
+        assert!(!link_is_google("https://example.org/cal.ics"));
+        assert!(!link_is_google(""));
+    }
+
+    #[test]
+    fn a_placed_event_keeps_its_calendar_name_colour_and_whether_it_is_google() {
+        let mut family = followed(0, "https://calendar.google.com/calendar/ical/family/basic.ics");
+        family.name = "가족용".into();
+        let mut work = followed(1, "https://outlook.office365.com/owa/calendar/x/calendar.ics");
+        work.name = "会社".into();
+        work.shown = false;
+        let events = vec![(0, ev(30, false)), (1, ev(10, true)), (9, ev(5, false))];
+        let placed = collect(&[family.clone(), work.clone()], &events, |_| true);
+        assert_eq!(placed.len(), 1, "unticked and unknown calendars stay out");
+        assert_eq!(placed[0].name, "가족용");
+        assert!(placed[0].google);
+        assert_eq!(placed[0].colour, family.colour);
+        assert!(family.google());
+        assert!(!work.google());
     }
 
     fn ev(start: i64, all_day: bool) -> Event {

@@ -18,6 +18,7 @@ use super::feeds;
 use super::holidays::{self, HolidaySet};
 use super::ics::Event;
 use super::remind::{self, Reminder, Reminders, when_text};
+use super::source::{self, EventHome};
 use super::store::{self, CalendarEvent, CalendarHoliday, CalendarSetting};
 use super::text;
 use super::words::DAY_MIN;
@@ -164,6 +165,9 @@ pub enum CalAction {
     OpenHolidayAuth,
     /// Tick a followed calendar on or off.
     ToggleFeed(usize),
+    /// A followed event. The editor stays closed; a read-only notice shows.
+    ReadOnlyFeed { name: String, google: bool },
+    DismissFeedNotice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,7 +234,7 @@ pub struct CalendarPanel {
     /// The 42 days of `feed_cache`, refreshed only when the month changes or
     /// the followed calendars were fetched again.
     feed_range: Option<(Day, Day)>,
-    feed_cache: Vec<(Rgba, Event)>,
+    feed_cache: Vec<feeds::Placed>,
     /// Rows of the day's list scrolled past, and whether the wheel is over it.
     first: usize,
     over_day: bool,
@@ -239,6 +243,10 @@ pub struct CalendarPanel {
     /// When to refresh the holidays again after opening the sign-in page.
     holiday_retry_at: Option<Instant>,
     tips: IconTips<CalTip>,
+    /// Last calendar a new event was saved to (`None` until one is chosen).
+    saved_home: Option<EventHome>,
+    /// Shown when a followed event is clicked. The editor does not open.
+    feed_notice: Option<String>,
 }
 
 impl CalendarPanel {
@@ -289,6 +297,8 @@ impl CalendarPanel {
             last_reminder_check: None,
             holiday_retry_at: None,
             tips: IconTips::default(),
+            saved_home: None,
+            feed_notice: None,
         }
     }
 
@@ -305,6 +315,7 @@ impl CalendarPanel {
             personal_setting,
             holidays: holiday_caches,
             reminders: Reminders::load(data_dir().join("reminders.json"), Some(tx.clone())),
+            saved_home: source::load_saved_home(),
             ..Self::bare()
         };
         panel.show_stored_month();
@@ -409,6 +420,7 @@ impl CalendarPanel {
             lock.release();
         }
         self.team_scope = team;
+        self.feed_notice = None;
         self.setting = if self.team_scope {
             self.team_setting.clone().unwrap_or_default()
         } else {
@@ -638,8 +650,20 @@ impl CalendarPanel {
         if !self.team_scope || self.edit_lock.is_some() {
             return true;
         }
-        let Some(root) = self.team_root.clone() else {
+        if self.team_root.is_none() {
             return true;
+        }
+        self.acquire_team_lock()
+    }
+
+    /// Takes the team calendar's lock even when the view is still personal,
+    /// so a new event can be saved there.
+    fn acquire_team_lock(&mut self) -> bool {
+        if self.edit_lock.is_some() {
+            return true;
+        }
+        let Some(root) = self.team_root.clone() else {
+            return false;
         };
         match EditLock::acquire(&root, "Calendar", "Calendar", &self.team_display_name) {
             Ok(lock) => {
@@ -653,6 +677,37 @@ impl CalendarPanel {
                 false
             }
         }
+    }
+
+    /// This PC, plus the team calendar when it can actually be written.
+    fn offered_homes(&self) -> Vec<EventHome> {
+        let team = self.team_enabled
+            && self.team_root.is_some()
+            && self
+                .team_setting
+                .as_ref()
+                .is_some_and(|setting| !setting.load_failed())
+            && self.foreign_lock.is_none();
+        source::homes_for(team)
+    }
+
+    fn readonly_targets(&self) -> Vec<(String, Rgba)> {
+        feeds::feeds()
+            .into_iter()
+            .map(|f| (f.name, f.colour))
+            .collect()
+    }
+
+    fn remember_home(&mut self, home: EventHome) {
+        if self.saved_home == Some(home) {
+            return;
+        }
+        self.saved_home = Some(home);
+        source::store_saved_home(home);
+    }
+
+    fn show_feed_notice(&mut self, name: &str, google: bool) {
+        self.feed_notice = Some(source::readonly_notice(name, google));
     }
 
     fn release_edit_lock_if_idle(&mut self) {
@@ -984,18 +1039,23 @@ impl CalendarPanel {
         self.month = Month::of(d);
         self.first = 0;
         self.hovered = None;
+        self.feed_notice = None;
         self.save_view();
     }
 
     fn open_new_event(&mut self, date: Day, ctx: &mut Ctx) {
-        if !self.acquire_edit_lock() {
-            return;
+        let mut homes = self.offered_homes();
+        let mut home = source::choose_home(self.saved_home, &homes);
+        if home == EventHome::Team && !self.acquire_team_lock() {
+            home = EventHome::ThisPc;
+            homes.retain(|h| *h != EventHome::Team);
         }
-        let mut editor = Editor::new_event(date);
+        let mut editor = Editor::new_in(date, home, homes, self.readonly_targets());
         editor.focus_default(ctx.hwnd);
         self.editor = Some(editor);
         self.hovered = None;
         self.over_grid = false;
+        self.feed_notice = None;
     }
 
     fn open_edit_event(&mut self, id: &str, ctx: &mut Ctx) {
@@ -1006,11 +1066,17 @@ impl CalendarPanel {
             self.release_edit_lock_if_idle();
             return;
         };
-        let mut editor = Editor::edit(&event);
+        let home = if self.team_scope {
+            EventHome::Team
+        } else {
+            EventHome::ThisPc
+        };
+        let mut editor = Editor::edit(&event, home);
         editor.focus_default(ctx.hwnd);
         self.editor = Some(editor);
         self.hovered = None;
         self.over_grid = false;
+        self.feed_notice = None;
     }
 
     fn delete_event(&mut self, id: &str, hwnd: HWND) -> bool {
@@ -1057,7 +1123,24 @@ impl CalendarPanel {
                 self.release_edit_lock_if_idle();
                 true
             }
-            EditorOutcome::Save(event) => {
+            EditorOutcome::Save { event, home } => {
+                let is_new = self.editor.as_ref().is_some_and(|editor| editor.is_new());
+                if is_new {
+                    let homes = self.offered_homes();
+                    let home = source::choose_home(home, &homes);
+                    if home == EventHome::Team && !self.acquire_team_lock() {
+                        if let Some(editor) = self.editor.as_mut() {
+                            editor.drop_team_target();
+                        }
+                        return true;
+                    }
+                    if let Some(mut editor) = self.editor.take() {
+                        editor.release();
+                    }
+                    self.remember_home(home);
+                    self.store_new_event(home, event);
+                    return true;
+                }
                 if let Some(mut editor) = self.editor.take() {
                     editor.release();
                 }
@@ -1072,11 +1155,63 @@ impl CalendarPanel {
         }
     }
 
+    /// Writes a new event to `home` and shows that calendar, so the event
+    /// is on the day just saved.
+    fn store_new_event(&mut self, home: EventHome, event: CalendarEvent) {
+        let day = event.date;
+        self.sync_active_setting();
+        match home {
+            EventHome::ThisPc => {
+                self.personal_setting.upsert(event);
+                self.team_scope = false;
+                self.setting = self.personal_setting.clone();
+            }
+            EventHome::Team => {
+                let Some(team) = self.team_setting.as_mut() else {
+                    self.personal_setting.upsert(event);
+                    self.team_scope = false;
+                    self.setting = self.personal_setting.clone();
+                    self.finish_stored_day(day);
+                    self.release_edit_lock_if_idle();
+                    return;
+                };
+                team.upsert(event);
+                self.team_scope = true;
+                self.setting = self.team_setting.clone().unwrap_or_default();
+            }
+        }
+        self.finish_stored_day(day);
+        if !self.team_scope {
+            self.release_edit_lock_if_idle();
+        }
+    }
+
+    fn finish_stored_day(&mut self, day: Day) {
+        self.picked = day;
+        self.month = Month::of(day);
+        self.first = 0;
+        self.feed_range = None;
+        self.hovered = None;
+        self.feed_notice = None;
+        self.save_view();
+    }
+
     fn editor_action(&mut self, action: &EditorAction, ctx: &mut Ctx) -> bool {
         let Some(editor) = self.editor.as_mut() else {
             return false;
         };
         let outcome = editor.on_action(action, ctx);
+        if let EditorAction::PickHome(home) = action {
+            if *home == EventHome::Team && !self.acquire_team_lock() {
+                if let Some(editor) = self.editor.as_mut() {
+                    editor.drop_team_target();
+                }
+            } else if let Some(editor) = self.editor.as_ref()
+                && let Some(chosen) = editor.chosen_home()
+            {
+                self.remember_home(chosen);
+            }
+        }
         self.finish_editor(outcome)
     }
 
@@ -1336,16 +1471,16 @@ impl CalendarPanel {
             let mut feed_dot_count = 0;
             let mut feed_titles = [(Rgba(0, 0, 0, 0), ""); 2];
             let mut feed_title_count = 0;
-            for (colour, event) in &self.feed_cache {
-                let colour = feed_colour(*colour, &theme);
-                if touches_day(event, *d) {
+            for placed in &self.feed_cache {
+                let colour = feed_colour(placed.colour, &theme);
+                if touches_day(&placed.event, *d) {
                     feed_count += 1;
                     if feed_dot_count < 3 {
                         feed_dots[feed_dot_count] = colour;
                         feed_dot_count += 1;
                     }
-                    if feed_title_count < 2 && !event.title.trim().is_empty() {
-                        feed_titles[feed_title_count] = (colour, event.title.as_str());
+                    if feed_title_count < 2 && !placed.event.title.trim().is_empty() {
+                        feed_titles[feed_title_count] = (colour, placed.event.title.as_str());
                         feed_title_count += 1;
                     }
                 }
@@ -1589,27 +1724,7 @@ impl CalendarPanel {
         if local.is_empty() && feed.is_empty() && holiday_names.is_empty() {
             return None;
         }
-        let mut events: Vec<(Rgba, String)> = Vec::new();
-        for event in local.iter().take(5) {
-            let title = if event.title.trim().is_empty() {
-                i18n::text(key::CALENDAR_UNTITLED)
-            } else {
-                &event.title
-            };
-            let when = text::event_time(event);
-            let line = if when.is_empty() {
-                title.to_string()
-            } else {
-                format!("{when}  {title}")
-            };
-            events.push((category_colour(&event.category), line));
-        }
-        for (colour, event) in feed.iter().take(5usize.saturating_sub(events.len())) {
-            events.push((
-                *colour,
-                format!("{}  {}", event_time(event, day), event.title),
-            ));
-        }
+        let events = hover_events(self.team_scope, &local, &feed, day);
         let hidden = local.len() + feed.len() - events.len();
         let more = (hidden > 0).then(|| format!("+{hidden} {}", i18n::text(key::CALENDAR_MORE)));
         Some(CalendarTip {
@@ -1629,11 +1744,7 @@ impl CalendarPanel {
             .events_on(self.picked)
             .into_iter()
             .map(DetailItem::Local)
-            .chain(
-                self.feeds_today()
-                    .into_iter()
-                    .map(|(colour, event)| DetailItem::Feed(colour, event)),
-            )
+            .chain(self.feeds_today().into_iter().map(DetailItem::Feed))
             .chain(
                 self.reminders
                     .on(self.picked)
@@ -1645,7 +1756,7 @@ impl CalendarPanel {
         items
     }
 
-    fn feeds_today(&self) -> Vec<(Rgba, Event)> {
+    fn feeds_today(&self) -> Vec<feeds::Placed> {
         feeds::on(self.picked)
     }
 
@@ -1729,6 +1840,46 @@ impl CalendarPanel {
                 },
             );
         }
+        let notice = self.feed_notice.clone();
+        // Stay inside the list, above the footer, even when the column is short.
+        let notice_h = if notice.is_some() {
+            52.0_f32.min(self.list_area.h)
+        } else {
+            0.0
+        };
+        self.list_area = RectF {
+            y: self.list_area.y + notice_h,
+            h: (self.list_area.h - notice_h).max(0.0),
+            ..self.list_area
+        };
+        if let Some(notice) = notice {
+            let box_r = RectF {
+                x: r.x,
+                y: self.list_area.y - notice_h,
+                w: r.w,
+                h: (notice_h - 4.0).max(0.0),
+            };
+            p.round_rect(
+                box_r,
+                6.0,
+                Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x24),
+            );
+            let style = TextStyle {
+                size: 10.5,
+                ellipsis: false,
+                ..TextStyle::default()
+            };
+            p.push_clip(box_r);
+            if let Some(lines) = p.lines(&notice, (box_r.w - 12.0).max(1.0), &style) {
+                p.draw_lines(&lines, box_r.x + 6.0, box_r.y + 4.0, theme.text);
+            }
+            p.pop_clip();
+            hits.push(HitRegion {
+                rect: box_r,
+                action: Action::Cal(CalAction::DismissFeedNotice),
+                drag: false,
+            });
+        }
         let items = self.detail_items();
         let visible = (self.list_area.h / DETAIL_ROW_H).floor().max(1.0) as usize;
         let first = self.first.min(items.len().saturating_sub(visible));
@@ -1776,11 +1927,18 @@ impl CalendarPanel {
                             ..TextStyle::default()
                         },
                     );
-                    let detail = format!(
-                        "{} · {} · {}",
-                        text::event_time(event),
-                        text::category(&event.category),
-                        text::reminder(event.reminder_kind)
+                    let detail = source::detail_line(
+                        source::home_label(if self.team_scope {
+                            EventHome::Team
+                        } else {
+                            EventHome::ThisPc
+                        }),
+                        &format!(
+                            "{} · {} · {}",
+                            text::event_time(event),
+                            text::category(&event.category),
+                            text::reminder(event.reminder_kind)
+                        ),
                     );
                     p.text(
                         &detail,
@@ -1823,7 +1981,8 @@ impl CalendarPanel {
                     });
                     detail_tips.push((delete, CalTip::DeleteEvent));
                 }
-                DetailItem::Feed(colour, event) => {
+                DetailItem::Feed(placed) => {
+                    let colour = feed_colour(placed.colour, &theme);
                     p.round_rect(
                         RectF {
                             x: row.x,
@@ -1832,10 +1991,10 @@ impl CalendarPanel {
                             h: row.h - 6.0,
                         },
                         1.5,
-                        feed_colour(*colour, &theme),
+                        colour,
                     );
                     p.text(
-                        &event.title,
+                        &placed.event.title,
                         RectF {
                             x: row.x + 10.0,
                             y: row.y + 2.0,
@@ -1850,7 +2009,7 @@ impl CalendarPanel {
                         },
                     );
                     p.text(
-                        &event_time(event, self.picked),
+                        &source::detail_line(&placed.name, &event_time(&placed.event, self.picked)),
                         RectF {
                             x: row.x + 10.0,
                             y: row.y + 20.0,
@@ -1859,10 +2018,19 @@ impl CalendarPanel {
                         },
                         &TextStyle {
                             size: 9.5,
-                            color: theme.subtext,
+                            color: colour,
+                            ellipsis: true,
                             ..TextStyle::default()
                         },
                     );
+                    hits.push(HitRegion {
+                        rect: row,
+                        action: Action::Cal(CalAction::ReadOnlyFeed {
+                            name: placed.name.clone(),
+                            google: placed.google,
+                        }),
+                        drag: false,
+                    });
                 }
                 DetailItem::Legacy(reminder) => {
                     p.icon(
@@ -2040,7 +2208,7 @@ impl CalendarPanel {
 /// One line of the day's list.
 enum DetailItem<'a> {
     Local(&'a CalendarEvent),
-    Feed(Rgba, Event),
+    Feed(feeds::Placed),
     Legacy(&'a Reminder),
 }
 
@@ -2051,11 +2219,49 @@ impl DetailItem<'_> {
                 (0, String::new(), e.title.clone())
             }
             DetailItem::Local(e) => (1, e.start_time.clone(), e.title.clone()),
-            DetailItem::Feed(_, e) if e.all_day => (0, String::new(), e.title.clone()),
-            DetailItem::Feed(_, e) => (1, format!("{:012}", e.start), e.title.clone()),
+            DetailItem::Feed(p) if p.event.all_day => (0, String::new(), p.event.title.clone()),
+            DetailItem::Feed(p) => (1, format!("{:012}", p.event.start), p.event.title.clone()),
             DetailItem::Legacy(r) => (2, format!("{:012}", r.at), r.what.clone()),
         }
     }
+}
+
+/// Tooltip lines for one day. The source leads, and a followed event keeps
+/// its calendar's colour.
+fn hover_events(
+    team_scope: bool,
+    local: &[&CalendarEvent],
+    feed: &[feeds::Placed],
+    day: Day,
+) -> Vec<(Rgba, String)> {
+    let mut events = Vec::new();
+    let source = source::home_label(if team_scope {
+        EventHome::Team
+    } else {
+        EventHome::ThisPc
+    });
+    for event in local.iter().take(5) {
+        let title = if event.title.trim().is_empty() {
+            i18n::text(key::CALENDAR_UNTITLED)
+        } else {
+            event.title.as_str()
+        };
+        events.push((
+            category_colour(&event.category),
+            source::tip_line(source, &text::event_time(event), title),
+        ));
+    }
+    for placed in feed.iter().take(5usize.saturating_sub(events.len())) {
+        events.push((
+            placed.colour,
+            source::tip_line(
+                &placed.name,
+                &event_time(&placed.event, day),
+                &placed.event.title,
+            ),
+        ));
+    }
+    events
 }
 
 /// Whether an ICS event touches `day` (it may last several days).
@@ -2322,6 +2528,14 @@ impl Panel for CalendarPanel {
                 self.feed_range = None;
                 true
             }
+            CalAction::ReadOnlyFeed { name, google } => {
+                self.show_feed_notice(name, *google);
+                true
+            }
+            CalAction::DismissFeedNotice => {
+                self.feed_notice = None;
+                true
+            }
             CalAction::Editor(action) => self.editor_action(action, ctx),
         }
     }
@@ -2441,11 +2655,13 @@ impl Panel for CalendarPanel {
         };
         self.go_to(day);
         let events: Vec<CalendarEvent> = self.setting.events_on(day).into_iter().cloned().collect();
+        let feed_events = feeds::on(day);
         const ADD: u32 = 1;
         const TODAY: u32 = 2;
         const WEEK: u32 = 3;
         const EDIT: u32 = 100;
         const DELETE: u32 = 200;
+        const FEED: u32 = 300;
         let mut entries: Vec<(u32, String)> = Vec::new();
         entries.push((
             ADD,
@@ -2469,6 +2685,14 @@ impl Panel for CalendarPanel {
                 DELETE + i as u32,
                 format!("{}: {title}", i18n::text(key::CALENDAR_DELETE)),
             ));
+        }
+        for (i, placed) in feed_events.iter().take(6).enumerate() {
+            let title = if placed.event.title.trim().is_empty() {
+                i18n::text(key::CALENDAR_UNTITLED)
+            } else {
+                placed.event.title.as_str()
+            };
+            entries.push((FEED + i as u32, format!("{}: {title}", placed.name)));
         }
         entries.push((TODAY, i18n::text(key::CALENDAR_TODAY).to_string()));
         let week = if self.setting.week_starts_sunday {
@@ -2504,6 +2728,12 @@ impl Panel for CalendarPanel {
             Some(id) if (DELETE..DELETE + 8).contains(&id) => {
                 if let Some(event) = events.get((id - DELETE) as usize) {
                     self.delete_event(&event.id, ctx.hwnd);
+                }
+                true
+            }
+            Some(id) if (FEED..FEED + 6).contains(&id) => {
+                if let Some(placed) = feed_events.get((id - FEED) as usize) {
+                    self.show_feed_notice(&placed.name, placed.google);
                 }
                 true
             }
@@ -2700,6 +2930,98 @@ mod tests {
         assert_eq!(tip.title, text::date_long(day));
         assert_eq!(tip.events.len(), 1);
         assert!(tip.more.is_none());
+        assert!(
+            tip.events[0].1.starts_with(i18n::text(key::CALENDAR_SOURCE_THIS_PC)),
+            "{}",
+            tip.events[0].1
+        );
+    }
+
+    #[test]
+    fn a_team_event_is_labelled_as_the_team_on_the_tooltip() {
+        let mut c = CalendarPanel::bare();
+        let day = hover_day();
+        add(&mut c.setting, day, "Stand-up", "09:30", false, "仕事");
+        c.team_scope = true;
+        c.hovered = Some(day);
+        c.day_cells = vec![(day, RectF::default())];
+        let tip = c.hover_tip().expect("tooltip");
+        assert!(
+            tip.events[0].1.starts_with(i18n::text(key::CALENDAR_SOURCE_TEAM)),
+            "{}",
+            tip.events[0].1
+        );
+    }
+
+    #[test]
+    fn a_followed_event_keeps_its_calendar_name_and_colour_on_the_tooltip() {
+        let day = hover_day();
+        let midnight = day.number() * DAY_MIN;
+        let placed = feeds::Placed {
+            colour: Rgba(0x34, 0xC7, 0x59, 0xFF),
+            name: "가족용".into(),
+            google: true,
+            event: Event {
+                title: "저녁".into(),
+                start: midnight + 19 * 60,
+                end: midnight + 20 * 60,
+                all_day: false,
+            },
+        };
+        let lines = hover_events(false, &[], &[placed.clone()], day);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0, placed.colour);
+        assert!(lines[0].1.starts_with("가족용"), "{}", lines[0].1);
+        assert!(lines[0].1.contains("저녁"));
+    }
+
+    #[test]
+    fn clicking_a_followed_event_does_not_open_the_editor() {
+        let mut c = CalendarPanel::bare();
+        c.editor = None;
+        c.show_feed_notice("가족용", true);
+        assert!(c.editor.is_none());
+        let notice = c.feed_notice.as_deref().expect("a read-only notice");
+        assert!(notice.contains("가족용"), "{notice}");
+        assert!(notice.contains("Google"), "{notice}");
+        assert!(notice.contains("読み取り専用"), "{notice}");
+        c.show_feed_notice("Outlook", false);
+        let notice = c.feed_notice.as_deref().expect("notice");
+        assert!(notice.contains("Outlook"));
+        assert!(!notice.contains("Google"), "{notice}");
+        assert!(c.editor.is_none());
+    }
+
+    #[test]
+    fn a_new_event_offers_only_calendars_that_can_be_written() {
+        let mut c = CalendarPanel::bare();
+        assert_eq!(c.offered_homes(), vec![EventHome::ThisPc]);
+        c.team_enabled = true;
+        c.team_root = Some(std::path::PathBuf::from("team"));
+        c.team_setting = Some(CalendarSetting::default());
+        assert_eq!(
+            c.offered_homes(),
+            vec![EventHome::ThisPc, EventHome::Team]
+        );
+        c.foreign_lock = Some(team_sync::LockOwner {
+            lock_id: "other".into(),
+            display_name: "Other".into(),
+            account_name: String::new(),
+            machine_name: String::new(),
+            process_id: 1,
+            heartbeat_utc: String::new(),
+        });
+        assert_eq!(
+            c.offered_homes(),
+            vec![EventHome::ThisPc],
+            "a calendar someone else is editing is not a place to save"
+        );
+        c.foreign_lock = None;
+        c.saved_home = Some(EventHome::Team);
+        assert_eq!(
+            source::choose_home(c.saved_home, &c.offered_homes()),
+            EventHome::Team
+        );
     }
 
     #[test]

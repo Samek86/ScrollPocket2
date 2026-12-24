@@ -542,6 +542,37 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             rows: vec![
                 row(t(key::YOUR_CALENDARS), t(key::DESC_YOUR_CALENDARS), Control::Calendars),
                 row(
+                    t(key::CALENDAR_SYNC_INTERVAL),
+                    t(key::DESC_CALENDAR_SYNC_INTERVAL),
+                    Control::Choice {
+                        table: "calendar",
+                        key: "sync_minutes",
+                        options: localized_options(
+                            language,
+                            &[
+                                ("5", key::CALENDAR_SYNC_5),
+                                ("15", key::CALENDAR_SYNC_15),
+                                ("30", key::CALENDAR_SYNC_30),
+                                ("60", key::CALENDAR_SYNC_60),
+                                ("180", key::CALENDAR_SYNC_180),
+                                ("360", key::CALENDAR_SYNC_360),
+                                ("720", key::CALENDAR_SYNC_720),
+                                ("1440", key::CALENDAR_SYNC_1440),
+                            ],
+                        ),
+                        get: |c| match c.calendar.sync_minutes {
+                            0..=10 => "5",
+                            11..=22 => "15",
+                            23..=45 => "30",
+                            46..=120 => "60",
+                            121..=270 => "180",
+                            271..=540 => "360",
+                            541..=1080 => "720",
+                            _ => "1440",
+                        },
+                    },
+                ),
+                row(
                     t(key::HOLIDAYS_JAPAN),
                     t(key::DESC_HOLIDAYS_JAPAN),
                     toggle("calendar", "holidays_japan", |c| c.calendar.holidays_japan),
