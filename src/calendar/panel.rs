@@ -103,6 +103,12 @@ const REMINDER_LOOK_MS: u32 = 30_000;
 /// most this often.
 const REMINDER_CHECK_EVERY: Duration = Duration::from_millis(900);
 const DETAIL_ROW_H: f32 = 38.0;
+/// The followed calendars' tick chips along the bottom: one row of
+/// 24 DIP chips in 34 DIP, wrapping when they don't fit.
+const FEED_ROW_H: f32 = 34.0;
+const FEED_CHIP_H: f32 = 24.0;
+const FEED_CHIP_GAP: f32 = 6.0;
+const FEED_NAME_MAX_W: f32 = 150.0;
 const DETAIL_HEAD_H: f32 = 57.0;
 const DETAIL_FOOT_H: f32 = 58.0;
 
@@ -156,6 +162,8 @@ pub enum CalAction {
     ReloadTeam,
     /// Open the holiday source so a proxy sign-in can be completed.
     OpenHolidayAuth,
+    /// Tick a followed calendar on or off.
+    ToggleFeed(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -410,6 +418,75 @@ impl CalendarPanel {
         self.feed_range = None;
         self.first = 0;
         self.hovered = None;
+    }
+
+    /// Each followed calendar's chip width: checkbox, gap, name, padding.
+    fn feed_chip_widths(p: &Painter, list: &[feeds::Feed]) -> Vec<f32> {
+        let style = TextStyle { size: 12.0, weight: 600, ..TextStyle::default() };
+        list.iter()
+            .map(|f| 7.0 + 14.0 + 6.0 + p.text_width(&f.name, &style).min(FEED_NAME_MAX_W) + 9.0)
+            .collect()
+    }
+
+    /// The bottom strip: a checkbox chip per followed calendar, ticked
+    /// ones overlaid on the month in their colour.
+    fn draw_feeds(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let list = feeds::feeds();
+        let widths = Self::feed_chip_widths(p, &list);
+        for (i, (f, chip)) in list.iter().zip(feed_chip_rects(&widths, r)).enumerate() {
+            let colour = feed_colour(f.colour, &theme);
+            if f.shown {
+                p.round_rect(chip, FEED_CHIP_H / 2.0, Rgba(colour.0, colour.1, colour.2, 0x2E));
+                p.round_rect_stroke(chip, FEED_CHIP_H / 2.0, 1.0, colour);
+            } else {
+                p.round_rect(
+                    chip,
+                    FEED_CHIP_H / 2.0,
+                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x0D),
+                );
+                p.round_rect_stroke(
+                    chip,
+                    FEED_CHIP_H / 2.0,
+                    1.0,
+                    Rgba(theme.text.0, theme.text.1, theme.text.2, 0x2A),
+                );
+            }
+            let tick = RectF {
+                x: chip.x + 7.0,
+                y: chip.y + (FEED_CHIP_H - 14.0) / 2.0,
+                w: 14.0,
+                h: 14.0,
+            };
+            if f.shown {
+                p.round_rect(tick, 4.0, colour);
+                p.icon('\u{E73E}', tick, 9.0, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+            } else {
+                p.round_rect_stroke(tick, 4.0, 1.5, colour);
+            }
+            let style = TextStyle {
+                size: 12.0,
+                weight: if f.shown { 600 } else { 400 },
+                color: if f.shown { theme.text } else { theme.subtext },
+                ellipsis: true,
+                ..TextStyle::default()
+            };
+            p.text(
+                &f.name,
+                RectF {
+                    x: tick.x + tick.w + 6.0,
+                    y: chip.y,
+                    w: (chip.x + chip.w - 9.0) - (tick.x + tick.w + 6.0),
+                    h: chip.h,
+                },
+                &style,
+            );
+            hits.push(HitRegion {
+                rect: chip,
+                action: Action::Cal(CalAction::ToggleFeed(i)),
+                drag: false,
+            });
+        }
     }
 
     fn draw_scope(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -2019,6 +2096,34 @@ pub(crate) fn category_colour(category: &str) -> Rgba {
     }
 }
 
+/// Where the feed chips go in the bottom strip `r`, wrapping to a new
+/// row when one doesn't fit; a chip wider than the strip is clamped.
+fn feed_chip_rects(widths: &[f32], r: RectF) -> Vec<RectF> {
+    let mut out = Vec::with_capacity(widths.len());
+    let (mut x, mut y) = (r.x, r.y + (FEED_ROW_H - FEED_CHIP_H) / 2.0);
+    for w in widths {
+        let w = (*w).min(r.w).max(0.0);
+        if x > r.x && x + w > r.x + r.w {
+            x = r.x;
+            y += FEED_ROW_H;
+        }
+        out.push(RectF { x, y, w, h: FEED_CHIP_H });
+        x += w + FEED_CHIP_GAP;
+    }
+    out
+}
+
+/// The strip's height for those chips in a strip `w` wide.
+fn feed_strip_height(widths: &[f32], w: f32) -> f32 {
+    if widths.is_empty() {
+        return 0.0;
+    }
+    let rows = feed_chip_rects(widths, RectF { x: 0.0, y: 0.0, w, h: 0.0 })
+        .last()
+        .map_or(1, |last| ((last.y - (FEED_ROW_H - FEED_CHIP_H) / 2.0) / FEED_ROW_H) as usize + 1);
+    rows as f32 * FEED_ROW_H
+}
+
 /// The sign-in banner weather and trains show, for a holiday refresh
 /// a proxy answered instead of the source. The cached list stays.
 fn draw_holiday_auth( p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -2105,6 +2210,16 @@ impl Panel for CalendarPanel {
         } else {
             area
         };
+        let feed_list = feeds::feeds();
+        let strip_h = if feed_list.is_empty() {
+            0.0
+        } else {
+            feed_strip_height(&Self::feed_chip_widths(p, &feed_list), content.w)
+        };
+        let content = RectF {
+            h: (content.h - strip_h).max(0.0),
+            ..content
+        };
         let day_w = if content.w >= 740.0 {
             DAY_W_WIDE
         } else if content.w >= 560.0 {
@@ -2130,6 +2245,17 @@ impl Panel for CalendarPanel {
             today,
             hits,
         );
+        if strip_h > 0.0 {
+            self.draw_feeds(
+                p,
+                RectF {
+                    y: content.y + content.h,
+                    h: strip_h,
+                    ..content
+                },
+                hits,
+            );
+        }
         if let Some(editor) = &mut self.editor {
             editor.draw(p, area, hits);
         }
@@ -2189,6 +2315,11 @@ impl Panel for CalendarPanel {
                     shelf::open(holidays::auth_url(country));
                     self.holiday_retry_at = Some(Instant::now() + Duration::from_secs(5));
                 }
+                true
+            }
+            CalAction::ToggleFeed(i) => {
+                feeds::toggle(*i);
+                self.feed_range = None;
                 true
             }
             CalAction::Editor(action) => self.editor_action(action, ctx),
@@ -2853,5 +2984,50 @@ mod tests {
         }
         c.picked = today;
         crate::ui::painter::shot::tab(PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
+    }
+
+    #[test]
+    fn feed_chips_wrap_and_the_strip_grows() {
+        let r = RectF { x: 10.0, y: 400.0, w: 300.0, h: FEED_ROW_H };
+        let one = feed_chip_rects(&[90.0, 90.0, 90.0], r);
+        assert_eq!(one.len(), 3);
+        assert!(one.iter().all(|c| c.y == one[0].y), "one row when they fit");
+        assert_eq!(feed_strip_height(&[90.0, 90.0, 90.0], 300.0), FEED_ROW_H);
+        let wrapped = feed_chip_rects(&[140.0, 140.0, 140.0], r);
+        assert_eq!(wrapped[2].x, r.x, "the third wraps to the next row");
+        assert_eq!(wrapped[2].y, one[0].y + FEED_ROW_H);
+        assert_eq!(feed_strip_height(&[140.0, 140.0, 140.0], 300.0), 2.0 * FEED_ROW_H);
+        assert_eq!(feed_strip_height(&[], 300.0), 0.0, "no calendars, no strip");
+        let clamped = feed_chip_rects(&[500.0], r);
+        assert_eq!(clamped[0].w, 300.0, "a long name is clamped, not overflowing");
+    }
+
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn look_calendar_feed_chips() {
+        let mut c = CalendarPanel::bare();
+        let today = Day::today();
+        let now = today.number() * DAY_MIN;
+        let ev = |title: &str, start: i64, len: i64, all_day| Event {
+            title: title.into(),
+            start,
+            end: start + len,
+            all_day,
+        };
+        feeds::pretend_shown(
+            &["家族", "会社", "個人"],
+            &[true, true, false],
+            vec![
+                (0, ev("家族の夕食", now + 19 * 60, 60, false)),
+                (1, ev("定例会議", now + 10 * 60, 30, false)),
+                (2, ev("隠れた予定", now + 12 * 60, 30, false)),
+            ],
+        );
+        c.picked = today;
+        crate::ui::painter::shot::tab_as(
+            "tab-calendar-feed-chips",
+            PanelId::Calendar,
+            |p, area, hits| c.draw(p, area, hits),
+        );
     }
 }

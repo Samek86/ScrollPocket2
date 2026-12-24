@@ -2169,7 +2169,7 @@ pub fn text_in(language: Language, key: &str) -> &str {
         key::TOOL_ERR_PDF_ROOM => ("画像を置く場所がありません", "There is no room for the pictures", "사진을 둘 공간이 없습니다"),
         key::CALSUB_GOOGLE_1 => ("下のボタンで Google カレンダーの設定を開きます。", "Open Google Calendar's settings with the button below.", "아래 버튼으로 Google 캘린더 설정을 엽니다."),
         key::CALSUB_GOOGLE_2 => ("左側の「マイカレンダーの設定」でカレンダーを選びます。", "On the left, under “Settings for my calendars”, pick a calendar.", "왼쪽의 “내 캘린더 설정”에서 캘린더를 선택합니다."),
-        key::CALSUB_GOOGLE_3 => ("「iCal 形式の非公開 URL」をコピーして、「リンクを貼り付け」を押します。", "Copy “Secret address in iCal format”, then press Paste link.", "“iCal 형식의 비공개 주소”를 복사한 뒤 “링크 붙여넣기”를 누릅니다."),
+        key::CALSUB_GOOGLE_3 => ("「iCal 形式の非公開 URL」をコピーして、「リンクを貼り付け」を押します。家族用・会社用など、カレンダーごとに繰り返すと重ねて表示できます。非公開 URL はパスワードと同じなので、他人に渡さないでください。", "Copy “Secret address in iCal format”, then press Paste link. Repeat for each calendar (family, work, …) to overlay them. The secret address is like a password: never share it.", "“iCal 형식의 비공개 주소”를 복사한 뒤 “링크 붙여넣기”를 누릅니다. 가족용·회사용 등 캘린더마다 반복하면 중첩해서 표시할 수 있습니다. 비공개 주소는 비밀번호와 같으니 다른 사람에게 주지 마세요."),
         key::CALSUB_OUTLOOK_1 => ("下のボタンで Outlook の共有カレンダー設定を開きます。", "Open Outlook's shared calendar settings with the button below.", "아래 버튼으로 Outlook 공유 캘린더 설정을 엽니다."),
         key::CALSUB_OUTLOOK_2 => ("「予定表を発行する」でカレンダーと「すべての詳細を表示できます」を選んで発行します。", "Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.", "“캘린더 게시”에서 캘린더와 “모든 세부 정보 보기 가능”을 선택한 뒤 게시합니다."),
         key::CALSUB_OUTLOOK_3 => ("ICS リンクをコピーして、「リンクを貼り付け」を押します。", "Copy the ICS link, then press Paste link.", "ICS 링크를 복사한 뒤 “링크 붙여넣기”를 누릅니다."),
