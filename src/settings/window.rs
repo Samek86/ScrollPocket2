@@ -127,6 +127,8 @@ enum Hit {
     Shortcut(Job),
     ResetShortcut(Job),
     UpdateCheck,
+    BridgeCopy,
+    BridgeRegenerate,
     UpdateInstall,
     UpdateSkip,
     UpdateNotes,
@@ -186,6 +188,7 @@ struct Win {
     team_tx: Sender<(u64, Connection)>,
     team_rx: Receiver<(u64, Connection)>,
     update_checking: bool,
+    bridge_copied: bool,
     update_status: Option<String>,
     update_release: Option<crate::update::ReleaseInfo>,
     update_tx: Sender<crate::update::CheckOutcome>,
@@ -502,6 +505,7 @@ impl Win {
             team_tx,
             team_rx,
             update_checking: false,
+            bridge_copied: false,
             update_status: None,
             update_release: None,
             update_tx,
@@ -1060,6 +1064,7 @@ impl Win {
             | Control::DataFolder
             | Control::ImportBackup
             | Control::UpdateCheck
+            | Control::BridgeToken
             | Control::Calendars => right,
         }
     }
@@ -1174,6 +1179,7 @@ impl Win {
             }
             Control::DataFolder => draw_data(p, r, hits),
             Control::UpdateCheck => self.draw_update_check(p, r, hits),
+            Control::BridgeToken => self.draw_bridge_token(p, r, hits),
             Control::ImportBackup => self.draw_import_backup(p, r, hits),
             Control::Calendars => {
                 let mut cal = Vec::new();
@@ -1367,6 +1373,41 @@ impl Win {
             },
             &st,
         );
+    }
+
+    fn draw_bridge_token(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
+        let language = self.cfg.language;
+        let token = crate::bridge::current_token().unwrap_or_default();
+        let masked = if token.len() > 8 {
+            format!("{}••••••••••••{}", &token[..4], &token[token.len() - 4..])
+        } else {
+            "••••".to_string()
+        };
+        let st = TextStyle {
+            size: 12.0,
+            color: secondary(p, 0xB0),
+            mono: true,
+            ..TextStyle::default()
+        };
+        p.text(
+            &masked,
+            RectF { x: r.x + 18.0, y: r.y + 62.0, w: r.w - 36.0, h: 18.0 },
+            &st,
+        );
+        let copy_label = if self.bridge_copied {
+            i18n::text_in(language, key::BRIDGE_COPIED)
+        } else {
+            i18n::text_in(language, key::BRIDGE_COPY)
+        };
+        let copy = button(p, r.x + 18.0, r.y + 88.0, copy_label);
+        hits.push((copy, Hit::BridgeCopy));
+        let regen = button(
+            p,
+            copy.x + copy.w + 10.0,
+            r.y + 88.0,
+            i18n::text_in(language, key::BRIDGE_REGENERATE),
+        );
+        hits.push((regen, Hit::BridgeRegenerate));
     }
 
     /// Manual check: always reports, even a skipped version.
@@ -1569,6 +1610,19 @@ impl Win {
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
             Hit::ImportBackup(pick) => self.start_import(pick),
             Hit::UpdateCheck => self.start_update_check(),
+            Hit::BridgeCopy => {
+                if let Some(token) = crate::bridge::current_token() {
+                    self.bridge_copied = crate::clipboard::watch::write(
+                        self.hwnd,
+                        crate::clipboard::watch::Payload::Text(&token),
+                    )
+                    .is_ok();
+                }
+            }
+            Hit::BridgeRegenerate => {
+                self.bridge_copied = false;
+                let _ = crate::bridge::regenerate_token();
+            }
             Hit::UpdateInstall => self.install_update(),
             Hit::UpdateSkip => self.skip_update(),
             Hit::UpdateNotes => {
@@ -1865,6 +1919,7 @@ fn row_height(r: &Row, w: f32, themes: usize) -> f32 {
         Control::DataFolder => 150.0,
         Control::ImportBackup => 180.0,
         Control::UpdateCheck => 124.0,
+        Control::BridgeToken => 124.0,
         Control::TeamRoot => 100.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
         _ if r.desc.is_empty() => TOP_ROW_H,

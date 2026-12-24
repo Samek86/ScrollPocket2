@@ -1789,6 +1789,43 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "Checks the latest stable release on GitHub and only reports a newer version",
             "GitHub의 최신 정식 버전을 확인하고 새 버전이 있을 때만 알립니다",
         ),
+        key::BRIDGE_ENABLED => (
+            "外部アプリ連携（ローカルAPI）",
+            "App bridge (local API)",
+            "외부 앱 연동 (로컬 API)",
+        ),
+        key::DESC_BRIDGE_ENABLED => (
+            "オンにすると、このPC内だけ（127.0.0.1）で予定・Todo・天気を読み取れるようになります。オフにすると連携は止まります",
+            "On lets other apps on this PC only (127.0.0.1) read your schedule, todos and weather. Off stops the bridge",
+            "켜면 이 PC 안에서만(127.0.0.1) 일정·Todo·날씨를 읽을 수 있게 됩니다. 끄면 연동이 멈춥니다",
+        ),
+        key::BRIDGE_SCHEDULE => ("予定を共有", "Share schedule", "일정 공유"),
+        key::DESC_BRIDGE_SCHEDULE => (
+            "オンにすると連携アプリが今後の予定を読めます。オフにすると読めません",
+            "On lets bridge apps read upcoming events. Off hides them",
+            "켜면 연동 앱이 앞으로의 일정을 읽을 수 있습니다. 끄면 읽을 수 없습니다",
+        ),
+        key::BRIDGE_TODO => ("Todoを共有", "Share todos", "Todo 공유"),
+        key::DESC_BRIDGE_TODO => (
+            "オンにすると連携アプリがTodoを読めます。オフにすると読めません",
+            "On lets bridge apps read your todos. Off hides them",
+            "켜면 연동 앱이 Todo를 읽을 수 있습니다. 끄면 읽을 수 없습니다",
+        ),
+        key::BRIDGE_WEATHER => ("天気を共有", "Share weather", "날씨 공유"),
+        key::DESC_BRIDGE_WEATHER => (
+            "オンにすると連携アプリが現在の天気を読めます。オフにすると読めません",
+            "On lets bridge apps read the current weather. Off hides it",
+            "켜면 연동 앱이 현재 날씨를 읽을 수 있습니다. 끄면 읽을 수 없습니다",
+        ),
+        key::BRIDGE_TOKEN => ("連携トークン", "Bridge token", "연동 토큰"),
+        key::DESC_BRIDGE_TOKEN => (
+            "連携アプリに貼り付けてください。再発行すると古いトークンは使えなくなります",
+            "Paste this into the bridge app. Regenerating invalidates the old token",
+            "연동 앱에 붙여넣으세요. 재발급하면 옛 토큰은 사용할 수 없게 됩니다",
+        ),
+        key::BRIDGE_COPY => ("コピー", "Copy", "복사"),
+        key::BRIDGE_COPIED => ("コピーしました", "Copied", "복사했습니다"),
+        key::BRIDGE_REGENERATE => ("再発行", "Regenerate", "재발급"),
         key::UPDATE_CHECKING => ("確認しています…", "Checking…", "확인하는 중…"),
         key::UPDATE_UP_TO_DATE => (
             "最新バージョンです（v{version}）",
@@ -3046,6 +3083,19 @@ pub mod key {
     pub const UPDATE_FAILED: &str = "update.failed";
     pub const UPDATE_SKIPPED: &str = "update.skipped";
     pub const UPDATE_NOT_WRITABLE: &str = "update.not_writable";
+    pub const BRIDGE_ENABLED: &str = "settings.bridge.enabled";
+    pub const DESC_BRIDGE_ENABLED: &str = "settings.bridge.enabled.desc";
+    pub const BRIDGE_SCHEDULE: &str = "settings.bridge.schedule";
+    pub const DESC_BRIDGE_SCHEDULE: &str = "settings.bridge.schedule.desc";
+    pub const BRIDGE_TODO: &str = "settings.bridge.todo";
+    pub const DESC_BRIDGE_TODO: &str = "settings.bridge.todo.desc";
+    pub const BRIDGE_WEATHER: &str = "settings.bridge.weather";
+    pub const DESC_BRIDGE_WEATHER: &str = "settings.bridge.weather.desc";
+    pub const BRIDGE_TOKEN: &str = "settings.bridge.token";
+    pub const DESC_BRIDGE_TOKEN: &str = "settings.bridge.token.desc";
+    pub const BRIDGE_COPY: &str = "settings.bridge.copy";
+    pub const BRIDGE_COPIED: &str = "settings.bridge.copied";
+    pub const BRIDGE_REGENERATE: &str = "settings.bridge.regenerate";
     pub const DATA_FOLDER: &str = "settings.data_folder";
     pub const DESC_DATA_FOLDER: &str = "settings.data_folder.desc";
     pub const IMPORT_BACKUP: &str = "settings.import_backup";
