@@ -4,6 +4,7 @@
 
 mod app;
 mod autostart;
+mod bridge;
 mod calendar;
 mod capture;
 mod clipboard;

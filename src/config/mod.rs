@@ -242,6 +242,28 @@ impl UpdateCfg {
     }
 }
 
+/// Local bridge API for other apps on this PC (e.g. the desktop pet).
+/// Off by default; when on it listens on 127.0.0.1 only and each scope
+/// gates one read endpoint. The token itself is not in this file: it is
+/// DPAPI-sealed next to the data (see `crate::bridge`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BridgeCfg {
+    pub enabled: bool,
+    /// `GET /v1/schedule/upcoming`
+    pub schedule: bool,
+    /// `GET /v1/todos`
+    pub todo: bool,
+    /// `GET /v1/weather`
+    pub weather: bool,
+}
+
+impl Default for BridgeCfg {
+    fn default() -> Self {
+        Self { enabled: false, schedule: true, todo: true, weather: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct General {
@@ -910,6 +932,7 @@ pub struct Config {
     pub legacy_widgets: Option<WeatherCfg>,
     pub preview: PreviewCfg,
     pub update: UpdateCfg,
+    pub bridge: BridgeCfg,
     /// The old `[screenshots]` table. It has no effect; old configs must load.
     #[serde(default, rename = "screenshots")]
     pub removed_screenshots: RemovedSection,
@@ -942,6 +965,7 @@ impl Default for Config {
             legacy_widgets: None,
             preview: PreviewCfg::default(),
             update: UpdateCfg::default(),
+            bridge: BridgeCfg::default(),
             removed_screenshots: RemovedSection,
         };
         c.add_builtin_themes();
