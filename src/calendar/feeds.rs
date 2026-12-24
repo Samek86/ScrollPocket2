@@ -52,6 +52,14 @@ struct Kept {
     /// The link, sealed.
     link: String,
     colour: usize,
+    /// Shown on the calendar; files from before the toggles have no
+    /// such field and mean shown.
+    #[serde(default = "shown_by_default")]
+    shown: bool,
+}
+
+fn shown_by_default() -> bool {
+    true
 }
 
 /// One calendar followed.
@@ -63,6 +71,8 @@ pub struct Feed {
     link: String,
     pub colour: Rgba,
     colour_index: usize,
+    /// Ticked on the calendar tab: its events are shown (and noted).
+    pub shown: bool,
     /// Events found the last time it was read; `None` before.
     pub count: Option<usize>,
 }
@@ -74,6 +84,7 @@ impl std::fmt::Debug for Feed {
             .field("id", &self.id)
             .field("name", &self.name)
             .field("colour_index", &self.colour_index)
+            .field("shown", &self.shown)
             .field("count", &self.count)
             .finish()
     }
@@ -182,6 +193,7 @@ fn load() -> Vec<Feed> {
                 link,
                 colour: COLOURS[k.colour % COLOURS.len()],
                 colour_index: k.colour,
+                shown: k.shown,
                 count: None,
             })
         })
@@ -204,6 +216,7 @@ fn save(feeds: &[Feed]) {
                 name: f.name.clone(),
                 link: link?,
                 colour: f.colour_index,
+                shown: f.shown,
             })
         })
         .collect();
@@ -263,7 +276,15 @@ fn run(tx: &EventSender, woken: &Receiver<Wake>) {
         let (has_feeds, note_in, soon) = {
             let s = state();
             let (soon, next_note) = if notes_on {
-                due_and_next(s.events.iter().map(|(_, e)| e), now, &noted)
+                let shown = shown_ids(&s);
+                due_and_next(
+                    s.events
+                        .iter()
+                        .filter(|(id, _)| shown.contains(id))
+                        .map(|(_, e)| e),
+                    now,
+                    &noted,
+                )
             } else {
                 (Vec::new(), None)
             };
@@ -473,6 +494,7 @@ pub fn add(text: &str) {
                     link,
                     colour: COLOURS[colour_index],
                     colour_index,
+                    shown: true,
                     count: Some(count),
                 });
                 s.events.extend(events.into_iter().map(|e| (id, e)));
@@ -502,6 +524,27 @@ pub fn remove(i: usize) {
     wake(Wake::Fetch);
 }
 
+/// Ticks calendar `i` on or off; the choice is kept with its link.
+pub fn toggle(i: usize) {
+    let mut s = state();
+    if toggle_feed(&mut s, i) {
+        save(&s.feeds);
+    }
+}
+
+fn toggle_feed(s: &mut State, i: usize) -> bool {
+    let Some(feed) = s.feeds.get_mut(i) else {
+        return false;
+    };
+    feed.shown = !feed.shown;
+    true
+}
+
+/// The ids of the ticked calendars: only theirs are shown and noted.
+fn shown_ids(s: &State) -> HashSet<u64> {
+    s.feeds.iter().filter(|f| f.shown).map(|f| f.id).collect()
+}
+
 pub fn feeds() -> Vec<Feed> {
     state().feeds.clone()
 }
@@ -525,10 +568,11 @@ pub fn on(d: Day) -> Vec<(Rgba, Event)> {
             .find(|f| f.id == id)
             .map_or(COLOURS[0], |f| f.colour)
     };
+    let shown = shown_ids(&s);
     let mut out: Vec<(Rgba, Event)> = s
         .events
         .iter()
-        .filter(|(_, e)| touches(e.start, e.end, d))
+        .filter(|(id, e)| shown.contains(id) && touches(e.start, e.end, d))
         .map(|(id, e)| (colour(*id), e.clone()))
         .collect();
     out.sort_by_key(|(_, e)| (!e.all_day, e.start));
@@ -547,10 +591,11 @@ pub fn range(from: Day, to: Day) -> Vec<(Rgba, Event)> {
             .find(|f| f.id == id)
             .map_or(COLOURS[0], |f| f.colour)
     };
+    let shown = shown_ids(&s);
     let mut out: Vec<(Rgba, Event)> = s
         .events
         .iter()
-        .filter(|(_, e)| e.start < end && e.end.max(e.start + 1) > start)
+        .filter(|(id, e)| shown.contains(id) && e.start < end && e.end.max(e.start + 1) > start)
         .map(|(id, e)| (colour(*id), e.clone()))
         .collect();
     out.sort_by_key(|(_, e)| (!e.all_day, e.start));
@@ -568,7 +613,7 @@ pub fn colours_on(d: Day) -> Vec<Rgba> {
         .collect();
     s.feeds
         .iter()
-        .filter(|f| seen.contains(&f.id))
+        .filter(|f| f.shown && seen.contains(&f.id))
         .map(|f| f.colour)
         .collect()
 }
@@ -576,6 +621,12 @@ pub fn colours_on(d: Day) -> Vec<Rgba> {
 /// Calendars and events as if fetched, for pictures.
 #[cfg(test)]
 pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
+    pretend_shown(names, &[], events);
+}
+
+/// As `pretend`, with which calendars are ticked (missing means ticked).
+#[cfg(test)]
+pub fn pretend_shown(names: &[&str], shown: &[bool], events: Vec<(usize, Event)>) {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.loaded = true;
     s.feeds = names
@@ -587,6 +638,7 @@ pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
             link: String::new(),
             colour: COLOURS[i],
             colour_index: i,
+            shown: shown.get(i).copied().unwrap_or(true),
             count: Some(events.iter().filter(|(f, _)| *f == i).count()),
         })
         .collect();
@@ -759,6 +811,7 @@ mod tests {
             link: link.into(),
             colour: COLOURS[id as usize % COLOURS.len()],
             colour_index: id as usize,
+            shown: true,
             count: None,
         }
     }
@@ -861,11 +914,48 @@ mod tests {
             link: String::new(),
             colour: COLOURS[c],
             colour_index: c,
+            shown: true,
             count: None,
         };
         assert_eq!(free_colour(&[]), 0);
         assert_eq!(free_colour(&[feed(0), feed(2)]), 1);
         let all: Vec<Feed> = (0..COLOURS.len()).map(feed).collect();
         assert_eq!(free_colour(&all), 0);
+    }
+
+    #[test]
+    fn calendars_kept_before_the_toggles_are_shown() {
+        let old: Kept =
+            serde_json::from_str(r#"{"name":"Work","link":"sealed","colour":1}"#).unwrap();
+        assert!(old.shown, "no field means ticked, as before");
+        let off: Kept =
+            serde_json::from_str(r#"{"name":"Work","link":"sealed","colour":1,"shown":false}"#)
+                .unwrap();
+        assert!(!off.shown);
+    }
+
+    #[test]
+    fn unticking_a_calendar_hides_only_its_events() {
+        let mut s = three();
+        apply(
+            &mut s,
+            vec![
+                (1, Ok(vec![ev(10, false)])),
+                (2, Ok(vec![ev(20, false)])),
+                (3, Ok(vec![ev(30, false)])),
+            ],
+        );
+        assert!(toggle_feed(&mut s, 1));
+        assert_eq!(shown_ids(&s), HashSet::from([1, 3]));
+        let visible: Vec<i64> = s
+            .events
+            .iter()
+            .filter(|(id, _)| shown_ids(&s).contains(id))
+            .map(|(_, e)| e.start)
+            .collect();
+        assert_eq!(visible, [10, 30], "the others stay overlaid");
+        assert!(toggle_feed(&mut s, 1), "ticking again brings it back");
+        assert_eq!(shown_ids(&s), HashSet::from([1, 2, 3]));
+        assert!(!toggle_feed(&mut s, 9), "no such calendar: nothing happens");
     }
 }
