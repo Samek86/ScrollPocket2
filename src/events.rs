@@ -99,6 +99,9 @@ pub enum AppEvent {
     /// For the Tools tab.
     Tool(crate::tools::News),
     Shelf(crate::shelf::News),
+    /// A usable file drag from another app entered, left or dropped on
+    /// the island. While it lasts the island must not auto-close.
+    FileDrag(crate::presence::DragNews),
     /// A drag from Explorer or a browser over the favourites tab.
     Favorite(crate::favorites::News),
     /// The file/folder dialog finished.

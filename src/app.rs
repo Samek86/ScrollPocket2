@@ -13,8 +13,8 @@ use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SHIFT, VK_TAB,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -49,7 +49,8 @@ use crate::popups::sources::{self, AudioWatch, BluetoothWatch};
 use crate::popups::volume_keys::{self, VolumeKeys};
 use crate::popups::{self as popup, PopupKind, PopupQueue};
 use crate::presence::{
-    HoverDwell, LeaveGuard, Presence, hover_zone, presence, rest_size, should_reassert_topmost,
+    DragHold, DragNews, HoverDwell, LeaveGuard, Presence, hover_zone, presence, rest_size,
+    should_reassert_topmost,
 };
 use crate::preview::{Preview, Signal};
 use crate::render::device::RenderDevice;
@@ -241,6 +242,16 @@ fn key_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(i32::from(key.0)) < 0 }
 }
 
+/// A mouse button is physically down, whoever has the capture. During an
+/// Explorer file drag that is Explorer, so `GetKeyState` (our queue's
+/// view) cannot be trusted for it.
+fn mouse_button_down() -> bool {
+    unsafe {
+        GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0
+            || GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0
+    }
+}
+
 pub struct App {
     pub cfg: ConfigHolder,
     config_text: String,
@@ -311,6 +322,9 @@ pub struct App {
     /// Opened by a file drop: stays open until this tick (ms) or until the
     /// pointer arrives, as it starts far from the island.
     held_until: Option<u64>,
+    /// A file drag from another app over (or just off) the island: while
+    /// it lasts, auto-close waits, or the drop target vanishes mid-aim.
+    file_drag: DragHold,
     brightness: Option<windows::Win32::System::Power::HPOWERNOTIFY>,
     /// The first brightness broadcast after registering is the current value.
     brightness_primed: bool,
@@ -789,6 +803,7 @@ impl App {
             bluetooth: None,
             volume_keys: None,
             held_until: None,
+            file_drag: DragHold::default(),
             brightness: None,
             brightness_primed: false,
             caps_registered: false,
@@ -1889,7 +1904,11 @@ impl App {
     /// 上端ホイール。開いていなければ下で開き、開いていれば上で閉じる。
     /// presence で隠れている間とポーズ中は開かない。
     fn on_top_edge_wheel(&mut self, dir: WheelDir) {
-        if self.paused || self.presence == Presence::Hidden || self.resize_drag.is_some() {
+        if self.paused
+            || self.presence == Presence::Hidden
+            || self.resize_drag.is_some()
+            || self.drag_holds_open()
+        {
             return;
         }
         if !self.wheel_latch.allows(Self::now_ms()) {
@@ -2472,6 +2491,7 @@ impl App {
                 self.on_shelf(&n);
                 self.route_to_panels(&AppEvent::Shelf(n));
             }
+            AppEvent::FileDrag(n) => self.on_file_drag(n),
             AppEvent::Favorite(n) => self.on_favorite(n),
             AppEvent::FavoritePick { .. } => self.route_to_panels(&e),
             AppEvent::MemoWorkFolderPick { .. } => self.route_to_panels(&e),
@@ -2853,7 +2873,11 @@ impl App {
             // A file drop keeps its own wait for the pointer; every other
             // opening stays open until the pointer has been inside.
             let may_close = self.leave.closes_on_leave() || self.held_until.is_some();
-            if may_close
+            if self.drag_holds_open() {
+                // Aiming a file at the shelf (or just overshot it with
+                // the button still down): no countdown may run.
+                self.cancel_collapse();
+            } else if may_close
                 && !inside
                 && !self.collapse_pending
                 && !held_open(self.held_until, now)
@@ -2887,8 +2911,39 @@ impl App {
         }
     }
 
+    /// A drag is in progress, in or out: auto-close must not take the
+    /// drop target (or the shelf being dragged from) away mid-aim.
+    fn drag_holds_open(&mut self) -> bool {
+        if !mouse_button_down() {
+            self.file_drag.button_up();
+        }
+        self.file_drag.holds(Self::now_ms(), mouse_button_down())
+            || crate::clipboard::dragout::running()
+    }
+
+    fn cancel_collapse(&mut self) {
+        self.collapse_pending = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
+        }
+    }
+
+    /// A file drag from another app entered, left or dropped here.
+    fn on_file_drag(&mut self, n: DragNews) {
+        match n {
+            DragNews::Entered => {
+                self.file_drag.entered(Self::now_ms());
+                // Whatever leave was already counting down, the pointer
+                // is aiming at the island now.
+                self.cancel_collapse();
+            }
+            DragNews::Left => self.file_drag.left(Self::now_ms()),
+            DragNews::Dropped => self.file_drag.dropped(),
+        }
+    }
+
     fn schedule_collapse(&mut self) {
-        if self.resize_drag.is_some() {
+        if self.resize_drag.is_some() || self.drag_holds_open() {
             return;
         }
         self.collapse_pending = true;
@@ -3530,6 +3585,7 @@ impl App {
                 }
                 self.collapse_pending = false;
                 if self.resize_drag.is_none()
+                    && !self.drag_holds_open()
                     && !self.cursor_inside()
                     && !self.panels[self.active].holds_open()
                 {

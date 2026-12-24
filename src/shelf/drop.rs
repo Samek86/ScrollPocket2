@@ -1,7 +1,7 @@
 //! Files dragged onto the open island: for the shelf, the tools, or the
 //! favourites tab.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 
 use windows::Win32::Foundation::{HGLOBAL, HWND, POINTL};
 use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
@@ -21,6 +21,7 @@ use crate::clipboard::watch::files_in;
 use crate::events::{AppEvent, EventSender};
 use crate::favorites::{self, News as FavoriteNews};
 use crate::log;
+use crate::presence::DragNews;
 use crate::tools;
 use crate::tools::convert::kind_of;
 
@@ -141,6 +142,9 @@ struct Target {
     good: AtomicBool,
     convert: AtomicBool,
     favorite: AtomicBool,
+    /// Tick of the last Entered sent, so DragOver refreshes at most
+    /// twice a second instead of flooding the UI thread.
+    told_at: AtomicU64,
     x: AtomicI32,
     y: AtomicI32,
 }
@@ -215,18 +219,36 @@ impl IDropTarget_Impl for Target_Impl {
         if convert && !shelf && !for_favorite {
             self.tx.send(AppEvent::Tool(tools::News::DragIn));
         }
+        if self.good.load(Ordering::Relaxed) {
+            self.tx.send(AppEvent::FileDrag(DragNews::Entered));
+        }
         self.over(pt, true);
         self.set(effect);
         Ok(())
     }
 
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        if self.good.load(Ordering::Relaxed) {
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            let last = self.told_at.load(Ordering::Relaxed);
+            if now.saturating_sub(last) >= 500
+                && self
+                    .told_at
+                    .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+            {
+                self.tx.send(AppEvent::FileDrag(DragNews::Entered));
+            }
+        }
         self.over(pt, false);
         self.set(effect);
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        if self.good.swap(false, Ordering::Relaxed) {
+            self.tx.send(AppEvent::FileDrag(DragNews::Left));
+        }
         self.tx.send(AppEvent::Shelf(News::Left));
         if self.favorite() {
             self.tx.send(AppEvent::Favorite(FavoriteNews::Left));
@@ -242,9 +264,10 @@ impl IDropTarget_Impl for Target_Impl {
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
         self.set(effect);
-        if !self.good.load(Ordering::Relaxed) {
+        if !self.good.swap(false, Ordering::Relaxed) {
             return Ok(());
         }
+        self.tx.send(AppEvent::FileDrag(DragNews::Dropped));
         let (files, url) = data.as_ref().map(payload).unwrap_or_default();
         self.tx.send(if self.favorite() {
             AppEvent::Favorite(FavoriteNews::Dropped {
@@ -279,6 +302,7 @@ pub fn accept(hwnd: HWND, tx: EventSender) {
         good,
         convert,
         favorite,
+        told_at: AtomicU64::new(0),
         x: AtomicI32::new(0),
         y: AtomicI32::new(0),
     }
