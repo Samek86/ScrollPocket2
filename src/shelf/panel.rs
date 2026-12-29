@@ -44,6 +44,18 @@ const GAP: f32 = 6.0;
 const PICTURE: f32 = 44.0;
 const SWITCH_W: f32 = 112.0;
 const RADIUS: f32 = 14.0;
+/// The × on a tile is drawn small; it is pressed in a bigger square.
+const REMOVE_HIT: f32 = 28.0;
+
+/// Where a tile's × can be pressed: the top-right corner, bigger than drawn.
+fn remove_hit_rect(tile: RectF, compact: bool) -> RectF {
+    if compact {
+        RectF { x: tile.x + tile.w - REMOVE_HIT - 1.0, y: tile.y + (tile.h - REMOVE_HIT) / 2.0, w: REMOVE_HIT, h: REMOVE_HIT }
+    } else {
+        RectF { x: tile.x + tile.w - REMOVE_HIT, y: tile.y, w: REMOVE_HIT, h: REMOVE_HIT }
+    }
+}
+
 /// How much of the width the shelf has while files that can be converted are
 /// over the island.
 const KEEP_PART: f32 = 0.6;
@@ -117,6 +129,10 @@ pub struct ShelfPanel {
     menu_open: bool,
     /// Visible tiles by their index into `items`, for reordering.
     tile_rects: Vec<(usize, RectF)>,
+    /// The visible × squares, by path: a press there removes, never shows.
+    remove_rects: Vec<(String, RectF)>,
+    /// A press that started on a ×, by path.
+    remove_press: Option<String>,
     tile_area: RectF,
     reorder_drag: Option<ReorderDrag>,
     tx: Option<EventSender>,
@@ -486,9 +502,10 @@ impl ShelfPanel {
         p.text(&words, RectF { x: r.x + 6.0, y: r.y + r.h - 24.0, w: r.w - 12.0, h: 18.0 }, &st);
         hits.push(HitRegion { rect: r, action: Action::Shelf(ShelfAction::Show(path.clone())), drag: false });
         let x = RectF { x: r.x + r.w - 21.0, y: r.y + 1.0, w: 20.0, h: 20.0 };
-        p.icon(GLYPH_REMOVE, x, 8.0, theme.subtext);
-        hits.push(HitRegion { rect: x, action: Action::Shelf(ShelfAction::Remove(path)), drag: false });
-        self.tips.push(x, ShelfTip::Remove);
+        p.icon(GLYPH_REMOVE, x, 10.0, theme.subtext);
+        let hit = remove_hit_rect(r, false);
+        hits.push(HitRegion { rect: hit, action: Action::Shelf(ShelfAction::Remove(path)), drag: false });
+        self.tips.push(hit, ShelfTip::Remove);
     }
     fn draw_tile_compact(&mut self, p: &mut Painter, r: RectF, n: usize, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
@@ -546,13 +563,14 @@ impl ShelfPanel {
             w: 20.0,
             h: 20.0,
         };
-        p.icon(GLYPH_REMOVE, x, 8.0, theme.subtext);
+        p.icon(GLYPH_REMOVE, x, 10.0, theme.subtext);
+        let hit = remove_hit_rect(r, true);
         hits.push(HitRegion {
-            rect: x,
+            rect: hit,
             action: Action::Shelf(ShelfAction::Remove(path)),
             drag: false,
         });
-        self.tips.push(x, ShelfTip::Remove);
+        self.tips.push(hit, ShelfTip::Remove);
     }
 
     fn draw_tiles(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -664,11 +682,23 @@ impl ShelfPanel {
                 _ => None,
             })
             .collect();
+        self.remove_rects = visible
+            .iter()
+            .filter_map(|h| match &h.action {
+                Action::Shelf(ShelfAction::Remove(path)) => Some((path.clone(), h.rect)),
+                _ => None,
+            })
+            .collect();
         hits.extend(visible);
     }
 }
 
 impl ShelfPanel {
+    /// The path whose × is at a point, if any.
+    fn remove_at(&self, x: f32, y: f32) -> Option<String> {
+        self.remove_rects.iter().find(|(_, r)| r.contains(x, y)).map(|(p, _)| p.clone())
+    }
+
     fn tile_drop_index_at(&self, x: f32, y: f32) -> Option<usize> {
         if !self.tile_area.contains(x, y) {
             return None;
@@ -696,6 +726,7 @@ impl Panel for ShelfPanel {
         self.scroll = 0.0;
         self.menu_open = false;
         self.reorder_drag = None;
+        self.remove_press = None;
         self.tx = None;
     }
 
@@ -704,12 +735,14 @@ impl Panel for ShelfPanel {
         self.area = area;
         if let Some(convert) = self.dragged {
             self.tiles.clear();
+            self.remove_rects.clear();
             self.draw_zones(p, area, convert);
             return;
         }
         let status = RectF { y: area.y + area.h - STATUS_H, h: STATUS_H, ..area };
         if self.items.is_empty() {
             self.tiles.clear();
+            self.remove_rects.clear();
             let theme = p.theme.clone();
             let body = RectF { h: area.h - STATUS_H - 4.0, ..area };
             p.round_rect(body, RADIUS, faint(theme.text, 0x0C));
@@ -828,6 +861,12 @@ impl Panel for ShelfPanel {
         if self.dragged.is_some() {
             return false;
         }
+        // A press on the × is a removal, not the start of a reorder drag:
+        // claiming it here keeps the release from showing the file instead.
+        if let Some(path) = self.remove_at(x, y) {
+            self.remove_press = Some(path);
+            return true;
+        }
         if let Some(&(index, rect)) = self
             .tile_rects
             .iter()
@@ -840,7 +879,7 @@ impl Panel for ShelfPanel {
     }
 
     fn on_press_move(&mut self, x: f32, y: f32) {
-        if self.reorder_drag.is_none() {
+        if self.remove_press.is_some() || self.reorder_drag.is_none() {
             return;
         }
         let to = self.tile_drop_index_at(x, y);
@@ -870,6 +909,16 @@ impl Panel for ShelfPanel {
     }
 
     fn on_press_end(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
+        if let Some(path) = self.remove_press.take() {
+            // Released on the same ×: remove it. Slid off: nothing happens,
+            // and in particular the file is not shown in its folder.
+            if self.remove_at(x, y).as_deref() == Some(path.as_str())
+                && self.remove_paths(std::slice::from_ref(&path)) > 0
+            {
+                self.note = Some(Notice::Removed(1));
+            }
+            return true;
+        }
         let Some(drag) = self.reorder_drag.take() else {
             return false;
         };
@@ -894,7 +943,7 @@ impl Panel for ShelfPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, ctx: &mut Ctx) -> bool {
-        if key == VK_ESCAPE && self.reorder_drag.take().is_some() {
+        if key == VK_ESCAPE && (self.reorder_drag.take().is_some() || self.remove_press.take().is_some()) {
             return true;
         }
         let ctrl = held(VK_CONTROL);
@@ -959,7 +1008,7 @@ impl Panel for ShelfPanel {
     }
 
     fn hover_tooltip(&self, p: &Painter, max_w: f32) -> Option<MeasuredTooltip> {
-        if self.reorder_drag.is_some() || self.dragged.is_some() {
+        if self.reorder_drag.is_some() || self.remove_press.is_some() || self.dragged.is_some() {
             return None;
         }
         measure_label(p, i18n::text(shelf_tip_key(self.tips.current()?)), max_w)
@@ -975,7 +1024,7 @@ impl Panel for ShelfPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.menu_open || self.reorder_drag.is_some()
+        self.menu_open || self.reorder_drag.is_some() || self.remove_press.is_some()
     }
 }
 
@@ -1057,6 +1106,28 @@ mod tests {
         let small = std::env::var("NP_WIDTH").is_ok_and(|w| w == "520");
         let mut s = ShelfPanel { dragged: (!small).then_some(true), at: (450.0, 100.0), ..ShelfPanel::default() };
         shot::tab(PanelId::Shelf, |p, area, hits| s.draw(p, area, hits));
+    }
+
+    #[test]
+    fn the_remove_cross_is_pressed_in_a_bigger_square_than_drawn() {
+        // Drawn 20x20 at the tile's top right; pressed in 28x28 there, so a
+        // press a little left of or below the glyph still removes the file
+        // instead of showing it in its folder.
+        let tile = RectF { x: 100.0, y: 50.0, w: 90.0, h: TILE_H };
+        let hit = remove_hit_rect(tile, false);
+        assert_eq!((hit.w, hit.h), (REMOVE_HIT, REMOVE_HIT));
+        assert!(hit.contains(tile.x + tile.w - 11.0, tile.y + 11.0), "the glyph itself");
+        assert!(hit.contains(tile.x + tile.w - 26.0, tile.y + 26.0), "left and below the glyph");
+        assert!(!hit.contains(tile.x + tile.w - 30.0, tile.y + 11.0), "the tile body still shows");
+        let row = RectF { x: 0.0, y: 0.0, w: 400.0, h: 44.0 };
+        let hit = remove_hit_rect(row, true);
+        assert_eq!((hit.w, hit.h), (REMOVE_HIT, REMOVE_HIT));
+        assert!(hit.contains(row.x + row.w - 12.0, row.y + row.h / 2.0));
+        // And a press there is classified as a removal.
+        let mut s = ShelfPanel::default();
+        s.remove_rects = vec![("D:/a.txt".into(), remove_hit_rect(tile, false))];
+        assert_eq!(s.remove_at(tile.x + tile.w - 11.0, tile.y + 11.0).as_deref(), Some("D:/a.txt"));
+        assert_eq!(s.remove_at(tile.x + 10.0, tile.y + 40.0), None);
     }
 
     #[test]
