@@ -52,7 +52,10 @@ pub enum PageId {
     Popups,
     Tabs,
     Calendar,
+    Weather,
+    Train,
     Clipboard,
+    TaskMgr,
     DataAbout,
 }
 
@@ -400,6 +403,11 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     t(key::DESC_POPUP_TIME),
                     slider("popups", "duration_ms", 800.0, 5000.0, 100.0, " ms", |c| c.popups.duration_ms as f32),
                 ),
+                row(
+                    t(key::PREVIEW_FILES),
+                    t(key::DESC_PREVIEW_FILES),
+                    toggle("preview", "enabled", |c| c.preview.enabled),
+                ),
             ],
         },
         Page {
@@ -429,133 +437,7 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             id: PageId::Tabs,
             title: t(key::PAGE_TABS),
             glyph: '\u{E8A9}',
-            rows: tab_rows(cfg)
-                .into_iter()
-                .chain([
-                    row(
-                        t(key::PREVIEW_FILES),
-                        t(key::DESC_PREVIEW_FILES),
-                        toggle("preview", "enabled", |c| c.preview.enabled),
-                    ),
-                    row(
-                        t(key::TEMPERATURE),
-                        t(key::DESC_TEMPERATURE),
-                        Control::Choice {
-                            table: "weather",
-                            key: "units",
-                            options: localized_options(
-                                language,
-                                &[("auto", key::OPT_AUTO), ("celsius", "°C"), ("fahrenheit", "°F")],
-                            ),
-                            get: |c| c.weather.units.name(),
-                        },
-                    ),
-                    row(
-                        t(key::WEATHER_INTERVAL),
-                        t(key::DESC_WEATHER_INTERVAL),
-                        Control::Choice {
-                            table: "weather",
-                            key: "interval",
-                            options: localized_options(
-                                language,
-                                &[("1", key::WEATHER_INTERVAL_1H), ("3", key::WEATHER_INTERVAL_3H)],
-                            ),
-                            get: |c| c.weather.interval_name(),
-                        },
-                    ),
-                    row(
-                        t(key::WEATHER_SOURCE),
-                        t(key::DESC_WEATHER_SOURCE),
-                        Control::Choice {
-                            table: "weather",
-                            key: "source",
-                            options: localized_options(
-                                language,
-                                &[
-                                    ("yahoo", key::WEATHER_SOURCE_YAHOO),
-                                    ("openmeteo", key::WEATHER_SOURCE_OPENMETEO),
-                                    ("jma", key::WEATHER_SOURCE_JMA),
-                                ],
-                            ),
-                            get: |c| c.weather.source.name(),
-                        },
-                    ),
-                    row(
-                        t(key::TRAIN_REFRESH_INTERVAL),
-                        t(key::DESC_TRAIN_REFRESH_INTERVAL),
-                        Control::Choice {
-                            table: "train",
-                            key: "refresh_minutes",
-                            options: localized_options(
-                                language,
-                                &[
-                                    ("5", key::TRAIN_REFRESH_5),
-                                    ("10", key::TRAIN_REFRESH_10),
-                                    ("30", key::TRAIN_REFRESH_30),
-                                ],
-                            ),
-                            get: |c| c.train.refresh_name(),
-                        },
-                    ),
-                    row(
-                        t(key::TRAIN_SHOW_NORMAL),
-                        t(key::DESC_TRAIN_SHOW_NORMAL),
-                        toggle("train", "show_normal", |c| c.train.show_normal),
-                    ),
-                    row(
-                        t(key::TRAIN_SHOW_OFFICIAL_IMAGE),
-                        t(key::DESC_TRAIN_SHOW_OFFICIAL_IMAGE),
-                        toggle("train", "show_official_image", |c| c.train.show_official_image),
-                    ),
-                    row(
-                        t(key::TRAIN_ALERT_ABNORMAL),
-                        t(key::DESC_TRAIN_ALERT_ABNORMAL),
-                        toggle("train", "alert_abnormal", |c| c.train.alert_abnormal),
-                    ),
-                    row(
-                        t(key::TRAIN_ALERT_REPEAT),
-                        t(key::DESC_TRAIN_ALERT_REPEAT),
-                        Control::Choice {
-                            table: "train",
-                            key: "alert_repeat_hours",
-                            options: localized_options(
-                                language,
-                                &[
-                                    ("0", key::TRAIN_ALERT_REPEAT_NEVER),
-                                    ("1", key::TRAIN_ALERT_REPEAT_1),
-                                    ("3", key::TRAIN_ALERT_REPEAT_3),
-                                    ("6", key::TRAIN_ALERT_REPEAT_6),
-                                    ("12", key::TRAIN_ALERT_REPEAT_12),
-                                    ("24", key::TRAIN_ALERT_REPEAT_24),
-                                ],
-                            ),
-                            get: |c| c.train.repeat_name(),
-                        },
-                    ),
-                    row(
-                        t(key::TASK_MANAGER_ROWS),
-                        t(key::DESC_TASK_MANAGER_ROWS),
-                        slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32),
-                    ),
-                    row(
-                        t(key::TASK_MANAGER_ORDER),
-                        "",
-                        Control::Choice {
-                            table: "taskmgr",
-                            key: "sort",
-                            options: localized_options(
-                                language,
-                                &[("cpu", key::OPT_CPU), ("memory", key::OPT_MEMORY), ("name", key::TASK_NAME)],
-                            ),
-                            get: |c| match c.taskmgr.sort {
-                                SortBy::Memory => "memory",
-                                SortBy::Name => "name",
-                                SortBy::Cpu => "cpu",
-                            },
-                        },
-                    ),
-                ])
-                .collect(),
+            rows: tab_rows(cfg),
         },
         Page {
             id: PageId::Calendar,
@@ -617,6 +499,115 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
             ],
         },
         Page {
+            id: PageId::Weather,
+            title: PanelId::Weather.title_in(language),
+            glyph: PanelId::Weather.glyph(),
+            rows: vec![
+                row(
+                    t(key::TEMPERATURE),
+                    t(key::DESC_TEMPERATURE),
+                    Control::Choice {
+                        table: "weather",
+                        key: "units",
+                        options: localized_options(
+                            language,
+                            &[("auto", key::OPT_AUTO), ("celsius", "°C"), ("fahrenheit", "°F")],
+                        ),
+                        get: |c| c.weather.units.name(),
+                    },
+                ),
+                row(
+                    t(key::WEATHER_INTERVAL),
+                    t(key::DESC_WEATHER_INTERVAL),
+                    Control::Choice {
+                        table: "weather",
+                        key: "interval",
+                        options: localized_options(
+                            language,
+                            &[("1", key::WEATHER_INTERVAL_1H), ("3", key::WEATHER_INTERVAL_3H)],
+                        ),
+                        get: |c| c.weather.interval_name(),
+                    },
+                ),
+                row(
+                    t(key::WEATHER_SOURCE),
+                    t(key::DESC_WEATHER_SOURCE),
+                    Control::Choice {
+                        table: "weather",
+                        key: "source",
+                        options: localized_options(
+                            language,
+                            &[
+                                ("yahoo", key::WEATHER_SOURCE_YAHOO),
+                                ("openmeteo", key::WEATHER_SOURCE_OPENMETEO),
+                                ("jma", key::WEATHER_SOURCE_JMA),
+                            ],
+                        ),
+                        get: |c| c.weather.source.name(),
+                    },
+                ),
+            ],
+        },
+        Page {
+            id: PageId::Train,
+            title: PanelId::Train.title_in(language),
+            glyph: PanelId::Train.glyph(),
+            rows: vec![
+                row(
+                    t(key::TRAIN_REFRESH_INTERVAL),
+                    t(key::DESC_TRAIN_REFRESH_INTERVAL),
+                    Control::Choice {
+                        table: "train",
+                        key: "refresh_minutes",
+                        options: localized_options(
+                            language,
+                            &[
+                                ("5", key::TRAIN_REFRESH_5),
+                                ("10", key::TRAIN_REFRESH_10),
+                                ("30", key::TRAIN_REFRESH_30),
+                            ],
+                        ),
+                        get: |c| c.train.refresh_name(),
+                    },
+                ),
+                row(
+                    t(key::TRAIN_SHOW_NORMAL),
+                    t(key::DESC_TRAIN_SHOW_NORMAL),
+                    toggle("train", "show_normal", |c| c.train.show_normal),
+                ),
+                row(
+                    t(key::TRAIN_SHOW_OFFICIAL_IMAGE),
+                    t(key::DESC_TRAIN_SHOW_OFFICIAL_IMAGE),
+                    toggle("train", "show_official_image", |c| c.train.show_official_image),
+                ),
+                row(
+                    t(key::TRAIN_ALERT_ABNORMAL),
+                    t(key::DESC_TRAIN_ALERT_ABNORMAL),
+                    toggle("train", "alert_abnormal", |c| c.train.alert_abnormal),
+                ),
+                row(
+                    t(key::TRAIN_ALERT_REPEAT),
+                    t(key::DESC_TRAIN_ALERT_REPEAT),
+                    Control::Choice {
+                        table: "train",
+                        key: "alert_repeat_hours",
+                        options: localized_options(
+                            language,
+                            &[
+                                ("0", key::TRAIN_ALERT_REPEAT_NEVER),
+                                ("1", key::TRAIN_ALERT_REPEAT_1),
+                                ("3", key::TRAIN_ALERT_REPEAT_3),
+                                ("6", key::TRAIN_ALERT_REPEAT_6),
+                                ("12", key::TRAIN_ALERT_REPEAT_12),
+                                ("24", key::TRAIN_ALERT_REPEAT_24),
+                            ],
+                        ),
+                        get: |c| c.train.repeat_name(),
+                    },
+                ),
+            ],
+        },
+        Page {
             id: PageId::Clipboard,
             title: t(key::TAB_CLIPBOARD),
             glyph: '\u{E77F}',
@@ -635,6 +626,35 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                     t(key::ITEMS_TO_KEEP),
                     t(key::DESC_ITEMS_TO_KEEP),
                     slider("clipboard", "max_items", 20.0, 500.0, 10.0, "", |c| c.clipboard.max_items as f32),
+                ),
+            ],
+        },
+        Page {
+            id: PageId::TaskMgr,
+            title: PanelId::TaskMgr.title_in(language),
+            glyph: PanelId::TaskMgr.glyph(),
+            rows: vec![
+                row(
+                    t(key::TASK_MANAGER_ROWS),
+                    t(key::DESC_TASK_MANAGER_ROWS),
+                    slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32),
+                ),
+                row(
+                    t(key::TASK_MANAGER_ORDER),
+                    "",
+                    Control::Choice {
+                        table: "taskmgr",
+                        key: "sort",
+                        options: localized_options(
+                            language,
+                            &[("cpu", key::OPT_CPU), ("memory", key::OPT_MEMORY), ("name", key::TASK_NAME)],
+                        ),
+                        get: |c| match c.taskmgr.sort {
+                            SortBy::Memory => "memory",
+                            SortBy::Name => "name",
+                            SortBy::Cpu => "cpu",
+                        },
+                    },
                 ),
             ],
         },
@@ -858,6 +878,47 @@ mod tests {
             ["clipboard", "calendar", "notes", "sticky", "texttemplate", "todo", "timer", "clock", "weather", "train", "tools", "shelf", "taskmgr", "capture", "controls", "favorites"]
         );
         assert_eq!(tabs.rows[0].label, "クリップボード");
+    }
+
+    #[test]
+    fn tab_specific_settings_have_their_own_pages() {
+        // The Tabs page used to mix panel show/order with weather, train,
+        // task-manager and preview rows (27 in one scroll). Each group now
+        // has its own sidebar page, like Calendar and Clipboard already did;
+        // no row is lost or duplicated in the move.
+        let pages = pages();
+        let ids: Vec<PageId> = pages.iter().map(|p| p.id).collect();
+        assert_eq!(
+            ids,
+            [
+                PageId::General, PageId::Team, PageId::Appearance, PageId::Behaviour,
+                PageId::Shortcuts, PageId::Popups, PageId::Tabs, PageId::Calendar,
+                PageId::Weather, PageId::Train, PageId::Clipboard, PageId::TaskMgr,
+                PageId::DataAbout,
+            ]
+        );
+        let keys = |id: PageId| -> Vec<(&'static str, &'static str)> {
+            pages.iter().find(|p| p.id == id).unwrap().rows.iter().filter_map(|r| match &r.control {
+                Control::Toggle { table, key, .. }
+                | Control::Choice { table, key, .. }
+                | Control::Slider { table, key, .. } => Some((*table, *key)),
+                _ => None,
+            }).collect()
+        };
+        let tabs = pages.iter().find(|p| p.id == PageId::Tabs).unwrap();
+        assert_eq!(tabs.rows.len(), PANELS.len());
+        assert!(tabs.rows.iter().all(|r| matches!(r.control, Control::Panel(_))));
+        assert_eq!(keys(PageId::Weather), [("weather", "units"), ("weather", "interval"), ("weather", "source")]);
+        assert_eq!(
+            keys(PageId::Train),
+            [
+                ("train", "refresh_minutes"), ("train", "show_normal"),
+                ("train", "show_official_image"), ("train", "alert_abnormal"),
+                ("train", "alert_repeat_hours"),
+            ]
+        );
+        assert_eq!(keys(PageId::TaskMgr), [("taskmgr", "rows"), ("taskmgr", "sort")]);
+        assert!(keys(PageId::Behaviour).contains(&("preview", "enabled")));
     }
 
     #[test]

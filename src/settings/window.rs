@@ -931,12 +931,16 @@ impl Win {
         p.text("ScrollPocket2", RectF { x: 66.0, y: 22.0, w: 150.0, h: 24.0 }, &title);
         let sub = TextStyle { size: 11.5, color: secondary(p, 0x88), ..TextStyle::default() };
         p.text(i18n::text_in(self.cfg.language, key::SETTINGS_TITLE), RectF { x: 66.0, y: 44.0, w: 150.0, h: 16.0 }, &sub);
+        // 13 pages at the usual 40 DIP step need 604 DIP; shrink the step
+        // (never below a tappable 28) so every page stays reachable at the
+        // minimum window height instead of running off the bottom.
+        let step = ((h - 84.0 - 12.0) / self.pages.len() as f32).clamp(28.0, 40.0);
         for (i, page) in self.pages.iter().enumerate() {
-            let r = RectF { x: 12.0, y: 84.0 + i as f32 * 40.0, w: SIDEBAR_W - 24.0, h: 36.0 };
+            let r = RectF { x: 12.0, y: 84.0 + i as f32 * step, w: SIDEBAR_W - 24.0, h: step - 4.0 };
             let on = i == self.page;
             if on {
                 p.round_rect(r, 9.0, faint(p.theme.text, 0x16));
-                p.round_rect(RectF { x: r.x, y: r.y + 10.0, w: 3.0, h: 16.0 }, 1.5, accent);
+                p.round_rect(RectF { x: r.x, y: r.y + (r.h - 16.0) / 2.0, w: 3.0, h: 16.0 }, 1.5, accent);
             }
             p.icon(page.glyph, RectF { x: r.x + 10.0, w: 24.0, ..r }, 14.0, if on { p.theme.text } else { faint(p.theme.text, 0xB0) });
             let st = TextStyle { size: 13.0, weight: if on { 600 } else { 400 }, color: if on { p.theme.text } else { faint(p.theme.text, 0xC8) }, ..TextStyle::default() };
