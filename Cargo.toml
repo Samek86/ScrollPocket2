@@ -29,6 +29,13 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [build-dependencies]
 embed-resource = "3.0.12"
 
+[profile.dev]
+# Line numbers are enough for panics/backtraces; full debug info bloats target/.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = "z"
 lto = true
