@@ -792,6 +792,11 @@ pub struct TrainCfg {
     /// Tell the user in the centre of the screen when a chosen line
     /// stops running normally.
     pub alert_abnormal: bool,
+    /// Hours before the same line's trouble is told again: 0 never
+    /// repeats it, otherwise 1, 3, 6, 12 or 24. Trouble that gets
+    /// worse is always told at once.
+    #[serde(deserialize_with = "number_or_string")]
+    pub alert_repeat_hours: u32,
     /// Height of the route map in DIPs. 0 keeps the automatic height.
     pub image_height: f32,
     /// Designated lines, in subtab order. New entries are `jr:<name>` or
@@ -811,6 +816,7 @@ impl Default for TrainCfg {
             show_normal: true,
             show_official_image: true,
             alert_abnormal: true,
+            alert_repeat_hours: 3,
             image_height: 0.0,
             lines: Vec::new(),
             present: false,
@@ -825,6 +831,7 @@ impl PartialEq for TrainCfg {
             && self.show_normal == other.show_normal
             && self.show_official_image == other.show_official_image
             && self.alert_abnormal == other.alert_abnormal
+            && self.alert_repeat_hours == other.alert_repeat_hours
             && self.image_height == other.image_height
             && self.lines == other.lines
     }
@@ -836,6 +843,26 @@ impl TrainCfg {
             5 => "5",
             30 => "30",
             _ => "10",
+        }
+    }
+
+    /// The repeat interval as one of the offered choices; anything
+    /// else in the file means the 3-hour default.
+    pub fn repeat_hours(&self) -> u32 {
+        match self.alert_repeat_hours {
+            0 | 1 | 6 | 12 | 24 => self.alert_repeat_hours,
+            _ => 3,
+        }
+    }
+
+    pub fn repeat_name(&self) -> &'static str {
+        match self.repeat_hours() {
+            0 => "0",
+            1 => "1",
+            6 => "6",
+            12 => "12",
+            24 => "24",
+            _ => "3",
         }
     }
 }
@@ -1071,6 +1098,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if !matches!(cfg.train.refresh_minutes, 5 | 10 | 30) {
         cfg.train.refresh_minutes = 10;
     }
+    cfg.train.alert_repeat_hours = cfg.train.repeat_hours();
     cfg.train.image_height = normalize_train_image_height(cfg.train.image_height);
     cfg.train.present = has_train_table;
     cfg.panels = without_removed_panels(&cfg.panels);
@@ -1462,6 +1490,10 @@ mod tests {
         assert_eq!(parse("[train]\nsource = \"hankyu\"\nrefresh_minutes = \"30\"").unwrap().train.source, TrainSource::Hankyu);
         assert_eq!(parse("[train]\nrefresh_minutes = \"30\"").unwrap().train.refresh_minutes, 30);
         assert_eq!(parse("[train]\nrefresh_minutes = 7").unwrap().train.refresh_minutes, 10);
+        assert_eq!(c.train.alert_repeat_hours, 3);
+        assert_eq!(parse("[train]\nalert_repeat_hours = \"0\"").unwrap().train.alert_repeat_hours, 0);
+        assert_eq!(parse("[train]\nalert_repeat_hours = 24").unwrap().train.alert_repeat_hours, 24);
+        assert_eq!(parse("[train]\nalert_repeat_hours = 5").unwrap().train.alert_repeat_hours, 3);
         assert!(!parse("").unwrap().train.present);
         assert!(parse("[train]\nshow_normal = false").unwrap().train.present);
     }

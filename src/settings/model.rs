@@ -513,6 +513,26 @@ pub fn pages_for(cfg: &Config) -> Vec<Page> {
                         toggle("train", "alert_abnormal", |c| c.train.alert_abnormal),
                     ),
                     row(
+                        t(key::TRAIN_ALERT_REPEAT),
+                        t(key::DESC_TRAIN_ALERT_REPEAT),
+                        Control::Choice {
+                            table: "train",
+                            key: "alert_repeat_hours",
+                            options: localized_options(
+                                language,
+                                &[
+                                    ("0", key::TRAIN_ALERT_REPEAT_NEVER),
+                                    ("1", key::TRAIN_ALERT_REPEAT_1),
+                                    ("3", key::TRAIN_ALERT_REPEAT_3),
+                                    ("6", key::TRAIN_ALERT_REPEAT_6),
+                                    ("12", key::TRAIN_ALERT_REPEAT_12),
+                                    ("24", key::TRAIN_ALERT_REPEAT_24),
+                                ],
+                            ),
+                            get: |c| c.train.repeat_name(),
+                        },
+                    ),
+                    row(
                         t(key::TASK_MANAGER_ROWS),
                         t(key::DESC_TASK_MANAGER_ROWS),
                         slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32),

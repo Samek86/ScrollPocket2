@@ -843,6 +843,22 @@ pub fn text_in(language: Language, key: &str) -> &str {
             "When on, tells you when a chosen line stops running normally. Off tells you nothing",
             "켜면 선택한 노선이 정상 운행이 아니게 될 때 알려줍니다. 끄면 알리지 않습니다",
         ),
+        key::TRAIN_ALERT_REPEAT => (
+            "同じ異常の再通知",
+            "Repeat the same trouble",
+            "같은 이상 재알림",
+        ),
+        key::DESC_TRAIN_ALERT_REPEAT => (
+            "同じ路線の異常は、この間隔より短くは知らせません。悪化したときはすぐ知らせます",
+            "Trouble on the same line is not told again sooner than this. Worse trouble is told at once",
+            "같은 노선의 이상은 이 간격보다 짧게 다시 알리지 않습니다. 악화되면 바로 알립니다",
+        ),
+        key::TRAIN_ALERT_REPEAT_NEVER => ("知らせない", "Never", "알리지 않음"),
+        key::TRAIN_ALERT_REPEAT_1 => ("1時間ごと", "Every hour", "1시간마다"),
+        key::TRAIN_ALERT_REPEAT_3 => ("3時間ごと", "Every 3 hours", "3시간마다"),
+        key::TRAIN_ALERT_REPEAT_6 => ("6時間ごと", "Every 6 hours", "6시간마다"),
+        key::TRAIN_ALERT_REPEAT_12 => ("12時間ごと", "Every 12 hours", "12시간마다"),
+        key::TRAIN_ALERT_REPEAT_24 => ("24時間ごと", "Every 24 hours", "24시간마다"),
         key::AUTH_REQUIRED => (
             "認証が必要です。サイトを開いてサインインしてください",
             "Authentication required. Open the site to sign in.",
@@ -2655,6 +2671,14 @@ pub mod key {
     pub const TRAIN_REFRESH_30: &str = "train.refresh.30";
     pub const TRAIN_ALERT_ABNORMAL: &str = "train.alert_abnormal";
     pub const DESC_TRAIN_ALERT_ABNORMAL: &str = "train.alert_abnormal.desc";
+    pub const TRAIN_ALERT_REPEAT: &str = "train.alert_repeat";
+    pub const DESC_TRAIN_ALERT_REPEAT: &str = "train.alert_repeat.desc";
+    pub const TRAIN_ALERT_REPEAT_NEVER: &str = "train.alert_repeat.never";
+    pub const TRAIN_ALERT_REPEAT_1: &str = "train.alert_repeat.1";
+    pub const TRAIN_ALERT_REPEAT_3: &str = "train.alert_repeat.3";
+    pub const TRAIN_ALERT_REPEAT_6: &str = "train.alert_repeat.6";
+    pub const TRAIN_ALERT_REPEAT_12: &str = "train.alert_repeat.12";
+    pub const TRAIN_ALERT_REPEAT_24: &str = "train.alert_repeat.24";
     pub const AUTH_REQUIRED: &str = "auth.required";
     pub const AUTH_OPEN_SITE: &str = "auth.open_site";
     pub const AUTH_RETRYING: &str = "auth.retrying";

@@ -109,7 +109,7 @@ struct OfficialImage {
     height: f32,
 }
 
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct TrainAlertState {
     /// `source:line` to its last abnormal signature; empty is normal.
     /// A line's presence here is its baseline: the first report seen for
@@ -118,19 +118,85 @@ struct TrainAlertState {
     /// already there. (Older state files also carry an `initialized`
     /// flag; it is ignored on load.)
     known: HashMap<String, String>,
+    /// `source:line` to when it last alerted (Unix seconds), so the
+    /// same line's trouble is not told again inside the repeat
+    /// interval the user chose.
+    #[serde(default)]
+    last_alert: HashMap<String, i64>,
 }
 
+/// A line that flaps between normal and abnormal inside this many
+/// seconds alerts only once; it is one bout of trouble, not several.
+const FLAP_GUARD_SECS: i64 = 30 * 60;
+
 impl TrainAlertState {
-    /// Records `signature` for `key`, returning whether it should alert:
-    /// only a line with an established baseline that turns abnormal, or
-    /// abnormal in a new way, while alerts are on.
-    fn observe(&mut self, key: &str, signature: &str, alert_enabled: bool) -> bool {
-        let previous = self.known.get(key).map(String::as_str);
-        let alert = alert_enabled && newly_abnormal(previous, signature);
-        if previous != Some(signature) {
+    /// Records `signature` for `key`, returning whether it should
+    /// alert. Only a line with an established baseline alerts, and
+    /// only when it turns abnormal, gets worse, or its trouble has
+    /// lasted past the repeat interval (`repeat_hours`, 0 = never
+    /// repeat). A changed detail inside the interval stays quiet:
+    /// operators reword the same trouble at every refresh.
+    fn observe(
+        &mut self,
+        key: &str,
+        signature: &str,
+        alert_enabled: bool,
+        now_secs: i64,
+        repeat_hours: u32,
+    ) -> bool {
+        let previous = self.known.get(key).cloned();
+        let since_last = self
+            .last_alert
+            .get(key)
+            .map(|at| now_secs.saturating_sub(*at));
+        let alert = alert_enabled
+            && match previous.as_deref() {
+                // No baseline yet: record silently.
+                None => false,
+                // Normal now: never an alert.
+                _ if signature.is_empty() => false,
+                // Back to abnormal after normal, unless it just
+                // alerted and is only flapping.
+                Some("") => since_last.is_none_or(|s| s >= FLAP_GUARD_SECS),
+                // Worse trouble is told at once, interval or not.
+                Some(prev) if severity(signature) > severity(prev) => true,
+                // Same or milder trouble: only once the repeat
+                // interval has passed since the last alert.
+                Some(_) => {
+                    repeat_hours > 0
+                        && since_last.is_some_and(|s| s >= i64::from(repeat_hours) * 3600)
+                }
+            };
+        if previous.as_deref() != Some(signature) {
             self.known.insert(key.to_string(), signature.to_string());
         }
+        if alert || (!alert_enabled && !signature.is_empty()) {
+            // Trouble seen while alerts are off also counts as told,
+            // so switching them back on does not replay it at once.
+            self.last_alert.insert(key.to_string(), now_secs);
+        }
         alert
+    }
+}
+
+/// How bad a signature's status is, so worsening can break through
+/// the repeat interval: suspended over delayed over anything else.
+fn severity(signature: &str) -> u8 {
+    let status = signature.split('|').next().unwrap_or("");
+    if status.is_empty() {
+        0
+    } else if ["見合わせ", "運休", "取りやめ", "取り止め"]
+        .iter()
+        .any(|word| status.contains(word))
+    {
+        3
+    } else if ["遅延", "遅れ", "徐行"]
+        .iter()
+        .any(|word| status.contains(word))
+    {
+        2
+    } else {
+        1
     }
 }
 
@@ -144,15 +210,32 @@ fn abnormal_signature(line: &super::LineStatus) -> String {
     if line.normal {
         String::new()
     } else {
-        format!("{}|{}", line.status.trim(), line.detail.trim())
+        format!(
+            "{}|{}",
+            normalize_signature_text(&line.status),
+            normalize_signature_text(&line.detail)
+        )
     }
 }
 
-/// Whether `next` is newly abnormal, or abnormal in a new way. No
-/// previous signature means no baseline for that line yet, so its first
-/// report never alerts.
-fn newly_abnormal(previous: Option<&str>, next: &str) -> bool {
-    previous.is_some() && !next.is_empty() && previous != Some(next)
+/// The same trouble, worded the same way every refresh: digits
+/// (delay minutes, times, platform numbers) and spacing differences
+/// are dropped, so "10分遅れ" becoming "20分遅れ" is not new trouble.
+fn normalize_signature_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || ('０'..='９').contains(&ch) {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
 }
 
 pub struct TrainPanel {
@@ -162,6 +245,7 @@ pub struct TrainPanel {
     show_normal: bool,
     show_official_image: bool,
     alert_abnormal: bool,
+    alert_repeat_hours: u32,
     alert_state: TrainAlertState,
     alert_state_load_failed: bool,
     popups: Vec<PopupKind>,
@@ -216,6 +300,7 @@ impl Default for TrainPanel {
             show_normal: true,
             show_official_image: true,
             alert_abnormal: true,
+            alert_repeat_hours: 3,
             alert_state: TrainAlertState::default(),
             alert_state_load_failed: false,
             popups: Vec::new(),
@@ -310,6 +395,7 @@ impl TrainPanel {
         panel.show_normal = cfg.show_normal;
         panel.show_official_image = cfg.show_official_image;
         panel.alert_abnormal = cfg.alert_abnormal;
+        panel.alert_repeat_hours = cfg.repeat_hours();
         panel.image_height = cfg.image_height;
         panel.lines = line_entries(&cfg);
         let (state, failed) = crate::kept::load_checked(&alert_state_file());
@@ -325,7 +411,11 @@ impl TrainPanel {
     }
 
     fn note_report(&mut self, source: TrainSource, report: &TrainReport) {
-        let before = self.alert_state.known.clone();
+        let before = self.alert_state.clone();
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         for entry in self.lines.iter().filter(|entry| entry.source == source) {
             let Some(line) = report.lines.iter().find(|line| line.line == entry.line) else {
                 continue;
@@ -333,7 +423,13 @@ impl TrainPanel {
             let signature = abnormal_signature(line);
             if self
                 .alert_state
-                .observe(&entry.prefixed(), &signature, self.alert_abnormal)
+                .observe(
+                    &entry.prefixed(),
+                    &signature,
+                    self.alert_abnormal,
+                    now_secs,
+                    self.alert_repeat_hours,
+                )
             {
                 let when = if line.status.trim().is_empty() {
                     i18n::text(key::TRAIN_DELAY).to_string()
@@ -347,7 +443,7 @@ impl TrainPanel {
                 });
             }
         }
-        if self.alert_state.known != before {
+        if self.alert_state != before {
             self.save_alert_state();
         }
     }
@@ -375,6 +471,7 @@ impl TrainPanel {
         self.show_normal = cfg.show_normal;
         self.show_official_image = cfg.show_official_image;
         self.alert_abnormal = cfg.alert_abnormal;
+        self.alert_repeat_hours = cfg.repeat_hours();
         if self.image_drag.is_none() {
             self.image_height = cfg.image_height;
         }
@@ -1842,7 +1939,9 @@ impl Panel for TrainPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{TrainAlertState, clamp_image_height, dragged_image_height, newly_abnormal};
+    use super::{
+        TrainAlertState, abnormal_signature, clamp_image_height, dragged_image_height,
+    };
     use crate::i18n::key;
 
     #[test]
@@ -1858,31 +1957,81 @@ mod tests {
     }
 
     #[test]
-    fn only_new_or_changed_trouble_alerts() {
-        // No baseline yet: the first report for a line never alerts.
-        assert!(!newly_abnormal(None, "遅延|"));
-        assert!(newly_abnormal(Some(""), "遅延|"));
-        assert!(!newly_abnormal(Some("遅延|"), "遅延|"));
-        assert!(newly_abnormal(Some("遅延|"), "運転見合わせ|"));
-        assert!(!newly_abnormal(Some("遅延|"), ""));
+    fn the_same_trouble_is_not_told_twice_inside_the_interval() {
+        let mut state = TrainAlertState::default();
+        let line = "jr:京都線";
+        // No baseline yet: the first report never alerts.
+        assert!(!state.observe(line, "", true, 0, 3));
+        // Turning abnormal alerts once.
+        assert!(state.observe(line, "遅延|強風", true, 0, 3));
+        // The same trouble, and the same trouble reworded, stay quiet
+        // at every refresh inside the 3-hour interval.
+        assert!(!state.observe(line, "遅延|強風", true, 600, 3));
+        assert!(!state.observe(line, "遅延|強風による列車の遅れ", true, 1200, 3));
+        assert!(!state.observe(line, "遅延|強風による列車の遅れ", true, 3 * 3600 - 1, 3));
+        // Once the interval has passed it is told once more.
+        assert!(state.observe(line, "遅延|強風による列車の遅れ", true, 3 * 3600, 3));
+        assert!(!state.observe(line, "遅延|強風による列車の遅れ", true, 3 * 3600 + 600, 3));
+    }
+
+    #[test]
+    fn worse_trouble_breaks_through_and_never_means_never() {
+        let mut state = TrainAlertState::default();
+        let line = "jr:神戸線";
+        assert!(!state.observe(line, "", true, 0, 0));
+        assert!(state.observe(line, "遅延|", true, 0, 0));
+        // 0 = never repeat the same trouble, however long it lasts.
+        assert!(!state.observe(line, "遅延|", true, 24 * 3600, 0));
+        // But getting worse is told at once.
+        assert!(state.observe(line, "運転見合わせ|", true, 24 * 3600 + 600, 0));
+        // Getting milder again is not.
+        assert!(!state.observe(line, "遅延|", true, 24 * 3600 + 1200, 0));
+    }
+
+    #[test]
+    fn returning_trouble_alerts_but_flapping_does_not() {
+        let mut state = TrainAlertState::default();
+        let line = "hankyu:京都線";
+        assert!(!state.observe(line, "", true, 0, 3));
+        assert!(state.observe(line, "遅延|", true, 0, 3));
+        // Normal, then abnormal again ten minutes later: one bout.
+        assert!(!state.observe(line, "", true, 300, 3));
+        assert!(!state.observe(line, "遅延|", true, 600, 3));
+        // Normal for a good while, then abnormal: told again.
+        assert!(!state.observe(line, "", true, 3600, 3));
+        assert!(state.observe(line, "遅延|", true, 7200, 3));
     }
 
     #[test]
     fn each_line_gets_its_own_baseline_whichever_operator_reports_first() {
         let mut state = TrainAlertState::default();
-        // JR reports first and establishes only its own line's baseline.
-        assert!(!state.observe("jr:神戸線", "", true));
-        // Hankyu's first report arrives later with trouble already on it:
-        // that is its baseline, not new trouble.
-        assert!(!state.observe("hankyu:神戸線", "遅延|", true));
-        // From then on, new or changed trouble alerts per line.
-        assert!(state.observe("jr:神戸線", "遅延|", true));
-        assert!(!state.observe("hankyu:神戸線", "遅延|", true));
-        assert!(state.observe("hankyu:神戸線", "運転見合わせ|", true));
-        // With alerts off the baseline still moves, so turning them back
-        // on does not replay trouble that is already known.
-        assert!(!state.observe("jr:神戸線", "運転見合わせ|", false));
-        assert!(!state.observe("jr:神戸線", "運転見合わせ|", true));
+        assert!(!state.observe("jr:神戸線", "", true, 0, 3));
+        // Hankyu's first report arrives later with trouble already on
+        // it: that is its baseline, not new trouble.
+        assert!(!state.observe("hankyu:神戸線", "遅延|", true, 0, 3));
+        assert!(state.observe("jr:神戸線", "遅延|", true, 0, 3));
+        assert!(!state.observe("hankyu:神戸線", "遅延|", true, 600, 3));
+        assert!(state.observe("hankyu:神戸線", "運転見合わせ|", true, 600, 3));
+        // With alerts off the baseline still moves, so turning them
+        // back on does not replay trouble that is already known.
+        assert!(!state.observe("jr:神戸線", "運転見合わせ|", false, 600, 3));
+        assert!(!state.observe("jr:神戸線", "運転見合わせ|", true, 1200, 3));
+    }
+
+    #[test]
+    fn delay_minutes_do_not_make_new_trouble() {
+        let line = |detail: &str| super::super::LineStatus {
+            line: "京都線".to_string(),
+            status: "遅延".to_string(),
+            detail: detail.to_string(),
+            category: super::super::Category::Delay,
+            normal: false,
+            sort: 0,
+        };
+        assert_eq!(
+            abnormal_signature(&line("【ＪＲ神戸線】強風による列車の遅れ 10分")),
+            abnormal_signature(&line("【ＪＲ神戸線】強風による列車の遅れ 25分")),
+        );
     }
 
     #[test]
@@ -1919,6 +2068,14 @@ mod tests {
                 key::TRAIN_REFRESH_30,
                 key::TRAIN_ALERT_ABNORMAL,
                 key::DESC_TRAIN_ALERT_ABNORMAL,
+                key::TRAIN_ALERT_REPEAT,
+                key::DESC_TRAIN_ALERT_REPEAT,
+                key::TRAIN_ALERT_REPEAT_NEVER,
+                key::TRAIN_ALERT_REPEAT_1,
+                key::TRAIN_ALERT_REPEAT_3,
+                key::TRAIN_ALERT_REPEAT_6,
+                key::TRAIN_ALERT_REPEAT_12,
+                key::TRAIN_ALERT_REPEAT_24,
                 key::TRAIN_ADD_LINES,
                 key::TRAIN_MANAGE_LINES,
                 key::TRAIN_DONE,
